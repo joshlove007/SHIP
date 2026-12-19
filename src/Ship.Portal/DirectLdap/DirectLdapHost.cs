@@ -5,6 +5,7 @@ using Ship.Broker.Core;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.Notifications;
+using Ship.Broker.Core.PushChannels;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
@@ -88,6 +89,7 @@ internal sealed partial class DirectLdapHost(
         services.AddSingleton<Ship.Broker.Core.SecureAccount.ISecureLinkKey>(new SecureLinkKeyFile(options.KeysPath));
         services.AddSingleton(new Ship.Broker.Core.SecureAccount.SecureLinkStorage(Path.Combine(options.KeysPath, "secure-links-used.json")));
         services.AddMailPasswordStore(new MailPasswordFile(Path.Combine(options.KeysPath, "mail-password.bin"), new DataProtectedMailPassword(dataProtection)));
+        services.AddPushSecretStores(name => new MailPasswordFile(Path.Combine(options.KeysPath, name), new DataProtectedMailPassword(dataProtection, "Ship.DirectLdap.PushToken.v1." + name)));
         services.AddSingleton<IBrokerMailer>(provider =>
         {
             var mail = provider.GetRequiredService<IOptionsMonitor<MailPolicy>>();
@@ -105,6 +107,8 @@ internal sealed partial class DirectLdapHost(
         services.AddDirectLdapAuthenticatorFiles(Path.Combine(options.KeysPath, "authenticators"));
         var answers = dataProtection.CreateProtector("Ship.DirectLdap.SecurityAnswers.v1");
         services.AddDirectLdapResponseFiles(Path.Combine(options.KeysPath, "responses"), answers.Protect, answers.Unprotect);
+        var pushDestinations = dataProtection.CreateProtector("Ship.DirectLdap.PushDestinations.v1");
+        services.AddDirectLdapPushDestinationFiles(Path.Combine(options.KeysPath, "push"), pushDestinations.Protect, pushDestinations.Unprotect);
         var broker = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
 
         ServiceProvider? previous;

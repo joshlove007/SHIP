@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.PushChannels;
 using Ship.Broker.Core.Questions;
 using Ship.Channel;
 
@@ -15,11 +16,22 @@ public sealed partial class RecoveryCoordinator(
     IOptionsMonitor<AuthenticatorPolicy> authenticatorPolicy,
     IBrokerMailer mailer,
     MailComposer composer,
+    PushSender push,
     BrokerOperationOptions options,
     TimeProvider timeProvider,
     ILogger<RecoveryCoordinator> logger)
 {
     public const string CodePurpose = "password-recovery";
+
+    /// <summary>Codes sent to the push channel are kept apart from emailed ones, so each proves its own channel.</summary>
+    public const string PushCodePurpose = "password-recovery-push";
+
+    /// <summary>What a push code is tied to: the destination it went to, so it stops working once that's changed or removed.</summary>
+    public static string PushBinding(PushDestination destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        return $"{destination.Kind}\n{destination.Address}\n{destination.Endpoint}";
+    }
 
     public const string UnavailableMessage = "Password recovery isn't available right now. Contact your administrator to reset your password.";
 
@@ -60,6 +72,15 @@ public sealed partial class RecoveryCoordinator(
     /// <summary>Whether any profile takes a code from an authenticator app. Says nothing about any one account.</summary>
     public bool AuthenticatorOffered => UsesAuthenticator(policy.CurrentValue) && authenticatorPolicy.CurrentValue.Enabled;
 
+    /// <summary>Whether any profile sends codes to a push channel, and a channel can send. Says nothing about any one account.</summary>
+    public bool PushOffered => UsesPush(policy.CurrentValue) && PushUsable;
+
+    // Push channels are an extra for recovery: while their section can't be used, they count as off (never as a refusal of
+    // recovery itself), so an unrelated broken section can't stop email codes.
+    private bool PushUsable => push.Policy is { } current && current.Enabled.Any(kind => push.CanSend(current, kind));
+
+    private static bool UsesPush(RecoveryPolicy current) => current.AllProfiles.Any(profile => profile.PushCode != RecoveryMethodUse.Off);
+
     private static bool UsesAuthenticator(RecoveryPolicy current) => current.AllProfiles.Any(profile => profile.Authenticator != RecoveryMethodUse.Off);
 
     /// <summary>Builds recovery's emails in the wording set in Settings (Emails).</summary>
@@ -98,14 +119,35 @@ public sealed partial class RecoveryCoordinator(
     public Task SendLockoutNoticeInBackground(BrokerMail mail, string account) =>
         mailer.IsConfigured ? Send(mail, account, MailKind.LockoutNotice) : Task.CompletedTask;
 
-    // Without mail some profiles still work, with security questions or an authenticator app.
+    // Without mail some profiles still work, with security questions, an authenticator app or a push channel.
     private bool WorksWithoutMail(RecoveryPolicy current)
     {
         var questions = questionsPolicy.CurrentValue.Enabled;
         var authenticator = UsesAuthenticator(current) && authenticatorPolicy.CurrentValue.Enabled;
-        return (questions || authenticator) && current.AllProfiles.Any(profile =>
-            profile.Next(false, false, emailPossible: false, questionsPossible: questions, authenticatorPossible: authenticator) != RecoveryStep.Impossible);
+        var pushed = UsesPush(current) && PushUsable;
+        return (questions || authenticator || pushed) && current.AllProfiles.Any(profile =>
+            profile.Next(false, false, emailPossible: false, questionsPossible: questions, authenticatorPossible: authenticator, pushPossible: pushed) != RecoveryStep.Impossible);
     }
+
+    /// <summary>
+    /// Sends a recovery code to a push channel in the background, so how long the service takes never shows in the broker's
+    /// answer. Failures go to the event log, without the destination or the code.
+    /// </summary>
+    public Task SendPushInBackground(PushDestination destination, PushMessage message, string account) =>
+        Task.Run(async () =>
+        {
+            try
+            {
+                await push.SendAsync(destination, message, CancellationToken.None);
+                LogPushCodeSent(logger, account, destination.Kind);
+            }
+#pragma warning disable CA1031 // A background send has nobody to report to but the event log; only safe reasons are logged.
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                LogPushCodeSendFailed(logger, account, destination.Kind, ex is PushSendException ? ex.Message : ex.GetType().Name);
+            }
+        });
 
     private Task Send(BrokerMail mail, string account, MailKind kind) =>
         Task.Run(async () =>
@@ -162,6 +204,12 @@ public sealed partial class RecoveryCoordinator(
             return (null, "the directory lookup failed");
         }
     }
+
+    [LoggerMessage(EventId = 6410, Level = LogLevel.Information, Message = "Recovery code sent to the {Kind} push channel of {Account}.")]
+    private static partial void LogPushCodeSent(ILogger logger, string account, PushChannelKind kind);
+
+    [LoggerMessage(EventId = 6412, Level = LogLevel.Error, Message = "Sending the recovery code to the {Kind} push channel of {Account} failed: {Reason}.")]
+    private static partial void LogPushCodeSendFailed(ILogger logger, string account, PushChannelKind kind, string reason);
 
     [LoggerMessage(EventId = 6012, Level = LogLevel.Error, Message = "Looking up '{Login}' for password recovery failed, so it was refused like any other.")]
     private static partial void LogLookupFailed(ILogger logger, Exception exception, string login);

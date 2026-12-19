@@ -25,7 +25,8 @@ namespace Ship.Tests.Hosting;
 /// Permissions tab; the Groups OU's shows a delegation to Staff to take back and a risky entry, and Delegate control works on
 /// OUs (not on Staff, which holds krbtgt). A user's Overview shows their sign-ins on three domain controllers (one of them
 /// down); Bob Locked's has lockouts to trace to a phone.
-/// A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
+/// A new recovery email (My profile, Create an account) is confirmed with a code from that file too, and so is a push channel
+/// (ntfy or Gotify, in My profile; Forgot password then offers a code on the phone).
 /// My profile lists where you're signed in (sign in from a second browser to see two), and security emails in that file
 /// (a password reset by an admin or with Forgot password, a changed recovery email) carry a "Wasn't me" link.
 /// Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
@@ -118,6 +119,16 @@ public class DevHarness
             ["Notifications:RemindersEnabled"] = "true",
             ["Notifications:ReminderOus:0"] = "OU=Staff,DC=example,DC=test",
             ["Notifications:PortalAddress"] = $"http://127.0.0.1:{port}",
+            // Push channels: ntfy and Gotify for My profile and Forgot password; messages go to the mail file, never the network.
+            ["PushChannels:NtfyEnabled"] = "true",
+            ["PushChannels:GotifyEnabled"] = "true",
+            ["PushChannels:GotifyServer"] = "https://gotify.example.test",
+            ["Recovery:PushCode"] = "Optional",
+        };
+        using var push = new FakePush
+        {
+            OnCall = call => File.AppendAllText(
+                Path.Combine(Path.GetTempPath(), "ship-dev-mail.txt"), $"--- {DateTime.Now:T} push to {call.Uri.Host}: {call.Headers.GetValueOrDefault("Title")}\n{call.Body}\n"),
         };
         var factory = new PortalFactory(
             ("Ship:Hosting:HttpPort", port.ToString(System.Globalization.CultureInfo.InvariantCulture)),
@@ -133,6 +144,7 @@ public class DevHarness
                 auditLog.Register(services);
                 services.AddSingleton<IBrokerMailer>(new FileMailer());
                 services.AddMailPasswordStore(new FakeMailPasswordStore());
+                push.Register(services);
                 services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorStore>(new FakeAuthenticatorFiles());
                 services.AddSingleton<Ship.Broker.Core.PasswordQuality.IPwnedPasswordsRange>(
                     new FakePwnedPasswords().Add("password", 9_000_000).Add("Password123!", 120_000).Add("Brand-New-Pass-1", 3));

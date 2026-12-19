@@ -13,6 +13,7 @@ using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.PasswordPolicies;
 using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.People;
+using Ship.Broker.Core.PushChannels;
 using Ship.Broker.Core.Profile;
 using Ship.Broker.Core.Queries;
 using Ship.Broker.Core.Questions;
@@ -84,8 +85,9 @@ internal static class BrokerServices
 
     /// <summary>
     /// Secrets on this DC: the answer pepper and the encrypted answer files for <see cref="ResponseStorage.BrokerFiles"/>, the
-    /// key and the list of used links for "Wasn't me" links, and
-    /// the authenticator key and encrypted authenticator files for <see cref="AuthenticatorStorage.BrokerFiles"/>. Registered
+    /// key and the list of used links for "Wasn't me" links, the authenticator key and encrypted authenticator files for
+    /// <see cref="AuthenticatorStorage.BrokerFiles"/>, and the encrypted push destination files for
+    /// <see cref="PushDestinationStorage.BrokerFiles"/>. Registered
     /// before the broker core, which only adds in-memory keys when the host has none.
     /// </summary>
     public static IServiceCollection AddBrokerSecrets(this IServiceCollection services)
@@ -94,6 +96,7 @@ internal static class BrokerServices
         services.AddSingleton<IResponseStore, BrokerResponseFiles>();
         services.AddSingleton<IAuthenticatorKey, AuthenticatorKeyFile>();
         services.AddSingleton<IAuthenticatorStore, BrokerAuthenticatorFiles>();
+        services.AddSingleton<IPushDestinationStore, BrokerPushDestinationFiles>();
         services.AddSingleton<Core.SecureAccount.ISecureLinkKey, SecureLinkKeyFile>();
         services.AddSingleton(new Core.SecureAccount.SecureLinkStorage(Path.Combine(BrokerDataDirectory.Path, "secure-links-used.json"), BrokerDataDirectory.Protect));
         return services;
@@ -101,11 +104,12 @@ internal static class BrokerServices
 
     /// <summary>
     /// Mail over SMTP, configured by the <c>Mail</c> section of policy.json (bound by the broker core), with the password
-    /// in its DPAPI file, which Settings can replace too.
+    /// in its DPAPI file, which Settings can replace too. The push channels' tokens are kept the same way, one file each.
     /// </summary>
     public static IServiceCollection AddSmtpMail(this IServiceCollection services)
     {
         services.AddMailPasswordStore(MailPassword.Open());
+        services.AddPushSecretStores(MailPassword.OpenPushToken);
         services.AddSingleton<IBrokerMailer>(provider =>
         {
             var policy = provider.GetRequiredService<IOptionsMonitor<MailPolicy>>();

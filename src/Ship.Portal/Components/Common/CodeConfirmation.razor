@@ -1,7 +1,6 @@
-@* Entering a code SHIP emailed to an address, to prove the address is right before it's used (a new recovery email). *@
+@* Entering a code SHIP sent to an address or a push channel, to prove it's right before it's used (a new recovery email, a push channel). *@
 <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="mb-4">
-    We sent a code to <strong>@Address</strong>. Enter it here within @Minutes minutes. If it doesn't arrive, check your
-    spam folder.
+    We sent a code to <strong>@Address</strong>. Enter it here within @Minutes minutes. @Hint
 </MudAlert>
 
 @if (Error is not null)
@@ -16,7 +15,7 @@ else if (Notice is not null)
 <form @onsubmit="SubmitAsync" novalidate>
     <MudStack Spacing="3">
         <MudTextField @ref="_field" @bind-Value="_code" Label="@($"{CodeLength}-digit code")" Variant="Variant.Outlined" Immediate="true" Class="ship-code-input"
-                      Error="@(_attempted && !Complete)" ErrorText="@($"Enter the {CodeLength}-digit code from the email.")"
+                      Error="@(_attempted && !Complete)" ErrorText="@($"Enter the {CodeLength}-digit code from the {Source}.")"
                       Disabled="Busy" UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code", ["inputmode"] = "numeric", ["maxlength"] = "20", ["spellcheck"] = "false" })" />
         <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="Busy">
             @if (Busy)
@@ -61,6 +60,14 @@ else if (Notice is not null)
     /// <summary>Good news to show above the field, for example that a new code is on its way.</summary>
     [Parameter]
     public string? Notice { get; set; }
+
+    /// <summary>What the code came in, for the field's error: "email" or "message".</summary>
+    [Parameter]
+    public string Source { get; set; } = "email";
+
+    /// <summary>What to check when the code doesn't arrive.</summary>
+    [Parameter]
+    public string Hint { get; set; } = "If it doesn't arrive, check your spam folder.";
 
     [Parameter]
     public string ConfirmText { get; set; } = "Confirm";

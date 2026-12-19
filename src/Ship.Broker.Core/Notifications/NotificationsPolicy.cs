@@ -64,8 +64,8 @@ public sealed class NotificationsPolicy : IValidatableObject
     [Display(Name = "Password changed", Description = "When someone changes their password with their current one. Resets through Forgot password and in the admin console have their own setting (Forgotten passwords, and the reset dialog); the helpdesk's are below.", GroupName = "Security notices", Order = 10)]
     public bool PasswordChanged { get; set; } = true;
 
-    /// <summary>Tells people when their recovery email or mobile phone was changed in My profile. Default: on.</summary>
-    [Display(Name = "Recovery email or mobile phone changed", Description = "Sent to the account's addresses, but not to a recovery email that was just set (the old one is told under My profile settings).", GroupName = "Security notices", Order = 11)]
+    /// <summary>Tells people when their recovery email, mobile phone or push channel was changed in My profile. Default: on.</summary>
+    [Display(Name = "Recovery email, mobile phone or push channel changed", Description = "Sent to the account's addresses, but not to a recovery email that was just set (the old one is told under My profile settings).", GroupName = "Security notices", Order = 11)]
     public bool ContactChanged { get; set; } = true;
 
     /// <summary>Tells people when an authenticator app was set up, removed or reset by an admin, or new recovery codes were made. Default: on.</summary>
@@ -174,7 +174,7 @@ public sealed class NotificationsPolicy : IValidatableObject
     public bool IsOn(SecurityEvent kind) => kind switch
     {
         SecurityEvent.PasswordChanged => PasswordChanged,
-        SecurityEvent.RecoveryEmailChanged or SecurityEvent.MobileChanged => ContactChanged,
+        SecurityEvent.RecoveryEmailChanged or SecurityEvent.MobileChanged or SecurityEvent.PushChannelChanged => ContactChanged,
         SecurityEvent.AuthenticatorAdded or SecurityEvent.AuthenticatorRemoved or SecurityEvent.AuthenticatorReset or SecurityEvent.RecoveryCodesReplaced => AuthenticatorChanged,
         SecurityEvent.SecurityQuestionsSaved or SecurityEvent.SecurityQuestionsCleared => SecurityQuestionsChanged,
         SecurityEvent.AccountUnlocked => AccountUnlocked,

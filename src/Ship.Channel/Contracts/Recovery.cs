@@ -69,31 +69,51 @@ public static class RecoveryErrorCodes
     public const string InvalidAuthenticatorCode = "recovery_invalid_authenticator_code";
 }
 
-/// <summary>Asks the broker to email a code. The portal session id ties the later reset token to one browser session.</summary>
-public sealed record RecoveryStartRequest(string Username, string PortalSessionId)
+/// <summary>How a recovery code is sent (<see cref="RecoveryStartRequest.Via"/>, <see cref="RecoveryVerifyRequest.Via"/>).</summary>
+public static class RecoveryCodeVia
 {
-    public override string ToString() => $"{nameof(RecoveryStartRequest)} {{ Username = {Username} }}";
+    /// <summary>To the recovery email (the default).</summary>
+    public const string Email = "email";
+
+    /// <summary>To the push channel the user confirmed in My profile (ntfy, Gotify, Pushover, Telegram or Signal).</summary>
+    public const string Push = "push";
+
+    /// <summary>True for <see cref="Email"/>, <see cref="Push"/> or null (email).</summary>
+    public static bool IsValid(string? via) => via is null or Email or Push;
+}
+
+/// <summary>
+/// Asks the broker to send a code: by email, or with <paramref name="Via"/> <see cref="RecoveryCodeVia.Push"/> to the
+/// user's confirmed push channel. The portal session id ties the later reset token to one browser session.
+/// </summary>
+public sealed record RecoveryStartRequest(string Username, string PortalSessionId, string? Via = null)
+{
+    public override string ToString() => $"{nameof(RecoveryStartRequest)} {{ Username = {Username}, Via = {Via} }}";
 }
 
 /// <summary>
 /// The same for every username, so it can't be used to find out which accounts exist or have a recovery email.
 /// <paramref name="CodeOffered"/> and <paramref name="QuestionsOffered"/> describe the broker's policy as a whole (does any
-/// recovery profile use email codes, can any start with security questions), never the account. So does
-/// <paramref name="AuthenticatorOffered"/> (does any profile take a code from an authenticator app).
+/// recovery profile use email codes, can any start with security questions), never the account. So do
+/// <paramref name="AuthenticatorOffered"/> (does any profile take a code from an authenticator app) and
+/// <paramref name="PushOffered"/> (does any profile send codes to a push channel, and is one turned on).
 /// </summary>
 public sealed record RecoveryStartResult(
-    string Message, int CodeLength, TimeSpan CodeLifetime, bool CodeOffered = true, bool QuestionsOffered = false, bool AuthenticatorOffered = false);
+    string Message, int CodeLength, TimeSpan CodeLifetime, bool CodeOffered = true, bool QuestionsOffered = false, bool AuthenticatorOffered = false,
+    bool PushOffered = false);
 
-public sealed record RecoveryVerifyRequest(string Username, string Code, string PortalSessionId)
+/// <param name="Via"><see cref="RecoveryCodeVia.Push"/> for a code sent to the push channel; email otherwise.</param>
+public sealed record RecoveryVerifyRequest(string Username, string Code, string PortalSessionId, string? Via = null)
 {
-    public override string ToString() => $"{nameof(RecoveryVerifyRequest)} {{ Username = {Username} }}";
+    public override string ToString() => $"{nameof(RecoveryVerifyRequest)} {{ Username = {Username}, Via = {Via} }}";
 }
 
 /// <summary>
 /// The answer to a correct code or correct security answers. When the account's recovery profile is satisfied,
 /// <see cref="ResetToken"/> is a short-lived, single-use token that allows one password reset. Otherwise it is null and
-/// the next step is named: <see cref="Questions"/> to answer, <see cref="CodeNeeded"/> for the emailed code, or
-/// <see cref="AuthenticatorNeeded"/> for a code from the authenticator app. The account
+/// the next step is named: <see cref="Questions"/> to answer, <see cref="CodeNeeded"/> for the emailed code,
+/// <see cref="AuthenticatorNeeded"/> for a code from the authenticator app, or <see cref="PushNeeded"/> for a code sent to
+/// the push channel (the portal asks for it with <see cref="RecoveryCodeVia.Push"/>). The account
 /// names are returned so the portal can check the new password against them; the caller already proved something only
 /// the account's owner should have.
 /// </summary>
@@ -105,10 +125,11 @@ public sealed record RecoveryVerifyResult(
     string DisplayName,
     IReadOnlyList<RecoveryQuestion>? Questions = null,
     bool CodeNeeded = false,
-    bool AuthenticatorNeeded = false)
+    bool AuthenticatorNeeded = false,
+    bool PushNeeded = false)
 {
     public override string ToString() =>
-        $"{nameof(RecoveryVerifyResult)} {{ SamAccountName = {SamAccountName}, ExpiresAt = {ExpiresAt:O}, Complete = {ResetToken is not null}, CodeNeeded = {CodeNeeded}, AuthenticatorNeeded = {AuthenticatorNeeded} }}";
+        $"{nameof(RecoveryVerifyResult)} {{ SamAccountName = {SamAccountName}, ExpiresAt = {ExpiresAt:O}, Complete = {ResetToken is not null}, CodeNeeded = {CodeNeeded}, AuthenticatorNeeded = {AuthenticatorNeeded}, PushNeeded = {PushNeeded} }}";
 }
 
 /// <summary>A security question to answer. Its text is also its identifier in <see cref="RecoveryAnswer"/>.</summary>

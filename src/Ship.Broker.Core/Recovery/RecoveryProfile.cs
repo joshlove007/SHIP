@@ -46,24 +46,28 @@ public sealed class RecoveryProfile : IValidatableObject
     [Display(Name = "Code by email", GroupName = "How", Order = 10)]
     public RecoveryMethodUse EmailCode { get; set; } = RecoveryMethodUse.Required;
 
+    /// <summary>A code sent to the push channel the user confirmed in My profile (ntfy, Gotify, Pushover, Telegram, Signal). Default: off.</summary>
+    [Display(Name = "Code by push notification", Description = "Sent to the push channel the user confirmed in My profile. Needs a channel turned on (Push channels settings).", GroupName = "How", Order = 11)]
+    public RecoveryMethodUse PushCode { get; set; } = RecoveryMethodUse.Off;
+
     /// <summary>Security questions. Default: off.</summary>
-    [Display(Name = "Security questions", GroupName = "How", Order = 11)]
+    [Display(Name = "Security questions", GroupName = "How", Order = 12)]
     public RecoveryMethodUse SecurityQuestions { get; set; } = RecoveryMethodUse.Off;
 
     /// <summary>A code from the authenticator app the user set up (or one of its recovery codes). Default: off.</summary>
-    [Display(Name = "Code from an authenticator app", Description = "Needs authenticator apps turned on (Authenticator app settings).", GroupName = "How", Order = 12)]
+    [Display(Name = "Code from an authenticator app", Description = "Needs authenticator apps turned on (Authenticator app settings).", GroupName = "How", Order = 13)]
     public RecoveryMethodUse Authenticator { get; set; } = RecoveryMethodUse.Off;
 
     /// <summary>
     /// How many optional methods are needed on top of the required ones. With no required method at least one is always
     /// needed. Default: 0.
     /// </summary>
-    [Display(Name = "Optional methods needed", GroupName = "How", Order = 13)]
-    [Range(0, 3)]
+    [Display(Name = "Optional methods needed", GroupName = "How", Order = 14)]
+    [Range(0, 4)]
     public int MinimumOptionalMethods { get; set; }
 
     /// <summary>How many of the questions asked must be answered right. Default: 2.</summary>
-    [Display(Name = "Right answers needed", Description = "Out of the questions asked during recovery (see Security questions).", GroupName = "How", Order = 14)]
+    [Display(Name = "Right answers needed", Description = "Out of the questions asked during recovery (see Security questions).", GroupName = "How", Order = 15)]
     [Range(1, 10)]
     public int CorrectAnswersRequired { get; set; } = 2;
 
@@ -80,9 +84,9 @@ public sealed class RecoveryProfile : IValidatableObject
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        if (EmailCode == RecoveryMethodUse.Off && SecurityQuestions == RecoveryMethodUse.Off && Authenticator == RecoveryMethodUse.Off)
+        if (EmailCode == RecoveryMethodUse.Off && SecurityQuestions == RecoveryMethodUse.Off && Authenticator == RecoveryMethodUse.Off && PushCode == RecoveryMethodUse.Off)
         {
-            yield return new ValidationResult("Turn on at least one way to prove who you are.", [nameof(EmailCode), nameof(SecurityQuestions), nameof(Authenticator)]);
+            yield return new ValidationResult("Turn on at least one way to prove who you are.", [nameof(EmailCode), nameof(PushCode), nameof(SecurityQuestions), nameof(Authenticator)]);
         }
 
         if (AllowProtectedAccounts && !IsExplicit)
@@ -90,7 +94,7 @@ public sealed class RecoveryProfile : IValidatableObject
             yield return new ValidationResult("Name the groups or OUs of the protected accounts this profile is for.", [nameof(AllowProtectedAccounts)]);
         }
 
-        if (OptionalMethodsProblem(EmailCode, SecurityQuestions, Authenticator, MinimumOptionalMethods) is { } problem)
+        if (OptionalMethodsProblem(EmailCode, SecurityQuestions, Authenticator, MinimumOptionalMethods, PushCode) is { } problem)
         {
             yield return problem;
         }
@@ -101,9 +105,9 @@ public sealed class RecoveryProfile : IValidatableObject
     /// or null. Every method off is a different problem (or, for everyone no profile matches, a way of turning recovery off).
     /// </summary>
     internal static ValidationResult? OptionalMethodsProblem(
-        RecoveryMethodUse emailCode, RecoveryMethodUse securityQuestions, RecoveryMethodUse authenticator, int minimum)
+        RecoveryMethodUse emailCode, RecoveryMethodUse securityQuestions, RecoveryMethodUse authenticator, int minimum, RecoveryMethodUse pushCode = RecoveryMethodUse.Off)
     {
-        RecoveryMethodUse[] uses = [emailCode, securityQuestions, authenticator];
+        RecoveryMethodUse[] uses = [emailCode, securityQuestions, authenticator, pushCode];
         var optional = uses.Count(use => use == RecoveryMethodUse.Optional);
         var required = uses.Count(use => use == RecoveryMethodUse.Required);
         if (required + optional == 0 || minimum <= optional)
@@ -124,11 +128,13 @@ public sealed class RecoveryProfile : IValidatableObject
 
     /// <summary>What the account has to do next, given what it has proven and which methods it can use at all.</summary>
     public RecoveryStep Next(
-        bool emailProven, bool questionsProven, bool emailPossible, bool questionsPossible, bool authenticatorProven = false, bool authenticatorPossible = false)
+        bool emailProven, bool questionsProven, bool emailPossible, bool questionsPossible, bool authenticatorProven = false, bool authenticatorPossible = false,
+        bool pushProven = false, bool pushPossible = false)
     {
         var methods = new[]
         {
             (Step: RecoveryStep.Code, Use: EmailCode, Proven: emailProven, Possible: emailPossible),
+            (Step: RecoveryStep.Push, Use: PushCode, Proven: pushProven, Possible: pushPossible),
             (Step: RecoveryStep.Questions, Use: SecurityQuestions, Proven: questionsProven, Possible: questionsPossible),
             (Step: RecoveryStep.Authenticator, Use: Authenticator, Proven: authenticatorProven, Possible: authenticatorPossible),
         };

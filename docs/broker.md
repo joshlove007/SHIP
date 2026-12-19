@@ -408,6 +408,7 @@ Here is a complete example with every section. Copy the parts you need:
     "Enabled": true,
     "AllowedOus": [ "OU=People,DC=example,DC=com" ],
     "EmailCode": "Required",
+    "PushCode": "Optional",
     "SecurityQuestions": "Optional",
     "UnlockOnReset": true,
     "NotifyOnReset": true,
@@ -449,6 +450,13 @@ Here is a complete example with every section. Copy the parts you need:
       { "Mail": "RecoveryCode", "Subject": "Your Example Co. reset code",
         "Body": "Hi {DisplayName},\n\nEnter this code on the password reset page:\n\n{Code}\n\nIt expires in {ExpiresIn}. Reset at {PortalAddress}." }
     ]
+  },
+  "PushChannels": {
+    "NtfyEnabled": true,
+    "NtfyServer": "https://ntfy.sh",
+    "PushoverEnabled": false,
+    "SecurityNotices": true,
+    "Storage": "BrokerFiles"
   },
   "Notifications": {
     "PortalAddress": "https://passwords.example.com",
@@ -668,14 +676,15 @@ emailed code, never for protected accounts. That's how recovery has always worke
 | `AllowedOus` | `[]` (the whole domain) | Distinguished names of the OUs whose users may reset a forgotten password, sub-OUs included. Applies to every profile |
 | `Profiles` | `[]` | Recovery profiles, tried in order; the first that matches an account is used (see below) |
 | `EmailCode` | `Required` | For everyone no profile matches: `Off`, `Optional` or `Required` |
+| `PushCode` | `Off` | For everyone no profile matches: a code sent to the push channel the user confirmed in My profile, `Off`, `Optional` or `Required`. Needs a channel turned on under [PushChannels](#pushchannels-codes-and-notices-on-the-phone) |
 | `SecurityQuestions` | `Off` | For everyone no profile matches: `Off`, `Optional` or `Required` |
 | `Authenticator` | `Off` | For everyone no profile matches: a code from an authenticator app (or a recovery code), `Off`, `Optional` or `Required`. Needs `Authenticator:Enabled` |
-| `MinimumOptionalMethods` | `0` | Optional methods needed on top of the required ones (0 to 3). With no required method at least one is always needed. It can't be more than the methods set to `Optional` (Settings refuses that; a hand-written policy that does it lets nobody recover rather than ask for less) |
+| `MinimumOptionalMethods` | `0` | Optional methods needed on top of the required ones (0 to 4). With no required method at least one is always needed. It can't be more than the methods set to `Optional` (Settings refuses that; a hand-written policy that does it lets nobody recover rather than ask for less) |
 | `CorrectAnswersRequired` | `2` | How many of the questions asked must be answered right (out of `SecurityQuestions:QuestionsToAsk`) |
 | `UnlockOnReset` | `true` | Clears a lockout when the password is reset |
 | `NotifyOnReset` | `true` | Emails the recovery address after a reset (if there is one), so the owner notices a reset they didn't make |
 
-Each profile has a `Name` (for the event log) and the same method settings (`EmailCode`, `SecurityQuestions`,
+Each profile has a `Name` (for the event log) and the same method settings (`EmailCode`, `PushCode`, `SecurityQuestions`,
 `Authenticator`, `MinimumOptionalMethods`, `CorrectAnswersRequired`, `UnlockOnReset`, `NotifyOnReset`), plus who it's for:
 
 | Profile setting | Default | Meaning |
@@ -1090,10 +1099,63 @@ their own wording under `Notifications` (`ReminderSubject`, `ReminderText`, `Rem
 Unknown placeholders, braces that aren't a placeholder and a missing required one are refused when saving (and in a hand-edited policy.json, which then keeps the last good settings). If the
 section can't be read at all, every email goes out with SHIP's own wording, so codes keep working.
 
+### PushChannels: codes and notices on the phone
+
+Besides email, SHIP can send recovery codes and security notices through a push service: **ntfy** (ntfy.sh or your own
+server), **Gotify** (your own server), **Pushover**, **Telegram** (a bot) or **Signal** (through
+[signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api)). Admins turn channels on here; users add their
+own destination in **My profile, Sign-in & recovery** and confirm it with a code sent there before it counts (like a new
+recovery email). Recovery profiles then decide who may reset a password with it (`PushCode`, "Code by push notification"),
+and security notices (and the notice after a reset) also go there while `SecurityNotices` is on.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `SecurityNotices` | `true` | Security notices and the notice after a password reset also go to the owner's confirmed channel. A changed channel itself is only told by email |
+| `AllowPrivateNetwork` | `false` | Lets the ntfy, Gotify and Signal servers be on a private network (10.x, 172.16 to 31.x, 192.168.x, 100.64/10, fc00::/7), and only there over plain `http://` |
+| `SaveMaxSignInAge` | `00:15:00` | Adding, changing or removing a destination needs a sign-in at most this old |
+| `Storage` | `BrokerFiles` | Where confirmed destinations are kept: `BrokerFiles` (encrypted files, `push\<SID>.bin` in the broker's data folder, or `push` in the key folder in direct LDAP mode) or `DirectoryAttribute` |
+| `Attribute` | none | The attribute for `DirectoryAttribute`: a single-valued string the broker can write, for example an unused `extensionAttribute`. Attributes SHIP decides with, secret attributes and the ones other features use (`pwmOtpSecret`, `pwmResponseSet`, `otherMailbox`, `mail`, `mobile`...) are refused |
+| `NtfyEnabled`, `NtfyServer` | `false`, `https://ntfy.sh` | ntfy. Users make up a topic (at least 12 letters, digits, `-` or `_`) and subscribe to it in the ntfy app |
+| `NtfyToken` | none | Write-only. An access token (`tk_...`) for a server that needs one to publish |
+| `GotifyEnabled`, `GotifyServer` | `false`, none | Gotify. Users create an application on that server and enter its token (typed hidden, never shown again) |
+| `PushoverEnabled`, `PushoverToken` | `false`, none | Pushover. The token (write-only) is your application's; users enter their 30-character user key |
+| `TelegramEnabled`, `TelegramBotName`, `TelegramToken` | `false`, none, none | Telegram. The bot token from BotFather is write-only; the bot name is shown to users, who start a chat with it and enter their chat id |
+| `SignalEnabled`, `SignalServer`, `SignalNumber` | `false`, none, none | Signal through signal-cli-rest-api: its address and the number registered there. Users enter their own number |
+
+**Tokens** are stored like the [SMTP password](#6-mail-password): encrypted with DPAPI for the DC (or the portal's data
+protection keys in direct LDAP mode), one file each (`push-ntfy-token.bin`, `push-pushover-token.bin`,
+`push-telegram-token.bin`), never written to policy.json, never shown in Settings and never logged. Each is tied to the
+server it was entered for: changing `NtfyServer` means entering the ntfy token again in the same save, and a token saved
+for another server isn't sent (event 6422). Pushover and Telegram can't be turned on without their token.
+
+**Where requests may go.** Only the servers set here, and the fixed `api.pushover.net` and `api.telegram.org`, never an
+address a user typed: users only give a topic, key, chat id or number, each checked against the channel's format. Every
+connection resolves the server's name itself and only connects to allowed addresses: loopback, link-local (such as
+169.254.169.254), multicast and reserved addresses are always refused (for IPv6, only global unicast outside the special and
+documentation blocks counts as public), private ones only with `AllowPrivateNetwork`, and plain `http://` only to a
+private address. No proxy, no redirects, no reused connections; each request has 5 seconds to connect and 10 to finish,
+and is tried once more after 2 seconds when there was no answer, a 5xx or a 429. A 4xx (a wrong token or user key) isn't
+retried. The service's answer is never read beyond its status.
+
+**Destinations** work like passwords in some services (anyone who knows an ntfy.sh topic can read it), so SHIP never shows
+one in full (My profile shows `jos…` or `…a1b2`), never logs it, and stores it encrypted (AES-GCM with a key derived from
+the broker's authenticator key) and tied to the account's SID: a value copied from another account, changed, or written
+under another key counts as no destination (event 6406), so a user who can write the attribute can't plant one, only put
+back one they once confirmed. A destination (and a confirmation code on its way) is also tied to the server it was confirmed on: after `NtfyServer`, `GotifyServer` or `SignalServer` changes, it isn't used and users confirm it again, so a Gotify token or an ntfy topic never goes to a server its owner didn't confirm. A destination that can't be read never counts: recovery treats the account like one without
+a channel, notices skip it, and My profile asks to set it up again. Losing the authenticator key means users confirm their
+channel again.
+
+**Recovery.** On Forgot password, "Get a code on my phone instead" asks the broker to send the code to the account's
+channel (`recovery.start` with `Via: push`). The answer and its timing are the same for every username, whether the account
+exists, may use push codes, has a channel or which one; the code is sent in the background. A push code and an emailed code
+are separate proofs: a profile can require both, and one can't stand in for the other. A push code is tied to the
+destination it went to: once that's removed, replaced or its server changes, the code no longer works. If this section can't be used,
+push codes count as off (recovery itself keeps working with the other methods).
+
 ### Notifications: security notices and password expiry reminders
 
 The broker emails people about security changes to their account, and reminds them before their password expires. Both
-need [mail](#mail-sending-codes-and-notices). Notices and reminders never contain a password, code, answer or the new value
+need [mail](#mail-sending-codes-and-notices) (security notices can also go to the owner's [push channel](#pushchannels-codes-and-notices-on-the-phone)). Notices and reminders never contain a password, code, answer or the new value
 of anything (a new phone number, say): only what happened, to which account, when, and from where (the IP address the
 portal saw, for changes the owner made) or by whom (the admin's name, for changes an admin made, never the admin's address),
 and what to do if it wasn't expected (change the password, reset it at the portal's Forgot password page, contact the
@@ -2471,6 +2533,24 @@ an object's history or activity doesn't name it as a target.
 | 6218 | Error | A run stopped after several reminders in a row failed (is mail working?) |
 | 6219 | Error | `reminders.json` couldn't be saved, so the run stopped rather than risk sending reminders twice |
 | 6220 | Information | An admin chose Send reminders now in Settings, with whether it started or why not |
+| **6400s** | | **Push channels** (6400 to 6429; never the destination, the token or the code) |
+| 6400 | Information | A code to confirm a new push destination was sent, with the channel |
+| 6401 | Warning | A code to confirm a new push destination was refused, with the reason (channel off or not set up, an old sign-in, a destination of the wrong shape, too soon, the hourly limit) |
+| 6402 | Error | Sending the code to confirm a new push destination failed, with a safe reason (the service's status, no answer, an address SHIP doesn't send to) |
+| 6403 | Information | A user confirmed a push destination with its code, and it was saved |
+| 6404 | Warning | Confirming a push destination was refused, with the reason (wrong or expired code, a code for another destination, an old sign-in, the store didn't take it) |
+| 6405 | Information | A user removed their push destination |
+| 6406 | Error | A user's push destination can't be used (the store or the key failed, or the value isn't one SHIP sealed for that account), so it counts as none |
+| 6407 | Error | Saving a push destination failed, including the exception |
+| 6410 | Information | A recovery code was sent to an account's push channel |
+| 6411 | Warning | No recovery code was sent to a push channel, with the reason (no account, ineligible and why, the profile doesn't use push codes, no usable channel, throttled, too soon) |
+| 6412 | Error | Sending a recovery code to a push channel failed, with a safe reason |
+| 6413 | Information | A recovery code from a push channel was verified |
+| 6414 | Warning | A recovery code from a push channel was refused, with the reason |
+| 6420 | Information | A security notice (or the notice after a reset) went to an account's push channel |
+| 6421 | Warning | A notice to a push channel wasn't sent, with the reason (the hourly limit, the service refused it) |
+| 6422 | Warning | A push channel's token wasn't sent: it was saved for a different server. Enter it again in Settings, Push channels |
+| 6423 | Warning | A push message didn't go out after its tries, with a safe reason |
 | **7000s** | | **Directory admin console** |
 | 7001 | Information | An admin's change succeeded (including clearing security questions) |
 | 7002 | Warning | An admin's change was refused, with the reason (for example krbtgt, a protected account, an old sign-in, or Active Directory said no) |
