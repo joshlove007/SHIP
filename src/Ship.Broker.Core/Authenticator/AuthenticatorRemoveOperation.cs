@@ -10,7 +10,7 @@ namespace Ship.Broker.Core.Authenticator;
 /// the policy requires one for them; they can set up a new one instead, which replaces it.
 /// </summary>
 public sealed partial class AuthenticatorRemoveOperation(
-    AuthenticatorGate gate, Authenticators authenticators, AuthenticatorRequirement requirement, SecurityNotices notices, ILogger<AuthenticatorRemoveOperation> logger) : IBrokerOperation
+    AuthenticatorGate gate, Authenticators authenticators, AuthenticatorRequirement requirement, SecurityNotices notices, ILogger<AuthenticatorRemoveOperation> logger) : IDirectoryWriteOperation
 {
     public string Name => AuthenticatorOperations.Remove;
 

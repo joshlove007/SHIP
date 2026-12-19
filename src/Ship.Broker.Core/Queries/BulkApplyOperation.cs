@@ -58,6 +58,8 @@ internal sealed class BulkApplyOperation(QueryAccess access, BulkActions actions
             foreach (var id in input.Targets)
             {
                 using var item = AuditScope.Item();
+                // Named before it's read, so a read that fails still names the object it was for (event 2006).
+                AuditScope.AddTarget(id, null);
                 var outcome = await actions.ApplyAsync(admin!, target!, plan.Id, id, plan.Pending(id)!, plan.Expected(id), cancellationToken);
                 plan.Record(id, outcome.State);
                 outcomes.Add(outcome);

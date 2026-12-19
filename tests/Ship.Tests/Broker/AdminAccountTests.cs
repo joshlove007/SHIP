@@ -146,6 +146,86 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public async Task A_permission_change_that_cannot_be_checked_afterwards_says_it_was_saved_and_nothing_builds_on_it()
+    {
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+        // "User cannot change password" is written, but reading Ann's permissions back afterwards fails.
+        _directory.NextPermissionsOutcome = AdminChangeOutcome.Unverified;
+
+        var last = await ChangeAsync(session, Ann, seen, seen with { CannotChangePassword = true, Options = seen.Options with { NotDelegated = true } });
+
+        Assert.Equal(AdminErrorCodes.SavedButUnreadable, last.ErrorCode);
+        Assert.Equal((0x200 | 0x100000).ToString(CultureInfo.InvariantCulture), Value(Ann, "userAccountControl"));
+
+        // Turning it off goes first: must change isn't set on top of a permission SHIP couldn't confirm.
+        _directory.CannotChangePassword.Add(Bob);
+        var bob = (await TabAsync(session, Bob)).State;
+        _directory.NextPermissionsOutcome = AdminChangeOutcome.Unverified;
+
+        var first = await ChangeAsync(session, Bob, bob, bob with { CannotChangePassword = false, MustChangePassword = true });
+
+        Assert.Equal(AdminErrorCodes.PartiallyApplied, first.ErrorCode);
+        Assert.NotEqual("0", Value(Bob, "pwdLastSet"));
+    }
+
+    [Fact]
+    public async Task An_organization_change_that_cannot_be_read_back_says_it_was_saved()
+    {
+        var session = await SignInAsync();
+        // Ann is hidden from the admin between the change and reading it back.
+        _directory.BeforeNextModify = () => _directory.HiddenFromAdmins.Add(Ann);
+
+        var response = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Ann), [new AdminAttributeEdit("title", [], ["Engineer"])]));
+
+        Assert.Equal(AdminErrorCodes.SavedButUnreadable, response.ErrorCode);
+        Assert.Equal("Engineer", Value(Ann, "title"));
+    }
+
+    [Fact]
+    public void A_permissions_retry_starts_from_a_fresh_read_and_keeps_what_others_added_meanwhile()
+    {
+        var owner = Sid(1, 5, 32, 544);
+        var mine = Entry(ChangePasswordRights.AccessDenied, 0, 0x10000, null, Sid(1, 5, 21, 1, 2, 3, 1111));
+        var theirs = Entry(ChangePasswordRights.AccessDenied, 0, 0x10000, null, Sid(1, 5, 21, 1, 2, 3, 2222));
+        var later = Entry(ChangePasswordRights.AccessDenied, 0, 0x10000, null, Sid(1, 5, 21, 1, 2, 3, 3333));
+        byte[] With(byte[] descriptor, byte[] entry)
+        {
+            var (control, ownerSid, group, sacl, dacl) = ChangePasswordRights.Read(descriptor);
+            return ChangePasswordRights.Write(control, ownerSid, group, sacl, [.. dacl, ChangePasswordRights.Read(Descriptor(owner, entry)).Dacl[0]]);
+        }
+
+        var store = Descriptor(owner);
+        var reads = 0;
+        var writes = 0;
+        // The first write is overwritten by someone else's; after SHIP reads that back, they add another entry.
+        byte[] Read() => ++reads == 3 ? store = Descriptor(owner, theirs, later) : store;
+
+        var outcome = DaclWrite.Apply(Guid.NewGuid(), Read, descriptor => DaclEdit.To(With(descriptor, mine)),
+            updated => store = ++writes == 1 ? Descriptor(owner, theirs) : updated, AdminChangeOutcome.NotFound);
+
+        Assert.Equal(AdminChangeOutcome.Done, outcome);
+        Assert.Equal(3, ChangePasswordRights.Read(store).Dacl.Count);
+    }
+
+    [Fact]
+    public void A_permissions_write_that_cannot_be_read_back_is_unverified_never_failed()
+    {
+        var owner = Sid(1, 5, 32, 544);
+        var deny = Entry(ChangePasswordRights.AccessDenied, 0, 0x10000, null, Sid(1, 5, 21, 1, 2, 3, 1111));
+        byte[]? store = Descriptor(owner);
+        var writes = 0;
+
+        var gone = DaclWrite.Apply(Guid.NewGuid(), () => store, _ => DaclEdit.To(Descriptor(owner, deny)), _ => { writes++; store = null; }, AdminChangeOutcome.NotFound);
+        store = Descriptor(owner);
+        var dropped = DaclWrite.Apply(Guid.NewGuid(), () => writes < 2 ? store : throw new InvalidOperationException("The connection to the DC dropped."),
+            _ => DaclEdit.To(Descriptor(owner, deny)), _ => writes++, AdminChangeOutcome.NotFound);
+        var malformed = DaclWrite.Apply(Guid.NewGuid(), () => writes < 3 ? store : [1, 2, 3], _ => DaclEdit.To(Descriptor(owner, deny)), _ => writes++, AdminChangeOutcome.NotFound);
+
+        Assert.Equal((AdminChangeOutcome.Unverified, AdminChangeOutcome.Unverified, AdminChangeOutcome.Unverified, 3), (gone, dropped, malformed, writes));
+    }
+
+    [Fact]
     public async Task A_swap_that_loses_a_race_is_read_again_and_tried_again()
     {
         var session = await SignInAsync();

@@ -277,6 +277,33 @@ public sealed partial class AdminDelegationActions(
     }
 
     /// <summary>
+    /// The answer once a delegation or a removal was written: the permissions as they are now, flagged when the write's own
+    /// read-back didn't confirm it; or, when they can't be read now, that the change was saved anyway (never that it failed,
+    /// which would invite trying it again).
+    /// </summary>
+    public async Task<BrokerResponse> AfterWriteAsync(BrokerRequest request, AdminSession admin, AdminObjectState state, bool unverified, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(state);
+        AdminPermissions? permissions;
+        try
+        {
+            permissions = await directory.ReadSecurityAsync(admin.Account, state.Id, cancellationToken) is { } bytes
+                ? await PermissionsAsync(admin, state, SecurityDescriptorData.Parse(bytes), cancellationToken)
+                : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            permissions = null;
+        }
+
+        return permissions is not null
+            ? BrokerResponse.Ok(request.Id, permissions with { Unverified = unverified })
+            : BrokerResponse.Fail(request.Id, AdminErrorCodes.SavedButUnreadable, "The change was saved, but SHIP couldn't read the permissions back. Reload the page to see them.");
+    }
+
+    /// <summary>
     /// The Permissions tab for an object: the owner and each entry decoded, risky ones flagged, and the entries the wizard can
     /// take back marked with the common task they belong to.
     /// </summary>

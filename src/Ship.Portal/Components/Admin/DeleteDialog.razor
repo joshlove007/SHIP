@@ -209,6 +209,16 @@
             {
                 _preview = preview;
             }
+            else if (result.ErrorCode == AdminErrorCodes.SavedButUnreadable)
+            {
+                // Cleared: the preview is read again rather than offering to clear it once more.
+                _preview = null;
+                await LoadAsync();
+                if (_preview is null && _error is not null)
+                {
+                    _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+                }
+            }
             else if (PageErrors.Contains(result.ErrorCode ?? string.Empty))
             {
                 Dialog.Close(DialogResult.Ok(new BrokerResult<AdminLifecycleResult>(null, result.ErrorCode, result.ErrorMessage)));

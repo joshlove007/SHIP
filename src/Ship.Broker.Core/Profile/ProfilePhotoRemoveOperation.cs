@@ -6,7 +6,7 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Profile;
 
 /// <summary><see cref="ProfileOperations.RemovePhoto"/>: clears the signed-in user's photo and thumbnail.</summary>
-public sealed class ProfilePhotoRemoveOperation(SessionResolver sessions, ProfileWriter writer, IOptionsMonitor<ProfilePolicy> policy) : IBrokerOperation
+public sealed class ProfilePhotoRemoveOperation(SessionResolver sessions, ProfileWriter writer, IOptionsMonitor<ProfilePolicy> policy) : IDirectoryWriteOperation
 {
     public string Name => ProfileOperations.RemovePhoto;
 

@@ -46,6 +46,8 @@ internal sealed partial class BulkPreviewOperation(QueryAccess access, BulkActio
         {
             using (AuditScope.Item())
             {
+                // Named before it's read, so a read that fails still names the object it was for (event 2006).
+                AuditScope.AddTarget(id, null);
                 evaluations.Add(await actions.EvaluateAsync(admin!, target!, id, cancellationToken));
             }
         }
