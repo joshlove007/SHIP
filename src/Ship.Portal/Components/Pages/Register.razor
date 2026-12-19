@@ -65,7 +65,7 @@
                 <MudItem xs="12" sm="4">
                     <MudTextField @ref="_initialsField" @bind-Value="_initials" Label="Middle initial (optional)" Variant="Variant.Outlined" Immediate="true" Disabled="Locked"
                                   Validation="@(new Func<string?, string?>(RegistrationForm.ValidateInitials))" Error="@(Shown(InitialsError) is not null)" ErrorText="@Shown(InitialsError)"
-                                  MaxLength="6" UserAttributes="@Autocomplete("additional-name")" />
+                                  MaxLength="6" UserAttributes="@Optional("additional-name")" />
                 </MudItem>
                 <MudItem xs="12" sm="4">
                     <MudTextField @ref="_surnameField" @bind-Value="_surname" Label="Last name" Variant="Variant.Outlined" Immediate="true" Disabled="Locked"
@@ -604,5 +604,8 @@
 
     private static string CountryName(string? code) => RegistrationForm.FindCountry(code)?.Name ?? string.Empty;
 
-    private static Dictionary<string, object?> Autocomplete(string value) => new() { ["autocomplete"] = value };
+    // Every field but the middle initial is needed; screen readers hear that up front (there are no asterisks).
+    private static Dictionary<string, object?> Autocomplete(string value) => new() { ["autocomplete"] = value, ["aria-required"] = "true" };
+
+    private static Dictionary<string, object?> Optional(string value) => new() { ["autocomplete"] = value };
 }

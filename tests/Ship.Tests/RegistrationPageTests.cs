@@ -24,6 +24,9 @@ public class RegistrationPageTests
         Assert.Contains("Recovery email", page, StringComparison.Ordinal);
         Assert.Contains("not an @example.test one", page, StringComparison.Ordinal);
         Assert.Contains("Street address", page, StringComparison.Ordinal);
+        // No asterisks, so screen readers learn which fields are needed from aria-required; the middle initial isn't.
+        Assert.Matches("<input[^>]*aria-required=\"true\"[^>]*autocomplete=\"family-name\"|<input[^>]*autocomplete=\"family-name\"[^>]*aria-required=\"true\"", page);
+        Assert.DoesNotMatch("<input[^>]*aria-required=\"true\"[^>]*autocomplete=\"additional-name\"|<input[^>]*autocomplete=\"additional-name\"[^>]*aria-required=\"true\"", page);
         Assert.Contains("At least 10 characters", page, StringComparison.Ordinal);
         Assert.Contains("href=\"/register\"", signIn, StringComparison.Ordinal);
     }
