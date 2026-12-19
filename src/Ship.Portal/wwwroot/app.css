@@ -126,7 +126,8 @@ html .mud-appbar :focus-visible {
     animation-iteration-count: 1 !important;
   }
 
-  .ship-feature:hover,
+  .ship-tile:hover,
+  .ship-tile:hover .ship-tile-chevron,
   .ship-person-tile:hover:not(.current) {
     transform: none !important;
   }
@@ -163,17 +164,147 @@ html .mud-appbar :focus-visible {
 }
 
 .ship-hero {
-  margin: 1rem 0 2rem;
+  margin: .5rem 0 1.5rem;
 }
 
-.ship-feature {
-  height: 100%;
-  transition: transform .15s ease, box-shadow .15s ease;
+/* Home: each tile is one link (its title's, stretched over the tile), in the one accent color. */
+.ship-tiles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  gap: 1rem;
 }
 
-.ship-feature:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 30px -12px rgba(15, 23, 42, .25);
+.ship-tile {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+  padding: 1.25rem 2.75rem 1.25rem 1.25rem;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 14px;
+  background: var(--mud-palette-surface);
+  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+
+.ship-tile:not(.soon):hover {
+  border-color: color-mix(in srgb, var(--mud-palette-primary) 55%, transparent);
+  box-shadow: 0 10px 30px -14px rgba(15, 23, 42, .3);
+  transform: translateY(-1px);
+}
+
+.ship-tile:has(.ship-tile-link:focus-visible) {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 2px;
+}
+
+html .ship-tile-link:focus-visible {
+  outline: none;
+}
+
+.ship-tile-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.ship-tile-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.ship-tile:hover .ship-tile-link {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ship-tile-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: var(--mud-palette-primary);
+  background: color-mix(in srgb, var(--mud-palette-primary) 12%, transparent);
+}
+
+.ship-tile-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .25rem;
+  min-width: 0;
+}
+
+.ship-tile .ship-tile-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.ship-tile-description {
+  font-size: .9rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-tile-chevron {
+  position: absolute;
+  top: 1.25rem;
+  right: .9rem;
+  color: var(--mud-palette-text-secondary);
+  pointer-events: none;
+  transition: transform .15s ease, color .15s ease;
+}
+
+.ship-tile:hover .ship-tile-chevron {
+  color: var(--mud-palette-primary);
+  transform: translateX(2px);
+}
+
+.ship-tile.soon {
+  background: transparent;
+  border-style: dashed;
+}
+
+.ship-tile.soon .ship-tile-icon {
+  color: var(--mud-palette-text-secondary);
+  background: color-mix(in srgb, var(--mud-palette-text-secondary) 12%, transparent);
+}
+
+/* Phones: a compact list rather than tall cards. */
+@media (max-width: 600px) {
+  .ship-tiles {
+    gap: .5rem;
+  }
+
+  .ship-tile {
+    align-items: center;
+    gap: .75rem;
+    padding: .85rem 2.5rem .85rem .85rem;
+  }
+
+  .ship-tile-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+  }
+
+  .ship-tile-description {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .ship-tile-chevron {
+    top: calc(50% - 12px);
+  }
 }
 
 #blazor-error-ui {
@@ -2210,6 +2341,12 @@ img.ship-avatar {
   padding: .5rem .75rem;
 }
 
+@media (min-width: 961px) {
+  .ship-tree-advanced.listed {
+    display: none;
+  }
+}
+
 .ship-tree-list {
   list-style: none;
   margin: 0;
@@ -2602,15 +2739,76 @@ img.ship-avatar {
 .ship-settings-nav {
   display: flex;
   flex-direction: column;
-  gap: .15rem;
+  gap: .1rem;
+}
+
+.ship-wizard .ship-settings-nav {
   position: sticky;
   top: calc(var(--mud-appbar-height) + 1rem);
 }
 
-/* Without room for the sidebar, the sections are one list to pick from (SectionPicker) instead of a long strip. */
+.ship-settings-side {
+  display: flex;
+  flex-direction: column;
+  gap: .75rem;
+  position: sticky;
+  top: calc(var(--mud-appbar-height) + 1rem);
+  max-height: calc(100vh - var(--mud-appbar-height) - 2rem);
+  overflow-y: auto;
+  padding: 2px 4px 1rem 2px;
+}
+
+.ship-settings-search {
+  flex: 0 0 auto;
+}
+
+.ship-settings-nav-group {
+  padding: .9rem .8rem .3rem;
+  font-size: .75rem;
+  font-weight: 600;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-settings-nav-group:first-child {
+  padding-top: .25rem;
+}
+
+.ship-settings-link-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ship-settings-hits {
+  font-size: .78rem;
+  font-weight: 400;
+  color: var(--mud-palette-text-secondary);
+  white-space: normal;
+}
+
+.ship-settings-title {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  margin-bottom: .25rem;
+}
+
+/* Without room for the sidebar, the sections are one list to pick from (SectionPicker) instead of a long strip; the
+   search stays, and shows what it found as a list while there's something in it. */
 @media (max-width: 900px) {
+  .ship-settings-side {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+  }
+
   .ship-settings-nav {
     display: none;
+  }
+
+  .ship-settings-side.searching .ship-settings-nav {
+    display: flex;
   }
 
   .ship-settings-picker {
@@ -2626,7 +2824,7 @@ img.ship-avatar {
   border-radius: 10px;
   font-size: .925rem;
   font-weight: 600;
-  white-space: nowrap;
+  line-height: 1.3;
   color: var(--mud-palette-text-secondary);
   text-decoration: none;
   transition: background-color .15s ease, color .15s ease;
@@ -2680,14 +2878,37 @@ img.ship-avatar {
   margin-bottom: .4rem;
 }
 
-.ship-setting-number,
+.ship-setting-number {
+  max-width: 240px;
+}
+
 .ship-setting-duration {
   max-width: 320px;
 }
 
-.ship-setting-duration {
+/* Fields as wide as what goes in them: a one-word choice doesn't stretch across the page. */
+.ship-setting > .mud-input-control,
+.ship-setting > .mud-select,
+.ship-setting > .mud-autocomplete,
+.ship-setting .ship-setting-add {
+  max-width: 560px;
+}
+
+.ship-setting > .mud-input-control:has(textarea) {
+  max-width: 760px;
+}
+
+.ship-setting > .mud-input-control.ship-setting-number {
+  max-width: 240px;
+}
+
+.ship-setting-duration-row {
   display: flex;
   gap: .5rem;
+}
+
+.ship-setting-duration .ship-setting-label {
+  font-size: .9rem;
 }
 
 .ship-setting-unit {
@@ -2751,6 +2972,22 @@ img.ship-avatar {
   box-shadow: 0 16px 40px -18px rgba(15, 23, 42, .45);
 }
 
+/* Tests and previews, and (set apart) actions that do real work. */
+.ship-settings-panel.live {
+  border-color: color-mix(in srgb, var(--mud-palette-warning) 55%, transparent);
+}
+
+/* One link style for links in running text: the accent color, a little heavier, underlined on hover. */
+.ship-link,
+a.ship-link {
+  color: var(--mud-palette-primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.ship-link:hover {
+  text-decoration: underline;
+}
 .ship-settings-changes {
   margin: 0;
   padding-left: 1.25rem;
@@ -3463,32 +3700,128 @@ html .ship-hours-toggle:focus-visible {
 
 /* Directory admin: queries and bulk actions */
 
-.ship-query-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: .75rem;
+.ship-query-filter {
+  max-width: 420px;
 }
 
-.ship-query-card-title {
+.ship-query-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 12px;
+  background: var(--mud-palette-surface);
+  overflow: hidden;
+}
+
+.ship-query-row {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: .5rem;
-  font-weight: 600;
+  gap: .9rem;
+  padding: .75rem 1rem;
+  transition: background-color .15s ease;
 }
 
-.ship-query-card-title a {
-  color: inherit;
+.ship-query-row + .ship-query-row {
+  border-top: 1px solid var(--mud-palette-lines-default);
+}
+
+.ship-query-row:not(.unavailable):hover {
+  background: color-mix(in srgb, var(--mud-palette-primary) 5%, transparent);
+}
+
+.ship-query-row:has(.ship-query-run:focus-visible) {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: -2px;
+}
+
+.ship-query-row-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: .1rem;
+}
+
+.ship-query-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ship-query-row:not(.unavailable):hover .ship-query-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Without a Run link there's no page with the full text, so it's all shown here. */
+.ship-query-row.unavailable .ship-query-description {
+  display: block;
+  -webkit-line-clamp: unset;
+}
+
+.ship-query-description {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: .875rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-query-unavailable {
+  font-size: .8rem;
+  color: var(--mud-palette-warning-darken);
+}
+
+.ship-query-meta {
+  font-size: .8rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-query-row.unavailable .ship-object-icon,
+.ship-query-row.unavailable .ship-query-name {
+  opacity: .75;
+}
+
+/* The Run link covers the whole row, so the row is one click target with one tab stop. */
+.ship-query-run {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  padding: .3rem .8rem .3rem .55rem;
+  border: 1px solid var(--mud-palette-lines-inputs);
+  border-radius: 8px;
+  color: var(--mud-palette-text-primary);
+  font-size: .85rem;
+  font-weight: 600;
   text-decoration: none;
 }
 
-.ship-query-card-title a:hover,
-.ship-query-card-title a:focus-visible {
-  color: var(--mud-palette-primary);
-  text-decoration: underline;
+.ship-query-run::after {
+  content: "";
+  position: absolute;
+  inset: 0;
 }
 
-.ship-query-card.unavailable {
-  opacity: .7;
+html .ship-query-run:focus-visible {
+  outline: none;
+}
+
+.ship-query-row:hover .ship-query-run {
+  background: color-mix(in srgb, var(--mud-palette-primary) 10%, transparent);
+}
+
+@media (max-width: 600px) {
+  .ship-query-row {
+    padding: .7rem .75rem;
+    gap: .7rem;
+  }
+
+  .ship-query-description {
+    -webkit-line-clamp: 2;
+  }
 }
 
 .ship-query-toolbar {
@@ -4136,141 +4469,6 @@ html .ship-hours-toggle:focus-visible {
   margin-top: 0;
 }
 
-/* The same look as Home's own tiles (UI P6), here until those land on main. */
-.ship-apps .ship-tiles {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
-  gap: 1rem;
-}
-
-.ship-apps .ship-tile {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 1rem;
-  padding: 1.25rem 2.75rem 1.25rem 1.25rem;
-  border: 1px solid var(--mud-palette-lines-default);
-  border-radius: 14px;
-  background: var(--mud-palette-surface);
-  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
-}
-
-.ship-apps .ship-tile:hover {
-  border-color: color-mix(in srgb, var(--mud-palette-primary) 55%, transparent);
-  box-shadow: 0 10px 30px -14px rgba(15, 23, 42, .3);
-  transform: translateY(-1px);
-}
-
-.ship-apps .ship-tile:has(.ship-tile-link:focus-visible) {
-  outline: 2px solid var(--mud-palette-primary);
-  outline-offset: 2px;
-}
-
-html .ship-apps .ship-tile-link:focus-visible {
-  outline: none;
-}
-
-.ship-apps .ship-tile-link {
-  color: inherit;
-  text-decoration: none;
-}
-
-.ship-apps .ship-tile-link::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-}
-
-.ship-apps .ship-tile:hover .ship-tile-link {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.ship-apps .ship-tile-icon {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  color: var(--mud-palette-primary);
-  background: color-mix(in srgb, var(--mud-palette-primary) 12%, transparent);
-}
-
-.ship-apps .ship-tile-text {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: .25rem;
-  min-width: 0;
-}
-
-.ship-apps .ship-tile .ship-tile-title {
-  margin: 0;
-  font-size: 1.05rem;
-  font-weight: 650;
-  line-height: 1.3;
-}
-
-.ship-apps .ship-tile-description {
-  font-size: .9rem;
-  color: var(--mud-palette-text-secondary);
-}
-
-.ship-apps .ship-tile-chevron {
-  position: absolute;
-  top: 1.25rem;
-  right: .9rem;
-  color: var(--mud-palette-text-secondary);
-  pointer-events: none;
-  transition: transform .15s ease, color .15s ease;
-}
-
-.ship-apps .ship-tile:hover .ship-tile-chevron {
-  color: var(--mud-palette-primary);
-  transform: translateX(2px);
-}
-
-@media (max-width: 600px) {
-  .ship-apps .ship-tiles {
-    gap: .5rem;
-  }
-
-  .ship-apps .ship-tile {
-    align-items: center;
-    gap: .75rem;
-    padding: .85rem 2.5rem .85rem .85rem;
-  }
-
-  .ship-apps .ship-tile-icon {
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
-  }
-
-  .ship-apps .ship-tile-description {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-
-  .ship-apps .ship-tile-chevron {
-    top: calc(50% - 12px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ship-apps .ship-tile:hover,
-  .ship-apps .ship-tile:hover .ship-tile-chevron {
-    transform: none;
-  }
-}
 .ship-app-icon-image {
   width: 28px;
   height: 28px;

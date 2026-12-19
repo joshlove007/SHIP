@@ -38,10 +38,12 @@ public sealed record SettingsLink(string Label, string Href, string? Icon = null
 
 /// <summary>A button that runs something and reports how it went. With an input label, the admin is asked for one value first.</summary>
 /// <param name="NeedsSavedSettings">When true, the button waits until unsaved changes are saved (it would test the old ones).</param>
+/// <param name="Live">It does real work rather than test something (for example sending reminders), so the admin is asked first.</param>
 public sealed record SettingsPanelAction(
     string Label,
     Func<SettingsPanelContext, string?, CancellationToken, Task<SettingsActionResult>> RunAsync,
     string? Description = null,
     string? InputLabel = null,
     string? InputType = null,
-    bool NeedsSavedSettings = true);
+    bool NeedsSavedSettings = true,
+    bool Live = false);

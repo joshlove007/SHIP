@@ -5,6 +5,7 @@ using System.Security.Claims;
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Portal.Auth;
 using Ship.Portal.Broker;
+using Ship.Portal.Components.Settings;
 using Ship.Portal.Components.Pages;
 using Ship.Portal.Settings;
 using Ship.Tests.Broker;
@@ -82,7 +83,7 @@ public class SettingsPortalTests
         var general = await browser.GetStringAsync(new Uri("/settings", UriKind.Relative), ct);
 
         Assert.Contains("aria-label=\"Settings\"", home, StringComparison.Ordinal);
-        Assert.Contains("aria-label=\"Open Settings\"", home, StringComparison.Ordinal);
+        Assert.Contains("class=\"ship-tile-link\" href=\"/settings\"", home, StringComparison.Ordinal);
         foreach (var title in new[] { "Directory admin", "Self-registration", "Forgotten passwords", "Profile editing", "Mail", "Broker", "General" })
         {
             Assert.Contains(title, registration, StringComparison.Ordinal);
@@ -94,6 +95,53 @@ public class SettingsPortalTests
         Assert.Contains("Send test email", mail, StringComparison.Ordinal);
         Assert.Contains("nowhere to keep it", mail, StringComparison.Ordinal);
         Assert.Contains("Site name", general, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_menu_groups_sections_by_job_and_sets_real_work_apart_from_tests()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = await SignInAsync(portal);
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/settings/Notifications", UriKind.Relative), TestContext.Current.CancellationToken));
+
+        int At(string text)
+        {
+            var index = page.IndexOf(text, StringComparison.Ordinal);
+            Assert.True(index >= 0, $"Missing: {text}");
+            return index;
+        }
+
+        // Each section sits under the heading of the job it's for, in the menu and in the phone's list.
+        Assert.True(At(">Sign-in & security<") < At("href=\"/settings/Authenticator\""));
+        Assert.True(At(">Admin console<") < At("href=\"/settings/AdminDelegation\""));
+        Assert.True(At(">Email & notifications<") < At("href=\"/settings/Mail\""));
+        Assert.True(At("href=\"/settings/Mail\"") < At(">Directory connection<"));
+        Assert.Contains("<optgroup label=\"Email & notifications\">", page, StringComparison.Ordinal);
+
+        // Tests and previews come first; what does real work is set apart after them.
+        Assert.True(At(SettingsActionPanels.TestsTitle) < At("Preview reminders"));
+        Assert.True(At("Preview reminders") < At(SettingsActionPanels.LiveTitle));
+        Assert.True(At(SettingsActionPanels.LiveTitle) < At("Send reminders now"));
+        Assert.DoesNotContain("Check these settings", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_delegation_settings_point_to_browse_only_where_the_console_can_browse()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+
+        var withObjects = await browser.GetStringAsync(new Uri("/settings/AdminDelegation", UriKind.Relative), ct);
+        portal.Directory.ObjectsAvailable = false;
+        // A fresh visit asks the broker again (the capabilities are cached for a while).
+        using var other = await SignInAsync(portal);
+        var withoutObjects = await other.GetStringAsync(new Uri("/settings/AdminDelegation", UriKind.Relative), ct);
+
+        Assert.Contains("href=\"/admin/browse\"", withObjects, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/admin/browse\"", withoutObjects, StringComparison.Ordinal);
+        Assert.Contains("needs the SHIP broker on a domain controller", withoutObjects, StringComparison.Ordinal);
     }
 
     [Fact]

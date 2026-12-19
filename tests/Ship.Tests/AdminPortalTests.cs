@@ -203,6 +203,30 @@ public class AdminPortalTests
     }
 
     [Fact]
+    public async Task Browsing_shows_one_Advanced_switch_on_the_list_or_else_in_the_tree()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        Task<string> GetAsync(string path) => browser.GetStringAsync(new Uri(path, UriKind.Relative), ct);
+        static int Switches(string page) => System.Text.RegularExpressions.Regex.Count(page, "ship-sr-only\">: also show objects and containers ADUC");
+
+        var browse = await GetAsync("/admin/browse");
+        var contents = await GetAsync($"/admin/objects/{FakeDirectory.StaffOuId:D}");
+        var overview = await GetAsync($"/admin/objects/{FakeDirectory.StaffOuId:D}?tab=overview");
+
+        // Beside a list with the switch, the tree's own is only for its drawer on narrow screens.
+        Assert.Equal(2, Switches(browse));
+        Assert.Contains("here and in the tree", browse, StringComparison.Ordinal);
+        Assert.Contains("ship-tree-advanced listed", browse, StringComparison.Ordinal);
+        Assert.Contains("ship-tree-advanced listed", contents, StringComparison.Ordinal);
+        // No list on this tab: the tree's switch is the one.
+        Assert.Equal(1, Switches(overview));
+        Assert.DoesNotContain("here and in the tree", overview, StringComparison.Ordinal);
+        Assert.DoesNotContain("ship-tree-advanced listed", overview, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_reset_receipt_claims_only_what_the_account_shows_now()
     {
         var bob = FakeDirectory.LockedBob;

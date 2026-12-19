@@ -22,7 +22,7 @@
     <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4" ShowCloseIcon="true" CloseIconClicked="() => _questionsPromptDismissed = true"
               Icon="@Icons.Material.Outlined.Quiz">
         Set up your security questions so you can reset your password yourself if you ever forget it.
-        <MudLink Href="/me#questions" Class="ml-1">Set them up now</MudLink>
+        <MudLink Href="/me#questions" Class="ship-link ml-1">Set them up now</MudLink>
     </MudAlert>
 }
 
@@ -31,7 +31,7 @@
     <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4" ShowCloseIcon="true" CloseIconClicked="() => _authenticatorPromptDismissed = true"
               Icon="@Icons.Material.Outlined.PhonelinkLock">
         Your organization requires an authenticator app for your account@(View.AuthenticatorRequiredFrom is { } from ? $". Set one up by {from.AddDays(-1).ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture)}." : ".")
-        <MudLink Href="/me#authenticator" Class="ml-1">Set it up now</MudLink>
+        <MudLink Href="/me#authenticator" Class="ship-link ml-1">Set it up now</MudLink>
     </MudAlert>
 }
 
@@ -40,7 +40,7 @@
     var setup = new SetupProgress(setupDone);
     <MudPaper Outlined="true" Class="pa-6 mb-4 ship-setup-card">
         <MudStack Row="true" AlignItems="AlignItems.Start" Spacing="3">
-            <MudAvatar Color="Color.Info" Variant="Variant.Outlined" aria-hidden="true"><MudIcon Icon="@Icons.Material.Outlined.RocketLaunch" /></MudAvatar>
+            <span class="ship-tile-icon" aria-hidden="true"><MudIcon Icon="@Icons.Material.Outlined.RocketLaunch" /></span>
             <div>
                 <div class="ship-wizard-summary-title">
                     <MudText Typo="Typo.h6" HtmlTag="h2">Finish setting up SHIP</MudText>
@@ -61,7 +61,7 @@
                             else
                             {
                                 <MudIcon Icon="@Icons.Material.Outlined.RadioButtonUnchecked" Size="Size.Small" />
-                                <MudLink Href="@SetupWizard.PathOf(step)">@step.Title</MudLink>
+                                <MudLink Href="@SetupWizard.PathOf(step)" Class="ship-link">@step.Title</MudLink>
                             }
                         </li>
                     }
@@ -75,33 +75,37 @@
     </MudPaper>
 }
 
-<MudGrid Spacing="3">
+@* Each tile is one link (the title's, stretched over the whole tile), with one accent color for all of them. *@
+<ul class="ship-tiles" aria-label="What you can do">
     @foreach (var feature in Features)
     {
-        <MudItem xs="12" sm="6" md="4">
-            <MudCard Class="ship-feature" Outlined="true">
-                <MudCardContent>
-                    <MudAvatar Color="feature.Color" Variant="Variant.Outlined" Class="mb-3">
-                        <MudIcon Icon="@feature.Icon" />
-                    </MudAvatar>
-                    <MudText Typo="Typo.h6" HtmlTag="h2">@feature.Title</MudText>
-                    <MudText Typo="Typo.body2" Class="mud-text-secondary">@feature.Description</MudText>
-                </MudCardContent>
-                <MudCardActions>
+        var descriptionId = $"ship-tile-{feature.Title.Replace(' ', '-').ToLowerInvariant()}";
+        <li class="@($"ship-tile{(feature.Href is null ? " soon" : null)}")">
+            <span class="ship-tile-icon" aria-hidden="true"><MudIcon Icon="@feature.Icon" /></span>
+            <span class="ship-tile-text">
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="ship-tile-title">
                     @if (feature.Href is { } href)
                     {
-                        <MudButton Href="@href" Variant="Variant.Text" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward"
-                                   aria-label="@($"Open {feature.Title}")">Open</MudButton>
+                        <a class="ship-tile-link" href="@href" aria-describedby="@descriptionId">@feature.Title</a>
                     }
                     else
                     {
-                        <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Disabled="true">Coming soon</MudChip>
+                        @feature.Title
                     }
-                </MudCardActions>
-            </MudCard>
-        </MudItem>
+                </MudText>
+                <span class="ship-tile-description" id="@descriptionId">@feature.Description</span>
+                @if (feature.Href is null)
+                {
+                    <StatusBadge Text="Coming soon" Tone="StatusTone.Neutral" />
+                }
+            </span>
+            @if (feature.Href is not null)
+            {
+                <MudIcon Icon="@Icons.Material.Outlined.ChevronRight" Class="ship-tile-chevron" aria-hidden="true" />
+            }
+        </li>
     }
-</MudGrid>
+</ul>
 
 @if (View?.Apps is { Count: > 0 } apps)
 {
@@ -142,14 +146,14 @@
 }
 
 @code {
-    // Each feature keeps the icon and color its own page header uses. Signed-out visitors land on the sign-in page,
+    // Each feature keeps the icon its own page header uses. Signed-out visitors land on the sign-in page,
     // which links to forgot password, change password and registration.
-    private static readonly Feature MyProfile = new("My profile", "See your account and password expiry, and keep your contact details and photo up to date.", Icons.Material.Outlined.AccountCircle, Color.Secondary, "/me");
-    private static readonly Feature ChangePassword = new("Change password", "Pick a new password. We'll show the rules as you type.", Icons.Material.Outlined.Password, Color.Primary, "/password");
-    private static readonly Feature People = new("People", "Look up family and colleagues: phone, email, photo.", Icons.Material.Outlined.Groups, Color.Tertiary);
-    private static readonly Feature Settings = new("Settings", "Choose who may do what in SHIP, set up mail, and change how the site looks.", Icons.Material.Outlined.Settings, Color.Tertiary, "/settings");
-    private static readonly Feature HelpdeskTile = new("Helpdesk", "Help someone who called: check it's them, then reset their password or unlock their account.", Icons.Material.Outlined.SupportAgent, Color.Success, "/helpdesk");
-    private static readonly Feature DirectoryAdmin = new("Directory admin", "Find users, reset passwords, unlock and disable accounts, right in the browser.", Icons.Material.Outlined.AdminPanelSettings, Color.Tertiary, "/admin/users");
+    private static readonly Feature MyProfile = new("My profile", "See your account and password expiry, and keep your contact details and photo up to date.", Icons.Material.Outlined.AccountCircle, "/me");
+    private static readonly Feature ChangePassword = new("Change password", "Pick a new password. We'll show the rules as you type.", Icons.Material.Outlined.Key, "/password");
+    private static readonly Feature People = new("People", "Look up family and colleagues: phone, email, photo.", Icons.Material.Outlined.Groups);
+    private static readonly Feature Settings = new("Settings", "Choose who may do what in SHIP, set up mail, and change how the site looks.", Icons.Material.Outlined.Settings, "/settings");
+    private static readonly Feature HelpdeskTile = new("Helpdesk", "Help someone who called: check it's them, then reset their password or unlock their account.", Icons.Material.Outlined.SupportAgent, "/helpdesk");
+    private static readonly Feature DirectoryAdmin = new("Directory admin", "Find users, reset passwords, unlock and disable accounts, right in the browser.", Icons.Material.Outlined.AdminPanelSettings, "/admin/users");
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
@@ -263,5 +267,5 @@
         return groups;
     }
 
-    private sealed record Feature(string Title, string Description, string Icon, Color Color, string? Href = null);
+    private sealed record Feature(string Title, string Description, string Icon, string? Href = null);
 }

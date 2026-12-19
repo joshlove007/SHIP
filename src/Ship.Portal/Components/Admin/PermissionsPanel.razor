@@ -25,8 +25,8 @@ else
         </MudButton>
         @if (permissions.CanDelegate)
         {
-            <MudButton Href="@($"/admin/objects/{TargetId:D}/delegate")" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.AdminPanelSettings"
-                       Disabled="Busy">Delegate control</MudButton>
+            <MudButton Href="@($"/admin/objects/{TargetId:D}/delegate")" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.HowToReg"
+                       Disabled="Busy">Delegate control…</MudButton>
         }
     </div>
 
