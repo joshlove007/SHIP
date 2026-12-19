@@ -4650,3 +4650,22 @@ html .ship-query-run:focus-visible {
 .ship-users-table .mud-table-smalldevices-sortselect {
   display: none;
 }
+
+/* Stale accounts and reports */
+.ship-stale-switches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 .5rem;
+  min-height: 40px;
+}
+
+.ship-report-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.ship-report-period {
+  flex: 0 1 14rem;
+}

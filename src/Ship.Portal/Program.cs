@@ -9,6 +9,7 @@ using Ship.Portal.Components.Layout;
 using Ship.Portal.DirectLdap;
 using Ship.Portal.History;
 using Ship.Portal.Hosting;
+using Ship.Portal.Hygiene;
 using Ship.Portal.People;
 using Ship.Portal.Profile;
 using Ship.Portal.Queries;
@@ -70,6 +71,7 @@ builder.AddShipSettings(hosting.GetDataPath(builder.Environment.ContentRootPath)
 builder.AddShipPeople();
 builder.AddShipQueries();
 builder.AddShipHistory();
+builder.AddShipHygiene();
 builder.AddShipRemoteInstall();
 builder.Services.AddSingleton<Ship.Portal.Discovery.IDomainControllerProbe, Ship.Portal.Discovery.NetworkDomainControllerProbe>();
 builder.Services.AddSingleton<Ship.Portal.Discovery.DomainControllerFinder>();
@@ -108,6 +110,7 @@ app.MapShipPwmImport();
 app.MapShipPeople();
 app.MapShipQueries();
 app.MapShipHistory();
+app.MapShipHygiene();
 app.MapShipTheme();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()

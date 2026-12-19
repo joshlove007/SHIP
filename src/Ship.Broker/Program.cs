@@ -51,11 +51,13 @@ builder.Services.AddBrokerSecrets();
 builder.Services.AddSavedQueryFile();
 builder.Services.AddEventLogAudit();
 builder.Services.AddReminderStateFile();
+builder.Services.AddCleanupStateFile();
 builder.Services.AddSmtpMail();
 builder.Services.AddShipBrokerCore(policy);
 builder.Services.AddSingleton<BrokerChannelClient>();
 builder.Services.AddHostedService<BrokerService>();
 builder.Services.AddHostedService<NotificationService>();
+builder.Services.AddHostedService<CleanupService>();
 
 await builder.Build().RunAsync();
 return 0;

@@ -25,6 +25,8 @@ internal sealed partial class BulkActions(
     AdminConsoleAccess consoleAccess,
     MustChangeMembers mustChange,
     AdminMoves moves,
+    AdminDeletions deletions,
+    AdminLifecycleActions lifecycle,
     AdminGroupRoutes routes,
     IEnumerable<ILapsPasswordExpiry> laps,
     SecurityNotices notices,
@@ -34,6 +36,7 @@ internal sealed partial class BulkActions(
     private const long LockedOutComputed = 0x10;
     private const int Attempts = 3;
     private const int ShownValueLength = 80;
+    private const string NoteAttribute = "description";
 
     private readonly ILapsPasswordExpiry? _laps = laps.FirstOrDefault();
 
@@ -67,8 +70,10 @@ internal sealed partial class BulkActions(
                 return await PrepareGroupAsync(admin, request, cancellationToken);
             case AdminBulkAction.Move:
                 return await PrepareMoveAsync(admin, request, cancellationToken);
-            case AdminBulkAction.SetAttribute:
+            case AdminBulkAction.SetAttribute or AdminBulkAction.AddNote:
                 return PrepareAttribute(request, policy);
+            case AdminBulkAction.Delete:
+                return await PrepareDeleteAsync(admin, request, cancellationToken);
             default:
                 return _laps is null
                     ? (null, (AdminQueryErrorCodes.ActionUnavailable, "Expiring LAPS passwords isn't available on this broker.", "LAPS isn't available"))
@@ -81,7 +86,7 @@ internal sealed partial class BulkActions(
     {
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(target);
-        if (target.Request.Action == AdminBulkAction.SetAttribute)
+        if (target.Request.Action is AdminBulkAction.SetAttribute or AdminBulkAction.AddNote)
         {
             return await EvaluateAttributeAsync(admin, target, id, cancellationToken);
         }
@@ -155,6 +160,9 @@ internal sealed partial class BulkActions(
             case AdminBulkAction.Move:
                 return await EvaluateMoveAsync(admin, target.Container!, summary, cancellationToken);
 
+            case AdminBulkAction.Delete:
+                return await EvaluateDeleteAsync(admin, summary, cancellationToken);
+
             default:
                 return await _laps!.IsManagedAsync(admin.Account, summary.Id, cancellationToken)
                     ? Result(AdminBulkItemState.Change, "Its LAPS password will expire, so Windows sets a new one at its next check.")
@@ -205,7 +213,7 @@ internal sealed partial class BulkActions(
                 }
 
                 // Someone changed the value since the preview: the admin approved replacing what they saw, not this.
-                if (target.Request.Action == AdminBulkAction.SetAttribute && !string.Equals(evaluation.Before, expected, StringComparison.Ordinal))
+                if (target.Request.Action is AdminBulkAction.SetAttribute or AdminBulkAction.AddNote && !string.Equals(evaluation.Before, expected, StringComparison.Ordinal))
                 {
                     const string changed = "Its value changed since the preview, so it was left alone. Preview again to change it.";
                     LogSkipped(logger, account, target.Description, label, planId, "the value changed since the preview");
@@ -217,7 +225,7 @@ internal sealed partial class BulkActions(
                     ? await mustChange.WatchAsync(admin.Account, [evaluation.Id], cancellationToken)
                     : null;
                 var outcome = await ChangeAsync(admin, target, evaluation, cancellationToken);
-                if (outcome == AdminChangeOutcome.Conflict && attempt < Attempts && target.Request.Action is AdminBulkAction.Enable or AdminBulkAction.Disable or AdminBulkAction.SetAttribute or AdminBulkAction.ExpireLapsPassword)
+                if (outcome == AdminChangeOutcome.Conflict && attempt < Attempts && target.Request.Action is AdminBulkAction.Enable or AdminBulkAction.Disable or AdminBulkAction.SetAttribute or AdminBulkAction.AddNote or AdminBulkAction.ExpireLapsPassword)
                 {
                     continue;
                 }
@@ -305,8 +313,11 @@ internal sealed partial class BulkActions(
                     [new AdminModification("member", add ? [] : member, add ? member : [])], permissive: add, cancellationToken);
             case AdminBulkAction.Move:
                 return moves.MoveAsync(admin, evaluation.Moved!, target.Container!, cancellationToken);
-            case AdminBulkAction.SetAttribute:
+            case AdminBulkAction.SetAttribute or AdminBulkAction.AddNote:
                 return objects.Directory.ModifyAsync(admin.Account, evaluation.Id, evaluation.Edit!.Modifications, permissive: false, cancellationToken);
+            case AdminBulkAction.Delete:
+                // Never a tree delete: an object that holds anything was skipped, and Active Directory refuses a plain delete of one that does now.
+                return lifecycle.Directory.DeleteAsync(admin.Account, evaluation.Id, subtree: false, cancellationToken);
             default:
                 return _laps!.ExpireAsync(admin.Account, evaluation.Id, cancellationToken);
         }
@@ -398,12 +409,76 @@ internal sealed partial class BulkActions(
             : Result(AdminBulkItemState.Change, $"Will move from {summary.Location} to {Path(destination.Details.Summary)}.");
     }
 
+    /// <summary>
+    /// Deleting in bulk follows Delete (<see cref="AdminLifecyclePolicy.AllowDelete"/>), and only while the AD Recycle Bin is
+    /// on, so every object deleted can be restored with its attributes and groups.
+    /// </summary>
+    private async Task<(BulkTarget? Target, (string Code, string Message, string Reason)? Refusal)> PrepareDeleteAsync(
+        AdminSession admin, BulkRequest request, CancellationToken cancellationToken)
+    {
+        if (!lifecycle.Policy.AllowDelete)
+        {
+            return (null, (AdminLifecycleErrorCodes.DeleteDisabled, "Deleting objects is turned off in the broker policy.", "deleting is turned off"));
+        }
+
+        bool? recycleBin;
+        try
+        {
+            recycleBin = await lifecycle.Directory.IsRecycleBinEnabledAsync(admin.Account, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            recycleBin = null;
+        }
+
+        return recycleBin == true
+            ? (new BulkTarget(request, "Delete"), null)
+            : (null, (AdminQueryErrorCodes.ActionUnavailable,
+                "Deleting many objects at once needs the AD Recycle Bin on, so each one can be restored. Delete them one at a time from their pages instead.",
+                recycleBin is null ? "whether the AD Recycle Bin is on couldn't be read" : "the AD Recycle Bin is off"));
+    }
+
+    /// <summary>
+    /// A delete checked the way Delete checks it (<see cref="AdminDeletions"/>): never the admin's own account, critical or
+    /// protected-from-deletion objects, and in bulk never one that holds anything (BitLocker keys, devices), which Delete on
+    /// its page shows first.
+    /// </summary>
+    private async Task<BulkEvaluation> EvaluateDeleteAsync(AdminSession admin, AdminObjectSummary summary, CancellationToken cancellationToken)
+    {
+        if (await objects.ReadAsync(admin.Account, AdminTarget.FromGuid(summary.Id), cancellationToken) is not { } state)
+        {
+            return Missing(summary.Id);
+        }
+
+        BulkEvaluation Result(AdminBulkItemState itemState, string detail, string? code = null) =>
+            new(summary.Id, summary.Name, summary.Kind, summary.Location, itemState, detail, code, state.Entry);
+
+        var plan = await deletions.PlanAsync(admin, state, lifecycle.Policy, cancellationToken);
+        if (plan.Blocker is { } blocked)
+        {
+            return Result(AdminBulkItemState.Skip, blocked.Message, blocked.Code);
+        }
+
+        if (plan.InsideCount > 0 || plan.Preview.ChildCount is > 0)
+        {
+            return Result(AdminBulkItemState.Skip, "It holds other objects (such as BitLocker keys or devices). Delete it on its page, which shows what goes with it.",
+                AdminLifecycleErrorCodes.NotEmpty);
+        }
+
+        return plan.Preview.RecycleBinEnabled == true
+            ? Result(AdminBulkItemState.Change, "Will be deleted. The AD Recycle Bin can restore it.")
+            : Result(AdminBulkItemState.Skip, "SHIP couldn't confirm the AD Recycle Bin is on, so it won't delete it here.", AdminQueryErrorCodes.ActionUnavailable);
+    }
     private (BulkTarget? Target, (string Code, string Message, string Reason)? Refusal) PrepareAttribute(BulkRequest request, QueriesPolicy policy)
     {
-        var attribute = policy.BulkAttributeNames.FirstOrDefault(name => string.Equals(name, request.Attribute, StringComparison.OrdinalIgnoreCase));
+        var note = request.Action == AdminBulkAction.AddNote;
+        var wanted = note ? NoteAttribute : request.Attribute;
+        var attribute = policy.BulkAttributeNames.FirstOrDefault(name => string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase));
         if (attribute is null || !QueriesPolicy.MayBulkSet(attribute))
         {
-            return (null, (AdminErrorCodes.NotEditable, "Bulk actions can't set that attribute. An admin can allow it in Settings.", $"{request.Attribute} isn't in Queries:BulkAttributes"));
+            return (null, (AdminErrorCodes.NotEditable, note
+                ? "Adding a note needs bulk actions to be allowed to set description (Settings, Queries and bulk actions)."
+                : "Bulk actions can't set that attribute. An admin can allow it in Settings.", $"{wanted} isn't in Queries:BulkAttributes"));
         }
 
         if (objects.Rules.NeverRead.Contains(attribute) || gate.Policy.ReadOnly.Contains(attribute))
@@ -414,6 +489,11 @@ internal sealed partial class BulkActions(
         if (!gate.Policy.AllowAttributeEditing)
         {
             return (null, (AdminErrorCodes.EditingDisabled, "Editing attributes is turned off in the broker policy.", "attribute editing is turned off"));
+        }
+
+        if (note)
+        {
+            return (new BulkTarget(request, $"Add the note \"{Short(request.Value!)}\" to the description", Attribute: attribute), null);
         }
 
         var verb = string.IsNullOrEmpty(request.Value) ? "Clear" : "Set";
@@ -434,7 +514,7 @@ internal sealed partial class BulkActions(
         }
 
         var attribute = target.Attribute!;
-        var value = target.Request.Value ?? string.Empty;
+        var note = target.Request.Action == AdminBulkAction.AddNote;
         var current = sheet.Values.Texts(attribute);
         BulkEvaluation Result(AdminBulkItemState state, string detail, string? code = null, AdminEditPlan? edit = null) =>
             new(summary.Id, summary.Name, summary.Kind, summary.Location, state, detail, code, sheet.Head, edit, Before: string.Join('\u0001', current));
@@ -443,6 +523,17 @@ internal sealed partial class BulkActions(
         if (current.Count > 1 || sheet.Values.IsTruncated(attribute))
         {
             return Result(AdminBulkItemState.Skip, $"{attribute} has more than one value here, so a bulk action doesn't replace them. Change it on its page.", AdminErrorCodes.NotEditable);
+        }
+
+        var value = note ? Noted(current, target.Request.Value!) : target.Request.Value ?? string.Empty;
+        if (note && current is [var described] && described.Contains(target.Request.Value!, StringComparison.Ordinal))
+        {
+            return Result(AdminBulkItemState.NoChange, "Its description already has this note.");
+        }
+
+        if (note && value.Length > AdminBulkPreviewRequest.MaxValueLength)
+        {
+            return Result(AdminBulkItemState.Skip, "Its description would be too long with the note. Shorten it on its page first.", AdminErrorCodes.ValueRejected);
         }
 
         if (value.Length == 0 ? current.Count == 0 : current is [var only] && string.Equals(only, value, StringComparison.Ordinal))
@@ -462,7 +553,7 @@ internal sealed partial class BulkActions(
             return Result(AdminBulkItemState.Skip, AdminConsoleAccess.GroupTypeMessage, AdminErrorCodes.SelfAction);
         }
 
-        var detail = (current.Count, value.Length) switch
+        var detail = note ? $"The note will be added to its description: \"{Short(value)}\"." : (current.Count, value.Length) switch
         {
             (0, _) => $"{attribute} will be set to \"{Short(value)}\".",
             (_, 0) => $"{attribute} \"{Short(current[0])}\" will be cleared.",
@@ -545,9 +636,10 @@ internal sealed partial class BulkActions(
     {
         AdminBulkAction.Enable or AdminBulkAction.Disable => kind is AdminObjectKind.User or AdminObjectKind.Computer,
         AdminBulkAction.Unlock => kind == AdminObjectKind.User,
+        AdminBulkAction.Delete => kind is AdminObjectKind.User or AdminObjectKind.Computer,
         AdminBulkAction.AddToGroup or AdminBulkAction.RemoveFromGroup => AdminObjectText.IsPrincipal(kind),
         AdminBulkAction.Move => AdminObjectText.IsPrincipal(kind),
-        AdminBulkAction.SetAttribute => kind is AdminObjectKind.User or AdminObjectKind.Group or AdminObjectKind.Computer or AdminObjectKind.Contact,
+        AdminBulkAction.SetAttribute or AdminBulkAction.AddNote => kind is AdminObjectKind.User or AdminObjectKind.Group or AdminObjectKind.Computer or AdminObjectKind.Contact,
         _ => kind == AdminObjectKind.Computer,
     };
 
@@ -575,6 +667,10 @@ internal sealed partial class BulkActions(
 
     private static string Path(AdminObjectSummary container) => $"{container.Location}/{container.Name}";
 
+    /// <summary>The description with the note added at the end, after a space.</summary>
+    private static string Noted(IReadOnlyList<string> current, string note) =>
+        current is [var only] && only.Trim().Length > 0 ? $"{only.TrimEnd()} {note}" : note;
+
     private static string Short(string value) => value.Length <= ShownValueLength ? value : value[..ShownValueLength] + "…";
 
     private static byte[] Number(long value) => Encoding.UTF8.GetBytes(value.ToString(CultureInfo.InvariantCulture));
@@ -588,6 +684,8 @@ internal sealed partial class BulkActions(
         AdminBulkAction.RemoveFromGroup => "Removed.",
         AdminBulkAction.Move => "Moved.",
         AdminBulkAction.SetAttribute => "Changed.",
+        AdminBulkAction.AddNote => "Note added.",
+        AdminBulkAction.Delete => "Deleted. The AD Recycle Bin can restore it.",
         _ => "Its LAPS password expired.",
     };
 

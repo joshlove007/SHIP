@@ -1,0 +1,272 @@
+@page "/admin/stale/runs/{Id:guid}"
+@using Ship.Portal.Hygiene
+@inject HygieneClient Hygiene
+
+<ShipPageTitle Text="@($"{Title} · Directory admin")" />
+
+<ShipPageHeader Title="@Title" Crumbs="@([("Stale accounts", HygieneEndpoints.StalePath)])" CrumbCurrent="Report">
+    <ChildContent>
+        What a scheduled stale account cleanup found and did. You see the accounts you can read; act on the ones still listed
+        for review with the same checks as any bulk change.
+    </ChildContent>
+    <Actions>
+        <MudButton Href="@HygieneEndpoints.RunExportUrl(Id)" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
+                   Disabled="@(Run is null)" UserAttributes="@(new Dictionary<string, object?> { ["download"] = string.Empty })">Export CSV</MudButton>
+    </Actions>
+</ShipPageHeader>
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Class="mb-4">
+        @_error
+        @if (_canRetry)
+        {
+            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-2" OnClick="ReloadAsync">Try again</MudButton>
+        }
+    </MudAlert>
+}
+else if (Run is not { } run || RunKey != Id)
+{
+    <ListSkeleton Rows="5" Status="Loading the report…" />
+}
+else
+{
+    var summary = run.Summary;
+    <MudPaper Outlined="true" Class="pa-4 mb-4">
+        <dl class="ship-details">
+            <dt>Started</dt>
+            <dd>@ShipText.DateTime(summary.Started) (@(summary.Trigger == AdminCleanupTrigger.Settings ? "Run now in Settings" : "scheduled"))</dd>
+            <dt>What it does</dt>
+            <dd>@ModeText(summary.Mode)</dd>
+            <dt>Rules</dt>
+            <dd>@run.Rules</dd>
+            <dt>Found</dt>
+            <dd>@summary.Found.ToString("N0", System.Globalization.CultureInfo.CurrentCulture)@(summary.Truncated ? " (more matched than a run looks at)" : null)</dd>
+            @if (summary.Mode != AdminCleanupMode.ReportOnly)
+            {
+                <dt>Changed</dt>
+                <dd>@summary.Changed changed, @summary.Warned warned, @summary.Skipped left alone, @summary.Failed failed, @summary.Left for the next run</dd>
+            }
+        </dl>
+    </MudPaper>
+
+    @if (run.Hidden > 0)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+            @(run.Hidden == 1 ? "1 more account is" : $"{run.Hidden} more accounts are") in this report, but you can't see @(run.Hidden == 1 ? "it" : "them") (or @(run.Hidden == 1 ? "it's" : "they're") gone), so @(run.Hidden == 1 ? "it's" : "they're") left out.
+        </MudAlert>
+    }
+
+    <div class="ship-query-toolbar mb-2">
+        <MudText Typo="Typo.body2" Class="mud-text-secondary" role="status">
+            @(run.Entries.Count == 1 ? "1 account" : $"{run.Entries.Count:N0} accounts")@(_selected.Count > 0 ? $", {_selected.Count} selected" : null).
+        </MudText>
+        <div class="ship-admin-actions">
+            @if (_selected.Count > 0)
+            {
+                <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="() => _selected.Clear()" Disabled="_acting">Clear selection</MudButton>
+            }
+            <MudButton Variant="Variant.Filled" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PlaylistAddCheck"
+                       Disabled="@(_selected.Count == 0 || _acting)" OnClick="ActAsync">
+                @(_selected.Count == 0 ? "Act on selected" : $"Act on {_selected.Count} selected")
+            </MudButton>
+        </div>
+    </div>
+
+    <MudTable T="AdminCleanupEntry" Items="@run.Entries" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Xs"
+              Class="ship-admin-table ship-card-table" RowsPerPage="50">
+        <HeaderContent>
+            <MudTh Style="width: 3rem"><span class="ship-sr-only">Select</span></MudTh>
+            <MudTh>Name</MudTh>
+            <MudTh>Why</MudTh>
+            <MudTh>Last sign-in</MudTh>
+            <MudTh>What happened</MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            @{
+                var row = context;
+            }
+            <MudTd>
+                <input type="checkbox" aria-label="@($"Select {row.Name}")" checked="@_selected.ContainsKey(row.Id)" disabled="@_acting" @onchange="e => Toggle(row, e)" />
+            </MudTd>
+            <MudTd DataLabel="Name" Class="ship-card-main">
+                <a href="@AdminObjectUi.Href(row.Kind, row.Id)">@row.Name</a>
+                <div class="ship-admin-sub">@row.Location</div>
+            </MudTd>
+            <MudTd DataLabel="Why">@HygieneCsv.Reason(row.Reason)</MudTd>
+            <MudTd DataLabel="Last sign-in" Class="ship-nowrap">@ShipText.Date(row.LastSignIn)</MudTd>
+            <MudTd DataLabel="What happened">
+                <StatusBadge Text="@HygieneCsv.Outcome(row.Outcome)" Tone="@Tone(row.Outcome)" />
+                @if (row.Detail is { } detail)
+                {
+                    <div class="ship-admin-sub">@detail</div>
+                }
+            </MudTd>
+        </RowTemplate>
+        <NoRecordsContent>
+            <EmptyState Icon="@Icons.Material.Outlined.TaskAlt" Title="Nothing to show">This run found no stale accounts you can see.</EmptyState>
+        </NoRecordsContent>
+        <PagerContent>
+            @if (run.Entries.Count > 50)
+            {
+                <MudTablePager PageSizeOptions="@(new[] { 50, 100 })" RowsPerPageString="Per page" />
+            }
+        </PagerContent>
+    </MudTable>
+}
+
+@code {
+    [Parameter]
+    public Guid Id { get; set; }
+
+    [PersistentState]
+    public AdminCleanupRun? Run { get; set; }
+
+    [PersistentState]
+    public Guid? RunKey { get; set; }
+
+    private readonly Dictionary<Guid, AdminObjectSummary> _selected = [];
+    private string? _error;
+    private bool _canRetry;
+    private bool _acting;
+    private int _version;
+    private Guid? _shown;
+
+    private string Title => Run is { } run && RunKey == Id ? $"Cleanup report of {ShipText.Date(run.Summary.Started)}" : "Cleanup report";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_shown != Id)
+        {
+            _shown = Id;
+            _selected.Clear();
+            _error = null;
+        }
+
+        if (Run is not null && RunKey == Id)
+        {
+            _version++;
+            return;
+        }
+
+        await LoadAsync();
+    }
+
+    private Task ReloadAsync()
+    {
+        RunKey = null;
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var version = ++_version;
+        var id = Id;
+        _error = null;
+        var user = await GetUserAsync();
+        var result = await Hygiene.RunAsync(user, id, CancellationToken.None);
+        if (version != _version || id != Id)
+        {
+            return;
+        }
+
+        if (result.Value is { } value)
+        {
+            Run = value;
+            RunKey = id;
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _canRetry = result.ErrorCode != AdminHygieneErrorCodes.RunNotFound;
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private void Toggle(AdminCleanupEntry entry, ChangeEventArgs e)
+    {
+        if (_acting)
+        {
+            return;
+        }
+
+        if (e.Value is true)
+        {
+            _selected[entry.Id] = new AdminObjectSummary(entry.Id, entry.Kind, entry.Name, string.Empty, entry.Location);
+        }
+        else
+        {
+            _selected.Remove(entry.Id);
+        }
+    }
+
+    private async Task ActAsync()
+    {
+        if (_acting || _selected.Count == 0 || Run is not { } current || !await EnsureRecentSignInAsync(required: true))
+        {
+            return;
+        }
+
+        _acting = true;
+        try
+        {
+            var user = await GetUserAsync();
+            if (!current.Actions.Bulk.Enabled)
+            {
+                Snackbar.Add("Bulk actions are turned off (Settings, Queries and bulk actions).", Severity.Warning);
+                return;
+            }
+
+            var allowed = new List<AdminBulkAction> { AdminBulkAction.Disable, AdminBulkAction.Move };
+            if (current.Actions.CanAddNote)
+            {
+                allowed.Add(AdminBulkAction.AddNote);
+            }
+
+            if (current.Actions.CanDelete)
+            {
+                allowed.Add(AdminBulkAction.Delete);
+            }
+
+            var targets = _selected.Values.Take(current.Actions.Bulk.MaxObjects).ToList();
+            var dialog = await Dialogs.ShowAsync<BulkActionDialog>("Act on stale accounts", new DialogParameters<BulkActionDialog>
+            {
+                { x => x.Principal, user },
+                { x => x.Targets, targets },
+                { x => x.Options, current.Actions.Bulk },
+                { x => x.Allowed, allowed },
+                { x => x.Note, $"Stale: no sign-in found, reviewed {Time.GetUtcNow().UtcDateTime:yyyy-MM-dd}." },
+            }, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseOnEscapeKey = false, BackdropClick = false });
+            if (await dialog.Result is { Canceled: false, Data: BulkActionDialog.Outcome outcome })
+            {
+                if (outcome.ErrorCode is { } code && TryHandleSessionError(user, code))
+                {
+                    return;
+                }
+
+                if (outcome.Changed)
+                {
+                    _selected.Clear();
+                }
+            }
+        }
+        finally
+        {
+            _acting = false;
+        }
+    }
+
+    private static string ModeText(AdminCleanupMode mode) => mode switch
+    {
+        AdminCleanupMode.ReportOnly => "Reports only; nothing is changed",
+        AdminCleanupMode.Disable => "Disables stale accounts in its OUs, after warning their owners",
+        _ => "Moves stale accounts out of its OUs, after warning their owners",
+    };
+
+    private static StatusTone Tone(AdminCleanupOutcome outcome) => outcome switch
+    {
+        AdminCleanupOutcome.Disabled or AdminCleanupOutcome.Moved => StatusTone.Success,
+        AdminCleanupOutcome.Failed => StatusTone.Error,
+        AdminCleanupOutcome.Skipped or AdminCleanupOutcome.Warned or AdminCleanupOutcome.WaitingForWarning => StatusTone.Warning,
+        _ => StatusTone.Neutral,
+    };
+}

@@ -343,6 +343,18 @@ public enum AdminBulkAction
 
     /// <summary>Makes LAPS rotate a computer's password, like Expire now on its LAPS tab (<see cref="AdminBulkOptions.LapsAvailable"/>).</summary>
     ExpireLapsPassword,
+
+    /// <summary>
+    /// Adds <see cref="AdminBulkPreviewRequest.Value"/> to the end of the description, keeping what's there (the stale accounts
+    /// page's "Add a note"). Needs description in the attributes bulk actions may set.
+    /// </summary>
+    AddNote,
+
+    /// <summary>
+    /// Deletes users and computers that hold nothing, following Delete's rules, and only while the AD Recycle Bin is on so each
+    /// one can be restored (the stale accounts page).
+    /// </summary>
+    Delete,
 }
 
 /// <summary>Payload of <see cref="AdminQueryOperations.BulkPreview"/>.</summary>
@@ -350,7 +362,7 @@ public enum AdminBulkAction
 /// <param name="Group">For adding to and removing from a group: the group's objectGUID.</param>
 /// <param name="Container">For moving: the OU or container's objectGUID.</param>
 /// <param name="Attribute">For setting an attribute: its name, one of <see cref="AdminBulkOptions.Attributes"/>.</param>
-/// <param name="Value">For setting an attribute: the new value; empty clears it.</param>
+/// <param name="Value">For setting an attribute: the new value; empty clears it. For adding a note: the note.</param>
 public sealed record AdminBulkPreviewRequest(
     SessionRequest Session,
     AdminBulkAction Action,
@@ -362,6 +374,7 @@ public sealed record AdminBulkPreviewRequest(
 {
     public const int MaxTargets = 1000;
     public const int MaxValueLength = 1024;
+    public const int MaxNoteLength = 200;
 
     public override string ToString() =>
         $"{nameof(AdminBulkPreviewRequest)} {{ Action = {Action}, Targets = {Targets?.Count ?? 0}, Group = {Group}, Container = {Container}, Attribute = {Attribute} }}";

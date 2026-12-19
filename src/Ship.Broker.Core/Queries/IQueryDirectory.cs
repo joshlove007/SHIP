@@ -19,4 +19,5 @@ public interface IQueryDirectory
 }
 
 /// <summary>A query as the directory runs it, over the whole domain. <see cref="LdapFilter"/> is built and escaped by the broker.</summary>
-public sealed record QuerySearch(string LdapFilter, IReadOnlyList<string> Attributes, int MaxEntries);
+/// <param name="BaseDn">Only under this container (a DN the broker read as the admin); null for the whole domain.</param>
+public sealed record QuerySearch(string LdapFilter, IReadOnlyList<string> Attributes, int MaxEntries, string? BaseDn = null);

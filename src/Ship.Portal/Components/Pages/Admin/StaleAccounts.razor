@@ -1,0 +1,488 @@
+@page "/admin/stale"
+@using Ship.Portal.Hygiene
+@inject HygieneClient Hygiene
+
+<ShipPageTitle Text="Stale accounts · Directory admin" />
+
+<ShipPageHeader Title="Stale accounts">
+    <ChildContent>
+        Users and computers nobody has signed in to for a long time, that never signed in, or whose account expired. Unused
+        accounts are easy to take over unnoticed: review them, then disable, move, note or delete them. Every change is checked
+        again as it's made, and protected accounts and your own are left alone.
+    </ChildContent>
+    <Actions>
+        <MudButton Href="/settings/Cleanup" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Tune">Cleanup settings</MudButton>
+        <MudButton Href="@HygieneEndpoints.StaleUrl(Filter, HygieneEndpoints.StaleExportPath)" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
+                   Disabled="@(Result is null || _loading)" UserAttributes="@(new Dictionary<string, object?> { ["download"] = string.Empty })">Export CSV</MudButton>
+    </Actions>
+</ShipPageHeader>
+
+<MudPaper Outlined="true" Class="pa-3 mb-4">
+    <form @onsubmit="Show" @onsubmit:preventDefault="true" class="ship-query-parameters">
+        <MudNumericField T="int" @bind-Value="_inactive" Label="No sign-in for (days)" Min="AdminStaleRequest.MinInactiveDays" Max="AdminStaleRequest.MaxDays"
+                         Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_loading" HelperText="@($"{AdminStaleRequest.MinInactiveDays} to {AdminStaleRequest.MaxDays}")" />
+        <MudNumericField T="int" @bind-Value="_never" Label="Never signed in, created (days) ago" Min="AdminStaleRequest.MinNeverSignedInDays" Max="AdminStaleRequest.MaxDays"
+                         Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_loading" HelperText="A grace period for new accounts" />
+        <div class="ship-stale-switches">
+            <MudCheckBox T="bool" @bind-Value="_expired" Label="Expired accounts" Color="Color.Primary" Disabled="_loading" Dense="true" />
+            <MudCheckBox T="bool" @bind-Value="_users" Label="Users" Color="Color.Primary" Disabled="_loading" Dense="true" />
+            <MudCheckBox T="bool" @bind-Value="_computers" Label="Computers" Color="Color.Primary" Disabled="_loading" Dense="true" />
+            <MudCheckBox T="bool" @bind-Value="_disabled" Label="Disabled ones too" Color="Color.Primary" Disabled="_loading" Dense="true" />
+        </div>
+        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Search" Disabled="_loading">
+            @(_loading ? "Looking…" : "Show")
+        </MudButton>
+    </form>
+    @if (_formProblem is not null)
+    {
+        <MudText Typo="Typo.body2" Color="Color.Error" Class="mt-2" role="alert">@_formProblem</MudText>
+    }
+</MudPaper>
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Class="mb-4">
+        @_error
+        <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-2" OnClick="ReloadAsync">Try again</MudButton>
+    </MudAlert>
+}
+else if (Result is null)
+{
+    <ListSkeleton Rows="5" Status="Looking for stale accounts…" />
+}
+else
+{
+    var result = Result;
+    <div class="ship-query-toolbar mb-2">
+        <MudText Typo="Typo.body2" Class="mud-text-secondary" role="status">@CountText(result)</MudText>
+        <div class="ship-admin-actions">
+            @if (_selected.Count > 0)
+            {
+                <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="() => _selected.Clear()" Disabled="Busy">Clear selection</MudButton>
+            }
+            @if (result.Actions.Bulk.Enabled && result.Accounts.Count > 0)
+            {
+                @if (_selected.Count < Math.Min(result.Accounts.Count, result.Actions.Bulk.MaxObjects))
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="SelectAll" Disabled="Busy">
+                        @(result.Accounts.Count <= result.Actions.Bulk.MaxObjects ? $"Select all {result.Accounts.Count}" : $"Select the first {result.Actions.Bulk.MaxObjects}")
+                    </MudButton>
+                }
+                <MudButton Variant="Variant.Filled" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PlaylistAddCheck"
+                           Disabled="@(_selected.Count == 0 || Busy)" OnClick="ActAsync">
+                    @(_selected.Count == 0 ? "Act on selected" : $"Act on {_selected.Count} selected")
+                </MudButton>
+            }
+        </div>
+    </div>
+
+    @if (result.Truncated)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">More objects match than SHIP looks at, so this list is incomplete. Narrow it down with longer periods.</MudAlert>
+    }
+
+    @if (result.Unreadable > 0)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">@result.Unreadable more matched, but SHIP couldn't read their ID, so they're left out.</MudAlert>
+    }
+
+    @if (result.ExactNote is { } note)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@note</MudAlert>
+    }
+
+    @if (!result.Actions.Bulk.Enabled)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">Bulk actions are turned off (Settings, Queries and bulk actions), so this list is read-only.</MudAlert>
+    }
+
+    <MudTable T="AdminStaleAccount" Items="@result.Accounts" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="_loading" Breakpoint="Breakpoint.Xs"
+              Class="ship-admin-table ship-card-table" RowsPerPage="50" LoadingProgressColor="Color.Primary">
+        <HeaderContent>
+            @if (result.Actions.Bulk.Enabled)
+            {
+                <MudTh Style="width: 3rem"><span class="ship-sr-only">Select</span></MudTh>
+            }
+            <MudTh>Name</MudTh>
+            <MudTh>Why</MudTh>
+            <MudTh>Last sign-in</MudTh>
+            <MudTh Class="ship-col-wide">Location</MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            @if (result.Actions.Bulk.Enabled)
+            {
+                var row = context;
+                <MudTd>
+                    <input type="checkbox" aria-label="@($"Select {row.Item.Name}")" checked="@_selected.ContainsKey(row.Item.Id)" disabled="@Busy"
+                           @onchange="e => Toggle(row.Item, e)" />
+                </MudTd>
+            }
+            <MudTd DataLabel="Name" Class="ship-card-main">
+                <ObjectName Item="context.Item" Sub="@(context.Item.SamAccountName ?? context.Item.Detail)" />
+                <ObjectStatusChips Item="context.Item" />
+            </MudTd>
+            <MudTd DataLabel="Why">
+                <div class="ship-chips">
+                    @foreach (var reason in context.Reasons)
+                    {
+                        <StatusBadge Text="@HygieneCsv.Reason(reason)" Tone="@(reason == AdminStaleReason.Expired ? StatusTone.Error : StatusTone.Warning)" />
+                    }
+                </div>
+            </MudTd>
+            <MudTd DataLabel="Last sign-in" Class="ship-nowrap">
+                @if (context.LastSignIn is { } last)
+                {
+                    <span>@ShipText.Date(last)</span>
+                    <div class="ship-admin-sub">@(context.Source == AdminSignInSource.AllDomainControllers ? "Every domain controller" : "Approximate")</div>
+                }
+                else
+                {
+                    <span>Never</span>
+                    @if (context.Created is { } created)
+                    {
+                        <div class="ship-admin-sub">Created @ShipText.Date(created)</div>
+                    }
+                }
+            </MudTd>
+            <MudTd DataLabel="Location" Class="ship-admin-sub-cell ship-col-wide ship-card-hide">@context.Item.Location</MudTd>
+        </RowTemplate>
+        <NoRecordsContent>
+            <EmptyState Icon="@Icons.Material.Outlined.TaskAlt" Title="No stale accounts">Nothing you can see is stale by these rules.</EmptyState>
+        </NoRecordsContent>
+        <PagerContent>
+            @if (result.Accounts.Count > 50)
+            {
+                <MudTablePager PageSizeOptions="@(new[] { 50, 100 })" RowsPerPageString="Per page" />
+            }
+        </PagerContent>
+    </MudTable>
+}
+
+<MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-8 mb-2">Scheduled runs</MudText>
+@if (_runsError is not null)
+{
+    <MudAlert Severity="Severity.Warning" Dense="true">@_runsError</MudAlert>
+}
+else if (Runs is not { } runs)
+{
+    <ListSkeleton Rows="2" Status="Loading scheduled runs…" />
+}
+else
+{
+    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+        @(runs.ScheduleEnabled
+            ? runs.Mode == AdminCleanupMode.ReportOnly
+                ? "Scheduled runs only report: each writes a report here (and emails the admins in Settings a link) for you to review and act on."
+                : $"Scheduled runs {(runs.Mode == AdminCleanupMode.Disable ? "disable" : "move")} stale accounts in the OUs Settings lists, after warning their owners. They never delete."
+            : "Scheduled runs are off. Turn them on in Settings, Stale account cleanup, to get a report every few days.")
+    </MudText>
+    @if (runs.Runs.Count == 0)
+    {
+        <EmptyState Icon="@Icons.Material.Outlined.EventNote" Title="No reports yet">Reports of scheduled runs appear here.</EmptyState>
+    }
+    else
+    {
+        <MudTable T="AdminCleanupRunSummary" Items="@runs.Runs" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Xs" Class="ship-admin-table ship-card-table">
+            <HeaderContent>
+                <MudTh>When</MudTh>
+                <MudTh>What it did</MudTh>
+                <MudTh>Found</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="When" Class="ship-card-main ship-nowrap">
+                    <a href="@HygieneEndpoints.RunPath(context.Id)">@ShipText.DateTime(context.Started)</a>
+                    <div class="ship-admin-sub">@(context.Trigger == AdminCleanupTrigger.Settings ? "Run from Settings" : "Scheduled")</div>
+                </MudTd>
+                <MudTd DataLabel="What it did">@RunText(context)</MudTd>
+                <MudTd DataLabel="Found">@context.Found.ToString("N0", System.Globalization.CultureInfo.CurrentCulture)@(context.Truncated ? "+" : null)</MudTd>
+            </RowTemplate>
+        </MudTable>
+    }
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "inactive")]
+    public string? InactiveQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "never")]
+    public string? NeverQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "expired")]
+    public string? ExpiredQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "users")]
+    public string? UsersQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "computers")]
+    public string? ComputersQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "disabled")]
+    public string? DisabledQuery { get; set; }
+
+    [PersistentState]
+    public AdminStaleResult? Result { get; set; }
+
+    [PersistentState]
+    public string? ResultKey { get; set; }
+
+    [PersistentState]
+    public AdminCleanupRunList? Runs { get; set; }
+
+    private readonly Dictionary<Guid, AdminObjectSummary> _selected = [];
+    private int _inactive = 90;
+    private int _never = 30;
+    private bool _expired = true;
+    private bool _users = true;
+    private bool _computers = true;
+    private bool _disabled;
+    private bool _loading;
+    private bool _acting;
+    private int _version;
+    private string? _error;
+    private string? _runsError;
+    private string? _formProblem;
+    private string? _formKey;
+
+    private bool Busy => _loading || _acting;
+
+    // What's in the URL now: what the list shows (or is loading). An address SHIP didn't make shows the settings' rules.
+    private StaleFilter Filter =>
+        HygieneEndpoints.TryParseStale(InactiveQuery, NeverQuery, ExpiredQuery, UsersQuery, ComputersQuery, DisabledQuery, out var filter) ? filter : new StaleFilter();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var filter = Filter;
+        if (_formKey != filter.Key)
+        {
+            _formKey = filter.Key;
+            _selected.Clear();
+            _formProblem = null;
+            ResetForm(filter);
+        }
+
+        var runs = Runs is null && _runsError is null ? LoadRunsAsync() : Task.CompletedTask;
+        if (Result is not null && ResultKey == filter.Key)
+        {
+            // Back on what's already shown: a load still going for another filter must not replace it.
+            _version++;
+            _loading = false;
+            await runs;
+            return;
+        }
+
+        await Task.WhenAll(LoadAsync(), runs);
+    }
+
+    private void ResetForm(StaleFilter filter)
+    {
+        _inactive = filter.InactiveDays ?? Result?.InactiveDays ?? 90;
+        _never = filter.NeverSignedInDays ?? Result?.NeverSignedInDays ?? 30;
+        _expired = filter.IncludeExpired ?? Result?.IncludeExpired ?? true;
+        _users = filter.Users;
+        _computers = filter.Computers;
+        _disabled = filter.IncludeDisabled;
+    }
+
+    private Task ReloadAsync()
+    {
+        ResultKey = null;
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var version = ++_version;
+        var filter = Filter;
+        _loading = true;
+        _error = null;
+        _selected.Clear();
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await Hygiene.StaleAsync(user, filter, CancellationToken.None);
+            if (version != _version || filter.Key != Filter.Key)
+            {
+                return;
+            }
+
+            if (result.Value is { } value)
+            {
+                Result = value;
+                ResultKey = filter.Key;
+                if (filter.InactiveDays is null && filter.NeverSignedInDays is null && filter.IncludeExpired is null)
+                {
+                    // The settings' rules, now that they're known.
+                    ResetForm(filter);
+                }
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Result = null;
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            if (version == _version)
+            {
+                _loading = false;
+            }
+        }
+    }
+
+    private async Task LoadRunsAsync()
+    {
+        var user = await GetUserAsync();
+        var result = await Hygiene.RunsAsync(user, CancellationToken.None);
+        if (result.Value is { } value)
+        {
+            Runs = value;
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _runsError = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private void Show()
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        if (!_users && !_computers)
+        {
+            _formProblem = "Choose users, computers or both.";
+            return;
+        }
+
+        if (_inactive is < AdminStaleRequest.MinInactiveDays or > AdminStaleRequest.MaxDays || _never is < AdminStaleRequest.MinNeverSignedInDays or > AdminStaleRequest.MaxDays)
+        {
+            _formProblem = $"Choose {AdminStaleRequest.MinInactiveDays} to {AdminStaleRequest.MaxDays} days without a sign-in, and {AdminStaleRequest.MinNeverSignedInDays} to {AdminStaleRequest.MaxDays} days for accounts that never signed in.";
+            return;
+        }
+
+        _formProblem = null;
+        var target = HygieneEndpoints.StaleUrl(new StaleFilter(_inactive, _never, _expired, _users, _computers, _disabled));
+        if (string.Equals(Navigation.ToAbsoluteUri(target).PathAndQuery, new Uri(Navigation.Uri).PathAndQuery, StringComparison.Ordinal))
+        {
+            _ = ReloadAsync();
+        }
+        else
+        {
+            Navigation.NavigateTo(target);
+        }
+    }
+
+    private void Toggle(AdminObjectSummary item, ChangeEventArgs e)
+    {
+        if (Busy || Result is not { } result)
+        {
+            return;
+        }
+
+        if (e.Value is true)
+        {
+            if (_selected.Count >= result.Actions.Bulk.MaxObjects)
+            {
+                Snackbar.Add($"A bulk action changes at most {result.Actions.Bulk.MaxObjects} objects.", Severity.Warning);
+                return;
+            }
+
+            _selected[item.Id] = item;
+        }
+        else
+        {
+            _selected.Remove(item.Id);
+        }
+    }
+
+    private void SelectAll()
+    {
+        if (Busy || Result is not { } result)
+        {
+            return;
+        }
+
+        foreach (var account in result.Accounts.Take(result.Actions.Bulk.MaxObjects))
+        {
+            _selected[account.Item.Id] = account.Item;
+        }
+    }
+
+    private async Task ActAsync()
+    {
+        if (Busy || Result is not { } result || _selected.Count == 0 || !await EnsureRecentSignInAsync(required: true))
+        {
+            return;
+        }
+
+        _acting = true;
+        try
+        {
+            var user = await GetUserAsync();
+            var allowed = new List<AdminBulkAction> { AdminBulkAction.Disable, AdminBulkAction.Move };
+            if (result.Actions.CanAddNote)
+            {
+                allowed.Add(AdminBulkAction.AddNote);
+            }
+
+            if (result.Actions.CanDelete)
+            {
+                allowed.Add(AdminBulkAction.Delete);
+            }
+
+            var dialog = await Dialogs.ShowAsync<BulkActionDialog>("Act on stale accounts", new DialogParameters<BulkActionDialog>
+            {
+                { x => x.Principal, user },
+                { x => x.Targets, _selected.Values.ToList() },
+                { x => x.Options, result.Actions.Bulk },
+                { x => x.Allowed, allowed },
+                { x => x.Note, $"Stale: no sign-in found, reviewed {Time.GetUtcNow().UtcDateTime:yyyy-MM-dd}." },
+            }, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseOnEscapeKey = false, BackdropClick = false });
+            if (await dialog.Result is not { Canceled: false, Data: BulkActionDialog.Outcome outcome })
+            {
+                return;
+            }
+
+            if (outcome.ErrorCode is { } code && TryHandleSessionError(user, code))
+            {
+                return;
+            }
+
+            if (outcome.Changed)
+            {
+                _selected.Clear();
+                await ReloadAsync();
+            }
+        }
+        finally
+        {
+            _acting = false;
+        }
+    }
+
+    private static string CountText(AdminStaleResult result)
+    {
+        var parts = new List<string> { result.Accounts.Count == 1 ? "1 stale account" : $"{result.Accounts.Count:N0} stale accounts" };
+        if (result.Excluded > 0)
+        {
+            parts.Add($"{result.Excluded:N0} more left out by the cleanup settings' exclusions");
+        }
+
+        if (result.SignedInSince > 0)
+        {
+            parts.Add($"{result.SignedInSince:N0} left out because another domain controller saw a recent sign-in");
+        }
+
+        return string.Join("; ", parts) + ".";
+    }
+
+    private static string RunText(AdminCleanupRunSummary run) => run.Mode switch
+    {
+        AdminCleanupMode.ReportOnly => "Reported only",
+        _ => $"{run.Changed} {(run.Mode == AdminCleanupMode.Disable ? "disabled" : "moved")}, {run.Warned} warned, {run.Skipped} left alone" +
+             (run.Failed > 0 ? $", {run.Failed} failed" : string.Empty) + (run.Left > 0 ? $", {run.Left} for next time" : string.Empty),
+    };
+}

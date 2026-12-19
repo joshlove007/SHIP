@@ -368,7 +368,7 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
 
     private static Guid ObjectId(int number) => new($"00000000-0000-0000-0000-{number:D12}");
 
-    private static byte[] SidBytes(string sid)
+    internal static byte[] SidBytes(string sid)
     {
         var parts = sid.Split('-');
         var subAuthorities = parts.Skip(3).Select(part => uint.Parse(part, CultureInfo.InvariantCulture)).ToList();
