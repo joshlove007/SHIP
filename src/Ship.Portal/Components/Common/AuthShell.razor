@@ -1,0 +1,44 @@
+@* The one card every public and sign-in page uses (sign in, the code step, authenticator set-up, recovery codes, forgot
+   password, change password, create an account): the site's logo, one heading, a short explanation, the page itself and
+   its footer links. Plain markup, so it looks the same on the static sign-in pages and the interactive ones. *@
+@inject BrandingStore Branding
+
+<div class="ship-auth">
+    <section class="@($"ship-auth-card{(Wide ? " wide" : null)}")" aria-labelledby="ship-auth-title">
+        <header class="ship-auth-head">
+            <img class="ship-auth-logo" src="@Branding.Current.LogoUrl" alt="" width="48" height="48" />
+            <h1 id="ship-auth-title">@Title</h1>
+            @if (Subtitle is not null)
+            {
+                <p class="ship-auth-muted">@Subtitle</p>
+            }
+        </header>
+        <div class="ship-auth-body">
+            @ChildContent
+        </div>
+        @if (Footer is not null)
+        {
+            <footer class="ship-auth-footer">@Footer</footer>
+        }
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Title { get; set; } = default!;
+
+    /// <summary>One or two short sentences under the heading.</summary>
+    [Parameter]
+    public RenderFragment? Subtitle { get; set; }
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>Links to the other ways in (sign in, forgot password...), centered under a line.</summary>
+    [Parameter]
+    public RenderFragment? Footer { get; set; }
+
+    /// <summary>A wider card for long forms (create an account).</summary>
+    [Parameter]
+    public bool Wide { get; set; }
+}

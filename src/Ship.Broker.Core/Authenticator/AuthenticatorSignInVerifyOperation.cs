@@ -166,7 +166,7 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
         {
             throttle.Release(AuthenticatorUse.SignIn, account.Sid, reservation);
             LogRefused(logger, account.SamAccountName, outcome == AuthenticatorWriteOutcome.Denied ? "the new authenticator couldn't be stored (access denied)" : "the new authenticator couldn't be stored");
-            return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.NotSaved, "Your authenticator app couldn't be saved. Ask your administrator to check the broker's event log.");
+            return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.NotSaved, "Your authenticator app couldn't be saved. Try again, or ask your administrator for help.");
         }
 
         throttle.Reset(AuthenticatorUse.SignIn, account.Sid);

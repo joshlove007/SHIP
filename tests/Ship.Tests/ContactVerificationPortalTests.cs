@@ -65,7 +65,7 @@ public class ContactVerificationPortalTests
         var created = await registration.RegisterAsync(
             request with { EmailProof = proof.Proof, PortalSessionId = PortalSession }, Client, await BotCheckSolver.SolveAsync(portal, BotCheckPurpose.Registration, Client), ct);
 
-        Assert.Contains("a code to your recovery email to confirm it", page, StringComparison.Ordinal);
+        Assert.Contains("email it a code now to confirm it", page, StringComparison.Ordinal);
         Assert.Equal("ann.smith", created.Value?.SamAccountName);
     }
 }
