@@ -310,6 +310,20 @@ public partial class HelpdeskTests
     }
 
     [Fact]
+    public async Task No_link_goes_to_an_account_that_must_change_its_password_already()
+    {
+        // pwdLastSet is 0 then, so a later reset with "must change" would look the same and the link couldn't tell.
+        await ((IAdminDirectory)_directory).ResetPasswordAsync(FakeDirectory.Josh, FakeDirectory.Ann.Summary.Id, "Admin-Chosen-Pass-9!", true, false, TestContext.Current.CancellationToken);
+        var kim = await SignInAsync();
+        await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+
+        var link = await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link);
+
+        Assert.Equal(HelpdeskErrorCodes.MethodUnavailable, link.ErrorCode);
+        Assert.Contains("generated or typed password", link.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal("Admin-Chosen-Pass-9!", _directory.ResetPasswords[FakeDirectory.Ann.Summary.Id]);
+    }
+    [Fact]
     public async Task An_unusable_link_waits_out_the_failure_floor_without_holding_up_other_changes()
     {
         _floor = TimeSpan.FromSeconds(3);

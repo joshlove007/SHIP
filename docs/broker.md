@@ -1779,7 +1779,8 @@ How it works:
   in memory (restarting the broker ends every link), and a new link for the same account ends the earlier one. When the
   user opens it, everything is checked again (the helpdesk is still on with links, the helpdesk user who sent it is still
   enabled and on the helpdesk, the account is the same one, in scope and not protected, and its password hasn't changed
-  since the link was sent, by anyone) and the password is set as the helpdesk user who sent it, so Active Directory's
+  since the link was sent, by anyone; so no link goes to an account that must already change its password at the next sign-in,
+  whose pwdLastSet is 0 and couldn't tell a later reset apart) and the password is set as the helpdesk user who sent it, so Active Directory's
   delegation still decides. Any link that doesn't work gets the same answer, after the failure floor, which it waits out
   without holding the directory write lock. Generated and typed passwords follow SHIP's password rules strictly (the helpdesk can't accept a warning) and
   must be changed at the next sign-in unless `RequireMustChange` is off. They also follow the fine-grained password policy

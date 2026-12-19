@@ -193,7 +193,7 @@ public sealed partial class HelpdeskLinkResetOperation(
 
         // A password set since the link went out (by the owner, an admin or another reset) ends the link, so whoever holds it
         // can't undo that change.
-        return (target.User.PasswordLastSet, target.User.PasswordMustChange) != link.PasswordState
+        return link.PasswordState.LastSet is null || (target.User.PasswordLastSet, target.User.PasswordMustChange) != link.PasswordState
             ? (null, null, null, "the account's password changed since the link was sent")
             : (current, helpdesk, target, null);
     }
