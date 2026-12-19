@@ -2327,7 +2327,7 @@ own kids. None of it is offered in direct LDAP mode (parents' changes run as the
 How it works:
 
 - **Who is a kid.** A user account inside `KidOus` that isn't critical, built in, protected (`adminCount`, or a member of a
-  protected group), a member of the admin group (`Admin:Group`) or of a helpdesk group. Membership is read from the
+  protected group), a member of the admin group (`Admin:Group`) or of a helpdesk group (`Helpdesk:Groups`, even while the helpdesk is off). Membership is read from the
   account's token groups with the broker's rights; when it can't be read, or one of those groups can't be found (or the
   `Admin` or `Helpdesk` section can't be used), the account counts as protected and nothing happens to it through family
   accounts. Kids are read with the broker's rights (only inside `KidOus`), so parents need no read rights of their own.
@@ -2343,7 +2343,7 @@ How it works:
   It follows SHIP's password rules strictly, and the checklist shows the kid's own rules (their fine-grained policy's, read
   with the broker's rights and never named, or the domain's). "Suggest a passphrase" makes three short words and a number.
 - **Pausing** disables the account now and remembers who paused it; unpausing enables it again. Only an account paused here
-  can be unpaused here: one an administrator disabled stays disabled.
+  can be unpaused here: one an administrator disabled stays disabled, and a pause ends when someone else enables the account.
 - **Schedules** (admins, from the Family page): named schedules, custom hours (the Account tab's grid, in the admin's time
   zone) or any time, written to `logonHours` as the admin. Active Directory keeps `logonHours` in UTC, so a schedule's value
   depends on the time zone's offset; SHIP works it out for the current UTC week from that week's real dates (each day with

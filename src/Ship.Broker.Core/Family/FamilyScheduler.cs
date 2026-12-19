@@ -162,6 +162,13 @@ public sealed partial class FamilyScheduler(
     {
         if (kid.Paused)
         {
+            // Someone enabled it while it was paused: the pause is over, so a later disable of theirs can't be unpaused here.
+            if (entry.UserAccountControl is not null && !entry.Disabled)
+            {
+                (kid.PausedAt, kid.PausedBy) = (null, null);
+                return true;
+            }
+
             return false;
         }
 

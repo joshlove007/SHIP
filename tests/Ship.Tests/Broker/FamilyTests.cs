@@ -153,6 +153,37 @@ public class FamilyTests
     }
 
     [Fact]
+    public async Task A_pause_ends_when_someone_else_enables_the_account()
+    {
+        var session = await SignInAsync();
+        Assert.True((await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), true))).Success);
+
+        // An admin enables it; pausing again really disables it again.
+        _directory.Object(_emma).Values["userAccountControl"] = ["512"];
+        Assert.True((await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), true))).Success);
+        Assert.True(Disabled(_emma));
+
+        // An admin enables it, the scheduler sees that, then the admin disables it: the parent can't unpause that.
+        _directory.Object(_emma).Values["userAccountControl"] = ["512"];
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        _directory.Object(_emma).Values["userAccountControl"] = ["514"];
+        Assert.Equal(FamilyErrorCodes.NotPaused, (await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), false))).ErrorCode);
+        Assert.True(Disabled(_emma));
+    }
+
+    [Fact]
+    public async Task Members_of_helpdesk_groups_are_never_kids_even_with_the_helpdesk_off()
+    {
+        _policy["Helpdesk:Groups:0"] = FakeDirectory.HelpdeskGroup;
+        var helper = _directory.AddKid(2, "Helper Kid", "helper", _pam.DistinguishedName, groups: [FakeDirectory.DomainUsers, FakeDirectory.Helpdesk]).Id;
+        var session = await SignInAsync();
+
+        var refused = await SendAsync(FamilyOperations.ResetPassword, new FamilyPasswordRequest(session, helper.ToString("D"), NewPassword));
+        Assert.Equal(FamilyErrorCodes.Protected, refused.ErrorCode);
+        Assert.DoesNotContain(helper, _directory.ResetPasswords.Keys);
+    }
+
+    [Fact]
     public async Task An_extension_adds_time_and_is_taken_back_when_it_ends()
     {
         _time.SetUtcNow(new DateTimeOffset(2026, 12, 17, 20, 40, 0, TimeSpan.Zero));

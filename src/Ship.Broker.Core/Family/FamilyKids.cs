@@ -175,7 +175,8 @@ public sealed partial class FamilyKids(
             return "the Helpdesk section can't be used, so whether it's on the helpdesk can't be told";
         }
 
-        List<string> groups = [.. admin.ConsoleEnabled ? [admin.Group!.Trim()] : Array.Empty<string>(), .. helpdesk.Enabled ? helpdesk.GroupNames : []];
+        // Helpdesk groups count even while the helpdesk is off: whatever Active Directory delegated to them is still there.
+        List<string> groups = [.. admin.ConsoleEnabled ? [admin.Group!.Trim()] : Array.Empty<string>(), .. helpdesk.GroupNames];
         foreach (var group in groups)
         {
             string? sid;

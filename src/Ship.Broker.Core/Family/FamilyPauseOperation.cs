@@ -29,6 +29,12 @@ public sealed class FamilyPauseOperation(FamilyActions actions) : IDirectoryWrit
                     "userAccountControl couldn't be read");
             }
 
+            // Marked paused, but someone enabled it since: that's theirs now, so it no longer counts as paused here.
+            if (known.Paused && !kid.Disabled)
+            {
+                (known.PausedAt, known.PausedBy) = (null, null);
+            }
+
             if (!input.Paused && !known.Paused)
             {
                 return kid.Disabled
