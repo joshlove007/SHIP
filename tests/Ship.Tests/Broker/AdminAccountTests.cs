@@ -194,8 +194,9 @@ public class AdminAccountTests
         store = Descriptor(owner);
         var dropped = DaclWrite.Apply(Guid.NewGuid(), () => writes < 2 ? store : throw new InvalidOperationException("The connection to the DC dropped."),
             _ => DaclEdit.To(Descriptor(owner, deny)), _ => writes++, AdminChangeOutcome.NotFound);
+        var malformed = DaclWrite.Apply(Guid.NewGuid(), () => writes < 3 ? store : [1, 2, 3], _ => DaclEdit.To(Descriptor(owner, deny)), _ => writes++, AdminChangeOutcome.NotFound);
 
-        Assert.Equal((AdminChangeOutcome.Unverified, AdminChangeOutcome.Unverified, 2), (gone, dropped, writes));
+        Assert.Equal((AdminChangeOutcome.Unverified, AdminChangeOutcome.Unverified, AdminChangeOutcome.Unverified, 3), (gone, dropped, malformed, writes));
     }
 
     [Fact]

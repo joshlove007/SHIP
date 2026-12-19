@@ -124,6 +124,26 @@ public class RecoveryTests
         Assert.Equal(NewPassword, _directory.ChangedPasswords[FakeDirectory.Josh.Sid]);
     }
 
+    [Fact]
+    public async Task A_reset_that_waited_for_another_change_is_refused_when_recovery_was_turned_off_meanwhile()
+    {
+        var file = new Ship.Broker.Core.Settings.InMemoryPolicyFile("""{ "Recovery": { "Enabled": true, "AllowedOus": [ "CN=Users,DC=example,DC=test" ] } }""");
+        _broker = TestBroker.Create(_directory, _time, _floor, services: services => services.AddSingleton<IBrokerMailer>(_mailer), logs: _logs, policyFile: file,
+            built: provider => _writes = provider.GetRequiredService<Ship.Broker.Core.Operations.DirectoryWriteLock>());
+        var verified = await VerifiedAsync();
+        var held = await _writes!.TryEnterAsync(TimeSpan.Zero, TestContext.Current.CancellationToken);
+
+        // The reset queues behind a Settings change that turns recovery off.
+        var reset = ResetAsync(verified.ResetToken);
+        file.Edit("""{ "Recovery": { "Enabled": false, "AllowedOus": [ "CN=Users,DC=example,DC=test" ] } }""");
+        held!.Dispose();
+        var response = await reset;
+
+        Assert.False(response.Success);
+        Assert.Equal(RecoveryErrorCodes.Unavailable, response.ErrorCode);
+        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Josh.Sid));
+    }
+
     [Theory]
     [MemberData(nameof(IneligibleUsernames))]
     public async Task Ineligible_accounts_get_the_same_answer_as_an_eligible_one_and_no_code(string username)

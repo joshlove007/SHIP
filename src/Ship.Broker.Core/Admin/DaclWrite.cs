@@ -67,13 +67,16 @@ public static class DaclWrite
             // The write was made, so reading it back failing (a dropped connection, the object deleted meanwhile, a descriptor
             // that doesn't parse) is "written but not verified", never a failure: the change mustn't be reported as not made.
             byte[]? readBack;
+            bool same;
             try
             {
                 readBack = read();
+                same = readBack is not null && SameOwnEntries(readBack, updated);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 readBack = null;
+                same = false;
             }
 
             if (readBack is null)
@@ -81,7 +84,7 @@ public static class DaclWrite
                 return unverified ?? AdminChangeOutcome.Unverified;
             }
 
-            if (SameOwnEntries(readBack, updated))
+            if (same)
             {
                 return AdminChangeOutcome.Done;
             }

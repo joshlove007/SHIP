@@ -767,6 +767,30 @@ public class AdminLifecycleTests
         Assert.Equal(["unprotect", "delete"], _directory.LifecycleCalls.Select(call => call.Split(' ')[0]));
     }
 
+    [Fact]
+    public async Task Cleared_protection_whose_object_cannot_be_read_again_says_it_was_saved()
+    {
+        var empty = _directory.AddOu($"OU=Empty,{Domain}", protectedFromDeletion: true);
+        var session = await SignInAsync();
+        // The reads before clearing find it protected; the connection drops before the one after clearing.
+        void DropAfterClearing() => _directory.BeforeProtectionRead = () =>
+        {
+            if (_directory.LifecycleCalls.Any(call => call.StartsWith("unprotect", StringComparison.Ordinal)))
+            {
+                throw new InvalidOperationException("The connection to the DC dropped.");
+            }
+
+            DropAfterClearing();
+        };
+        DropAfterClearing();
+
+        var cleared = await SendAsync(AdminLifecycleOperations.ClearDeletionProtection, new AdminObjectRequest(session, Id(empty)));
+
+        Assert.Equal(AdminErrorCodes.SavedButUnreadable, cleared.ErrorCode);
+        Assert.Equal(["unprotect"], _directory.LifecycleCalls.Select(call => call.Split(' ')[0]));
+        Assert.Contains("couldn't read it again", Assert.Single(Events(7201)), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

@@ -62,6 +62,12 @@ public sealed partial class RecoveryResetOperation(
                 return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "SHIP is still making another change to the directory. Try again in a moment.");
             }
 
+            // Checked again under the lock: a Settings change that held it may have just turned recovery off.
+            if (recovery.RefuseIfUnavailable(request) is { } turnedOff)
+            {
+                return turnedOff;
+            }
+
             var candidate = await directory.FindRecoveryAccountBySidAsync(grant.Sid, cancellationToken);
             AuditScope.AddTarget(null, grant.Sid);
             var name = candidate?.Account.SamAccountName ?? grant.Sid;
