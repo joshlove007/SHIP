@@ -293,6 +293,38 @@ public partial class HelpdeskTests
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7600 && record.Message.Contains("Admin section can't be used", StringComparison.Ordinal));
     }
     [Fact]
+    public async Task A_link_stops_working_once_the_password_was_changed_some_other_way()
+    {
+        var kim = await SignInAsync();
+        await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+        Assert.True((await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link)).Success);
+        var token = LinkToken().Match((await _mailer.NextAsync()).TextBody).Groups[1].Value;
+        // Meanwhile an admin resets the password (say after a compromise), and the user must change it.
+        await ((IAdminDirectory)_directory).ResetPasswordAsync(FakeDirectory.Josh, FakeDirectory.Ann.Summary.Id, "Admin-Chosen-Pass-9!", true, false, TestContext.Current.CancellationToken);
+
+        var used = await SendAsync(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest(token, GoodPassword));
+
+        Assert.Equal(HelpdeskErrorCodes.LinkInvalid, used.ErrorCode);
+        Assert.Equal("Admin-Chosen-Pass-9!", _directory.ResetPasswords[FakeDirectory.Ann.Summary.Id]);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7578 && record.Message.Contains("password changed since the link was sent", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_unusable_link_waits_out_the_failure_floor_without_holding_up_other_changes()
+    {
+        _floor = TimeSpan.FromSeconds(3);
+        var josh = await SignInAsync("josh.lovelace");
+        var bogus = SendAsync(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest("h1." + new string('A', 43), GoodPassword));
+
+        // The refused link is now waiting on the test's clock; an admin's change still goes straight through.
+        var unlock = await SendAsync(AdminOperations.Unlock, new AdminUserRequest(josh, FakeDirectory.LockedBob.Summary.Id.ToString("D")));
+
+        Assert.True(unlock.Success, unlock.ErrorMessage);
+        Assert.False(bogus.IsCompleted);
+        _time.Advance(TimeSpan.FromSeconds(4));
+        Assert.Equal(HelpdeskErrorCodes.LinkInvalid, (await bogus).ErrorCode);
+    }
+    [Fact]
     public async Task A_link_lets_the_user_choose_a_password_which_is_set_as_the_helpdesk_user_once()
     {
         var kim = await SignInAsync();
@@ -598,7 +630,6 @@ public partial class HelpdeskTests
     [InlineData(HelpdeskOperations.Unlock)]
     [InlineData(HelpdeskOperations.ClearQuestions)]
     [InlineData(HelpdeskOperations.ResetAuthenticator)]
-    [InlineData(HelpdeskOperations.LinkReset)]
     public async Task Helpdesk_changes_wait_for_other_directory_changes(string operation)
     {
         // Another change holds the lock, and this request may wait no time at all for it.

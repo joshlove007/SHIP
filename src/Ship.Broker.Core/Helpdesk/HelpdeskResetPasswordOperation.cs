@@ -152,7 +152,8 @@ public sealed partial class HelpdeskResetPasswordOperation(
     private AdminChangeOutcome SendLink(HelpdeskSession helpdesk, HelpdeskPolicy policy, HelpdeskTarget target, out (string Token, HelpdeskLink Link)? issued)
     {
         var user = target.User.Summary;
-        issued = links.Issue(helpdesk.Account.Sid, helpdesk.Account.SamAccountName, user.Id, user.Sid, user.SamAccountName, user.DisplayName, policy.SetPasswordLinkLifetime);
+        issued = links.Issue(helpdesk.Account.Sid, helpdesk.Account.SamAccountName, user.Id, user.Sid, user.SamAccountName, user.DisplayName, policy.SetPasswordLinkLifetime,
+            (target.User.PasswordLastSet, target.User.PasswordMustChange));
         if (issued is not { } sent || target.RecoveryEmail is not { } address || policy.LinkAddress is not { } site)
         {
             return AdminChangeOutcome.Failed;

@@ -4,6 +4,10 @@ namespace Ship.Broker.Core.Helpdesk;
 /// <param name="Id">A hash of the token.</param>
 /// <param name="HelpdeskSid">Who sent it: the password is set as them when the link is used, so AD's delegation still decides.</param>
 /// <param name="TargetId">The objectGUID of the account the link sets the password of.</param>
+/// <param name="PasswordState">
+/// The account's password as it was when the link was sent (when it was last set, and whether it must be changed): once anyone
+/// changes it, the link stops working, so a link can't undo a later reset.
+/// </param>
 public sealed record HelpdeskLink(
     string Id,
     string HelpdeskSid,
@@ -13,4 +17,5 @@ public sealed record HelpdeskLink(
     string SamAccountName,
     string DisplayName,
     DateTimeOffset ExpiresAt,
-    int TriesLeft);
+    int TriesLeft,
+    (DateTimeOffset? LastSet, bool MustChange) PasswordState = default);

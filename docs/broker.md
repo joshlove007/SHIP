@@ -1778,9 +1778,10 @@ How it works:
   token is in the part of the link after `#`, which browsers never send to a server; the broker keeps only a hash of it,
   in memory (restarting the broker ends every link), and a new link for the same account ends the earlier one. When the
   user opens it, everything is checked again (the helpdesk is still on with links, the helpdesk user who sent it is still
-  enabled and on the helpdesk, the account is the same one, in scope and not protected) and the password is set as the
-  helpdesk user who sent it, so Active Directory's delegation still decides. Any link that doesn't work gets the same
-  answer. Generated and typed passwords follow SHIP's password rules strictly (the helpdesk can't accept a warning) and
+  enabled and on the helpdesk, the account is the same one, in scope and not protected, and its password hasn't changed
+  since the link was sent, by anyone) and the password is set as the helpdesk user who sent it, so Active Directory's
+  delegation still decides. Any link that doesn't work gets the same answer, after the failure floor, which it waits out
+  without holding the directory write lock. Generated and typed passwords follow SHIP's password rules strictly (the helpdesk can't accept a warning) and
   must be changed at the next sign-in unless `RequireMustChange` is off. They also follow the fine-grained password policy
   that applies to the user (`msDS-ResultantPSO`, read with the broker's rights like their own change-password checklist,
   when `PasswordPolicies:ShowOwnPolicy` is on, and never named), or the domain's rules; if it can't be read, the domain's
