@@ -43,19 +43,24 @@ public sealed class MustChangeMembers(IAdminAccountDirectory accounts, AdminObje
         /// <summary>
         /// The watched users who may no longer change their password, with whether that's certain (Denied) or SHIP can't tell
         /// (only for those known to be allowed before), and whether they were known to be allowed before (WasAllowed: when
-        /// not, the deny may have been there all along). They stop being watched, so a later change doesn't blame its group
-        /// for what this one did. Finishes even if the portal goes away.
+        /// not, the deny may have been there all along). After an add they stop being watched, so a later add doesn't blame
+        /// its group for what this one did. After a removal only the users it removed (<paramref name="removed"/>) are
+        /// checked, and they stay watched: they're put back, and a later group's removal can strand them again. Finishes even
+        /// if the portal goes away.
         /// </summary>
-        public async Task<IReadOnlyList<(AdminObjectState User, bool Denied, bool WasAllowed)>> StrandedAsync()
+        public async Task<IReadOnlyList<(AdminObjectState User, bool Denied, bool WasAllowed)>> StrandedAsync(IReadOnlyCollection<Guid>? removed = null)
         {
             var stranded = new List<(AdminObjectState, bool, bool)>();
-            foreach (var item in watched.ToList())
+            foreach (var item in watched.Where(item => removed is null || removed.Contains(item.User.Id)).ToList())
             {
                 var may = await PasswordChangeAllowed.MayChangeAsync(accounts, admin, item.User.Id, CancellationToken.None);
                 if (item.Allowed ? may != true : may == false)
                 {
                     stranded.Add((item.User, may == false, item.Allowed));
-                    watched.Remove(item);
+                    if (removed is null)
+                    {
+                        watched.Remove(item);
+                    }
                 }
             }
 

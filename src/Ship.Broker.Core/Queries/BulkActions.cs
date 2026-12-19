@@ -262,7 +262,7 @@ internal sealed partial class BulkActions(
 
                 // The strict removal succeeded, so this removed them: putting them back adds nothing that wasn't there.
                 if (outcome == AdminChangeOutcome.Done && watch is not null && target.Request.Action == AdminBulkAction.RemoveFromGroup &&
-                    (await watch.StrandedAsync()).Count > 0)
+                    (await watch.StrandedAsync([evaluation.Id])).Count > 0)
                 {
                     var back = await objects.Directory.ModifyAsync(admin.Account, target.Group!.Id,
                         [new AdminModification("member", [], [Encoding.UTF8.GetBytes(evaluation.Entry!.DistinguishedName)])], permissive: true, CancellationToken.None);

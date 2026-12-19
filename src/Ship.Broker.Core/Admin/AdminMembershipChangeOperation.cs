@@ -145,7 +145,7 @@ public sealed class AdminMembershipChangeOperation(
                 outcomes.Add(new AdminMembershipOutcome(group.Id, group.Details.Summary.Name, false, refused.ErrorCode, refused.ErrorMessage,
                     PartlyDone: undo != AdminChangeOutcome.Done || members.Count > stranded.Count));
             }
-            else if (!input.Add && removed.Count > 0 && PutBack(removed, await watch.StrandedAsync()) is { Count: > 0 } restore)
+            else if (!input.Add && removed.Count > 0 && PutBack(removed, await watch.StrandedAsync([.. removed.Select(member => member.Id)])) is { Count: > 0 } restore)
             {
                 // Put back: this removal took them out, and it may have taken away their only allow of changing their password.
                 var back = await objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", [], Dns(restore))], permissive: true, CancellationToken.None);
