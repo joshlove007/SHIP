@@ -101,10 +101,16 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IDirec
 
             foreach (var (attribute, value) in Requested(input))
             {
-                // An unset value may have been shown as a stand-in (a display name falls back to the username), so only a
-                // value that is set and differs from the one shown counts as changed.
-                if (value is not null && seen.TryGetValue(attribute, out var seenValue) && !actions.Objects.Rules.NeverRead.Contains(attribute) &&
-                    current.Text(attribute) is { } now && !string.Equals(seenValue ?? string.Empty, now, StringComparison.Ordinal))
+                if (value is null || !seen.TryGetValue(attribute, out var seenValue) || actions.Objects.Rules.NeverRead.Contains(attribute))
+                {
+                    continue;
+                }
+
+                // A value set now must be the one shown. One cleared since must have been shown as nothing, or as the stand-in
+                // shown for an unset one (a display name falls back to the username, a sign-in name to username@domain).
+                if (current.Text(attribute) is { } now
+                        ? !string.Equals(seenValue ?? string.Empty, now, StringComparison.Ordinal)
+                        : !string.IsNullOrEmpty(seenValue) && !IsStandIn(attribute, seenValue, current))
                 {
                     return Changed();
                 }
@@ -244,6 +250,21 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IDirec
         ("displayName", input.DisplayName), ("givenName", input.GivenName), ("sn", input.Surname),
         ("sAMAccountName", input.SamAccountName), ("userPrincipalName", input.UserPrincipalName),
     ];
+
+    /// <summary>
+    /// Whether <paramref name="shown"/> is exactly what SHIP shows for this attribute while it's unset: the username for a
+    /// display name, username@domain (the domain's DNS name) for a sign-in name.
+    /// </summary>
+    private static bool IsStandIn(string attribute, string shown, AdminEntry current) => (attribute, current.Text("sAMAccountName")) switch
+    {
+        ("displayName", { } sam) => string.Equals(shown, sam, StringComparison.Ordinal),
+        ("userPrincipalName", { } sam) => RecycleBin.RecycleBinText.DnsName(DomainDn(current.DistinguishedName)) is { } domain &&
+                                          string.Equals(shown, $"{sam}@{domain}", StringComparison.OrdinalIgnoreCase),
+        _ => false,
+    };
+
+    private static string DomainDn(string distinguishedName) =>
+        string.Join(",", Enumerable.Reverse(AdminDirectoryText.SplitRdns(distinguishedName)).TakeWhile(part => part.StartsWith("DC=", StringComparison.OrdinalIgnoreCase)).Reverse());
 
     /// <summary>The first name of a field the request sets that this kind of object doesn't have, or null.</summary>
     private static string? Unsupported(AdminObjectKind kind, AdminRenameRequest input)
