@@ -81,7 +81,8 @@ public sealed class AdminLockoutSourcesOperation(AdminLockoutActions actions) : 
 
         try
         {
-            return await SearchAsync(request, entered, targets, found.PdcKnown, Math.Min(input.Hours ?? policy.LookbackHours, policy.LookbackHours), cancellationToken);
+            return await SearchAsync(request, entered, targets, found.PdcKnown, policy.AllDomainControllers && found.More,
+                Math.Min(input.Hours ?? policy.LookbackHours, policy.LookbackHours), cancellationToken);
         }
         finally
         {
@@ -90,18 +91,19 @@ public sealed class AdminLockoutSourcesOperation(AdminLockoutActions actions) : 
     }
 
     private async Task<BrokerResponse> SearchAsync(
-        BrokerRequest request, AdminLockoutActions.Entered entered, IReadOnlyList<DomainController> targets, bool pdcKnown, int hours, CancellationToken cancellationToken)
+        BrokerRequest request, AdminLockoutActions.Entered entered, IReadOnlyList<DomainController> targets, bool pdcKnown, bool moreDomainControllers, int hours,
+        CancellationToken cancellationToken)
     {
         var user = entered.User.Summary;
         var to = actions.Time.GetUtcNow();
         var from = to.AddHours(-hours);
         var query = LockoutQuery.Structured(LockoutQuery.XPath(LockoutQuery.Names(user.SamAccountName, user.UserPrincipalName), user.Sid, from));
         var maxEvents = entered.Policy.MaxEvents;
-        // Shared out evenly, so a busy DC can't use up what the others may read.
-        var eachMax = (int)Math.Max(1, ((long)maxEvents + targets.Count - 1) / targets.Count);
+        var shares = Shares(maxEvents, targets.Count);
+        var shareOf = targets.Select((dc, index) => (dc.Name, Share: shares[index])).ToDictionary(item => item.Name, item => item.Share, StringComparer.OrdinalIgnoreCase);
         var answers = await DomainControllerCalls.RunAsync(
             targets,
-            (dc, left, ct) => actions.Directory.ReadSecurityLogAsync(entered.Admin.Account, dc, query, eachMax, ReadingTime(left), ct),
+            (dc, left, ct) => actions.Directory.ReadSecurityLogAsync(entered.Admin.Account, dc, query, shareOf[dc.Name], ReadingTime(left), ct),
             Parallelism, TimeLimit + Grace, TimeLimit + Grace, actions.Time, cancellationToken);
 
         var logs = new List<AdminLockoutLogRead>();
@@ -119,8 +121,9 @@ public sealed class AdminLockoutSourcesOperation(AdminLockoutActions actions) : 
                 continue;
             }
 
-            var events = result.Events.Take(eachMax).ToList();
-            var cut = result.Truncated || result.Events.Count > eachMax;
+            var share = shareOf[dc.Name];
+            var events = result.Events.Take(share).ToList();
+            var cut = result.Truncated || result.Events.Count > share;
             truncated |= cut;
             read += events.Count;
             var problem = result.Status switch
@@ -155,7 +158,19 @@ public sealed class AdminLockoutSourcesOperation(AdminLockoutActions actions) : 
 
         var (sources, more) = LockoutSources.Group(attempts, [.. targets.Select(dc => dc.Name)]);
         actions.Searched(entered, hours, targets.Select(dc => dc.Name), read, sources.Count + more, truncated);
-        return BrokerResponse.Ok(request.Id, new AdminLockoutReport(user.Id, hours, from, to, sources, more, logs, read, truncated, maxEvents));
+        return BrokerResponse.Ok(request.Id, new AdminLockoutReport(user.Id, hours, from, to, sources, more, logs, read, truncated, maxEvents, moreDomainControllers));
+    }
+
+    /// <summary>
+    /// <paramref name="maxEvents"/> shared out between <paramref name="count"/> DCs, so a busy DC can't use up what the others
+    /// may read: the quotient each, and one more for the first DCs (the PDC emulator comes first) until the remainder is used,
+    /// so the shares add up to exactly <paramref name="maxEvents"/>.
+    /// </summary>
+    internal static int[] Shares(int maxEvents, int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
+        var (quotient, remainder) = Math.DivRem(maxEvents, count);
+        return [.. Enumerable.Range(0, count).Select(index => quotient + (index < remainder ? 1 : 0))];
     }
 
     /// <summary>How long a DC may read, given how long SHIP waits for it: the grace less, so it stops reading and answers in time.</summary>
