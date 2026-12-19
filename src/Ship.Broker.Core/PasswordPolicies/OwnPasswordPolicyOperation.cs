@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.PasswordQuality;
 using Ship.Broker.Core.Sessions;
@@ -18,10 +17,8 @@ namespace Ship.Broker.Core.PasswordPolicies;
 /// </summary>
 public sealed partial class OwnPasswordPolicyOperation(
     SessionResolver sessions,
-    IAccountDirectory accounts,
-    IPasswordPolicyDirectory directory,
+    ResultantPasswordRules resultant,
     PasswordQualityChecker quality,
-    IOptionsMonitor<PasswordPoliciesPolicy> policy,
     ILogger<OwnPasswordPolicyOperation> logger) : IBrokerOperation
 {
     public string Name => PasswordPolicyOperations.Own;
@@ -43,43 +40,14 @@ public sealed partial class OwnPasswordPolicyOperation(
             return BrokerResponse.Fail(request.Id, PasswordQualityErrorCodes.RulesUnavailable, PasswordQualityChecker.UnavailableMessage);
         }
 
-        var domain = await accounts.GetPasswordPolicyAsync(cancellationToken);
-        var (own, fineGrained, unreadable) = policy.CurrentOrNull()?.ShowOwnPolicy == true
-            ? await ReadOwnAsync(account, domain, cancellationToken)
-            : (domain, false, false);
-        if (rules.HasRules)
+        var read = await resultant.ForAsync(account, cancellationToken);
+        if (read.Unreadable)
         {
-            own = own with { Quality = rules.Describe() };
+            LogUnreadable(logger, read.Error, account.SamAccountName);
         }
 
-        return BrokerResponse.Ok(request.Id, new OwnPasswordPolicy(own, fineGrained, unreadable));
-    }
-
-    private async Task<(PasswordPolicy Policy, bool FineGrained, bool Unreadable)> ReadOwnAsync(DirectoryAccount account, PasswordPolicy domain, CancellationToken cancellationToken)
-    {
-        try
-        {
-            var read = await directory.ReadResultantPolicyAsync(account, PasswordSettingsText.PasswordRuleAttributes, cancellationToken);
-            if (!read.Applies)
-            {
-                return (domain, false, false);
-            }
-
-            if (read.Policy is { } entry && PasswordSettingsText.IsPasswordSettings(entry) && PasswordSettingsText.PasswordRules(entry) is { } rules)
-            {
-                return (rules, true, false);
-            }
-
-            LogUnreadable(logger, null, account.SamAccountName);
-        }
-#pragma warning disable CA1031 // The checklist is advice; the domain controller checks the real rules, so changing a password still works.
-        catch (Exception ex) when (ex is not OperationCanceledException)
-#pragma warning restore CA1031
-        {
-            LogUnreadable(logger, ex, account.SamAccountName);
-        }
-
-        return (domain, false, true);
+        var own = rules.HasRules ? read.Policy with { Quality = rules.Describe() } : read.Policy;
+        return BrokerResponse.Ok(request.Id, new OwnPasswordPolicy(own, read.FineGrained, read.Unreadable));
     }
 
     [LoggerMessage(EventId = 7486, Level = LogLevel.Warning, Message = "The fine-grained password policy of {Account} couldn't be read for the change-password checklist, so it showed the domain's rules.")]

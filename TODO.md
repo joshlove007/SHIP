@@ -76,7 +76,10 @@ ADUC replacement:
 - [ ] A42 Delegation of Control wizard (the enabler for helpdesk roles without new broker rights) (M)
 
 PWM parity:
-- [ ] B1 Helpdesk module and B2 caller verification (M + M)
+- [~] B1 Helpdesk module and B2 caller verification (M + M): a helpdesk group helps users in chosen OUs (search, a limited
+      card, reset password, unlock, clear questions, reset authenticator) as itself (S4U), after checking the caller by an
+      emailed code, their authenticator app or their security questions; set-password links (manager approval is a later method);
+      the user gets a security notice naming the helpdesk user, and new passwords follow the user's own fine-grained policy
 - [ ] B7 Forced enrollment and profile completeness at sign-in (S-M)
 - [~] B10 Extra password rules beyond AD's: minimum length, names with look-alikes, banned words, seasons with years,
       repeated or consecutive characters, minimum strength; warn or enforce on admin resets (M)
@@ -87,6 +90,7 @@ PWM parity:
 
 Beyond:
 - [~] C2 Breached-password check (HIBP k-anonymity, offline corpus option) (S-M) · C3 Strength meter (S)
+- [~] C14 Helpdesk roles, basics: the Helpdesk section in Settings (groups, scope OUs, allowed actions, checks per action)
 - [ ] C1 Passkeys for sign-in, recovery and step-up (L)
 - [~] C6 Security notifications (new sign-in, password/recovery changes, admin actions on your account) (S-M): sent in the
       background with the IP address, a switch for each in Settings, a new browser told apart with a cookie
@@ -106,7 +110,7 @@ Beyond:
       won't save a list that leaves out the saving admin (7601)
 - [~] Extra host names (`Ship__Hosting__PublicUrl`, `Ship__Hosting__HostRedirects__<host>`): each redirects to its configured
       path on the canonical address, X-Forwarded-Host only from trusted proxies, settings checked at startup
-- [~] One change at a time: every directory-changing broker operation (admin console, bulk, registration, Settings save and
+- [~] One change at a time: every directory-changing broker operation (admin console, helpdesk, bulk, registration, Settings save and
       reset) runs whole under one broker-wide lock (`DirectoryWriteLock`, 30 s wait, then "busy"); reads never wait
 
 ## Known issues (from review)
@@ -142,6 +146,11 @@ Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guar
 
 - Fine-grained password policies have no self-change guard: applying or changing a PSO that applies to the acting admin
   (a maximum age that expires their password now, with "cannot change password" set) isn't refused or confirmed.
+- The helpdesk doesn't follow `Admin:AllowedNetworks` (it has its own groups and scope, and admins, helpdesk members and
+  protected accounts are out of its reach).
+- A helpdesk reset with "must change at next sign-in" doesn't check that the user may change their password (the admin
+  reset's `PasswordChangeAllowed` rule), so a user with "cannot change password" can be left unable to sign in until the
+  helpdesk resets again without it.
 - The Deleted objects and Password policies dialogs don't treat "only available from your network" as
   lost access the way the wave 4 dialogs do; they show it as an error message.
 
@@ -260,6 +269,12 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       extended DN's GUID, a value from a deleted object, a removed DC as the originating DSA), password changes showing as one
       row, the Activity page reading the Application log as LocalSystem (XPath on a big log, information events at level 4 or 0,
       long messages split into parts), Actor/ActorSid/Targets lines in real events, CSV in Excel, events 7500 to 7505
+- [ ] Helpdesk with the rest of wave 5: the Helpdesk preset applied to a helpdesk group on a user OU, then as a member of it (S4U)
+      a search, a code by email, a generated, a typed and a link reset (must change at next sign-in honored, AD's own refusal of a
+      weak typed password), an unlock, clearing answers kept in pwmResponseSet and resetting an authenticator kept in an attribute;
+      a user with a fine-grained policy (longer minimum length) getting a generated password the DC accepts and the checklist
+      showing its rules; each notice arriving naming the helpdesk user; the Activity page and the user's History tab showing
+      the helpdesk actions and the notices with Actor and Targets; events 7560 to 7580
 - [ ] Your own account with `Admin:AllowSelfChanges` on, as a Domain Admin (adminCount=1) with AllowProtectedAccounts off:
       Account, Organization and All attributes changes go through and log 7602; logon hours or "Log on to" without the DC
       confirmed, then whether SHIP sign-in still works (LogonUser on the DC checks userWorkstations); smart card required

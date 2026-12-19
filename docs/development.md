@@ -51,6 +51,7 @@ Ship.Broker.Core/
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
   PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
   People/          people search: finding colleagues, their cards and the org chart
+  Helpdesk/        the helpdesk: helping callers after checking it's them, and set-password links
   Notifications/   security notices (SecurityNotices) and password expiry reminders, sent in the background (NotificationWorker)
 ```
 
@@ -129,7 +130,7 @@ messages for that, but it does tell the scope who and what a request is about, o
 and the sign-in paths call `AuditScope.SetActor` when a session or a proof names the account, and the code that resolves
 the object an action is about calls `AuditScope.AddTarget(objectGuid, sid)` (`AdminObjects.ReadAsync`,
 `AdminActions.ReadUserAsync`, `AdminAttributeSheets.ReadAsync`, `CredentialGate`, the recovery lookups,
-`RecycleBinActions.ReadDeletedAsync` and `PasswordSettingsObjects.ReadAsync` already do), and
+`RecycleBinActions.ReadDeletedAsync`, `PasswordSettingsObjects.ReadAsync` and `HelpdeskTargets.ReadAsync` already do), and
 `AuditScope.AddPrimaryTarget` for an object it just created (or the deleted object a restore is about). A loop over many objects wraps each one in
 `using (AuditScope.Item())` (or `AuditScope.Focus(...)`, naming that object and what it's changed with), so an object is
 only named in its own events, and a read that only looks (the History tab) wraps it in `Item()` too, so looking isn't
@@ -146,7 +147,7 @@ it's about.
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles; 6200 to 6249: notifications) |
-| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7600 to 7619: who may use the console from where, and admins' changes to their own account) |
+| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7560 to 7599: the helpdesk; 7600 to 7619: who may use the console from where, and admins' changes to their own account) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 
