@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.AppTiles;
 using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
@@ -14,7 +15,12 @@ namespace Ship.Broker.Core.Passwords;
 /// bind, so only someone who knows it learns what the rules say about the new one, and no extra bind is spent.
 /// </summary>
 public sealed partial class ChangePasswordOperation(
-    CredentialGate gate, IAccountDirectory directory, PasswordQualityChecker quality, SecurityNotices notices, ILogger<ChangePasswordOperation> logger) : IBrokerOperation
+    CredentialGate gate,
+    IAccountDirectory directory,
+    PasswordQualityChecker quality,
+    SecurityNotices notices,
+    PasswordApps passwordApps,
+    ILogger<ChangePasswordOperation> logger) : IBrokerOperation
 {
     public string Name => BrokerOperations.ChangePassword;
 
@@ -65,7 +71,8 @@ public sealed partial class ChangePasswordOperation(
                 gate.Succeeded(account);
                 LogPasswordChanged(logger, account.SamAccountName);
                 notices.ByOwner(SecurityEvent.PasswordChanged, account, request);
-                return BrokerResponse.Ok(request.Id, new PasswordChangeResult(account.ToSummary()));
+                // The apps to sign in to again (app tiles marked so): never fails the change, at most a short wait.
+                return BrokerResponse.Ok(request.Id, new PasswordChangeResult(account.ToSummary(), await passwordApps.ForAsync(account, cancellationToken)));
 
             case PasswordChangeOutcome.Rejected:
                 gate.Succeeded(account);

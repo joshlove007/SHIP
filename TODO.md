@@ -110,6 +110,11 @@ PWM parity:
 Beyond:
 - [~] C2 Breached-password check (HIBP k-anonymity, offline corpus option) (S-M) · C3 Strength meter (S)
 - [~] C14 Helpdesk roles, basics: the Helpdesk section in Settings (groups, scope OUs, allowed actions, checks per action)
+- [x] B9 App tiles on Home (S) and C50 "apps that use your password" (part): Settings, App tiles lists links to other apps
+      (https, or http on the home network when allowed) with a built-in icon, an uploaded PNG/SVG (SVGs rebuilt from an
+      allow-list) or the site's own icon fetched once by the portal (SSRF-safe), a category and groups; the broker shows each
+      user only their groups' tiles, and a password change lists the apps marked as using the same password (8200 to 8219).
+      Still to come for C50: sign-in name hints and "Request access" (needs C15/C16)
 - [ ] C1 Passkeys for sign-in, recovery and step-up (L)
 - [~] C6 Security notifications (new sign-in, password/recovery changes, admin actions on your account) (S-M): sent in the
       background with the IP address, a switch for each in Settings, a new browser told apart with a cookie
@@ -253,7 +258,7 @@ links · A46 DNS zones · A47 printers and shares · A48 UPN suffixes and trusts
 A51 authentication policies and silos.
 
 PWM parity: B3 account information page · B5 account activation · B6 guest/sponsor accounts ·
-B8 self-delete for registered accounts · B9 shortcuts and app tiles · B11 passphrase generator · B12 password entry
+B8 self-delete for registered accounts · B11 passphrase generator · B12 password entry
 details · B14 active on all DCs check · B15 intruder dashboard · B17 SMS templates (email is done) · B18 SMS codes (push channels are done) · B20 helpdesk-only
 questions · B21 enrollment and usage reports ·
 B25 generic OIDC sign-in · B26 registration extras · B27 read-only REST API · B28 config editor niceties.
@@ -267,7 +272,7 @@ dashboard widgets · C31 SCIM · C32 SSO companion mode · C33 Windows sign-in s
 command palette · C35 shortcuts and favorites · C36 PWA and mobile · C37 accessibility (WCAG 2.2 AA) · C38 localization ·
 C39 built-in help · C40 multiple brokers and HA · C42 configuration bundle · C43 signed broker update pull · C44
 two-person rule for risky settings · C45 Samba AD in CI · C46 household setup wizard · C47 kid accounts · C48
-schedule-based access · C49 Wi-Fi/NPS helper · C50 "apps that use your password".
+schedule-based access · C49 Wi-Fi/NPS helper.
 
 Full descriptions, value/effort and least-privilege notes for every item: [docs/ideas.md](docs/ideas.md).
 

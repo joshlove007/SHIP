@@ -6,6 +6,7 @@ using Ship.Broker.Core.AdminCreate;
 using Ship.Broker.Core.AdminDelegation;
 using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.AdminLockout;
+using Ship.Broker.Core.AppTiles;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Entra;
@@ -115,6 +116,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddHelpdesk(policy);
         services.AddAdminLockout(policy);
         services.AddPeople(policy);
+        services.AddAppTiles(policy);
         services.AddSettings();
         services.AddSetup();
         services.AddPwmImport();

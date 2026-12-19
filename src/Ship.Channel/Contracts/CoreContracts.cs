@@ -96,4 +96,9 @@ public sealed record PasswordChangeRequest(string Username, string CurrentPasswo
     public override string ToString() => $"{nameof(PasswordChangeRequest)} {{ Username = {Username} }}";
 }
 
-public sealed record PasswordChangeResult(AccountSummary Account);
+/// <param name="PasswordApps">
+/// The names of the app tiles this account may see that sign in with the same password (marked "uses your password" in the
+/// broker policy's <c>AppTiles</c>), so the page can say where to sign in again. Empty when there are none or they can't be
+/// worked out; the change itself never depends on it.
+/// </param>
+public sealed record PasswordChangeResult(AccountSummary Account, IReadOnlyList<string>? PasswordApps = null);
