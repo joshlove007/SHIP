@@ -3,7 +3,10 @@ using Ship.Channel;
 
 namespace Ship.Broker.Core.Family;
 
-/// <summary><see cref="FamilyOperations.EndExtension"/>: takes an extension back now, as the parent or admin (S4U).</summary>
+/// <summary>
+/// <see cref="FamilyOperations.EndExtension"/>: takes an extension back now, as the parent or admin (S4U). Refused, like more
+/// time, while the account's hours were changed outside SHIP, so hours set in ADUC are never written over.
+/// </summary>
 public sealed class FamilyEndExtensionOperation(FamilyActions actions) : IDirectoryWriteOperation
 {
     public string Name => FamilyOperations.EndExtension;
@@ -29,10 +32,16 @@ public sealed class FamilyEndExtensionOperation(FamilyActions actions) : IDirect
             if (!managed)
             {
                 // Nothing SHIP can put back on its own: the hours stay as they are, and the scheduler stops tracking them.
-                return await actions.SaveThenAsync(change, before, () => Task.FromResult(Admin.AdminChangeOutcome.Done), " (its schedule is gone, so the hours were left as they are)");
+                return await actions.SaveThenAsync(change, before, () => actions.MayWriteAsync(change.Actor.Account, kid, "logonHours", ct),
+                    " (its schedule is gone, so the hours were left as they are)");
             }
 
-            known.Actor = change.Actor.Actor;
+            if (known.HoursStopped || kid.LogonHoursUnreadable || (known.HasWritten && kid.LogonHours != known.Written))
+            {
+                return (BrokerResponse.Fail(change.Request.Id, FamilyErrorCodes.ExtensionRefused,
+                    "This account's hours were changed outside SHIP. Ask an administrator to apply its schedule again."), "its logonHours were changed outside SHIP");
+            }
+
             (known.Written, known.HasWritten) = (desired, true);
             return await actions.SaveThenAsync(change, before, () => actions.WriteHoursAsync(change.Actor.Account, kid, desired, ct), string.Empty);
         }, cancellationToken);

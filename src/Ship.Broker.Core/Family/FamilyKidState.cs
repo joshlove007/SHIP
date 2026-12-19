@@ -24,7 +24,7 @@ public sealed class FamilyKidState
     /// <summary>logonHours as SHIP last wrote it (normalized hex), null for any time; only meaningful with <see cref="HasWritten"/>.</summary>
     public string? Written { get; set; }
 
-    /// <summary>Who background writes run as: whoever last set the hours or granted an extension.</summary>
+    /// <summary>Who the scheduler writes the hours as when the week changes them: whoever last applied them (never an extension's grantor).</summary>
     public FamilyActor? Actor { get; set; }
 
     /// <summary>When the extension was granted: the hours it adds are the ones from here to <see cref="ExtensionUntil"/>.</summary>
@@ -32,6 +32,7 @@ public sealed class FamilyKidState
 
     public DateTimeOffset? ExtensionUntil { get; set; }
 
+    /// <summary>Who granted the extension: the scheduler takes it back as them. Kept after it ended until that's done.</summary>
     public FamilyActor? ExtendedBy { get; set; }
 
     public DateTimeOffset? PausedAt { get; set; }

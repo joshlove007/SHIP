@@ -8,7 +8,8 @@ namespace Ship.Broker.Core.Family;
 /// <see cref="FamilyOperations.Extend"/>: more time for a kid whose hours SHIP manages, "30 more minutes" or "until 22:00
 /// tonight", at most <see cref="FamilyPolicy.MaxExtension"/> from now. The hours it needs are added to logonHours as the
 /// parent or admin (S4U); the scheduler takes them back when it ends, as the same person, and bedtime (when on) lets the kid
-/// in until then. A new extension replaces the one before. Refused while the account's hours were changed outside SHIP.
+/// in until then. The hours' own writes (daylight saving time) still run as the admin who applied them. A new extension
+/// replaces the one before. Refused while the account's hours were changed outside SHIP.
 /// </summary>
 public sealed class FamilyExtendOperation(FamilyActions actions) : IDirectoryWriteOperation
 {
@@ -65,7 +66,7 @@ public sealed class FamilyExtendOperation(FamilyActions actions) : IDirectoryWri
             }
 
             var before = change.State.ToJson();
-            (known.ExtensionFrom, known.ExtensionUntil, known.ExtendedBy, known.Actor, known.RetryAfter, known.Problem) = (now, until, change.Actor.Actor, change.Actor.Actor, null, null);
+            (known.ExtensionFrom, known.ExtensionUntil, known.ExtendedBy, known.RetryAfter, known.Problem) = (now, until, change.Actor.Actor, null, null);
             var desired = FamilyHours.Desired(known, change.Policy, change.Zone, now, out _);
             (known.Written, known.HasWritten) = (desired, true);
             return await actions.SaveThenAsync(change, before, () => actions.WriteHoursAsync(change.Actor.Account, kid, desired, ct), $" until {until:u}");

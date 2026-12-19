@@ -7,7 +7,9 @@ namespace Ship.Broker.Core.Family;
 /// <see cref="FamilyOperations.Pause"/>: pausing disables the kid's account now, as the parent or admin (S4U), and SHIP
 /// remembers who paused it; unpausing enables it again. Only an account paused here can be unpaused here: one disabled by
 /// someone else (an administrator in ADUC, say) stays disabled, so a parent can never undo that. When bedtime is on for the
-/// kid and their hours haven't started, unpausing leaves the account disabled until they do.
+/// kid and their hours haven't started, unpausing leaves the account disabled until they do (not while the hours were changed
+/// outside SHIP: bedtime doesn't follow the schedule then). A pause or unpause with nothing to write still needs the parent's
+/// own right to write userAccountControl.
 /// </summary>
 public sealed class FamilyPauseOperation(FamilyActions actions) : IDirectoryWriteOperation
 {
@@ -71,7 +73,7 @@ public sealed class FamilyPauseOperation(FamilyActions actions) : IDirectoryWrit
             {
                 (known.PausedAt, known.PausedBy) = (null, null);
                 // Bedtime takes over again: the account stays off until the kid's hours start.
-                if (change.Policy.Bedtime && known.Bedtime && FamilyHours.AllowedAt(known, change.Policy, change.Zone, change.Now) == false)
+                if (change.Policy.Bedtime && known.Bedtime && !known.HoursStopped && FamilyHours.AllowedAt(known, change.Policy, change.Zone, change.Now) == false)
                 {
                     known.AtBedtime = true;
                     disable = true;

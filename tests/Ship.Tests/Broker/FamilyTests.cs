@@ -16,7 +16,7 @@ public class FamilyTests
     private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly FakeDirectory _directory = new();
     private readonly FakeLogCollector _logs = new();
-    private readonly InMemoryFamilyStore _store = new();
+    private readonly TestStore _store = new();
     private readonly Dictionary<string, string?> _policy = new()
     {
         ["Admin:Group"] = FakeDirectory.AdminGroup,
@@ -362,5 +362,191 @@ public class FamilyTests
 
         _directory.FamilyAvailable = false;
         Assert.Equal(FamilyErrorCodes.Disabled, (await SendAsync(FamilyOperations.AdminOverview, admin)).ErrorCode);
+    }
+
+    [Fact]
+    public async Task A_cancelled_change_puts_back_what_SHIP_remembers()
+    {
+        var session = await SignInAsync();
+        Assert.True((await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), true))).Success);
+
+        // Cancelled before the directory is asked: the pause SHIP saved first must not be forgotten.
+        _directory.BeforeNextModify = () => throw new OperationCanceledException();
+        try
+        {
+            await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), false));
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        Assert.True(Disabled(_emma));
+        Assert.True(FamilyState.Parse(_store.Read()).Kids[_emma].Paused);
+        Assert.True((await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), false))).Success);
+        Assert.False(Disabled(_emma));
+    }
+
+    [Fact]
+    public async Task A_change_that_would_remember_too_many_kids_is_refused_before_anything_is_written()
+    {
+        var full = new FamilyState();
+        for (var i = 0; i < FamilyState.MaxKids; i++)
+        {
+            full.Kids[Guid.NewGuid()] = new FamilyKidState { Sid = $"S-1-5-21-1-2-3-{100_000 + i}", Bedtime = true };
+        }
+
+        _store.Write(full.ToJson());
+        var session = await SignInAsync();
+        var refused = await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), true));
+        Assert.Equal(BrokerErrorCodes.BrokerError, refused.ErrorCode);
+        Assert.False(Disabled(_emma));
+        Assert.Equal(FamilyState.MaxKids, FamilyState.Parse(_store.Read()).Kids.Count);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7674);
+    }
+
+    [Fact]
+    public async Task Changes_with_nothing_to_write_still_need_the_parents_own_rights()
+    {
+        // 20:10 Thursday: 30 more minutes stays inside School nights, so logonHours already allows it.
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 17, 20, 10, 0, TimeSpan.Zero));
+        await ApplyScheduleAsync(_emma, bedtime: true);
+        var hours = LogonHours(_emma);
+        _directory.Object(_emma).DenyWrite.Add("logonHours");
+        var session = await SignInAsync();
+        var extend = await SendAsync(FamilyOperations.Extend, new FamilyExtendRequest(session, _emma.ToString("D"), Minutes: 30));
+        Assert.Equal(AdminErrorCodes.AccessDenied, extend.ErrorCode);
+        Assert.Null(FamilyState.Parse(_store.Read()).Kids[_emma].ExtensionUntil);
+        Assert.Equal(hours, LogonHours(_emma));
+
+        // At bedtime the account is disabled already, so pausing it writes nothing.
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 17, 21, 0, 0, TimeSpan.Zero));
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        Assert.True(Disabled(_emma));
+        _directory.Object(_emma).DenyWrite.Add("userAccountControl");
+        var pause = await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), true));
+        Assert.Equal(AdminErrorCodes.AccessDenied, pause.ErrorCode);
+        var known = FamilyState.Parse(_store.Read()).Kids[_emma];
+        Assert.False(known.Paused);
+        Assert.True(known.AtBedtime);
+    }
+
+    [Fact]
+    public async Task Ending_extra_time_leaves_hours_changed_outside_SHIP_alone()
+    {
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 17, 20, 40, 0, TimeSpan.Zero));
+        await ApplyScheduleAsync(_emma);
+        var session = await SignInAsync();
+        Assert.True((await SendAsync(FamilyOperations.Extend, new FamilyExtendRequest(session, _emma.ToString("D"), Minutes: 30))).Success);
+
+        var outside = new string('F', 40) + "00";
+        _directory.Object(_emma).Values["logonHours"] = [outside];
+        var refused = await SendAsync(FamilyOperations.EndExtension, new FamilyKidRequest(session, _emma.ToString("D")));
+        Assert.Equal(FamilyErrorCodes.ExtensionRefused, refused.ErrorCode);
+        Assert.Equal(outside, LogonHours(_emma));
+    }
+
+    [Fact]
+    public async Task More_time_doesnt_change_who_the_week_s_rewrites_run_as()
+    {
+        _policy["Family:TimeZone"] = "America/Chicago";
+        // Wednesday 10 March 2027, 20:40 in Chicago: the week before daylight saving time starts.
+        _time.SetUtcNow(new DateTimeOffset(2027, 3, 11, 2, 40, 0, TimeSpan.Zero));
+        await ApplyScheduleAsync(_emma);
+        var session = await SignInAsync();
+        Assert.True((await SendAsync(FamilyOperations.Extend, new FamilyExtendRequest(session, _emma.ToString("D"), Minutes: 30))).Success);
+
+        // The parent takes the extension back, then stops being the kid's parent.
+        _time.Advance(TimeSpan.FromMinutes(31));
+        _directory.AdminCalls.Clear();
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([$"modify {_emma} logonHours by {Pam}"], _directory.AdminCalls.Where(call => call.StartsWith("modify", StringComparison.Ordinal)));
+        _directory.Object(_emma).Values.Remove("manager");
+
+        // Daylight saving time: the hours are written again as the admin who applied them.
+        _time.SetUtcNow(new DateTimeOffset(2027, 3, 14, 12, 0, 0, TimeSpan.Zero));
+        _directory.AdminCalls.Clear();
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([$"modify {_emma} logonHours by josh.lovelace"], _directory.AdminCalls.Where(call => call.StartsWith("modify", StringComparison.Ordinal)));
+        Assert.Null(FamilyState.Parse(_store.Read()).Kids[_emma].Problem);
+    }
+
+    [Fact]
+    public async Task Bedtime_saves_that_it_disabled_a_kid_before_it_does()
+    {
+        await ApplyScheduleAsync(_emma, bedtime: true);
+        _store.FailWrites = true;
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 17, 21, 0, 0, TimeSpan.Zero));
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(_directory.BedtimeCalls);
+        Assert.False(Disabled(_emma));
+
+        _store.FailWrites = false;
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 17, 21, 20, 0, TimeSpan.Zero));
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        Assert.True(Disabled(_emma));
+        Assert.True(FamilyState.Parse(_store.Read()).Kids[_emma].AtBedtime);
+
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 18, 8, 0, 0, TimeSpan.Zero));
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        Assert.False(Disabled(_emma));
+    }
+
+    [Fact]
+    public async Task Bedtime_leaves_a_kid_disabled_while_its_hours_cant_be_worked_out()
+    {
+        await ApplyScheduleAsync(_emma, bedtime: true);
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 17, 21, 0, 0, TimeSpan.Zero));
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        Assert.True(Disabled(_emma));
+
+        // One of its schedules is gone from the settings (here: renamed in what SHIP remembers).
+        var state = FamilyState.Parse(_store.Read());
+        state.Kids[_emma].Schedules = ["School nights", "Holidays"];
+        _store.Write(state.ToJson());
+
+        _directory.BedtimeCalls.Clear();
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 18, 8, 0, 0, TimeSpan.Zero));
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(_directory.BedtimeCalls);
+        Assert.True(Disabled(_emma));
+        var admin = await SignInAsync("josh.lovelace");
+        var overview = (await SendAsync(FamilyOperations.AdminOverview, admin)).PayloadAs<FamilyAdminOverview>()!;
+        Assert.Equal(FamilyScheduler.ScheduleGoneProblem, Assert.Single(overview.Kids).Problem);
+    }
+
+    [Fact]
+    public async Task Bedtime_stops_following_the_schedule_once_the_hours_are_changed_outside_SHIP()
+    {
+        await ApplyScheduleAsync(_emma, bedtime: true);
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 17, 21, 0, 0, TimeSpan.Zero));
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        Assert.True(Disabled(_emma));
+
+        // An administrator denies every hour in ADUC: the morning doesn't enable the account.
+        _directory.Object(_emma).Values["logonHours"] = [new string('0', 42)];
+        _directory.BedtimeCalls.Clear();
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 18, 8, 0, 0, TimeSpan.Zero));
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(_directory.BedtimeCalls);
+        Assert.True(Disabled(_emma));
+        Assert.True(FamilyState.Parse(_store.Read()).Kids[_emma].HoursStopped);
+
+        // Once an admin applies its hours again, bedtime enables what it disabled.
+        await ApplyScheduleAsync(_emma, bedtime: true);
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([$"enable {_emma:D}"], _directory.BedtimeCalls);
+        Assert.False(Disabled(_emma));
+    }
+
+    /// <summary>The state in memory, with writes that can be made to fail like a full disk.</summary>
+    private sealed class TestStore : IFamilyStore
+    {
+        private string? _text;
+
+        public bool FailWrites { get; set; }
+
+        public string? Read() => _text;
+
+        public void Write(string text) => _text = FailWrites ? throw new IOException("The disk is full.") : text;
     }
 }
