@@ -68,6 +68,7 @@ builder.Services.AddSingleton<AdminCapabilitiesCache>();
 builder.Services.AddScoped<AdminClient>();
 builder.Services.AddSingleton<HelpdeskCapabilitiesCache>();
 builder.Services.AddScoped<HelpdeskClient>();
+builder.Services.AddScoped<FamilyClient>();
 builder.Services.AddScoped<Ship.Portal.Components.Admin.DirectoryChanges>();
 builder.Services.AddScoped<Ship.Portal.Components.Admin.AdminShell>();
 builder.AddShipSettings(hosting.GetDataPath(builder.Environment.ContentRootPath));

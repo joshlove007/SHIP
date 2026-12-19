@@ -56,12 +56,14 @@ builder.Services.AddSavedQueryFile();
 builder.Services.AddEventLogAudit();
 builder.Services.AddReminderStateFile();
 builder.Services.AddCleanupStateFile();
+builder.Services.AddFamilyStateFile();
 builder.Services.AddSmtpMail();
 builder.Services.AddShipBrokerCore(policy);
 builder.Services.AddSingleton<BrokerChannelClient>();
 builder.Services.AddHostedService<BrokerService>();
 builder.Services.AddHostedService<NotificationService>();
 builder.Services.AddHostedService<CleanupService>();
+builder.Services.AddHostedService<FamilyService>();
 builder.Services.AddHostedService<AuditForwardingService>();
 
 await builder.Build().RunAsync();
