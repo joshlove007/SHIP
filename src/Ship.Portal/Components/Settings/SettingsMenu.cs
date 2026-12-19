@@ -32,6 +32,7 @@ public static class SettingsMenu
     private static readonly Dictionary<string, (string Group, string Icon, string Words)> Known = new(StringComparer.OrdinalIgnoreCase)
     {
         [General] = ("Site", Icons.Material.Outlined.Palette, "branding logo site name tagline accent color colour look theme appearance"),
+        ["AppTiles"] = ("Site", Icons.Material.Outlined.Apps, "app tiles apps shortcuts links launcher home page icons favicon jellyfin immich vaultwarden"),
 
         ["EntraSignIn"] = ("Sign-in & security", Icons.Material.Outlined.Login, "entra azure microsoft sso single sign-on oidc openid app registration"),
         ["Authenticator"] = ("Sign-in & security", Icons.Material.Outlined.PhonelinkLock, "mfa 2fa two-factor second factor totp otp authenticator app"),

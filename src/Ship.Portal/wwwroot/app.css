@@ -4449,6 +4449,80 @@ html .ship-query-run:focus-visible {
   flex: 0 0 auto;
 }
 
+/* App tiles: links to the household's other apps under Home's own tiles (B9), and their icon picker in Settings. The tiles
+   themselves use Home's .ship-tile look. */
+.ship-apps {
+  margin-top: 2.5rem;
+}
+
+.ship-apps .ship-apps-heading {
+  margin-bottom: 1rem;
+}
+
+.ship-apps .ship-apps-category {
+  margin: 1.5rem 0 .75rem;
+  font-weight: 600;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-apps .ship-apps-category:first-of-type {
+  margin-top: 0;
+}
+
+.ship-app-icon-image {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.ship-app-icon-letter {
+  font-weight: 700;
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.ship-app-icon-editor {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+}
+
+.ship-app-icon-row,
+.ship-app-icon-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem;
+}
+
+.ship-app-icon-preview {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: var(--mud-palette-primary);
+  background: color-mix(in srgb, var(--mud-palette-primary) 12%, transparent);
+}
+
+.ship-app-icon-select {
+  flex: 0 1 260px;
+  min-width: 200px;
+}
+
+.ship-app-icon-option {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.ship-password-apps {
+  margin-top: .75rem;
+}
+
 /* Admin workflows (UI P5). */
 
 /* A list's rows from an older search, still on screen while the new one loads: dimmed, and their actions are off. */

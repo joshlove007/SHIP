@@ -89,6 +89,38 @@ public class DevHarness
             ["Profile:VerifyRecoveryEmail"] = "Required",
             ["People:Enabled"] = "true",
             ["People:ExcludeGroups:0"] = FakeDirectory.ServiceAccountsGroup,
+            // App tiles on Home: Josh sees the family's apps and the router (Parents); Jellyfin and Wi-Fi use the same password.
+            ["AppTiles:AllowPrivateNetwork"] = "true",
+            ["AppTiles:Tiles:0:Name"] = "Jellyfin",
+            ["AppTiles:Tiles:0:Url"] = "https://jellyfin.example.test",
+            ["AppTiles:Tiles:0:Description"] = "Movies and TV",
+            ["AppTiles:Tiles:0:Category"] = "Media",
+            ["AppTiles:Tiles:0:Icon"] = "builtin:movie",
+            ["AppTiles:Tiles:0:UsesPassword"] = "true",
+            ["AppTiles:Tiles:1:Name"] = "Immich",
+            ["AppTiles:Tiles:1:Url"] = "https://photos.example.test",
+            ["AppTiles:Tiles:1:Description"] = "Family photos",
+            ["AppTiles:Tiles:1:Category"] = "Media",
+            ["AppTiles:Tiles:1:Icon"] = "builtin:photo",
+            ["AppTiles:Tiles:2:Name"] = "Vaultwarden",
+            ["AppTiles:Tiles:2:Url"] = "https://vault.example.test",
+            ["AppTiles:Tiles:2:Description"] = "Passwords",
+            ["AppTiles:Tiles:2:Category"] = "Tools",
+            ["AppTiles:Tiles:2:Icon"] = "builtin:password",
+            ["AppTiles:Tiles:2:Groups:0"] = "Family",
+            ["AppTiles:Tiles:3:Name"] = "Wi-Fi",
+            ["AppTiles:Tiles:3:Url"] = "http://192.168.1.2",
+            ["AppTiles:Tiles:3:Description"] = "Guest network and devices",
+            ["AppTiles:Tiles:3:Category"] = "Tools",
+            ["AppTiles:Tiles:3:Icon"] = "builtin:wifi",
+            ["AppTiles:Tiles:3:UsesPassword"] = "true",
+            ["AppTiles:Tiles:4:Name"] = "Router",
+            ["AppTiles:Tiles:4:Url"] = "http://192.168.1.1",
+            ["AppTiles:Tiles:4:Category"] = "Tools",
+            ["AppTiles:Tiles:4:Groups:0"] = "Parents",
+            ["AppTiles:Tiles:5:Name"] = "Organizr",
+            ["AppTiles:Tiles:5:Url"] = "https://organizr.example.test",
+            ["AppTiles:Tiles:5:Groups:0"] = "Kids",
             // Password rules on every new-password form; the breach check asks an in-memory stand-in, never the internet.
             ["PasswordRules:MinimumLength"] = "12",
             ["PasswordRules:RejectAccountNames"] = "true",
@@ -214,6 +246,8 @@ public class DevHarness
         // The helpdesk: kim.helpdesk can help Ann and Bob (Josh is an admin, Dana protected), checking them by code or questions.
         var kim = portal.Directory.Add("1500", "kim.helpdesk", "kim@personal.example", groups: [FakeDirectory.DomainUsers, FakeDirectory.Helpdesk], container: "OU=IT,DC=example,DC=test");
         portal.Directory.GroupMembers[FakeDirectory.HelpdeskGroup] = [kim.Sid];
+        portal.Directory.GroupMembers["Family"] = [FakeDirectory.Josh.Sid];
+        portal.Directory.GroupMembers["Parents"] = [FakeDirectory.Josh.Sid];
         portal.Directory.AddHelpdeskTarget(FakeDirectory.Ann, "ann@personal.example");
         portal.Directory.AddHelpdeskTarget(FakeDirectory.LockedBob, "bob@personal.example");
         portal.Directory.AddHelpdeskTarget(FakeDirectory.JoshAsTarget, FakeDirectory.JoshRecoveryEmail, groups: [FakeDirectory.DomainUsers, FakeDirectory.AdminGroupSid]);

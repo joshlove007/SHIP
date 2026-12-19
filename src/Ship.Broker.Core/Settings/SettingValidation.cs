@@ -140,6 +140,8 @@ internal static partial class SettingValidation
                     return $"\"{text}\" isn't an attribute name, for example mobile.";
                 case SettingEditorKind.Group when text.Contains('=', StringComparison.Ordinal) && !LooksLikeDistinguishedName(text):
                     return $"\"{text}\" isn't a group name or a distinguished name.";
+                case SettingEditorKind.AppIcon when !Ship.Core.AppTiles.AppTileIcons.IsValid(text):
+                    return "Choose a built-in icon, upload an image or use the site's own icon.";
             }
         }
 

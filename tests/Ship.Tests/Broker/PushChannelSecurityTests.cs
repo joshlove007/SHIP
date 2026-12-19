@@ -28,20 +28,94 @@ public sealed class PushChannelSecurityTests : IDisposable
 
     private Task<BrokerResponse> SendAsync(string operation, object payload) => Broker.SendAsync(_time, operation, payload);
 
-    private async Task<SettingsSection> SectionAsync(SessionRequest session)
+    private async Task<SettingsSection> SectionAsync(SessionRequest session, string section = PushChannelsPolicy.SectionName)
     {
-        var response = await SendAsync(SettingsOperations.Get, new SettingsGetRequest(session, PushChannelsPolicy.SectionName));
+        var response = await SendAsync(SettingsOperations.Get, new SettingsGetRequest(session, section));
         Assert.True(response.Success, response.ErrorMessage);
         return Assert.Single(response.PayloadAs<SettingsOverview>()!.Details);
     }
 
-    private async Task<SettingsUpdateResult> SaveAsync(SessionRequest session, object values, params SettingSecretChange[] secrets)
+    private Task<SettingsUpdateResult> SaveAsync(SessionRequest session, object values, params SettingSecretChange[] secrets) =>
+        SaveSectionAsync(session, PushChannelsPolicy.SectionName, values, secrets);
+
+    private async Task<SettingsUpdateResult> SaveSectionAsync(SessionRequest session, string section, object values, params SettingSecretChange[] secrets)
     {
-        var version = (await SectionAsync(session)).Version;
+        var version = (await SectionAsync(session, section)).Version;
         var response = await SendAsync(SettingsOperations.Update,
-            new SettingsUpdateRequest(session, PushChannelsPolicy.SectionName, version, JsonSerializer.SerializeToElement(values), secrets));
+            new SettingsUpdateRequest(session, section, version, JsonSerializer.SerializeToElement(values), secrets));
         Assert.True(response.Success, response.ErrorMessage);
         return response.PayloadAs<SettingsUpdateResult>()!;
+    }
+
+    [Fact]
+    public async Task Push_destinations_never_share_the_attribute_authenticators_or_answers_are_kept_in()
+    {
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Authenticator": { "Attribute": "extensionAttribute10" }, "SecurityQuestions": { "Attribute": "extensionAttribute11" } }""");
+        var session = await Broker.SignInAsync(_time);
+
+        foreach (var taken in new[] { "extensionAttribute10", "EXTENSIONATTRIBUTE11" })
+        {
+            var refused = await SaveAsync(session, new Dictionary<string, object?> { ["Storage"] = "DirectoryAttribute", ["Attribute"] = taken });
+            Assert.Equal(["Attribute"], refused.Errors.Select(error => error.Field));
+        }
+
+        Assert.Empty((await SaveAsync(session, new Dictionary<string, object?> { ["Storage"] = "DirectoryAttribute", ["Attribute"] = "extensionAttribute12" })).Errors);
+
+        // And the other way round, once push destinations are there.
+        var authenticator = await SaveSectionAsync(session, "Authenticator", new Dictionary<string, object?> { ["Attribute"] = "extensionAttribute12" });
+        var questions = await SaveSectionAsync(session, "SecurityQuestions", new Dictionary<string, object?> { ["Attribute"] = "ExtensionAttribute12" });
+        Assert.Equal(["Attribute"], authenticator.Errors.Select(error => error.Field));
+        Assert.Equal(["Attribute"], questions.Errors.Select(error => error.Field));
+    }
+
+    [Fact]
+    public async Task A_destination_is_never_written_to_the_authenticator_attribute_even_when_policy_json_says_so()
+    {
+        _file.Write("""
+            { "Admin": { "Group": "SHIP Admins" }, "Authenticator": { "Attribute": "extensionAttribute10" },
+              "PushChannels": { "Storage": "DirectoryAttribute", "Attribute": "extensionAttribute10", "GotifyEnabled": true, "GotifyServer": "https://gotify.example.test" } }
+            """);
+        var session = await Broker.SignInAsync(_time);
+        Assert.True((await SendAsync(PushChannelOperations.SendCode, new PushCodeRequest(session, "Gotify", "AKsd8-L2mqz.abc"))).Success);
+
+        var confirmed = await SendAsync(PushChannelOperations.Confirm, new PushConfirmRequest(session, "Gotify", "AKsd8-L2mqz.abc", FakePush.CodeIn(await _push.NextAsync())));
+
+        Assert.Equal(PushChannelErrorCodes.NotSaved, confirmed.ErrorCode);
+        Assert.DoesNotContain(_directory.AuthenticatorWrites, write => write.Contains("extensionAttribute10", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task Pushover_or_Telegram_tokens_cant_be_cleared_while_the_channel_stays_on()
+    {
+        var session = await Broker.SignInAsync(_time);
+        Assert.Empty((await SaveAsync(session, new Dictionary<string, object?> { ["TelegramEnabled"] = true },
+            new SettingSecretChange("TelegramToken", "123456789:AAE-fakeBotTokenForTestsOnly_0123"))).Errors);
+
+        var cleared = await SaveAsync(session, new Dictionary<string, object?> { ["TelegramEnabled"] = true }, new SettingSecretChange("TelegramToken", null));
+        Assert.Equal(["TelegramToken"], cleared.Errors.Select(error => error.Field));
+        Assert.NotNull(_push.Tokens[PushChannelKind.Telegram].Password);
+
+        Assert.Empty((await SaveAsync(session, new Dictionary<string, object?> { ["TelegramEnabled"] = false }, new SettingSecretChange("TelegramToken", null))).Errors);
+        Assert.Null(_push.Tokens[PushChannelKind.Telegram].Password);
+    }
+
+    [Fact]
+    public async Task A_token_file_that_cant_be_read_is_reported_as_a_failed_send()
+    {
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "PushChannels": { "NtfyEnabled": true, "NtfyServer": "https://ntfy.example.test" } }""");
+        _push.Tokens[PushChannelKind.Ntfy].Save(Token, PushSecrets.Endpoint(PushChannelKind.Ntfy, new PushChannelsPolicy { NtfyServer = "https://ntfy.example.test" }));
+        _push.Tokens[PushChannelKind.Ntfy].FailLoads = true;
+        var session = await Broker.SignInAsync(_time);
+
+        var sent = await SendAsync(PushChannelOperations.SendCode, new PushCodeRequest(session, "Ntfy", "a-long-enough-topic"));
+        var again = await SendAsync(PushChannelOperations.SendCode, new PushCodeRequest(session, "Ntfy", "a-long-enough-topic"));
+
+        Assert.Equal(PushChannelErrorCodes.SendFailed, sent.ErrorCode);
+        // The code was taken back, so asking again isn't refused as too soon.
+        Assert.Equal(PushChannelErrorCodes.SendFailed, again.ErrorCode);
+        Assert.Empty(_push.Calls);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6424 && record.Message.Contains("CryptographicException", StringComparison.Ordinal));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6402);
     }
 
     [Fact]
@@ -109,6 +183,24 @@ public sealed class PushChannelSecurityTests : IDisposable
         Assert.True(started.Success);
         Assert.Equal(2, await _push.CountAfterSettlingAsync());
         Assert.DoesNotContain(_push.Calls, call => call.Uri.Host == "gotify.elsewhere.test");
+    }
+
+    [Fact]
+    public async Task A_destination_on_a_channel_that_was_turned_off_is_shown_as_needing_set_up_again()
+    {
+        const string Before = """{ "Admin": { "Group": "SHIP Admins" }, "PushChannels": { "NtfyEnabled": true, "GotifyEnabled": true, "GotifyServer": "https://gotify.example.test" } }""";
+        _file.Write(Before);
+        var session = await Broker.SignInAsync(_time);
+        Assert.True((await SendAsync(PushChannelOperations.SendCode, new PushCodeRequest(session, "Gotify", "AKsd8-L2mqz.abc"))).Success);
+        var confirmed = await SendAsync(PushChannelOperations.Confirm, new PushConfirmRequest(session, "Gotify", "AKsd8-L2mqz.abc", FakePush.CodeIn(await _push.NextAsync())));
+        Assert.NotNull(confirmed.PayloadAs<PushChannelStatus>()!.Current);
+
+        _file.Edit(Before.Replace("\"GotifyEnabled\": true", "\"GotifyEnabled\": false", StringComparison.Ordinal));
+        var mine = (await SendAsync(PushChannelOperations.Mine, session)).PayloadAs<PushChannelStatus>()!;
+
+        Assert.True(mine.Enabled);
+        Assert.Null(mine.Current);
+        Assert.True(mine.Unreadable);
     }
 
     [Fact]

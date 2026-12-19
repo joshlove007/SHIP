@@ -37,6 +37,10 @@
             </MudSelect>
             break;
 
+        case SettingKind.Text when Field.Editor == SettingEditorKind.AppIcon:
+            <AppIconEditor Field="Field" Values="Values" Path="@Path" Error="@Error" />
+            break;
+
         case SettingKind.Text when PickerKind is { } kind:
             <DirectoryPicker Kind="kind" Label="@Field.Label" Value="@SettingValueText.Text(Node)" ValueChanged="value => Set(Text(value))" Error="@Error" />
             break;
