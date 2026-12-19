@@ -26,6 +26,18 @@ public class AdminPortalTests
         Assert.Equal(kept, Ship.Portal.Components.Pages.Admin.QueryRun.ErrorForRoute("That query doesn't exist.", canRetry, routeChanged));
     }
 
+    // Monday 08:00 is cell 32. Wide grid: hours run across; sideways (phones): hours run down, days across.
+    [Theory]
+    [InlineData("ArrowRight", false, 33)]
+    [InlineData("ArrowDown", false, 56)]
+    [InlineData("ArrowRight", true, 56)]
+    [InlineData("ArrowDown", true, 33)]
+    [InlineData("ArrowLeft", true, 8)]
+    [InlineData("ArrowUp", true, 31)]
+    [InlineData("End", true, 47)]
+    public void The_logon_hours_arrow_keys_follow_the_grid_on_screen(string key, bool sideways, int next) =>
+        Assert.Equal(next, Ship.Portal.Components.Admin.LogonHoursDialog.NextCell(32, key, sideways));
+
     [Fact]
     public void A_new_object_is_only_created_with_the_options_of_the_destination_shown()
     {
@@ -162,6 +174,23 @@ public class AdminPortalTests
         Assert.Equal(HttpStatusCode.OK, profile.StatusCode);
         Assert.DoesNotContain("aria-label=\"Directory admin\"", home, StringComparison.Ordinal);
         Assert.Empty(portal.Directory.AdminCalls);
+    }
+
+    [Fact]
+    public async Task Without_a_live_connection_the_phone_account_menu_still_signs_out_and_switches_dark_mode()
+    {
+        // Every page is plain HTML until its connection starts, and some (the recovery codes) stay that way.
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = await SignInAsync(portal);
+        var home = await browser.GetStringAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        var start = home.IndexOf("<details class=\"ship-account-static\"", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        var menu = home[start..home.IndexOf("</details>", start, StringComparison.Ordinal)];
+        Assert.Contains("href=\"/me\"", menu, StringComparison.Ordinal);
+        Assert.Contains("action=\"/theme\"", menu, StringComparison.Ordinal);
+        Assert.Contains("action=\"/auth/signout\"", menu, StringComparison.Ordinal);
+        Assert.Equal(2, menu.Split("__RequestVerificationToken").Length - 1);
     }
 
     [Fact]

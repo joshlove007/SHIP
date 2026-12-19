@@ -4,14 +4,14 @@
 {
     <MudTooltip Text="Directory admin">
         <MudButton Href="/admin/users" Color="Color.Inherit" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AdminPanelSettings"
-                   Class="ship-user-button" aria-label="Directory admin">
-            <span class="ship-hide-sm">Admin</span>
+                   Class="ship-user-button ship-appnav-link" aria-label="Directory admin" aria-current="@(AppNav.IsCurrent(Path, "admin") ? "page" : null)">
+            <span class="ship-appnav-label">Admin</span>
         </MudButton>
     </MudTooltip>
     <MudTooltip Text="Settings">
         <MudButton Href="/settings" Color="Color.Inherit" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.Settings"
-                   Class="ship-user-button" aria-label="Settings">
-            <span class="ship-hide-sm">Settings</span>
+                   Class="ship-user-button ship-appnav-link" aria-label="Settings" aria-current="@(AppNav.IsCurrent(Path, "settings") ? "page" : null)">
+            <span class="ship-appnav-label">Settings</span>
         </MudButton>
     </MudTooltip>
 }
@@ -19,6 +19,10 @@
 @code {
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    /// <summary>The current address (<see cref="AppNav.PathOf"/>), so the link to the section you're in is marked.</summary>
+    [Parameter]
+    public string Path { get; set; } = string.Empty;
 
     private bool _isAdmin;
 
