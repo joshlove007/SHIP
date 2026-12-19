@@ -68,7 +68,11 @@ public enum SetupAdminState
 /// <summary>Payload of <see cref="SetupOperations.Status"/>' answer.</summary>
 /// <param name="Problem">Why policy.json can't be read, for <see cref="SetupAdminState.PolicyProblem"/>.</param>
 /// <param name="RecentSignInUntil">Until when this session may choose the admin group without signing in again.</param>
-public sealed record SetupStatus(SetupAdminState AdminGroup, string? Problem = null, DateTimeOffset? RecentSignInUntil = null);
+/// <param name="SuggestedGroup">
+/// For <see cref="SetupAdminState.Claimable"/>: the name of the domain's Domain Admins group (RID 512), whatever the domain's
+/// language calls it, to suggest as the admin group; null when it couldn't be found.
+/// </param>
+public sealed record SetupStatus(SetupAdminState AdminGroup, string? Problem = null, DateTimeOffset? RecentSignInUntil = null, string? SuggestedGroup = null);
 
 /// <summary>Payload of <see cref="SetupOperations.SearchGroups"/>.</summary>
 public sealed record SetupGroupSearchRequest(SessionRequest Session, string? Query)

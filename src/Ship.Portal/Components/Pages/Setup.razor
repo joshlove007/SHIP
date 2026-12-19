@@ -25,7 +25,8 @@
     SHIP can connect to the directory itself over LDAP instead.
 </MudText>
 
-<MudGrid Spacing="3">
+@* Hidden while the page reloads itself to be worked out from a request of its own (see OnInitialized). *@
+<MudGrid Spacing="3" hidden="@_reloading">
     <MudItem xs="12" md="7">
         @if (!SetupCode.IsSetupOpen && LdapMode.IsConfigured)
         {
@@ -168,7 +169,7 @@
                 }
                 else
                 {
-                    <DirectLdapSetupForm Client="@Client" UnlockedWith="@_unlockedWith" OnConnected="OnLdapConnected" Picked="@_picked" />
+                    <DirectLdapSetupForm Client="@Client" UnlockedWith="@_unlockedWith" OnConnected="OnLdapConnected" Picked="@_picked" PickedBySearch="_pickedBySearch" />
                 }
             }
             else
@@ -177,7 +178,7 @@
                     <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Install the broker</MudText>
                     @if (_token is not null && _install == InstallPath.Remote)
                     {
-                        <RemoteInstallForm Token="@_token" Client="@Client" UnlockedWith="@_unlockedWith" Host="@_picked?.HostName" />
+                        <RemoteInstallForm Token="@_token" Client="@Client" UnlockedWith="@_unlockedWith" Host="@_picked?.HostName" HostBySearch="_pickedBySearch" />
                         <MudButton Variant="Variant.Text" Size="Size.Small" Class="mt-3" OnClick="() => _install = InstallPath.Paste"
                                    StartIcon="@Icons.Material.Outlined.Terminal">Paste a command on the domain controller instead</MudButton>
                     }
@@ -298,6 +299,11 @@
     [PersistentState]
     public long? HomeUnlock { get; set; }
 
+    /// <summary>Whether the page was worked out from a request of its own; not when reached by navigating inside the app.</summary>
+    [PersistentState]
+    public bool FromRequest { get; set; }
+
+    private bool _reloading;
 
     private string Client => ClientAddress ?? "unknown";
 
@@ -336,6 +342,8 @@
     private string? _domain;
     private Ship.Portal.Discovery.DomainControllerSearch? _search;
     private Ship.Portal.Discovery.DomainControllerCandidate? _picked;
+    // Picked by the search itself rather than by the admin: it only fills a field the admin hasn't typed in.
+    private bool _pickedBySearch;
 
     private bool OffersRemoteInstall => Release.IsConfigured && RemoteInstall.IsAvailable;
 
@@ -361,7 +369,11 @@
         CreateEnrollment();
     }
 
-    private void Pick(Ship.Portal.Discovery.DomainControllerCandidate dc) => _picked = dc;
+    private void Pick(Ship.Portal.Discovery.DomainControllerCandidate dc)
+    {
+        _picked = dc;
+        _pickedBySearch = false;
+    }
 
     private Task FindTypedAsync() => FindAsync(_domain);
 
@@ -388,6 +400,7 @@
             if (_picked is null && search.Found.Count == 1)
             {
                 _picked = search.Found[0];
+                _pickedBySearch = true;
             }
         }
         finally
@@ -405,7 +418,10 @@
         if (Unlocked && !_findStarted && HttpContext is null)
         {
             _findStarted = true;
-            await FindAsync(null);
+            // FindAsync has marked the search as running by the time it first waits: show that (and disable Find) meanwhile.
+            var find = FindAsync(null);
+            StateHasChanged();
+            await find;
             StateHasChanged();
         }
     }
@@ -422,6 +438,15 @@
         {
             ClientAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
             HomeUnlock = SetupCode.UnlockFromHomeNetwork(HttpContext);
+            FromRequest = true;
+        }
+        else if (!FromRequest)
+        {
+            // Reached by navigating inside the app (such as Settings' Open setup): the browser's address and the home network
+            // unlock come only from a request, so load the page again as one rather than ask for the code (and throttle wrong
+            // codes) without them.
+            _reloading = true;
+            Navigation.Refresh(forceReload: true);
         }
 
         _unlockedWith ??= HomeUnlock;
