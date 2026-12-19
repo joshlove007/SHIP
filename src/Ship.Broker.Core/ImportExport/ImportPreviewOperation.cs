@@ -11,7 +11,8 @@ namespace Ship.Broker.Core.ImportExport;
 /// the admin (<see cref="ImportRows"/>); nothing changes. Rows that would act on the same object, or create the same names,
 /// as an earlier row are skipped. When anything would change, the plan is kept for this admin to apply.
 /// </summary>
-internal sealed partial class ImportPreviewOperation(ImportExportAccess access, ImportRows rows, ImportPlans plans, ILogger<ImportPreviewOperation> logger) : IBrokerOperation
+internal sealed partial class ImportPreviewOperation(
+    ImportExportAccess access, ImportRows rows, ImportPlans plans, ImportPreviewLimit limit, ILogger<ImportPreviewOperation> logger) : IBrokerOperation
 {
     public string Name => AdminImportExportOperations.Preview;
 
@@ -50,6 +51,14 @@ internal sealed partial class ImportPreviewOperation(ImportExportAccess access, 
         }
 
         works = Distinct(works);
+        var answer = new AdminImportPlan(null, options.Mode, [.. works.Select(work => work.ToRow())], null);
+        // Measured with a plan's id and expiry in it, before a plan is kept, so a preview too large to send keeps nothing.
+        if (!limit.Fits(answer with { PlanId = Guid.Empty, ExpiresAt = DateTimeOffset.MaxValue }))
+        {
+            return access.Refuse(request, admin!, AdminImportExportErrorCodes.TooManyRows,
+                "The preview of this file is too large to send at once. Split the file into smaller ones.", "the preview is larger than a channel message");
+        }
+
         var byLine = input.Rows.ToDictionary(row => row.Line);
         var changes = works.Where(work => work.Action is AdminImportRowAction.Create or AdminImportRowAction.Update).Select(work => (work, byLine[work.Line])).ToList();
         var noChange = works.Count(work => work.Action == AdminImportRowAction.NoChange);
@@ -63,7 +72,7 @@ internal sealed partial class ImportPreviewOperation(ImportExportAccess access, 
 
         var action = plan?.Description ?? (options.Mode == AdminImportMode.CreateUsers ? "create users" : "update objects");
         LogPreviewed(logger, admin!.Account.SamAccountName, action, plan?.Id, changes.Count, noChange, skipped);
-        return BrokerResponse.Ok(request.Id, new AdminImportPlan(plan?.Id, options.Mode, [.. works.Select(work => work.ToRow())], plan?.Expires));
+        return BrokerResponse.Ok(request.Id, answer with { PlanId = plan?.Id, ExpiresAt = plan?.Expires });
     }
 
     /// <summary>

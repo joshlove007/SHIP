@@ -112,7 +112,7 @@ public sealed record AdminExportNextRequest(SessionRequest Session, Guid Export)
 /// <param name="Total">Every object in the export (all parts).</param>
 /// <param name="Truncated">More objects matched than an export holds, so the export stops there.</param>
 /// <param name="LeftOut">Objects that matched but aren't in it: their objectGUID couldn't be read, or their kind isn't allowed.</param>
-/// <param name="Partial">Some values were cut short (an attribute with more values than SHIP reads).</param>
+/// <param name="Partial">Some values were cut short (an attribute with more values than SHIP reads, or an object too large to send whole).</param>
 /// <param name="Next">Fetch the next part with this; null on the last part.</param>
 public sealed record AdminExportPage(
     string Title,

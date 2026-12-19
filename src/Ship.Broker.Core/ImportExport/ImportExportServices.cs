@@ -16,6 +16,7 @@ internal static class ImportExportServices
         services.AddBrokerPolicy<ImportExportPolicy>(policy, ImportExportPolicy.SectionName);
         services.AddSingleton<ImportExportAccess>();
         services.TryAddSingleton(provider => new ExportParts(provider.GetRequiredService<TimeProvider>()));
+        services.TryAddSingleton(ImportPreviewLimit.Default);
         services.AddSingleton<ImportRows>();
         services.AddSingleton<ImportPlans>();
         services.AddSingleton<IBrokerOperation, ImportExportOptionsOperation>();

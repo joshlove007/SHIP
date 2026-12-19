@@ -10,9 +10,10 @@ public static class AdminDirectoryText
 
     /// <summary>
     /// The LDAP filter for a search box entry: a substring match on display name, username, UPN and, unless
-    /// <paramref name="includeMail"/> is false (the searcher isn't shown email addresses), mail.
+    /// <paramref name="includeMail"/> is false (the searcher isn't shown email addresses), mail. Attributes in
+    /// <paramref name="hidden"/> aren't searched, so matching can't reveal their values; with none left nothing matches.
     /// </summary>
-    public static string UserSearchFilter(string? text, bool includeMail = true)
+    public static string UserSearchFilter(string? text, bool includeMail = true, IReadOnlySet<string>? hidden = null)
     {
         text = text?.Trim();
         if (string.IsNullOrEmpty(text))
@@ -21,8 +22,11 @@ public static class AdminDirectoryText
         }
 
         var value = LdapFilter.Escape(text);
-        var mail = includeMail ? $"(mail=*{value}*)" : string.Empty;
-        return $"(&(objectCategory=person)(objectClass=user)(|(displayName=*{value}*)(sAMAccountName=*{value}*)(userPrincipalName=*{value}*){mail}))";
+        string[] searched = includeMail ? ["displayName", "sAMAccountName", "userPrincipalName", "mail"] : ["displayName", "sAMAccountName", "userPrincipalName"];
+        var terms = searched.Where(name => hidden?.Contains(name) != true).Select(name => $"({name}=*{value}*)").ToList();
+        return terms.Count == 0
+            ? "(&(objectCategory=person)(objectClass=user)(!(objectClass=*)))"
+            : $"(&(objectCategory=person)(objectClass=user)(|{string.Concat(terms)}))";
     }
 
     /// <summary>
