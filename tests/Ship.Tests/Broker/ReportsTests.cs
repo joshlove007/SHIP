@@ -1,5 +1,10 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.History;
+using Ship.Broker.Core.PushChannels;
+using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Reports;
 using Ship.Channel;
 
@@ -10,14 +15,27 @@ public sealed class ReportsTests : IDisposable
     private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly FakeDirectory _directory = new();
     private readonly FakeAuditLog _audit;
+    private readonly FakeAuthenticatorFiles _authenticators = new();
+    private readonly FakePush _push = new();
     private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
     private IBrokerRequestHandler? _broker;
+    private IServiceProvider? _services;
 
     public ReportsTests() => _audit = new FakeAuditLog(_time);
 
-    public void Dispose() => _audit.Dispose();
+    public void Dispose()
+    {
+        _audit.Dispose();
+        _push.Dispose();
+    }
 
-    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy, services: _audit.Register);
+    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy, services: services =>
+    {
+        _audit.Register(services);
+        services.AddSingleton<IAuthenticatorStore>(_authenticators);
+        services.AddSingleton<IAuthenticatorKey>(new FixedAuthenticatorKey(5));
+        _push.Register(services);
+    }, built: provider => _services = provider);
 
     private async Task<T> OkAsync<T>(string operation, object payload)
         where T : class
@@ -87,12 +105,15 @@ public sealed class ReportsTests : IDisposable
         _audit.Add(1001, AuditLogLevel.Information, "Sign-in succeeded for ann.", _time.GetUtcNow().AddHours(-1));
         _audit.Add(6006, AuditLogLevel.Information, "Password reset.", _time.GetUtcNow().AddDays(-2));
         _audit.Add(1001, AuditLogLevel.Information, "Too old.", _time.GetUtcNow().AddDays(-40));
+        _audit.Add(1102, AuditLogLevel.Warning, "Sign-in with Microsoft Entra ID refused for ann.", _time.GetUtcNow().AddHours(-2));
+        _audit.Add(1202, AuditLogLevel.Warning, "Sign-in with an authenticator code refused for ann.", _time.GetUtcNow().AddHours(-2));
         var session = await Broker.SignInAsync(_time);
 
         var report = await OkAsync<AdminUsageReport>(AdminReportOperations.Usage, new AdminUsageRequest(session));
 
         Assert.Equal(30, report.Rows.Count);
         Assert.Equal(1, report.Total.Recoveries);
+        Assert.Equal(2, report.Total.FailedSignIns);
         // The sign-in above, and the one this test just made.
         Assert.Equal(2, report.Total.SignIns);
 
@@ -100,6 +121,49 @@ public sealed class ReportsTests : IDisposable
         _broker = null;
         session = await Broker.SignInAsync(_time);
         Assert.Equal(AdminReportErrorCodes.UsageUnavailable, (await Broker.SendAsync(_time, AdminReportOperations.Usage, new AdminUsageRequest(session))).ErrorCode);
+    }
+
+    [Fact]
+    public async Task The_enrollment_report_counts_only_methods_recovery_can_use_and_a_damaged_one_as_unreadable()
+    {
+        _policy["Authenticator:Enabled"] = "true";
+        _policy["SecurityQuestions:Enabled"] = "true";
+        _policy["SecurityQuestions:QuestionsToAsk"] = "2";
+        var (ann, bob) = (FakeDirectory.Ann.Summary, FakeDirectory.LockedBob.Summary);
+        string Answers(int count) => ShipResponseSet.Create(
+            [.. Enumerable.Range(1, count).Select(i => ($"Q {i}", true, $"answer {i}"))], true, _time.GetUtcNow(), new FixedPepper(1), TestBroker.AnswerHashIterations);
+        // Recovery asks two, so one answer isn't enough.
+        _directory.Responses[ann.Sid] = Answers(1);
+        _directory.Responses[bob.Sid] = Answers(2);
+        _directory.Responses[FakeDirectory.Josh.Sid] = "not an answer set";
+        _authenticators.Files[ann.Sid] = ShipOtpFormat.Prefix + "{\"v\":1,\"secret\":\"AAAA\",\"codes\":[]}";
+        var session = await Broker.SignInAsync(_time);
+
+        var report = await OkAsync<AdminEnrollmentReport>(AdminReportOperations.Enrollment, new AdminEnrollmentRequest(session));
+
+        Assert.Equal(1, report.Total.SecurityQuestions);
+        Assert.Equal(0, report.Total.Authenticator);
+        // Ann's damaged authenticator and Josh's answers that can't be parsed.
+        Assert.Equal(2, report.Unreadable);
+    }
+
+    [Fact]
+    public async Task The_enrollment_report_counts_a_push_store_that_cant_be_read_as_unreadable()
+    {
+        _policy["PushChannels:NtfyEnabled"] = "true";
+        _policy["PushChannels:NtfyServer"] = "https://ntfy.example.test/";
+        var session = await Broker.SignInAsync(_time);
+        var policy = new PushChannelsPolicy { NtfyServer = "https://ntfy.example.test/" };
+        var seal = _services!.GetRequiredService<PushDestinationSeal>();
+        _push.Destinations[FakeDirectory.Ann.Summary.Sid] = seal.Seal(FakeDirectory.Ann.Summary.Sid,
+            new PushDestination(PushChannelKind.Ntfy, "ann-codes-7f3k2q9x", _time.GetUtcNow(), PushSecrets.Endpoint(PushChannelKind.Ntfy, policy)));
+
+        var readable = await OkAsync<AdminEnrollmentReport>(AdminReportOperations.Enrollment, new AdminEnrollmentRequest(session));
+        _push.FailReads = true;
+        var failing = await OkAsync<AdminEnrollmentReport>(AdminReportOperations.Enrollment, new AdminEnrollmentRequest(session));
+
+        Assert.Equal((1, 0), (readable.Total.PushChannel, readable.Unreadable));
+        Assert.Equal((0, failing.Total.Users), (failing.Total.PushChannel, failing.Unreadable));
     }
 
     [Fact]

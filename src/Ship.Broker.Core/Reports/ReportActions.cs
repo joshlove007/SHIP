@@ -90,7 +90,9 @@ public sealed partial class ReportActions(
         var filter = $"(&{AdminDirectoryText.AllUsersFilter}(!{QueryText.Flag(AccountDisabled)}){inGroup})";
         var found = await queries.SearchAsync(admin.Account, new QuerySearch(filter, attributes, current!.MaxUsers, baseDn), cancellationToken);
         var authenticatorOn = authenticators.PolicyOrNull is { Enabled: true };
-        var questionsOn = questions.PolicyOrNull is { Enabled: true };
+        // Recovery asks this many answers, so fewer usable ones don't count as set up.
+        var questionsNeeded = questions.PolicyOrNull is { Enabled: true } questionsPolicy ? questionsPolicy.EffectiveQuestionsToAsk : (int?)null;
+        var questionsOn = questionsNeeded is not null;
         var push = pushPolicy.CurrentOrNull() is { } pushes && pushes.Enabled.Any() ? pushes : null;
         var notInUse = new List<string>();
         if (recoveryEmailHidden)
@@ -125,7 +127,7 @@ public sealed partial class ReportActions(
                 await gateReads.WaitAsync(cancellationToken);
                 try
                 {
-                    var (user, complete) = await ReadUserAsync(item.Entry, item.Summary!, item.Sid, recoveryEmailHidden, authenticatorOn, questionsOn, push, cancellationToken);
+                    var (user, complete) = await ReadUserAsync(item.Entry, item.Summary!, item.Sid, recoveryEmailHidden, authenticatorOn, questionsNeeded, push, cancellationToken);
                     lock (users)
                     {
                         users.Add(user);
@@ -194,8 +196,14 @@ public sealed partial class ReportActions(
         return BrokerResponse.Ok(request.Id, report);
     }
 
+    /// <summary>
+    /// What <paramref name="entry"/> has set up, counted the way recovery and sign-in would use it: an authenticator SHIP can
+    /// read, at least <paramref name="questionsNeeded"/> answers it can check, a push destination it may send to. A stored
+    /// method that can't be read (damaged, in a format SHIP can't use, or a store that fails) counts as not set up and makes
+    /// the user not fully readable.
+    /// </summary>
     private async Task<(EnrolledUser User, bool Complete)> ReadUserAsync(
-        AdminEntry entry, AdminObjectSummary summary, string? sid, bool recoveryEmailHidden, bool authenticatorOn, bool questionsOn, PushChannelsPolicy? push,
+        AdminEntry entry, AdminObjectSummary summary, string? sid, bool recoveryEmailHidden, bool authenticatorOn, int? questionsNeeded, PushChannelsPolicy? push,
         CancellationToken cancellationToken)
     {
         var recoveryEmail = !recoveryEmailHidden && entry.Texts(ProfileAttributes.RecoveryEmail).Any(address => address.Contains('@', StringComparison.Ordinal));
@@ -209,13 +217,26 @@ public sealed partial class ReportActions(
         var (authenticator, questionsSet, pushChannel) = (false, false, false);
         try
         {
-            authenticator = authenticatorOn && (await authenticators.ReadWithoutSecretAsync(account, cancellationToken)).IsSet;
-            if (questionsOn && (await questions.ReadAsync(account, cancellationToken)).Set is { } set)
+            if (authenticatorOn)
             {
-                questionsSet = questions.Usable(set).Count > 0;
+                var read = await authenticators.ReadWithoutSecretAsync(account, cancellationToken);
+                authenticator = read.Record is not null;
+                complete &= !read.Unreadable;
             }
 
-            pushChannel = push is not null && await pushes.UsableAsync(account, push, cancellationToken) is not null;
+            if (questionsNeeded is { } needed)
+            {
+                var (set, raw) = await questions.ReadAsync(account, cancellationToken);
+                questionsSet = set is not null && questions.Usable(set).Count >= needed;
+                complete &= set is not null || raw is null;
+            }
+
+            if (push is not null)
+            {
+                var read = await pushes.ReadAsync(account, cancellationToken);
+                pushChannel = PushDestinations.Usable(read, push) is not null;
+                complete &= !read.Unreadable;
+            }
         }
 #pragma warning disable CA1031 // One user's methods that can't be read count as not set up; the report says how many.
         catch (Exception ex) when (ex is not OperationCanceledException)
