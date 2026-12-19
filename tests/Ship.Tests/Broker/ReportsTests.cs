@@ -135,6 +135,7 @@ public sealed class ReportsTests : IDisposable
         // Recovery asks two, so one answer isn't enough.
         _directory.Responses[ann.Sid] = Answers(1);
         _directory.Responses[bob.Sid] = Answers(2);
+        _directory.Responses[FakeDirectory.Josh.Sid] = "not an answer set";
         _authenticators.Files[ann.Sid] = ShipOtpFormat.Prefix + "{\"v\":1,\"secret\":\"AAAA\",\"codes\":[]}";
         var session = await Broker.SignInAsync(_time);
 
@@ -142,7 +143,8 @@ public sealed class ReportsTests : IDisposable
 
         Assert.Equal(1, report.Total.SecurityQuestions);
         Assert.Equal(0, report.Total.Authenticator);
-        Assert.Equal(1, report.Unreadable);
+        // Ann's damaged authenticator and Josh's answers that can't be parsed.
+        Assert.Equal(2, report.Unreadable);
     }
 
     [Fact]
