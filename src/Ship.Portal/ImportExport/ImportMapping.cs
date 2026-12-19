@@ -251,22 +251,28 @@ public static class ImportMapping
     }
 
     /// <summary>
-    /// The results as a CSV file (formula-safe, with a byte order mark for Excel): line, result, object, what happened, and
-    /// the new passwords only when <paramref name="passwords"/> says so.
+    /// The results as a CSV file (formula-safe, with a byte order mark for Excel): every row of the preview, with what
+    /// happened to it when it was applied, and the new passwords only when <paramref name="passwords"/> says so.
     /// </summary>
-    public static string Report(IEnumerable<AdminImportOutcome> outcomes, bool passwords)
+    public static string Report(IEnumerable<AdminImportPreviewRow> rows, IReadOnlyDictionary<int, AdminImportOutcome> outcomes, bool passwords)
     {
+        ArgumentNullException.ThrowIfNull(rows);
         ArgumentNullException.ThrowIfNull(outcomes);
         var text = new StringBuilder("\uFEFF");
         void Line(IEnumerable<string?> cells) => text.AppendJoin(',', cells.Select(QueryCsv.Escape)).Append("\r\n");
         Line(passwords ? ["Line", "Result", "Object", "Object ID", "Details", "New password"] : ["Line", "Result", "Object", "Object ID", "Details"]);
-        foreach (var outcome in outcomes.OrderBy(outcome => outcome.Line))
+        foreach (var row in rows.OrderBy(row => row.Line))
         {
-            string?[] cells =
-            [
-                outcome.Line.ToString(System.Globalization.CultureInfo.InvariantCulture), StateLabel(outcome.State), outcome.Target, outcome.TargetId?.ToString("D"), outcome.Message,
-            ];
-            Line(passwords ? [.. cells, outcome.NewPassword] : cells);
+            var line = row.Line.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string?[] cells = outcomes.GetValueOrDefault(row.Line) is { } outcome
+                ? [line, StateLabel(outcome.State), outcome.Target ?? row.Target, (outcome.TargetId ?? row.TargetId)?.ToString("D"), outcome.Message]
+                : row.Action switch
+                {
+                    AdminImportRowAction.Skip => [line, "Skipped", row.Target, row.TargetId?.ToString("D"), row.Problem],
+                    AdminImportRowAction.NoChange => [line, "Already that way", row.Target, row.TargetId?.ToString("D"), null],
+                    _ => [line, "Not applied", row.Target, row.TargetId?.ToString("D"), string.Join("; ", row.Changes)],
+                };
+            Line(passwords ? [.. cells, outcomes.GetValueOrDefault(row.Line)?.NewPassword] : cells);
         }
 
         return text.ToString();

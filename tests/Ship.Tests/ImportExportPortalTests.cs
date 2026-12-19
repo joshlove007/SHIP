@@ -144,15 +144,22 @@ public class ImportExportPortalTests
         var row = new AdminExportRow(Guid.NewGuid(), AdminObjectKind.User, "CN=Evil,DC=example,DC=test",
             [new AdminExportValues(["=HYPERLINK(\"http://evil\")"]), new AdminExportValues(["+1 555", "-2"]), new AdminExportValues(["@SUM(A1)"])]);
         AdminImportOutcome[] outcomes = [new(2, AdminImportOutcomeState.Done, "=cmd|' /C calc'!A0", Guid.NewGuid(), "Created.", NewPassword: "Secret-Pass-1")];
+        AdminImportPreviewRow[] rows =
+        [
+            new(2, AdminImportRowAction.Create, "=cmd|' /C calc'!A0", null, ["New user"]),
+            new(3, AdminImportRowAction.Skip, "Ann Example", null, [], "Someone already signs in with this name."),
+        ];
+        var applied = outcomes.ToDictionary(outcome => outcome.Line);
 
         var csv = ExportFiles.CsvRows([row]);
-        var report = ImportMapping.Report(outcomes, passwords: false);
-        var withPasswords = ImportMapping.Report(outcomes, passwords: true);
+        var report = ImportMapping.Report(rows, applied, passwords: false);
+        var withPasswords = ImportMapping.Report(rows, applied, passwords: true);
 
         Assert.Equal("\"CN=Evil,DC=example,DC=test\",\"'=HYPERLINK(\"\"http://evil\"\")\",\"'+1 555; -2\",\"'@SUM(A1)\"\r\n", csv);
         Assert.StartsWith("\uFEFF\"Line\"", report, StringComparison.Ordinal);
         Assert.Contains("\"'=cmd|' /C calc'!A0\"", report, StringComparison.Ordinal);
         Assert.DoesNotContain("Secret-Pass-1", report, StringComparison.Ordinal);
+        Assert.Contains("\"3\",\"Skipped\",\"Ann Example\",\"\",\"Someone already signs in with this name.\"", report, StringComparison.Ordinal);
         Assert.Contains("\"Secret-Pass-1\"", withPasswords, StringComparison.Ordinal);
         Assert.DoesNotContain("Secret-Pass-1", outcomes[0].ToString(), StringComparison.Ordinal);
     }

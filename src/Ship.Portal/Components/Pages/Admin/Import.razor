@@ -615,7 +615,7 @@ else
         var name = $"import-results-{Time.GetUtcNow().ToString("yyyy-MM-dd-HHmm", System.Globalization.CultureInfo.InvariantCulture)}.csv";
         try
         {
-            await Browser.InvokeVoidAsync("ship.saveText", name, "text/csv;charset=utf-8", ImportMapping.Report(_outcomes.Values, _reportPasswords));
+            await Browser.InvokeVoidAsync("ship.saveText", name, "text/csv;charset=utf-8", ImportMapping.Report(_plan?.Rows ?? [], _outcomes, _reportPasswords));
         }
         catch (JSException)
         {
