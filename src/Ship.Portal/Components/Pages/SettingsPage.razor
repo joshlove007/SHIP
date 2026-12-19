@@ -64,6 +64,9 @@
                 <a href="/settings/broker" class="ship-settings-link @(IsCurrent(BrokerKey) ? "active" : null)" aria-current="@(IsCurrent(BrokerKey) ? "page" : null)">
                     <MudIcon Icon="@Icons.Material.Outlined.Dns" Size="Size.Small" /> @BrokerTitle
                 </a>
+                <a href="@SetupWizard.BasePath" class="ship-settings-link">
+                    <MudIcon Icon="@Icons.Material.Outlined.RocketLaunch" Size="Size.Small" /> Guided setup
+                </a>
             </nav>
             @{ var sectionLinks = SectionLinks; }
             <SectionPicker Label="Settings section" Class="ship-settings-picker" Items="@sectionLinks.Select(link => (link.Href, link.Label)).ToList()"

@@ -20,6 +20,7 @@ internal static class BrandingEndpoints
     public static void AddShipSettings(this WebApplicationBuilder builder, string dataPath)
     {
         builder.Services.AddScoped<SettingsClient>();
+        builder.Services.AddScoped<SetupClient>();
         builder.Services.AddSingleton(new BrandingStore(dataPath));
         builder.Services.AddSingleton<PwmImportPreviews>();
         builder.Services.AddScoped<PwmImportService>();
