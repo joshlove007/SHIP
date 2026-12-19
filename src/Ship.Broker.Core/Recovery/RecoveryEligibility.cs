@@ -171,6 +171,12 @@ public static class RecoveryEligibility
             return true;
         }
 
+        // Known to be in no group at all: no group-based profile can match, whatever its groups resolve to.
+        if (candidate.GroupSids is { Count: 0 })
+        {
+            return false;
+        }
+
         var unknown = false;
         foreach (var group in profile.Groups.Where(group => !string.IsNullOrWhiteSpace(group)).Select(group => group.Trim()))
         {

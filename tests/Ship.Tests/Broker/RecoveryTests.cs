@@ -525,6 +525,29 @@ public class RecoveryTests
     }
 
     [Fact]
+    public async Task An_undecided_account_known_to_be_in_no_groups_doesnt_stop_the_reminder()
+    {
+        // The kid's Kids profile names a group that isn't found, but the kid is in no group at all, so only the
+        // questions-only default could ever apply to it.
+        _policy["Recovery:AllowedOus:1"] = "OU=Kids,DC=example,DC=test";
+        _policy["Recovery:EmailCode"] = "Off";
+        _policy["Recovery:SecurityQuestions"] = "Required";
+        _policy["Recovery:Profiles:0:Name"] = "Staff";
+        _policy["Recovery:Profiles:0:Ous:0"] = "CN=Users,DC=example,DC=test";
+        _policy["Recovery:Profiles:0:EmailCode"] = "Required";
+        _policy["Recovery:Profiles:1:Name"] = "Kids";
+        _policy["Recovery:Profiles:1:Groups:0"] = "No Such Group";
+        _policy["Recovery:Profiles:1:EmailCode"] = "Required";
+        var kid = _directory.Add("1099", "kid", FakeDirectory.JoshRecoveryEmail, container: "OU=Kids,DC=example,DC=test");
+        _directory.Recovery[kid.Sid] = (FakeDirectory.JoshRecoveryEmail, 0, []);
+
+        Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
+
+        Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+    }
+
+    [Fact]
     public async Task An_account_with_unreadable_groups_that_could_never_get_email_codes_doesnt_stop_the_reminder()
     {
         // Josh's profile sends email codes; nothing the other account could fall under does, whatever its groups.
