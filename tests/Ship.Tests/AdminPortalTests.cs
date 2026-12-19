@@ -695,10 +695,13 @@ public class AdminPortalTests
         var report = new AdminLockoutReport(Guid.NewGuid(), 24, DateTimeOffset.UtcNow.AddHours(-24), DateTimeOffset.UtcNow, [], 0,
             [new AdminLockoutLogRead("dc1.example.test", true, 0, false, null)], 0, false, 5000);
 
-        Assert.Equal("No lockouts or failed sign-ins for this account in the last 24 hours.", SignInActivityCard.NoSources(report));
-        Assert.Contains("on the domain controllers SHIP read", SignInActivityCard.NoSources(report with { MoreDomainControllers = true }), StringComparison.Ordinal);
-        Assert.Contains("on the domain controllers SHIP read",
-            SignInActivityCard.NoSources(report with { Logs = [.. report.Logs, new AdminLockoutLogRead("dc2.example.test", false, 0, false, "It couldn't be reached.")] }),
-            StringComparison.Ordinal);
+        var unreachable = new AdminLockoutLogRead("dc2.example.test", false, 0, false, "It couldn't be reached.");
+
+        Assert.Equal("No lockouts or failed sign-ins for this account in the Security log of DC1 in the last 24 hours.", SignInActivityCard.NoSources(report));
+        Assert.Equal("No lockouts or failed sign-ins for this account in the Security log of DC1 in the last 24 hours.",
+            SignInActivityCard.NoSources(report with { Logs = [.. report.Logs, unreachable], MoreDomainControllers = true }));
+        Assert.Equal("No lockouts or failed sign-ins for this account among the events SHIP read from the Security log of DC1 in the last 24 hours.",
+            SignInActivityCard.NoSources(report with { Truncated = true }));
+        Assert.StartsWith("SHIP couldn't read any", SignInActivityCard.NoSources(report with { Logs = [unreachable] }), StringComparison.Ordinal);
     }
 }
