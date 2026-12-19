@@ -104,6 +104,8 @@ internal sealed partial class FakeDirectory : IAdminDirectory
             return (AdminChangeOutcome.Done, details with
             {
                 PasswordMustChange = mustChangeAtNextSignIn,
+                // AD writes pwdLastSet 0 for "must change", which reads as never set.
+                PasswordLastSet = mustChangeAtNextSignIn ? null : DateTimeOffset.UtcNow,
                 Summary = unlock ? details.Summary with { LockedOut = false } : details.Summary,
             });
         });

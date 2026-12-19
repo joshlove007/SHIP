@@ -21,8 +21,10 @@ namespace Ship.Tests.Hosting;
 /// tab), and Dana Admin has a fine-grained password policy (the rules the reset dialog shows). The New menus create users,
 /// groups, OUs, contacts and computers in it, with a "Staff" user template and a "Team group" template (Settings, Object
 /// templates). The Queries page has something for most built-in queries to find. The Deleted page lists a deleted user and a
-/// deleted OU with an account in it, to restore (deleting objects in the console adds to it). A user's Overview shows their
-/// sign-ins on three domain controllers (one of them down); Bob Locked's has lockouts to trace to a phone.
+/// deleted OU with an account in it, to restore (deleting objects in the console adds to it). Every object page has a
+/// Permissions tab; the Groups OU's shows a delegation to Staff to take back and a risky entry, and Delegate control works on
+/// OUs (not on Staff, which holds krbtgt). A user's Overview shows their sign-ins on three domain controllers (one of them
+/// down); Bob Locked's has lockouts to trace to a phone.
 /// A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
 /// My profile lists where you're signed in (sign in from a second browser to see two), and security emails in that file
 /// (a password reset by an admin or with Forgot password, a changed recovery email) carry a "Wasn't me" link.
@@ -31,8 +33,9 @@ namespace Ship.Tests.Hosting;
 /// Password rules are on (at least 12 characters, no names or "example", strength Fair or better); the breach check knows
 /// "Password123!" and "Brand-New-Pass-1" as breached. The Activity page lists what the broker logged since it started (as it
 /// would read the Application log on a DC), and the History tabs of Ann Example and the Staff group have replication metadata.
-/// Security notices (a sign-in from a new browser too) and password expiry reminders (pat.expiring and sam.soon) are written
-/// to the mail file; Settings, Notifications previews them.
+/// The helpdesk (/helpdesk) is on for kim.helpdesk: Ann Example and Bob Locked can be helped after a code (in the mail file),
+/// and set-password links (in the mail file too) open on this harness. Security notices (a sign-in from a new browser too) and
+/// password expiry reminders (pat.expiring and sam.soon) are written to the mail file as well; Settings, Notifications previews them.
 /// </summary>
 public class DevHarness
 {
@@ -101,6 +104,12 @@ public class DevHarness
             ["AdminTemplates:Templates:1:GroupScope"] = "Universal",
             // Copy, rename, move and delete: an OU can be deleted with what's inside, to click through that too.
             ["AdminLifecycle:AllowSubtreeDelete"] = "true",
+            // The helpdesk: kim.helpdesk helps people in OU=Staff; set-password links come back to this harness.
+            ["Helpdesk:Enabled"] = "true",
+            ["Helpdesk:Groups:0"] = FakeDirectory.HelpdeskGroup,
+            ["Helpdesk:ScopeOus:0"] = "OU=Staff,DC=example,DC=test",
+            ["Helpdesk:SetPasswordLinkAddress"] = $"http://127.0.0.1:{port}",
+            ["Helpdesk:AllowTypedPassword"] = "true",
             // Notifications: security notices (a new browser too) and password expiry reminders go to the mail file.
             ["Notifications:NewSignIn"] = "true",
             ["Notifications:RemindersEnabled"] = "true",
@@ -158,12 +167,28 @@ public class DevHarness
         portal.Directory.AddObjectUser("CN=Past Consultant,OU=Closed projects," + FakeDirectory.DomainDn, "past.consultant");
         portal.Directory.MarkDeleted(closed, now.AddDays(-3));
         portal.Directory.MarkDeleted(portal.Directory.AddObjectUser("CN=Leaver Example,OU=Staff," + FakeDirectory.DomainDn, "leaver.example"), now.AddDays(-12));
+        // Permissions: the Groups OU has a delegation to Staff (reset passwords) to take back, and a risky entry the tab marks.
+        var staffSid = FakeDirectory.DomainSid + "-3110";
+        portal.Directory.SetPermissions(FakeDirectory.GroupsOuId, FakeDirectory.DomainSid + "-512",
+        [
+            .. portal.Directory.DefaultEntries(FakeDirectory.GroupsOuId).Where(entry => !entry.IsInherited),
+            Ship.Broker.Core.AdminDelegation.AccessEntry.Allow(FakeDirectory.Ann.Summary.Sid, Ship.Broker.Core.AdminDelegation.AccessRights.WriteDac, 0),
+            Ship.Broker.Core.AdminDelegation.AccessEntry.Allow(staffSid, Ship.Broker.Core.AdminDelegation.AccessRights.ControlAccess, 0x0A, FakeDirectory.ResetPasswordRight, FakeDirectory.UserClass),
+            Ship.Broker.Core.AdminDelegation.AccessEntry.Allow(staffSid, 0x30, 0x0A, FakeDirectory.PwdLastSetAttribute, FakeDirectory.UserClass),
+            .. portal.Directory.DefaultEntries(FakeDirectory.GroupsOuId).Where(entry => entry.IsInherited),
+        ]);
         // Sign-ins and lockouts: three DCs, one of them down. Bob Locked was locked out from a phone with an old password, and a
         // scheduled task on a server and a laptop on Wi-Fi try it too; Ann's newest sign-in is on DC2, days after the replicated one.
         AddSignInSamples(portal.Directory, now);
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
         // The History tab has replication metadata to show for Ann and the Staff group, including a removed member.
         portal.Directory.AddHistorySamples(now);
+        // The helpdesk: kim.helpdesk can help Ann and Bob (Josh is an admin, Dana protected), checking them by code or questions.
+        var kim = portal.Directory.Add("1500", "kim.helpdesk", "kim@personal.example", groups: [FakeDirectory.DomainUsers, FakeDirectory.Helpdesk], container: "OU=IT,DC=example,DC=test");
+        portal.Directory.GroupMembers[FakeDirectory.HelpdeskGroup] = [kim.Sid];
+        portal.Directory.AddHelpdeskTarget(FakeDirectory.Ann, "ann@personal.example");
+        portal.Directory.AddHelpdeskTarget(FakeDirectory.LockedBob, "bob@personal.example");
+        portal.Directory.AddHelpdeskTarget(FakeDirectory.JoshAsTarget, FakeDirectory.JoshRecoveryEmail, groups: [FakeDirectory.DomainUsers, FakeDirectory.AdminGroupSid]);
         // A few people have photos; the rest show their initials.
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));
         portal.Directory.PeoplePhotos[FakeDirectory.Alan.Id] = (TestPng.Gradient(96, (14, 165, 233), (16, 185, 129)), null);

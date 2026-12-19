@@ -135,6 +135,14 @@ public class SessionActivityTests
         // An older broker that sends no SID after a recovery reset: matched by username.
         Assert.Equal(1, revocations.PasswordRecovered(null, "ANN.EXAMPLE"));
         Assert.False(activity.IsActive("ann"));
+
+        // The helpdesk's answers name the account by username only, and its reset ends the helper's own session too.
+        activity.Start("ann-again", Ann());
+        activity.Start("josh-again", Josh());
+        Assert.Equal(1, revocations.PasswordResetByAdmin(SignedIn(AnnSid, "ann-again"), null, "ann.example"));
+        Assert.Equal(1, revocations.PasswordSetWithLink("josh.lovelace"));
+        Assert.Empty(activity.ListFor(AnnSid));
+        Assert.Empty(activity.ListFor(JoshSid));
     }
 
     [Fact]

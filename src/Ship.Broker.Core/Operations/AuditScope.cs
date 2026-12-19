@@ -65,6 +65,41 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
         }
     }
 
+    /// <summary>
+    /// Who acts, by name and SID as an earlier scope recorded them (<see cref="CurrentActor"/>): for work a request queued and
+    /// the background does later, such as a security notice.
+    /// </summary>
+    public static void SetActor(string samAccountName, string sid)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(samAccountName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sid);
+        if (Current is { } scope)
+        {
+            lock (scope._lock)
+            {
+                scope._actor = Clean(samAccountName);
+                scope._actorSid = Clean(sid);
+            }
+        }
+    }
+
+    /// <summary>Who acts in the current request, as far as it's known yet: (null, null) without a scope or an actor.</summary>
+    public static (string? Name, string? Sid) CurrentActor
+    {
+        get
+        {
+            if (Current is not { } scope)
+            {
+                return (null, null);
+            }
+
+            lock (scope._lock)
+            {
+                return (scope._actor, scope._actorSid);
+            }
+        }
+    }
+
     /// <summary>An object the current request is about, by objectGUID and SID (either may be missing).</summary>
     public static void AddTarget(Guid? id, string? sid)
     {

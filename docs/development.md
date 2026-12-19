@@ -47,11 +47,13 @@ Ship.Broker.Core/
   RecycleBin/      the console's Deleted page: the AD Recycle Bin's deleted objects and restoring them
   PasswordPolicies/ fine-grained password policies (PSOs) in the console, and people's own rules when they change a password
   History/         the History tab (attribute history from replication metadata) and the Activity page (SHIP's own events)
+  AdminDelegation/ the Permissions tab, effective access estimates and the Delegate control wizard (security descriptors read and written by SHIP itself)
   AdminLockout/    a user's sign-ins on every DC and the lockout source finder (the Security log)
   Mail/            the mail settings (the host supplies the mailer and stores the password)
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
   PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
   People/          people search: finding colleagues, their cards and the org chart
+  Helpdesk/        the helpdesk: helping callers after checking it's them, and set-password links
   Notifications/   security notices (SecurityNotices) and password expiry reminders, sent in the background (NotificationWorker)
   SecureAccount/   "Wasn't me" links in security emails (issued and checked here), and the policy for them
 ```
@@ -136,12 +138,14 @@ messages for that, but it does tell the scope who and what a request is about, o
 and the sign-in paths call `AuditScope.SetActor` when a session or a proof names the account, and the code that resolves
 the object an action is about calls `AuditScope.AddTarget(objectGuid, sid)` (`AdminObjects.ReadAsync`,
 `AdminActions.ReadUserAsync`, `AdminAttributeSheets.ReadAsync`, `CredentialGate`, the recovery lookups,
-`RecycleBinActions.ReadDeletedAsync` and `PasswordSettingsObjects.ReadAsync` already do), and
+`RecycleBinActions.ReadDeletedAsync`, `PasswordSettingsObjects.ReadAsync` and `HelpdeskTargets.ReadAsync` already do), and
 `AuditScope.AddPrimaryTarget` for an object it just created (or the deleted object a restore is about). A loop over many objects wraps each one in
 `using (AuditScope.Item())` (or `AuditScope.Focus(...)`, naming that object and what it's changed with), so an object is
 only named in its own events, and a read that only looks (the History tab) wraps it in `Item()` too, so looking isn't
-recorded as something done to the object. Work that runs in the background after a request starts a scope of its own
-with `AuditScope.Begin` inside its own async method, so it never leaks into the next item.
+recorded as something done to the object. Work that runs in the background after a request (security notices, expiry
+reminders) starts a scope of its own with `AuditScope.Begin` inside its own async method, so it never leaks into the next
+item: a security notice carries the actor of the request that queued it (`AuditScope.CurrentActor`) and names the account
+it's about.
 
 | Range | Feature |
 |---|---|
@@ -151,7 +155,7 @@ with `AuditScope.Begin` inside its own async method, so it never leaks into the 
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email; 5200 to 5219: signed-in sessions and "Wasn't me" links, 5210 and up written by the portal) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles; 6200 to 6249: notifications) |
-| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7600 to 7619: who may use the console from where, and admins' changes to their own account; 7620 to 7639: a user's sign-ins across DCs and where lockouts come from) |
+| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7530 to 7559: the Permissions tab and Delegate control; 7560 to 7599: the helpdesk; 7600 to 7619: who may use the console from where, and admins' changes to their own account; 7620 to 7639: a user's sign-ins across DCs and where lockouts come from) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 

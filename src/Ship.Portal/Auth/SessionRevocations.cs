@@ -51,18 +51,19 @@ internal sealed partial class SessionRevocations(SessionActivity activity, ILogg
     }
 
     /// <summary>After a reset with "Forgot password": every session of the account ends (by username when an older broker sent no SID).</summary>
-    public int PasswordRecovered(string? sid, string account)
-    {
-        var count = activity.EndAll(sid, account, null);
-        LogPasswordRecovered(logger, account, count);
-        return count;
-    }
+    public int PasswordRecovered(string? sid, string account) => PasswordSetSignedOut(sid, account, "Forgot password");
 
-    /// <summary>After an admin reset the account's password: its sessions end (the admin's own stays when they reset their own).</summary>
-    public int PasswordResetByAdmin(ClaimsPrincipal admin, string sid, string account)
+    /// <summary>After someone set their password with a set-password link from the helpdesk: every session of the account ends.</summary>
+    public int PasswordSetWithLink(string account) => PasswordSetSignedOut(null, account, "a set-password link from the helpdesk");
+
+    /// <summary>
+    /// After an admin or the helpdesk reset the account's password: its sessions end (the admin's own stays when they reset
+    /// their own). The helpdesk's answers name the account only by username, so <paramref name="sid"/> may be null.
+    /// </summary>
+    public int PasswordResetByAdmin(ClaimsPrincipal admin, string? sid, string account)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        var count = activity.EndAll(sid, null, KeepFor(admin, sid));
+        var count = activity.EndAll(sid, account, sid is null ? null : KeepFor(admin, sid));
         var name = NameOf(admin);
         LogPasswordResetByAdmin(logger, name, account, count);
         return count;
@@ -86,6 +87,13 @@ internal sealed partial class SessionRevocations(SessionActivity activity, ILogg
         return count;
     }
 
+    private int PasswordSetSignedOut(string? sid, string account, string how)
+    {
+        var count = activity.EndAll(sid, account, null);
+        LogPasswordRecovered(logger, account, how, count);
+        return count;
+    }
+
     private static string? OwnSession(ClaimsPrincipal user) =>
         user.Identity?.IsAuthenticated == true ? user.FindFirstValue(ShipClaims.PortalSession) : null;
 
@@ -103,8 +111,8 @@ internal sealed partial class SessionRevocations(SessionActivity activity, ILogg
     [LoggerMessage(EventId = 5212, Level = LogLevel.Information, Message = "{Account} changed their password: {Count} other sessions ended.")]
     private static partial void LogPasswordChanged(ILogger logger, string account, int count);
 
-    [LoggerMessage(EventId = 5213, Level = LogLevel.Information, Message = "The password of {Account} was reset with Forgot password: {Count} sessions ended.")]
-    private static partial void LogPasswordRecovered(ILogger logger, string account, int count);
+    [LoggerMessage(EventId = 5213, Level = LogLevel.Information, Message = "The password of {Account} was set without signing in, with {How}: {Count} sessions ended.")]
+    private static partial void LogPasswordRecovered(ILogger logger, string account, string how, int count);
 
     [LoggerMessage(EventId = 5214, Level = LogLevel.Information, Message = "Admin {Admin} reset the password of {Account}: {Count} sessions ended.")]
     private static partial void LogPasswordResetByAdmin(ILogger logger, string admin, string account, int count);

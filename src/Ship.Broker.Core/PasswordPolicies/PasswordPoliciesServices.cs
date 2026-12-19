@@ -11,6 +11,7 @@ internal static class PasswordPoliciesServices
     {
         services.AddBrokerPolicy<PasswordPoliciesPolicy>(policy, PasswordPoliciesPolicy.SectionName);
         services.AddSingleton<PasswordSettingsObjects>();
+        services.AddSingleton<ResultantPasswordRules>();
         services.AddSingleton<IBrokerOperation, PasswordPolicyListOperation>();
         services.AddSingleton<IBrokerOperation, PasswordPolicyGetOperation>();
         services.AddSingleton<IBrokerOperation, PasswordPolicyCreateOperation>();

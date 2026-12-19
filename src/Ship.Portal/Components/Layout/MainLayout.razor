@@ -29,6 +29,7 @@
                 @* From 600 px: the links, the name, Sign out and dark mode side by side. On phones: one account menu. *@
                 <nav class="ship-appnav ship-appbar-wide" aria-label="Main">
                     <PeopleNavButton Path="@NavPath" />
+                    <HelpdeskNavButton Path="@NavPath" />
                     <AdminNavButton Path="@NavPath" />
                     <MudButton Href="/me" Color="Color.Inherit" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AccountCircle"
                                Class="ship-user-button" aria-current="@(AppNav.IsCurrent(NavPath, "me") ? "page" : null)">
