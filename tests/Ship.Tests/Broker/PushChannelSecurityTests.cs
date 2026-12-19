@@ -86,6 +86,42 @@ public sealed class PushChannelSecurityTests : IDisposable
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6422);
     }
 
+    [Fact]
+    public async Task A_destination_or_code_from_one_server_is_not_used_after_the_server_changes()
+    {
+        const string Before = """{ "Admin": { "Group": "SHIP Admins" }, "Recovery": { "Enabled": true, "EmailCode": "Off", "PushCode": "Required" }, "PushChannels": { "GotifyEnabled": true, "GotifyServer": "https://gotify.example.test" } }""";
+        _file.Write(Before);
+        var session = await Broker.SignInAsync(_time);
+        Assert.True((await SendAsync(PushChannelOperations.SendCode, new PushCodeRequest(session, "Gotify", "AKsd8-L2mqz.abc"))).Success);
+        var confirmed = await SendAsync(PushChannelOperations.Confirm, new PushConfirmRequest(session, "Gotify", "AKsd8-L2mqz.abc", FakePush.CodeIn(await _push.NextAsync())));
+        Assert.NotNull(confirmed.PayloadAs<PushChannelStatus>()!.Current);
+        Assert.True((await SendAsync(PushChannelOperations.SendCode, new PushCodeRequest(session, "Gotify", "AKsd8-other.token"))).Success);
+        var pending = FakePush.CodeIn(await _push.NextAsync());
+
+        _file.Edit(Before.Replace("gotify.example.test", "gotify.elsewhere.test", StringComparison.Ordinal));
+        var mine = (await SendAsync(PushChannelOperations.Mine, session)).PayloadAs<PushChannelStatus>()!;
+        var stale = await SendAsync(PushChannelOperations.Confirm, new PushConfirmRequest(session, "Gotify", "AKsd8-other.token", pending));
+        var started = await SendAsync(RecoveryOperations.Start, new RecoveryStartRequest("josh.lovelace", TestBroker.PortalSession, RecoveryCodeVia.Push));
+
+        Assert.Null(mine.Current);
+        Assert.True(mine.Unreadable);
+        Assert.Equal(PushChannelErrorCodes.InvalidCode, stale.ErrorCode);
+        Assert.True(started.Success);
+        Assert.Equal(2, await _push.CountAfterSettlingAsync());
+        Assert.DoesNotContain(_push.Calls, call => call.Uri.Host == "gotify.elsewhere.test");
+    }
+
+    [Fact]
+    public void Token_fingerprints_tell_paths_apart_by_case()
+    {
+        Assert.NotEqual(
+            PushSecrets.Endpoint(PushChannelKind.Ntfy, new PushChannelsPolicy { NtfyServer = "https://NTFY.example.test/TeamA" }),
+            PushSecrets.Endpoint(PushChannelKind.Ntfy, new PushChannelsPolicy { NtfyServer = "https://ntfy.example.test/teama" }));
+        Assert.Equal(
+            PushSecrets.Endpoint(PushChannelKind.Ntfy, new PushChannelsPolicy { NtfyServer = "https://NTFY.example.test/TeamA/" }),
+            PushSecrets.Endpoint(PushChannelKind.Ntfy, new PushChannelsPolicy { NtfyServer = "https://ntfy.example.test/TeamA" }));
+    }
+
     [Theory]
     [InlineData("https://ntfy.sh", false, true)]
     [InlineData("https://ntfy.example.com/base/", false, true)]

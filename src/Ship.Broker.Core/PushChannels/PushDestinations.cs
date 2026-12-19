@@ -51,7 +51,7 @@ public sealed partial class PushDestinations(
 
     /// <summary>
     /// The destination SHIP may send to for <paramref name="account"/> under <paramref name="current"/>: confirmed, readable,
-    /// and on a channel that's still on. Null otherwise.
+    /// on a channel that's still on, and confirmed on the server the channel points to now. Null otherwise.
     /// </summary>
     public async Task<PushDestination?> UsableAsync(DirectoryAccount account, PushChannelsPolicy current, CancellationToken cancellationToken)
     {
@@ -62,7 +62,14 @@ public sealed partial class PushDestinations(
         }
 
         var read = await ReadAsync(account, cancellationToken);
-        return read.Destination is { } destination && current.IsOn(destination.Kind) ? destination : null;
+        return read.Destination is { } destination && current.IsOn(destination.Kind) && IsCurrent(destination, current) ? destination : null;
+    }
+
+    /// <summary>Whether <paramref name="destination"/> was confirmed on the server its channel points to under <paramref name="current"/>.</summary>
+    public static bool IsCurrent(PushDestination destination, PushChannelsPolicy current)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        return string.Equals(destination.Endpoint, PushSecrets.Endpoint(destination.Kind, current), StringComparison.Ordinal);
     }
 
     /// <summary>Saves <paramref name="destination"/> (or removes the user's when null). False when the store refused or failed.</summary>

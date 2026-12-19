@@ -55,7 +55,10 @@ public sealed record PushChannelOption(string Kind, string Name, string AddressL
 public sealed record PushDestinationInfo(string Kind, string Name, string Shown, DateTimeOffset ConfirmedAt);
 
 /// <param name="Enabled">At least one channel is on.</param>
-/// <param name="Unreadable">The user's destination couldn't be read (the store or its key); it doesn't count until it's set up again.</param>
+/// <param name="Unreadable">
+/// The user's destination can't be used: it couldn't be read (the store or its key), or it was confirmed on a server the
+/// channel no longer points to. It doesn't count until it's set up again.
+/// </param>
 /// <param name="RecentSignInUntil">Until when changes need no new sign-in, or null when one is needed first.</param>
 public sealed record PushChannelStatus(
     bool Enabled,

@@ -48,7 +48,8 @@ public sealed partial class PushSecrets(IEnumerable<PushSecretStore> stores, ILo
             PushChannelKind.Telegram => TelegramApi,
             _ => policy.Server(kind) ?? string.Empty,
         };
-        var text = string.Join('|', "v1", kind, server.ToLowerInvariant());
+        // The scheme and host are already lower case (Uri); a path keeps its case, since servers may tell paths apart by it.
+        var text = string.Join('|', "v1", kind, server);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     }
 

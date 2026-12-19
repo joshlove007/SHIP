@@ -30,7 +30,9 @@ public sealed class PushChannelPortalTests : IDisposable
         await using var portal = await PortalWithBroker.StartAsync(policy: Policy, brokerServices: _push.Register, brokerBuilt: provider => broker = provider);
         var ct = TestContext.Current.CancellationToken;
         Assert.True(await broker!.GetRequiredService<PushDestinations>().SaveAsync(
-            FakeDirectory.Josh, new PushDestination(PushChannelKind.Ntfy, "josh-codes-7f3k2q9x", DateTimeOffset.UtcNow), ct));
+            FakeDirectory.Josh,
+            new PushDestination(PushChannelKind.Ntfy, "josh-codes-7f3k2q9x", DateTimeOffset.UtcNow, PushSecrets.Endpoint(PushChannelKind.Ntfy, new PushChannelsPolicy())),
+            ct));
         var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
 
         var started = await recovery.StartAsync("203.0.113.5", "josh.lovelace", PortalSession, await Proof(portal), ct);

@@ -24,7 +24,7 @@ public sealed class PushDestinationSeal(IAuthenticatorKey key)
     {
         ArgumentException.ThrowIfNullOrEmpty(sid);
         ArgumentNullException.ThrowIfNull(destination);
-        var plain = JsonSerializer.SerializeToUtf8Bytes(new Wire(destination.Kind.ToString(), destination.Address, destination.ConfirmedAt.ToUnixTimeSeconds()));
+        var plain = JsonSerializer.SerializeToUtf8Bytes(new Wire(destination.Kind.ToString(), destination.Address, destination.ConfirmedAt.ToUnixTimeSeconds(), destination.Endpoint));
         var sealedBytes = new byte[NonceSize + plain.Length + TagSize];
         var nonce = sealedBytes.AsSpan(0, NonceSize);
         RandomNumberGenerator.Fill(nonce);
@@ -73,7 +73,7 @@ public sealed class PushDestinationSeal(IAuthenticatorKey key)
             var wire = JsonSerializer.Deserialize<Wire>(plain);
             return wire is { K: { } kind, A: { } address } && PushDestinationRules.Kind(kind) is { } parsed &&
                 PushDestinationRules.Normalize(parsed, address) is { } normalized
-                ? new PushDestination(parsed, normalized, DateTimeOffset.FromUnixTimeSeconds(wire.T))
+                ? new PushDestination(parsed, normalized, DateTimeOffset.FromUnixTimeSeconds(wire.T), wire.E)
                 : null;
         }
         catch (Exception ex) when (ex is CryptographicException or JsonException or ArgumentException)
@@ -88,5 +88,5 @@ public sealed class PushDestinationSeal(IAuthenticatorKey key)
 
     private static byte[] Associated(string sid) => Encoding.UTF8.GetBytes("SHIP push destination v1\n" + sid.ToUpperInvariant());
 
-    private sealed record Wire(string K, string A, long T);
+    private sealed record Wire(string K, string A, long T, string? E);
 }

@@ -8,7 +8,11 @@ namespace Ship.Broker.Core.PushChannels;
 /// token, a Pushover user key, a Telegram chat id or a Signal number). Some of these work like passwords (anyone who knows
 /// an ntfy.sh topic can read it), so this type never prints the destination.
 /// </summary>
-public sealed record PushDestination(PushChannelKind Kind, string Address, DateTimeOffset ConfirmedAt)
+/// <param name="Endpoint">
+/// The server it was confirmed on (<see cref="PushSecrets.Endpoint"/>). Only used while the channel still points there: a
+/// Gotify token or an ntfy topic is never sent to a server the user didn't confirm it on.
+/// </param>
+public sealed record PushDestination(PushChannelKind Kind, string Address, DateTimeOffset ConfirmedAt, string? Endpoint = null)
 {
     public override string ToString() => $"{nameof(PushDestination)} {{ Kind = {Kind} }}";
 }

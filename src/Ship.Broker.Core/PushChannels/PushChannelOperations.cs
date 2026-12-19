@@ -47,6 +47,12 @@ public sealed class PushChannelAccess(IOptionsMonitor<PushChannelsPolicy> policy
         var current = Policy;
         var usable = Usable(current);
         var read = usable.Count == 0 ? PushDestinationRead.None : await destinations.ReadAsync(session.Account, cancellationToken);
+        // One confirmed on a server the channel no longer points to isn't used; the user confirms it again.
+        if (read.Destination is { } destination && !PushDestinations.IsCurrent(destination, current))
+        {
+            read = PushDestinationRead.Failed;
+        }
+
         return PushChannelText.Status(current, usable, read, session, timeProvider.GetUtcNow());
     }
 
@@ -57,7 +63,9 @@ public sealed class PushChannelAccess(IOptionsMonitor<PushChannelsPolicy> policy
 
     public static string Purpose(PushChannelKind kind) => "push-confirm:" + kind;
 
-    public static string Binding(PushChannelKind kind, string address) => kind + "\n" + address;
+    /// <summary>What a confirmation code is tied to: the channel, the destination and the server it's sent through.</summary>
+    public static string Binding(PushChannelKind kind, string address, PushChannelsPolicy current) =>
+        kind + "\n" + address + "\n" + PushSecrets.Endpoint(kind, current);
 }
 
 /// <summary>
@@ -109,7 +117,7 @@ public sealed partial class PushSendCodeOperation(
         }
 
         var purpose = PushChannelAccess.Purpose(kind);
-        var binding = PushChannelAccess.Binding(kind, address);
+        var binding = PushChannelAccess.Binding(kind, address, current);
         if (codes.IsCoolingDown(purpose, account.Sid, binding))
         {
             return TooSoon(request, account, kind);
@@ -202,13 +210,13 @@ public sealed partial class PushConfirmOperation(
         }
 
         if (PushDestinationRules.Normalize(kind, input.Address) is not { } address ||
-            codes.Verify(PushChannelAccess.Purpose(kind), account.Sid, input.Code, PushChannelAccess.Binding(kind, address)) != CodeCheckOutcome.Accepted)
+            codes.Verify(PushChannelAccess.Purpose(kind), account.Sid, input.Code, PushChannelAccess.Binding(kind, address, current)) != CodeCheckOutcome.Accepted)
         {
             LogRefused(logger, account.SamAccountName, kind, "wrong, expired or used-up code, or a code for another destination");
             return BrokerResponse.Fail(request.Id, PushChannelErrorCodes.InvalidCode, InvalidCodeMessage);
         }
 
-        if (!await access.Destinations.SaveAsync(account, new PushDestination(kind, address, access.Time.GetUtcNow()), cancellationToken))
+        if (!await access.Destinations.SaveAsync(account, new PushDestination(kind, address, access.Time.GetUtcNow(), PushSecrets.Endpoint(kind, current)), cancellationToken))
         {
             LogRefused(logger, account.SamAccountName, kind, "the store didn't take it");
             return BrokerResponse.Fail(request.Id, PushChannelErrorCodes.NotSaved, "It couldn't be saved. Ask your administrator to check the broker's event log.");
