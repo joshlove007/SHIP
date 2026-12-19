@@ -5,6 +5,7 @@ using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Hygiene;
+using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
 namespace Ship.Tests.Broker;
@@ -17,7 +18,7 @@ public class HygieneTests
     private readonly FakeDirectory _directory = new();
     private readonly FakeLogCollector _logs = new();
     private readonly FakeMailer _mailer = new();
-    private readonly InMemoryCleanupStore _store = new();
+    private readonly TestCleanupStore _store = new();
     private readonly Dictionary<string, string?> _policy = new()
     {
         ["Admin:Group"] = FakeDirectory.AdminGroup,
@@ -25,6 +26,7 @@ public class HygieneTests
         ["Notifications:SendTo"] = "RecoveryEmailOrMail",
     };
 
+    private Action<IServiceCollection>? _lateServices;
     private IServiceProvider? _services;
     private IBrokerRequestHandler? _broker;
 
@@ -41,6 +43,8 @@ public class HygieneTests
             services.AddSingleton<IBrokerMailer>(_mailer);
             services.AddSingleton<ICleanupStore>(_store);
         },
+        // Registered after the broker's own services, so a test can replace one (the write lock, say).
+        policies: _lateServices is null ? null : (services, _) => _lateServices(services),
         built: provider => _services = provider);
 
     private DateTimeOffset Now => _time.GetUtcNow();
@@ -511,6 +515,173 @@ public class HygieneTests
         Assert.Equal(AdminHygieneErrorCodes.ExclusionUnknown, (await Broker.SendAsync(_time, AdminHygieneOperations.Stale, new AdminStaleRequest(session))).ErrorCode);
     }
 
+    [Fact]
+    public async Task OUs_written_with_hex_escapes_still_match_the_directory_for_what_a_run_acts_in_and_excludes()
+    {
+        const string breakGlass = @"OU=Break\,glass," + Staff;
+        var guarded = _directory.AddStale(1, "GUARD-PC", "guard-pc", Now.AddDays(-400), Now.AddDays(-300), container: breakGlass, computer: true);
+        var old = _directory.AddStale(2, "OLD-PC", "old-pc", Now.AddDays(-400), Now.AddDays(-200), computer: true);
+        _policy["Cleanup:ScheduleEnabled"] = "true";
+        _policy["Cleanup:ScheduledAction"] = "Disable";
+        _policy["Cleanup:Ous:0"] = @"OU=St\61ff," + FakeDirectory.DomainDn;
+        _policy["Cleanup:ExcludeOus:0"] = @"OU=Break\2Cglass," + Staff;
+
+        var report = await Runs.RunAsync(AdminCleanupTrigger.Settings, TestContext.Current.CancellationToken);
+
+        Assert.Equal(AdminCleanupOutcome.Disabled, Outcome(report!, old.Id));
+        Assert.DoesNotContain(report!.Entries, entry => entry.Id == guarded.Id);
+        Assert.Equal("4608", guarded.Text("userAccountControl"));
+        Assert.Equal([$"disable {old.Id:D}"], _directory.CleanupCalls);
+    }
+
+    [Fact]
+    public async Task A_warning_stops_counting_once_its_owner_signs_in_again_or_it_gets_too_old()
+    {
+        var user = _directory.AddStale(1, "Long Gone", "long.gone", Now.AddDays(-400), Now.AddDays(-200));
+        user.Values["mail"] = ["long.gone@example.test"];
+        _policy["Cleanup:ScheduleEnabled"] = "true";
+        _policy["Cleanup:ScheduledAction"] = "Disable";
+        _policy["Cleanup:Ous:0"] = Staff;
+        _policy["Cleanup:InactiveDays"] = "30";
+        _policy["Cleanup:WarnDays"] = "14";
+        Assert.Equal(AdminCleanupOutcome.Warned, Outcome((await Runs.RunAsync(AdminCleanupTrigger.Settings, TestContext.Current.CancellationToken))!, user.Id));
+
+        // They sign in the next day, then don't again: by the next run (a long schedule) the account is stale again, but the
+        // warning was about the spell before that sign-in, so they're warned again rather than disabled.
+        _time.Advance(TimeSpan.FromDays(1));
+        user.Values["lastLogon"] = [FileTime(Now)];
+        _time.Advance(TimeSpan.FromDays(39));
+        Assert.Equal(AdminCleanupOutcome.Warned, Outcome((await Runs.RunAsync(AdminCleanupTrigger.Settings, TestContext.Current.CancellationToken))!, user.Id));
+
+        // A warning past the 180 days SHIP keeps them doesn't count either, even before a run drops it.
+        _time.Advance(CleanupState.KeepWarningsFor + TimeSpan.FromDays(1));
+        var late = await Runs.RunAsync(AdminCleanupTrigger.Settings, TestContext.Current.CancellationToken);
+
+        Assert.Equal(AdminCleanupOutcome.Warned, Outcome(late!, user.Id));
+        Assert.Equal("512", user.Text("userAccountControl"));
+        Assert.Equal(3, _mailer.Sent.Count);
+        Assert.Empty(_directory.CleanupCalls);
+    }
+
+    [Fact]
+    public async Task A_run_changes_accounts_under_the_directory_write_lock_and_leaves_them_for_the_next_run_when_it_is_busy()
+    {
+        using var writes = new DirectoryWriteLock(TimeSpan.FromMilliseconds(50));
+        _lateServices = services => services.AddSingleton(writes);
+        var pc = _directory.AddStale(1, "OLD-PC", "old-pc", Now.AddDays(-400), Now.AddDays(-200), computer: true);
+        _policy["Cleanup:ScheduleEnabled"] = "true";
+        _policy["Cleanup:ScheduledAction"] = "Disable";
+        _policy["Cleanup:Ous:0"] = Staff;
+        var runs = Runs;
+        var ct = TestContext.Current.CancellationToken;
+
+        using (var admin = await writes.TryEnterAsync(TimeSpan.Zero, ct))
+        {
+            Assert.NotNull(admin);
+            var busy = await runs.RunAsync(AdminCleanupTrigger.Settings, ct);
+            Assert.Equal(AdminCleanupOutcome.Left, Outcome(busy!, pc.Id));
+            Assert.Empty(_directory.CleanupCalls);
+        }
+
+        var lockedDuringChange = false;
+        _directory.BeforeNextCleanupChange = () =>
+        {
+            using var probe = writes.TryEnterAsync(TimeSpan.Zero, ct).GetAwaiter().GetResult();
+            lockedDuringChange = probe is null;
+        };
+        var report = await runs.RunAsync(AdminCleanupTrigger.Settings, ct);
+
+        Assert.Equal(AdminCleanupOutcome.Disabled, Outcome(report!, pc.Id));
+        Assert.True(lockedDuringChange);
+    }
+
+    [Fact]
+    public async Task Every_DC_is_asked_about_accounts_a_run_could_change_rather_than_ones_it_skips_anyway()
+    {
+        _directory.DomainControllers.Add(FakeDirectory.OtherDc);
+        for (var i = 1; i <= 2; i++)
+        {
+            _directory.AddStale(i, $"Old Admin {i}", $"old.admin{i}", Now.AddDays(-900), Now.AddDays(-400 + i)).Values["adminCount"] = ["1"];
+        }
+
+        // Bob is the one a run can change, but comes after the protected accounts in the order they're asked about.
+        var bob = _directory.Object(FakeDirectory.LockedBob.Summary.Id);
+        bob.Values["whenCreated"] = [Generalized(Now.AddDays(-900))];
+        bob.Values["lastLogonTimestamp"] = [FileTime(Now.AddDays(-200))];
+        _directory.SetSignIn(FakeDirectory.OtherDc, bob.Id, lastLogon: Now.AddDays(-250));
+        _policy["Cleanup:ScheduleEnabled"] = "true";
+        _policy["Cleanup:ScheduledAction"] = "Disable";
+        _policy["Cleanup:Ous:0"] = Staff;
+        _policy["Cleanup:WarnDays"] = "0";
+        _policy["Cleanup:MaxChangesPerRun"] = "1";
+
+        var report = await Runs.RunAsync(AdminCleanupTrigger.Settings, TestContext.Current.CancellationToken);
+
+        Assert.Equal(AdminCleanupOutcome.Disabled, Outcome(report!, bob.Id));
+        Assert.Equal([$"disable {bob.Id:D}"], _directory.CleanupCalls);
+    }
+
+    [Fact]
+    public async Task A_report_says_when_it_lists_only_some_of_what_the_run_found_or_could_not_be_kept()
+    {
+        for (var i = 1; i <= CleanupState.MaxEntries + 2; i++)
+        {
+            _directory.AddStale(i, $"PC-{i}", $"pc-{i}", Now.AddDays(-400), Now.AddDays(-200), computer: true);
+        }
+
+        _policy["Cleanup:ScheduleEnabled"] = "true";
+        _policy["Cleanup:ReportTo:0"] = "it@example.test";
+
+        var report = await Runs.RunAsync(AdminCleanupTrigger.Settings, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, report!.Summary.Unlisted);
+        Assert.Equal(CleanupState.MaxEntries, report.Entries.Count);
+        var mail = Assert.Single(_mailer.Sent);
+        Assert.Contains("the other 2 aren't in it", mail.TextBody, StringComparison.Ordinal);
+        Assert.Contains("/admin/stale/runs/", mail.TextBody, StringComparison.Ordinal);
+
+        // The state can't be saved: the email says so, and has no link to a report that isn't there.
+        _store.FailWrites = true;
+        var sentBefore = _mailer.Sent.Count;
+        var unsaved = await Runs.RunAsync(AdminCleanupTrigger.Settings, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(unsaved);
+        Assert.DoesNotContain(Runs.Reports(), kept => kept.Summary.Id == unsaved.Summary.Id);
+        var warning = Assert.Single(_mailer.Sent.Skip(sentBefore));
+        Assert.Contains("couldn't be saved", warning.TextBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("/admin/stale/runs/", warning.TextBody, StringComparison.Ordinal);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7653);
+    }
+
+    [Fact]
+    public async Task A_moving_run_keeps_the_name_as_written_and_leaves_moved_excluded_and_out_of_scope_accounts_alone()
+    {
+        var moveTo = "OU=Retired," + Staff;
+        _directory.AddOu(moveTo);
+        var spaced = _directory.AddStale(1, @"\ OLD-PC\ ", "old-pc", Now.AddDays(-400), Now.AddDays(-200), computer: true);
+        var retired = _directory.AddStale(2, "GONE-PC", "gone-pc", Now.AddDays(-400), Now.AddDays(-300), container: moveTo, computer: true);
+        var excluded = _directory.AddStale(3, "KEEP-PC", "keep-pc", Now.AddDays(-400), Now.AddDays(-300), container: "OU=Keep," + Staff, computer: true);
+        var outside = _directory.AddStale(4, "LAB-PC", "lab-pc", Now.AddDays(-400), Now.AddDays(-300), container: "OU=Computers," + FakeDirectory.DomainDn, computer: true);
+        var person = _directory.AddStale(5, "Long Gone", "long.gone", Now.AddDays(-400), Now.AddDays(-200));
+        person.Values["mail"] = ["long.gone@example.test"];
+        var (retiredDn, excludedDn, outsideDn) = (retired.DistinguishedName, excluded.DistinguishedName, outside.DistinguishedName);
+        _policy["Cleanup:ScheduleEnabled"] = "true";
+        _policy["Cleanup:ScheduledAction"] = "Move";
+        _policy["Cleanup:MoveTo"] = moveTo;
+        _policy["Cleanup:Ous:0"] = Staff;
+        _policy["Cleanup:ExcludeOus:0"] = "OU=Keep," + Staff;
+
+        var report = await Runs.RunAsync(AdminCleanupTrigger.Settings, TestContext.Current.CancellationToken);
+
+        Assert.Equal(AdminCleanupOutcome.Moved, Outcome(report!, spaced.Id));
+        Assert.Equal(@"CN=\ OLD-PC\ ," + moveTo, spaced.DistinguishedName);
+        Assert.Equal(AdminCleanupOutcome.Warned, Outcome(report!, person.Id));
+        Assert.Equal("Your account long.gone will be moved out of use soon", Assert.Single(_mailer.Sent).Subject);
+        Assert.DoesNotContain(report!.Entries, entry => entry.Id == retired.Id || entry.Id == excluded.Id || entry.Id == outside.Id);
+        Assert.Equal([$"move {spaced.Id:D} to {moveTo}"], _directory.CleanupCalls);
+        Assert.Equal((retiredDn, excludedDn, outsideDn), (retired.DistinguishedName, excluded.DistinguishedName, outside.DistinguishedName));
+    }
+
     private static AdminCleanupOutcome Outcome(CleanupReport report, Guid id) => report.Entries.Single(entry => entry.Id == id).Outcome;
 
     private Task<BrokerResponse> PreviewAsync(SessionRequest session, AdminBulkAction action, IEnumerable<Guid> targets, string? value = null) =>
@@ -521,5 +692,25 @@ public class HygieneTests
         var response = await PreviewAsync(session, action, targets, value);
         Assert.True(response.Success, $"{response.ErrorCode}: {response.ErrorMessage}");
         return response.PayloadAs<AdminBulkPlan>()!;
+    }
+
+    /// <summary>Keeps the state in memory, or fails to save it like a full disk.</summary>
+    private sealed class TestCleanupStore : ICleanupStore
+    {
+        private readonly InMemoryCleanupStore _inner = new();
+
+        public bool FailWrites { get; set; }
+
+        public string? Read() => _inner.Read();
+
+        public void Write(string text)
+        {
+            if (FailWrites)
+            {
+                throw new IOException("There is not enough space on the disk.");
+            }
+
+            _inner.Write(text);
+        }
     }
 }
