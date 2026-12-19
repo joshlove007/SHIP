@@ -54,7 +54,7 @@
 
 <MudTable T="AdminUserSummary" Items="@(Results?.Users ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_loading && Results is not null)"
           Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" RowClassFunc="StaleClass" Class="ship-admin-table ship-card-table ship-users-table" RowsPerPage="AdminUserSearchRequest.MaxPageSize"
-          LoadingProgressColor="Color.Primary" MultiSelection="@Selectable" SelectOnRowClick="false" @bind-SelectedItems="_selection.Selected"
+          LoadingProgressColor="Color.Primary" MultiSelection="@Selectable" SelectionChangeable="@CanActOnRows" SelectOnRowClick="false" @bind-SelectedItems="_selection.Selected"
           ToolBarContent="@(Selectable && _selection.Selected.Count > 0 ? SelectionBar : null)">
     <HeaderContent>
         <MudTh><MudTableSortLabel T="AdminUserSummary" SortBy="@(user => user.DisplayName)">Name</MudTableSortLabel></MudTh>
@@ -415,7 +415,12 @@
 
         // What's selected now, as objects for the same preview and apply the query results use; the broker checks each one again.
         var key = Key;
-        var targets = BulkTargets(_selection.Selected);
+        var targets = BulkTargets(_selection.Selected, Current?.Users ?? []);
+        if (targets.Count == 0)
+        {
+            return;
+        }
+
         _bulkOpen = true;
         try
         {
@@ -448,10 +453,16 @@
         }
     }
 
-    /// <summary>The selected users as the objects a bulk action takes.</summary>
-    internal static List<AdminObjectSummary> BulkTargets(IEnumerable<AdminUserSummary> selected) =>
-        [.. selected.Select(user => new AdminObjectSummary(user.Id, AdminObjectKind.User, user.DisplayName, string.Empty, user.OrganizationalUnit,
-            user.SamAccountName, Detail: user.UserPrincipalName, Enabled: user.Enabled, IsProtected: user.IsProtected))];
+    /// <summary>
+    /// The selected users as the objects a bulk action takes: only those listed in the results shown now, as they're listed,
+    /// so nothing ticked on rows of an older answer can be acted on.
+    /// </summary>
+    internal static List<AdminObjectSummary> BulkTargets(IEnumerable<AdminUserSummary> selected, IReadOnlyList<AdminUserSummary> shown)
+    {
+        var ids = selected.Select(user => user.Id).ToHashSet();
+        return [.. shown.Where(user => ids.Contains(user.Id)).Select(user => new AdminObjectSummary(user.Id, AdminObjectKind.User, user.DisplayName, string.Empty,
+            user.OrganizationalUnit, user.SamAccountName, Detail: user.UserPrincipalName, Enabled: user.Enabled, IsProtected: user.IsProtected))];
+    }
 
     private void OnQueryChanged(string? value)
     {

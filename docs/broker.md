@@ -1128,7 +1128,7 @@ rights by the account's SID. Each account and each address gets at most 10 secur
 can't flood a mailbox. A notice the mail server refuses is tried again after 1 and 5 minutes, then dropped (event 6202).
 Anonymous flows tell nothing to whoever asked: the only notice they lead to is the one after a password reset through
 recovery (`Recovery:NotifyOnReset`), which goes to the account's own recovery email and now also says which IP address the
-reset came from. A reset by an admin is announced when the admin ticks "Send a notice" in the reset dialog (its receipt says the notice was handed to mail, never that it arrived); a reset by
+reset came from. A reset by an admin is announced when the admin ticks "Send a notice" in the reset dialog (its receipt says a notice was asked for, never that it was sent or arrived); a reset by
 the helpdesk follows `PasswordReset`, and a set-password link from the helpdesk tells the account's owner once it was
 used, never whoever used it. While the
 `Notifications` section can't be used, no security notices go out (event 6204); the changes themselves still work.

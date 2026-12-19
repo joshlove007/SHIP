@@ -213,9 +213,8 @@ else
                             {
                                 <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">
                                     SHIP emails @reset.LinkAddress a link that works once, for @ShipText.Duration(reset.LinkLifetime).
-                                    @(card.Summary.LockedOut
-                                        ? "Their password doesn't change, and the account stays locked out, until they use it."
-                                        : "Their password doesn't change until they use it.")
+                                    Their password doesn't change until they use it.
+                                    @(card.Summary.LockedOut ? "Sending it doesn't unlock the account; whether using it does depends on your organization's helpdesk settings." : null)
                                 </MudText>
                             }
                             else
@@ -475,6 +474,16 @@ else
             else if (!HandleSessionError(user, result.ErrorCode))
             {
                 _error = HelpdeskClient.Explain(result);
+                if (result.ErrorCode == HelpdeskErrorCodes.VerificationRequired)
+                {
+                    // The check expired while the page was open: read the card again, so the ways to check them come back.
+                    var again = await Helpdesk.GetAsync(user, id, CancellationToken.None);
+                    if (version == _loadVersion && id == Id && again.Value is { } fresh && fresh.Summary.Id == id)
+                    {
+                        Card = fresh;
+                        _resetting = false;
+                    }
+                }
             }
 
             return result;

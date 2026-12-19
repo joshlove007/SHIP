@@ -215,7 +215,7 @@ public class AdminPortalTests
         var notAsked = Ship.Portal.Components.Admin.ResetPasswordDialog.Receipt(mustChange: false, unlock: false, notified: null, generated: false, bob);
 
         Assert.All(full.Take(3), line => Assert.Equal(StatusTone.Success, line.Tone));
-        Assert.Contains("can't confirm it arrives", full[^1].Text, StringComparison.Ordinal);
+        Assert.Contains("doesn't confirm it was sent or arrived", full[^1].Text, StringComparison.Ordinal);
         Assert.Equal(StatusTone.Success, partial[0].Tone);
         Assert.Equal([StatusTone.Warning, StatusTone.Warning], partial.Skip(1).Select(line => line.Tone));
         Assert.Contains("unlock isn't confirmed", unread[1].Text, StringComparison.Ordinal);
@@ -240,6 +240,19 @@ public class AdminPortalTests
             Assert.False(levels["At least 3 of: uppercase, lowercase, digit, symbol"], typed);
             Assert.False(levels.Single(level => level.Key.StartsWith("Doesn't contain their username", StringComparison.Ordinal)).Value, typed);
         }
+    }
+    [Fact]
+    public void A_bulk_action_from_the_users_list_only_takes_users_in_the_results_shown()
+    {
+        var (ann, bob) = (FakeDirectory.Ann.Summary, FakeDirectory.LockedBob.Summary);
+        var stale = bob with { Id = Guid.NewGuid(), DisplayName = "Someone from an older search" };
+
+        // Ticked while an older answer's rows were still on screen: only who the current results list counts.
+        var targets = Ship.Portal.Components.Pages.Admin.Users.BulkTargets([stale, bob, ann], [ann, bob]);
+
+        Assert.Equal([ann.Id, bob.Id], targets.Select(target => target.Id));
+        Assert.All(targets, target => Assert.Equal(AdminObjectKind.User, target.Kind));
+        Assert.Empty(Ship.Portal.Components.Pages.Admin.Users.BulkTargets([stale], [ann, bob]));
     }
     [Theory]
     [InlineData(false, false, "Reset password")]
