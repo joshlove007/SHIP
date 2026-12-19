@@ -64,7 +64,8 @@ public abstract class AdminPageBase : ComponentBase
             case AdminErrorCodes.ReauthenticationRequired:
                 Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
                 return true;
-            case AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled:
+            case AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled or AdminErrorCodes.OutsideAllowedNetworks:
+                // The layout asks again and shows why the console isn't available.
                 Admin.Forget(user);
                 Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
                 return true;

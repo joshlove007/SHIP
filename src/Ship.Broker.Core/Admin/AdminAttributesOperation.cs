@@ -27,7 +27,7 @@ public sealed class AdminAttributesOperation(AdminGate gate, AdminObjects object
         }
 
         return await sheets.ReadAsync(admin.Account, target, cancellationToken) is { } source
-            ? BrokerResponse.Ok(request.Id, sheets.Build(source))
+            ? BrokerResponse.Ok(request.Id, sheets.Build(source, editor: admin))
             : AdminObjectActions.NotFound(request);
     }
 }

@@ -420,7 +420,7 @@
     }
 
     private static bool IsSessionError(string? errorCode) =>
-        errorCode is BrokerErrorCodes.InvalidSession or AdminErrorCodes.ReauthenticationRequired or AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled;
+        errorCode is BrokerErrorCodes.InvalidSession or AdminErrorCodes.ReauthenticationRequired or AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled or AdminErrorCodes.OutsideAllowedNetworks;
 
     /// <summary>Hands an ended session, a needed re-sign-in or lost admin rights to the results page. True when it closed.</summary>
     private bool CloseForSession(string? errorCode)

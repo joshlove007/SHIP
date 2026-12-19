@@ -132,6 +132,20 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public async Task A_saved_change_that_cannot_be_read_back_says_it_was_saved()
+    {
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+        // Ann is hidden from the admin between the change and reading it back.
+        _directory.BeforeNextModify = () => _directory.HiddenFromAdmins.Add(Ann);
+
+        var response = await ChangeAsync(session, Ann, seen, seen with { Options = seen.Options with { NotDelegated = true } });
+
+        Assert.Equal(AdminErrorCodes.SavedButUnreadable, response.ErrorCode);
+        Assert.Equal((0x200 | 0x100000).ToString(CultureInfo.InvariantCulture), Value(Ann, "userAccountControl"));
+    }
+
+    [Fact]
     public async Task A_swap_that_loses_a_race_is_read_again_and_tried_again()
     {
         var session = await SignInAsync();
@@ -374,6 +388,377 @@ public class AdminAccountTests
         Assert.Empty(Modifies());
     }
 
+    private static readonly Guid Self = FakeDirectory.JoshAsTarget.Summary.Id;
+
+    private Task<BrokerResponse> EditAsync(SessionRequest session, Guid target, bool confirm, params AdminAttributeEdit[] edits) =>
+        SendAsync(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(session, Id(target), edits, confirm));
+
+    [Fact]
+    public async Task With_self_changes_on_admins_change_their_own_protected_account_and_other_protected_accounts_stay_off()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        _policy["Admin:AllowProtectedAccounts"] = "false";
+        Set(Self, "adminCount", "1");
+        var session = await SignInAsync();
+        var tab = await TabAsync(session, Self);
+        var dana = await TabAsync(session, FakeDirectory.ProtectedDana.Summary.Id);
+
+        var response = await ChangeAsync(session, Self, tab.State, tab.State with { Options = tab.State.Options with { Aes256 = true } });
+        var title = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Self), [new AdminAttributeEdit("title", [], ["Owner"])]));
+        var other = await ChangeAsync(session, FakeDirectory.ProtectedDana.Summary.Id, dana.State, dana.State with { Options = dana.State.Options with { Aes256 = true } });
+
+        Assert.True(tab.OwnAccount);
+        Assert.Null(tab.EditingNote);
+        Assert.NotNull(dana.EditingNote);
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.True(title.Success, title.ErrorMessage);
+        Assert.Equal("16", Value(Self, "msDS-SupportedEncryptionTypes"));
+        Assert.Equal("Owner", Value(Self, "title"));
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, other.ErrorCode);
+        Assert.Equal(2, _logs.GetSnapshot().Count(record => record.Id.Id == 7602));
+    }
+
+    [Fact]
+    public async Task Changes_to_your_own_account_always_need_a_recent_sign_in()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        var own = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Self), [new AdminAttributeEdit("title", [], ["Owner"])]));
+        var ann = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Ann), [new AdminAttributeEdit("title", [], ["Engineer"])]));
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, own.ErrorCode);
+        Assert.True(ann.Success, ann.ErrorMessage);
+        Assert.Single(Modifies());
+    }
+
+    [Fact]
+    public async Task Admins_still_cant_disable_themselves_change_their_primary_group_or_be_made_to_change_a_password_they_cant()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        _directory.CannotChangePassword.Add(Self);
+        var session = await SignInAsync();
+        var tab = await TabAsync(session, Self);
+        var pwdLastSet = Value(Self, "pwdLastSet")!;
+
+        var disable = await ChangeAsync(session, Self, tab.State, tab.State with { Options = tab.State.Options with { Disabled = true } });
+        var disableBit = await EditAsync(session, Self, true, new AdminAttributeEdit("userAccountControl", ["512"], ["514"]));
+        var primaryGroup = await EditAsync(session, Self, true, new AdminAttributeEdit("primaryGroupID", ["513"], ["512"]));
+        var mustChange = await EditAsync(session, Self, true, new AdminAttributeEdit("pwdLastSet", [pwdLastSet], ["0"]));
+        var mustAndCannot = await ChangeAsync(session, Self, tab.State, tab.State with { MustChangePassword = true });
+
+        Assert.Equal(AdminErrorCodes.SelfAction, disable.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, disableBit.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, primaryGroup.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, mustChange.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ConflictingOptions, mustAndCannot.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
+    public async Task Your_own_account_never_ends_up_having_to_change_a_password_it_may_not_or_might_not_change()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        Set(Self, "userAccountControl", (0x200 | 0x10000).ToString(CultureInfo.InvariantCulture));
+        Set(Self, "pwdLastSet", "0");
+        _directory.PermissionsUnreadable.Add(Self);
+        var session = await SignInAsync();
+        var tab = await TabAsync(session, Self);
+
+        // "Must change" is waiting behind "Password never expires"; turning that off would make it count.
+        var neverExpiresOff = await ChangeAsync(session, Self, tab.State, tab.State with { Options = tab.State.Options with { PasswordNeverExpires = false } });
+        var bitOff = await EditAsync(session, Self, true, new AdminAttributeEdit("userAccountControl", ["66048"], ["512"]));
+
+        Assert.True(tab.MustChangeWaiting);
+        // The Account tab's rule for every account (must change with cannot change, or unknown) answers first.
+        Assert.Equal(AdminErrorCodes.ConflictingOptions, neverExpiresOff.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, bitOff.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
+    public async Task A_pwdLastSet_that_cant_be_read_counts_as_must_change_for_your_own_account()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        Set(Self, "userAccountControl", (0x200 | 0x10000).ToString(CultureInfo.InvariantCulture));
+        _directory.Object(Self).Values.Remove("pwdLastSet");
+        _directory.PermissionsUnreadable.Add(Self);
+        var session = await SignInAsync();
+
+        // Without pwdLastSet SHIP can't tell whether turning off "Password never expires" makes "must change" count.
+        var bitOff = await EditAsync(session, Self, true, new AdminAttributeEdit("userAccountControl", ["66048"], ["512"]));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, bitOff.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
+    public async Task With_self_changes_off_the_primary_group_of_your_own_account_is_still_refused()
+    {
+        var session = await SignInAsync();
+
+        var primaryGroup = await EditAsync(session, Self, false, new AdminAttributeEdit("primaryGroupID", ["513"], ["512"]));
+        var title = await EditAsync(session, Self, false, new AdminAttributeEdit("title", [], ["Owner"]));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, primaryGroup.ErrorCode);
+        Assert.True(title.Success, title.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Changes_that_could_lock_you_out_of_your_own_account_need_your_confirmation()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        var session = await SignInAsync();
+        var tab = await TabAsync(session, Self);
+        var never = tab.State with { LogonHours = new string('0', 42) };
+
+        var hours = await ChangeAsync(session, Self, tab.State, never);
+        var expiry = await EditAsync(session, Self, false, new AdminAttributeEdit("accountExpires", [], ["1"]));
+        var workstations = await EditAsync(session, Self, false, new AdminAttributeEdit("userWorkstations", [], ["WS-JOSH"]));
+        Assert.Empty(Modifies());
+        var confirmed = await SendAsync(AdminAccountOperations.Change, new AdminAccountChangeRequest(session, Id(Self), tab.State, never, ConfirmSelfLockout: true));
+
+        Assert.Equal(AdminErrorCodes.SelfLockoutUnconfirmed, hours.ErrorCode);
+        Assert.Contains("logon hours", hours.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(AdminErrorCodes.SelfLockoutUnconfirmed, expiry.ErrorCode);
+        Assert.Contains("expire", expiry.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(AdminErrorCodes.SelfLockoutUnconfirmed, workstations.ErrorCode);
+        Assert.True(confirmed.Success, confirmed.ErrorMessage);
+        Assert.Single(Modifies());
+        var audit = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 7602);
+        Assert.Contains("logon hours deny every hour", audit.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_change_to_your_own_account_that_only_partly_applies_is_still_recorded_with_what_you_confirmed()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", long.MaxValue.ToString(CultureInfo.InvariantCulture));
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Self)).State;
+        _directory.NextPermissionsOutcome = AdminChangeOutcome.AccessDenied;
+
+        var response = await SendAsync(AdminAccountOperations.Change,
+            new AdminAccountChangeRequest(session, Id(Self), seen, seen with { Workstations = ["WS-JOSH"], CannotChangePassword = true }, ConfirmSelfLockout: true));
+
+        Assert.Equal(AdminErrorCodes.PartiallyApplied, response.ErrorCode);
+        Assert.Equal("WS-JOSH", Value(Self, "userWorkstations"));
+        var audit = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 7602);
+        Assert.Contains("only partly applied", audit.Message, StringComparison.Ordinal);
+        Assert.Contains("log on to limited to some computers", audit.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task You_cant_give_your_own_account_a_name_SHIP_wont_sign_in()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        var session = await SignInAsync();
+        var sam = Value(Self, "sAMAccountName")!;
+
+        var edited = await EditAsync(session, Self, true, new AdminAttributeEdit("sAMAccountName", [sam], ["josh$"]));
+        var renamed = await SendAsync(AdminLifecycleOperations.Rename,
+            new AdminRenameRequest(session, Id(Self), FakeDirectory.JoshAsTarget.Summary.DisplayName, SamAccountName: "josh$"));
+        var fine = await EditAsync(session, Self, true, new AdminAttributeEdit("sAMAccountName", [sam], ["josh.l"]));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, edited.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, renamed.ErrorCode);
+        Assert.Contains("couldn't sign in again", renamed.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(fine.Success, fine.ErrorMessage);
+        Assert.Single(Modifies());
+    }
+
+    private string InDays(int days) => _time.GetUtcNow().AddDays(days).ToFileTime().ToString(CultureInfo.InvariantCulture);
+
+    [Fact]
+    public async Task Turning_on_cannot_change_password_for_yourself_needs_proof_your_password_wont_expire()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Self)).State;
+        var cannot = seen with { CannotChangePassword = true };
+
+        var unknown = await ChangeAsync(session, Self, seen, cannot);
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", InDays(-1));
+        var expired = await ChangeAsync(session, Self, seen, cannot);
+        // Expiring tomorrow isn't proof: once it does, Josh couldn't change it.
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", InDays(1));
+        var tomorrow = await ChangeAsync(session, Self, seen, cannot);
+        // Later than a date can hold is still a date: only AD's own "never" counts.
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", "2650467744000000001");
+        var later = await ChangeAsync(session, Self, seen, cannot);
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", "0");
+        var zero = await ChangeAsync(session, Self, seen, cannot);
+
+        Assert.Equal(AdminErrorCodes.SelfAction, unknown.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, expired.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, tomorrow.ErrorCode);
+        Assert.Contains("Password never expires", tomorrow.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(AdminErrorCodes.SelfAction, later.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, zero.ErrorCode);
+        Assert.Empty(_directory.CannotChangePassword);
+    }
+
+    [Fact]
+    public async Task Turning_on_cannot_change_password_for_yourself_is_allowed_when_the_directory_says_your_password_never_expires()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", long.MaxValue.ToString(CultureInfo.InvariantCulture));
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Self)).State;
+
+        var response = await ChangeAsync(session, Self, seen, seen with { CannotChangePassword = true });
+
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.Contains(Self, _directory.CannotChangePassword);
+    }
+
+    [Fact]
+    public async Task The_directorys_never_isnt_proof_when_the_same_change_turns_off_what_made_it_never()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        // AD says never because a smart card is required (or the password never expires), whatever the policy.
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", long.MaxValue.ToString(CultureInfo.InvariantCulture));
+        Set(Self, "userAccountControl", (0x200 | 0x40000).ToString(CultureInfo.InvariantCulture));
+        var session = await SignInAsync();
+        var smartCard = (await TabAsync(session, Self)).State;
+
+        var offSmartCard = await ChangeAsync(session, Self, smartCard,
+            smartCard with { CannotChangePassword = true, Options = smartCard.Options with { SmartCardRequired = false } });
+        Set(Self, "userAccountControl", (0x200 | 0x10000).ToString(CultureInfo.InvariantCulture));
+        var neverExpires = (await TabAsync(session, Self)).State;
+        var offNeverExpires = await ChangeAsync(session, Self, neverExpires,
+            neverExpires with { CannotChangePassword = true, Options = neverExpires.Options with { PasswordNeverExpires = false } });
+
+        Assert.Equal(AdminErrorCodes.SelfAction, offSmartCard.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, offNeverExpires.ErrorCode);
+        Assert.Empty(Modifies());
+        Assert.Empty(_directory.CannotChangePassword);
+    }
+
+    [Fact]
+    public async Task Turning_on_cannot_change_password_for_yourself_with_password_never_expires_in_the_same_change_is_allowed()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", InDays(30));
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Self)).State;
+
+        var response = await ChangeAsync(session, Self, seen,
+            seen with { CannotChangePassword = true, Options = seen.Options with { PasswordNeverExpires = true } });
+
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.Contains(Self, _directory.CannotChangePassword);
+        // "Password never expires" is written first, so the deny never stands without it.
+        var calls = _directory.AdminCalls;
+        Assert.True(calls.FindIndex(call => call.StartsWith($"modify {Self} userAccountControl", StringComparison.Ordinal)) is var modify and >= 0 &&
+                    modify < calls.FindIndex(call => call.StartsWith($"permissions {Self} cannot change password on", StringComparison.Ordinal)),
+            string.Join("; ", calls));
+    }
+
+    [Fact]
+    public async Task Turning_off_password_never_expires_for_yourself_is_refused_while_you_may_not_change_it()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        Set(Self, "userAccountControl", (0x200 | 0x10000).ToString(CultureInfo.InvariantCulture));
+        _directory.CannotChangePassword.Add(Self);
+        var session = await SignInAsync();
+        var tab = await TabAsync(session, Self);
+
+        var accountTab = await ChangeAsync(session, Self, tab.State, tab.State with { Options = tab.State.Options with { PasswordNeverExpires = false } });
+        var attributes = await EditAsync(session, Self, true, new AdminAttributeEdit("userAccountControl", ["66048"], ["512"]));
+        _directory.CannotChangePassword.Remove(Self);
+        var allowed = await EditAsync(session, Self, true, new AdminAttributeEdit("userAccountControl", ["66048"], ["512"]));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, accountTab.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, attributes.ErrorCode);
+        Assert.True(allowed.Success, allowed.ErrorMessage);
+        Assert.Single(Modifies());
+    }
+
+    [Fact]
+    public async Task Renaming_your_own_account_in_all_attributes_checks_the_name_is_free_and_reads_back_as_you()
+    {
+        Set(Ann, "userPrincipalName", "boss@example.test");
+        var session = await SignInAsync();
+        var sam = Value(Self, "sAMAccountName")!;
+
+        // boss@example.test is Ann's sign-in name, so "boss" would sign in as her (and S4U wouldn't find Josh).
+        var taken = await EditAsync(session, Self, true, new AdminAttributeEdit("sAMAccountName", [sam], ["boss"]));
+        var renamed = await EditAsync(session, Self, true, new AdminAttributeEdit("sAMAccountName", [sam], ["josh.l"]));
+
+        Assert.Equal(AdminLifecycleErrorCodes.NameTaken, taken.ErrorCode);
+        Assert.True(renamed.Success, renamed.ErrorMessage);
+        Assert.Equal("josh.l", renamed.PayloadAs<AdminAttributeSheet>()!.Attributes.Single(row => row.Name == "sAMAccountName").Values.Single().Text);
+        Assert.Single(Modifies());
+    }
+
+    [Fact]
+    public async Task Your_own_account_is_recognized_by_its_objectGUID_when_you_cant_read_your_own_SID()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        _policy["Admin:AllowProtectedAccounts"] = "false";
+        Set(Self, "adminCount", "1");
+        // Josh can't read his own objectSid, so reading himself as himself fails as it does in AD; the session's lookup (with
+        // the broker's rights, by <SID=...>) still says which object he is.
+        _directory.Object(Self).Values.Remove("objectSid");
+        _directory.SidUnreadable.Add(Self);
+        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = Self });
+        var session = await SignInAsync();
+
+        var title = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Self), [new AdminAttributeEdit("title", [], ["Owner"])]));
+        var disable = await EditAsync(session, Self, true, new AdminAttributeEdit("userAccountControl", ["512"], ["514"]));
+
+        Assert.True(title.Success, title.ErrorMessage);
+        Assert.Equal("Owner", Value(Self, "title"));
+        Assert.Equal(AdminErrorCodes.SelfAction, disable.ErrorCode);
+        Assert.Single(Modifies());
+    }
+
+    [Fact]
+    public async Task Resetting_your_own_password_with_must_change_is_refused_while_you_cant_change_it()
+    {
+        _directory.CannotChangePassword.Add(Self);
+        var session = await SignInAsync();
+        Task<BrokerResponse> ResetAsync(bool mustChange) =>
+            SendAsync(AdminOperations.ResetPassword, new AdminPasswordResetRequest(session, Id(Self), "Sup3r-Secret-Pass!", mustChange, Unlock: false));
+
+        var denied = await ResetAsync(mustChange: true);
+        _directory.CannotChangePassword.Remove(Self);
+        _directory.PermissionsUnreadable.Add(Self);
+        var unreadable = await ResetAsync(mustChange: true);
+        var withoutMustChange = await ResetAsync(mustChange: false);
+
+        _directory.PermissionsUnreadable.Remove(Self);
+        _directory.PermissionsUnsupported = true;
+        var unsupported = await ResetAsync(mustChange: true);
+        _directory.PermissionsUnsupported = false;
+
+        Assert.Equal(AdminErrorCodes.SelfAction, denied.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, unreadable.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, unsupported.ErrorCode);
+        Assert.True(withoutMustChange.Success, withoutMustChange.ErrorMessage);
+        Assert.Single(_directory.AdminCalls, call => call.StartsWith("reset", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Two_saves_that_together_would_lock_you_out_dont_both_pass_on_the_old_state()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Self)).State;
+        Task<BrokerResponse>? other = null;
+        // While the first save writes "must change", a second one turning on "cannot change" starts from the same state.
+        _directory.BeforeNextModify = () => other = ChangeAsync(session, Self, seen, seen with { CannotChangePassword = true });
+
+        var mustChange = await ChangeAsync(session, Self, seen, seen with { MustChangePassword = true });
+        var cannotChange = await other!;
+
+        Assert.True(mustChange.Success, mustChange.ErrorMessage);
+        Assert.Equal(AdminErrorCodes.ConflictingOptions, cannotChange.ErrorCode);
+        Assert.DoesNotContain(_directory.AdminCalls, call => call.StartsWith("permissions", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Options_that_make_an_account_easier_to_attack_are_logged_as_a_warning()
     {
@@ -562,7 +947,8 @@ public class AdminAccountTests
     [Fact]
     public async Task Password_never_expires_isnt_turned_off_when_a_pending_must_change_cant_be_read_and_may_not_be_possible()
     {
-        _policy["Admin:HiddenAttributes:0"] = "pwdLastSet";
+        // SHIP can't read Ann's pwdLastSet (Active Directory's permissions hide it from the admin).
+        _directory.Object(Ann).Values.Remove("pwdLastSet");
         Set(Ann, "userAccountControl", (0x200 | 0x10000).ToString(CultureInfo.InvariantCulture));
         _directory.PermissionsUnreadable.Add(Ann);
         var session = await SignInAsync();
@@ -791,7 +1177,8 @@ public class AdminAccountTests
     [Fact]
     public async Task Cannot_change_password_isnt_turned_on_over_a_must_change_SHIP_cant_see()
     {
-        _policy["Admin:HiddenAttributes:0"] = "pwdLastSet";
+        // SHIP can't read Ann's pwdLastSet (Active Directory's permissions hide it from the admin).
+        _directory.Object(Ann).Values.Remove("pwdLastSet");
         var session = await SignInAsync();
         var seen = (await TabAsync(session, Ann)).State;
 
@@ -908,25 +1295,6 @@ public class AdminAccountTests
         Assert.Contains(raws, raw => raw.AsSpan().SequenceEqual(hereAndBelow));
         // Turning it on still denies the account itself.
         Assert.True(ChangePasswordRights.IsDenied(denied));
-    }
-
-    [Fact]
-    public async Task Changes_that_must_agree_wait_for_each_other_per_account_only()
-    {
-        var locks = new AdminAccountLocks();
-        var (ann, bob) = (Guid.NewGuid(), Guid.NewGuid());
-        var ct = TestContext.Current.CancellationToken;
-
-        var first = await locks.EnterAsync(ann, ct);
-        var second = locks.EnterAsync(ann, ct);
-        var other = await locks.EnterAsync(bob, ct);
-        Assert.False(second.IsCompleted);
-        first.Dispose();
-        first.Dispose();
-        (await second.WaitAsync(TimeSpan.FromSeconds(5), ct)).Dispose();
-        other.Dispose();
-
-        (await locks.EnterAsync(ann, ct)).Dispose();
     }
 
     /// <summary>A SID in its binary form, from its S-1-... text.</summary>

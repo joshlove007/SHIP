@@ -133,7 +133,8 @@ public class SettingsPortalTests
     public async Task A_section_that_finishes_loading_after_the_admin_opened_another_is_dropped()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
-        var services = portal.Factory.Services;
+        using var scope = portal.Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
         var ct = TestContext.Current.CancellationToken;
         var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
@@ -179,7 +180,8 @@ public class SettingsPortalTests
     public async Task Going_back_to_the_section_already_shown_drops_the_load_still_running_for_another()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
-        var services = portal.Factory.Services;
+        using var scope = portal.Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
         var ct = TestContext.Current.CancellationToken;
         var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
@@ -228,7 +230,8 @@ public class SettingsPortalTests
     public async Task A_save_locks_the_editors_and_its_answer_is_dropped_once_the_admin_opened_another_section()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
-        var services = portal.Factory.Services;
+        using var scope = portal.Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
         var ct = TestContext.Current.CancellationToken;
         var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
@@ -298,6 +301,34 @@ public class SettingsPortalTests
             (Task)typeof(SettingsPage).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, arguments)!;
     }
 
+    [Theory]
+    [InlineData("general")]
+    [InlineData("broker")]
+    [InlineData("import")]
+    public async Task The_portals_own_sections_ask_the_broker_again_instead_of_trusting_the_access_shown_before(string section)
+    {
+        // Admins may only use Settings from 10.0.0.0/8, and this browser's address can't be vouched for.
+        var policy = new Dictionary<string, string?>(AdminPolicy) { ["Admin:AllowedNetworks:0"] = "10.0.0.0/8" };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        using var scope = portal.Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var ct = TestContext.Current.CancellationToken;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
+
+        var page = new SettingsPage();
+        typeof(SettingsPage).GetProperty("Admin", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, services.GetRequiredService<AdminClient>());
+        typeof(SettingsPage).GetProperty("SettingsApi", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, services.GetRequiredService<SettingsClient>());
+        typeof(SettingsPage).GetField("_user", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, user);
+        typeof(SettingsPage).GetProperty(nameof(SettingsPage.Section))!.SetValue(page, section);
+        // As handed over from an earlier visit (prerendering, or before a reconnect from another network).
+        page.View = new SettingsPage.SettingsView(SettingsPage.Gate.Allowed, []);
+
+        await (Task)typeof(SettingsPage).GetMethod("OnParametersSetAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
+
+        Assert.Equal(SettingsPage.Gate.OutsideNetworks, page.View?.Gate);
+    }
+
     [Fact]
     public void A_logo_upload_never_deletes_the_logo_it_just_saved()
     {
@@ -323,7 +354,8 @@ public class SettingsPortalTests
     public async Task Authorizing_a_change_always_asks_the_broker_even_with_an_admin_answer_cached()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
-        var services = portal.Factory.Services;
+        using var scope = portal.Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
         var ct = TestContext.Current.CancellationToken;
         var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));

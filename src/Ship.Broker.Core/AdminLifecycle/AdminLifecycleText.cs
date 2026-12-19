@@ -109,7 +109,7 @@ public static partial class AdminLifecycleText
         ArgumentNullException.ThrowIfNull(distinguishedName);
         ArgumentNullException.ThrowIfNull(ancestor);
         // Compared in LDAP's canonical form, so CN=Admin\2C Team and CN=Admin\, Team are the same RDN.
-        return DirectoryText.LdapDn.IsWithin(distinguishedName, ancestor);
+        return Ship.Core.Directory.LdapDn.IsWithin(distinguishedName, ancestor);
     }
 
     /// <summary>

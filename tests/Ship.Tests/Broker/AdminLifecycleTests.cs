@@ -781,6 +781,71 @@ public class AdminLifecycleTests
     }
 
     [Fact]
+    public async Task A_tree_delete_is_refused_when_what_is_inside_changes_after_it_was_checked()
+    {
+        _policy["AdminLifecycle:AllowSubtreeDelete"] = "true";
+        var ou = _directory.AddOu($"OU=Old,{Domain}");
+        _directory.AddObjectUser($"CN=Old User,OU=Old,{Domain}", "old.user");
+        var session = await SignInAsync();
+        // Someone moves Josh's own account into the OU (outside SHIP) after the delete checked what's inside; Active
+        // Directory updates the links to it.
+        var josh = _directory.Object(FakeDirectory.JoshAsTarget.Summary.Id);
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        _directory.AfterSubtreeRead = () =>
+        {
+            var moved = $"CN=Josh Lovelace,OU=Old,{Domain}";
+            admins[admins.IndexOf(josh.DistinguishedName)] = moved;
+            josh.DistinguishedName = moved;
+        };
+
+        var response = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(ou), "Old", Subtree: true, ConfirmChildCount: 1));
+
+        Assert.Equal(AdminLifecycleErrorCodes.ConfirmationMismatch, response.ErrorCode);
+        Assert.Empty(_directory.LifecycleCalls);
+        Assert.Same(josh, _directory.Object(FakeDirectory.JoshAsTarget.Summary.Id));
+    }
+
+    [Fact]
+    public async Task A_copy_into_an_ou_being_deleted_waits_for_the_delete()
+    {
+        _policy["AdminLifecycle:AllowSubtreeDelete"] = "true";
+        var ou = _directory.AddOu($"OU=Old,{Domain}");
+        _directory.AddObjectUser($"CN=Old User,OU=Old,{Domain}", "old.user");
+        var session = await SignInAsync();
+        Task<BrokerResponse>? copy = null;
+        // A copy into the OU is started after the delete checked what's inside.
+        _directory.AfterSubtreeRead = () => copy = SendAsync(AdminLifecycleOperations.CopyUser, Copy(session) with { Container = Id(ou) });
+
+        var delete = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(ou), "Old", Subtree: true, ConfirmChildCount: 1));
+        var copied = await copy!;
+
+        Assert.True(delete.Success, delete.ErrorMessage);
+        Assert.False(copied.Success);
+        Assert.Equal($"tree delete {ou} by josh.lovelace", Assert.Single(_directory.LifecycleCalls));
+    }
+
+    [Fact]
+    public async Task Moving_your_own_account_waits_for_a_tree_delete_being_checked()
+    {
+        _policy["AdminLifecycle:AllowSubtreeDelete"] = "true";
+        var ou = _directory.AddOu($"OU=Old,{Domain}");
+        _directory.AddObjectUser($"CN=Old User,OU=Old,{Domain}", "old.user");
+        var session = await SignInAsync();
+        Task<BrokerResponse>? move = null;
+        // Josh moves his own account into the OU after the delete checked what's inside.
+        _directory.AfterSubtreeRead = () => move = SendAsync(AdminLifecycleOperations.Move,
+            new AdminMoveRequest(session, [Id(FakeDirectory.JoshAsTarget.Summary.Id)], Id(ou), ConfirmSelf: true));
+
+        var delete = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(ou), "Old", Subtree: true, ConfirmChildCount: 1));
+        var moved = await move!;
+
+        Assert.True(delete.Success);
+        Assert.Equal(AdminErrorCodes.NotFound, moved.ErrorCode);
+        Assert.Equal($"tree delete {ou} by josh.lovelace", Assert.Single(_directory.LifecycleCalls));
+        Assert.Equal(FakeDirectory.JoshAsTarget.DistinguishedName, _directory.Object(FakeDirectory.JoshAsTarget.Summary.Id).DistinguishedName);
+    }
+
+    [Fact]
     public async Task An_ou_is_not_deleted_with_critical_or_protected_objects_or_more_than_the_limit_inside()
     {
         _policy["AdminLifecycle:AllowSubtreeDelete"] = "true";

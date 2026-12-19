@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 
-namespace Ship.Broker.Core.DirectoryText;
+namespace Ship.Core.Directory;
 
 /// <summary>Distinguished names as text: splitting into RDNs and comparing them the way LDAP servers do for SHIP's needs.</summary>
 public static class LdapDn

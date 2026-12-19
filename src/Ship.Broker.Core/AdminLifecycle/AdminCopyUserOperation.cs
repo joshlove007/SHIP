@@ -16,7 +16,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// broker's rights) and the user added disabled, then its password, then its final flags, removed again if a step fails,
 /// and the groups last. Object templates don't apply: the user being copied is the template.
 /// </summary>
-public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminUserCopies copies, AdminObjectCreation creation) : IBrokerOperation
+public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminUserCopies copies, AdminObjectCreation creation) : IDirectoryWriteOperation
 {
     private const string Action = "copy user";
 

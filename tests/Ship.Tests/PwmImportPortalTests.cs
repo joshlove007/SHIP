@@ -104,7 +104,8 @@ public class PwmImportPortalTests
     {
         var password = new FakeMailPasswordStore();
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy, brokerServices: services => services.AddMailPasswordStore(password));
-        var import = portal.Factory.Services.GetRequiredService<PwmImportService>();
+        using var scope = portal.Factory.Services.CreateScope();
+        var import = scope.ServiceProvider.GetRequiredService<PwmImportService>();
         var user = await AdminAsync(portal);
         var ct = TestContext.Current.CancellationToken;
 
@@ -118,7 +119,7 @@ public class PwmImportPortalTests
         Assert.Contains(outcome.Sections, section => section.Title == "General");
         Assert.Equal("Example Family Passwords", portal.Factory.Services.GetRequiredService<BrandingStore>().Current.SiteName);
         Assert.Equal("#1f4e79", portal.Factory.Services.GetRequiredService<BrandingStore>().Current.AccentColor);
-        var mail = (await portal.Factory.Services.GetRequiredService<SettingsClient>().GetAsync(user, "Mail", ct)).Value!.Details[0];
+        var mail = (await scope.ServiceProvider.GetRequiredService<SettingsClient>().GetAsync(user, "Mail", ct)).Value!.Details[0];
         Assert.Equal("mail.example", mail.Fields.Single(field => field.Key == "Host").Value!.Value.GetString());
         Assert.Equal("Smtp-Secret-From-The-Admin", password.Password);
         Assert.All(import.Find(user, id)!.Changes.Where(change => picked.Contains(change.Id)), change => Assert.True(change.Unchanged));
@@ -128,8 +129,9 @@ public class PwmImportPortalTests
     public async Task A_section_changed_after_the_file_was_read_is_not_overwritten()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
-        var import = portal.Factory.Services.GetRequiredService<PwmImportService>();
-        var settings = portal.Factory.Services.GetRequiredService<SettingsClient>();
+        using var scope = portal.Factory.Services.CreateScope();
+        var import = scope.ServiceProvider.GetRequiredService<PwmImportService>();
+        var settings = scope.ServiceProvider.GetRequiredService<SettingsClient>();
         var user = await AdminAsync(portal);
         var ct = TestContext.Current.CancellationToken;
         var id = (await import.ReadAsync(user, PwmImportTests.Sample(), ct)).Value!;

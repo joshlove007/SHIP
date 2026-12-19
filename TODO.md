@@ -88,6 +88,48 @@ Beyond:
 - [ ] C24 Reports pack with scheduled email (M)
 - [ ] C41 Health dashboard: broker, clock skew, certificate expiry, mail, policy errors (M)
 
+## First beta
+
+- [~] Admins may change their own account in the Account, Organization and All attributes tabs (`Admin:AllowSelfChanges`,
+      off by default), with a recent sign-in, event 7602 and lockout guards that are always on (never disable yourself,
+      leave the admin group or take "must change" with "cannot change"; confirm expiry, logon hours, "Log on to", smart card)
+- [~] The console and Settings only from listed networks (`Admin:AllowedNetworks`): the portal sends the browser's address
+      (trusted proxies only) and shows "only available from your network"; the broker refuses outside (7600) and Settings
+      won't save a list that leaves out the saving admin (7601)
+- [~] Extra host names (`Ship__Hosting__PublicUrl`, `Ship__Hosting__HostRedirects__<host>`): each redirects to its configured
+      path on the canonical address, X-Forwarded-Host only from trusted proxies, settings checked at startup
+- [~] One change at a time: every directory-changing broker operation (admin console, bulk, registration, Settings save and
+      reset) runs whole under one broker-wide lock (`DirectoryWriteLock`, 30 s wait, then "busy"); reads never wait
+
+## Known issues (from review)
+
+The ones found in the PR #21 reviews are tracked as GitHub issues (label known-issue). Below are beta-prep's own,
+non-blockers under the beta triage rule, not filed yet:
+
+- Changes users make to their own account (password change, recovery reset, My profile, security questions,
+  authenticator) don't take the directory write lock, so one can interleave with an admin's change to that account.
+- Changes made outside SHIP (ADUC, scripts, another broker) aren't ordered with SHIP's; checks see them only if they land
+  before the check runs (a tree delete re-reads what's inside just before it, the rest don't).
+- The lock is per broker process: two brokers serving one domain don't share it.
+- A long bulk apply or tree delete holds the lock; other changes wait up to 30 s (or half the request's lifetime), then are
+  refused as busy. A change that gets the lock can still outlast the portal's wait if it runs long itself.
+- Writes waiting for the lock each hold one of the broker channel's 16 request slots, which sign-in and recovery share
+  (needs about 16 queued writes within 30 s to matter).
+- Registration's password checks (including the breached-password lookup, up to 5 s) now run under the lock.
+- The router's lock wait is half the request's original lifetime, not what's left of it, so a queued write can still
+  start after the portal timed out. Bound it by the remaining time plus clock skew and check again after acquiring.
+- With the admin's own objectSid unreadable, the portal can't open their user page (ActiveDirectory.cs ToAccount
+  throws). Use the SID already resolved for the session when the objectGUID matches.
+- Account tab: a permission write that succeeds but can't be verified on read-back (DaclWrite.Apply) is reported as a
+  failure; it should be SavedButUnreadable.
+- Organization tab: a save that succeeds but fails on reload returns NotFound or an error; give it the same
+  SavedButUnreadable handling as the Account and All attributes tabs.
+- Reconfiguring direct LDAP disposes the old provider, lock included, while a write may still hold it; that write then
+  reports a failure although its change was made (registration's own lock had the same issue).
+- With direct LDAP to a directory that hides objectGUID/entryUUID from the service account, the admin's own account is
+  only known by SID, so self changes allowed by `Admin:AllowSelfChanges` are refused when they also can't read their
+  objectSid (the guards still apply).
+
 ## Backlog
 
 ADUC replacement: A2 Advanced Features view · A9 protect from accidental deletion · A10 object picker · A12 group
@@ -179,30 +221,17 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       Excel, the uac swap with a concurrent change, bulk Expire the LAPS password (with and without
       Set-LapsADResetPasswordPermission, events 7302 and 7361) and a bulk move refused by "Protect from accidental deletion"
       and by AdminLifecycle:MaxBulkMove
-
-## Known issues (from review)
-
-Found in the last local reviews of PR #21 and left for later (none locks out a single admin, shows a secret or loses data
-in a one-admin homelab). Races between two writers at the same moment are left to the broker-wide directory-write lock on
-feature/beta-prep.
-
-- [ ] Putting back a removal runs as the admin: if their right to change the group's members also came through the
-      membership just removed (a delegation to the admin group itself), the put-back fails and says so. Refusing such
-      removals up front would need the group's permissions read first
-- [ ] Removing a user from a group can take away their only allow of "Change password" while they must change it at
-      next sign-in; adds are checked for this, removals aren't
-- [ ] Adding a must-change user whose permissions SHIP can't read before the add isn't watched (only users known to be
-      able to change it are), so an add that denies it goes unnoticed
-- [ ] A rename dialog opened before someone cleared a name (say the last name) doesn't notice the clear and writes its
-      value; only set values that differ count as changed, since unset ones may show a stand-in
-- [ ] A membership change that is partly done (some members added, others taken out again, or a partial strict removal)
-      reports the group as not done, so the group page doesn't reload the members that did change
-- [ ] A group whose member attribute the admin can't read (no policy hiding it, nothing truncated) looks empty, so a
-      removal from it reports done without sending anything; it should count as unconfirmed and remove strictly one by one
-- [ ] Queries: after the catalog first fails to load and "Try again" succeeds, a run URL's parameters (say days=180)
-      aren't put into the form and the breadcrumbs aren't rebuilt, so Run would use the defaults (Copilot, PR #21)
-- [ ] LAPS/BitLocker Show: if the tab is hidden while the reveal is still loading, the secret arrives unmasked and stays
-      for its 30 seconds; mask it on arrival when the page is already hidden (Copilot, PR #21)
+- [ ] Your own account with `Admin:AllowSelfChanges` on, as a Domain Admin (adminCount=1) with AllowProtectedAccounts off:
+      Account, Organization and All attributes changes go through and log 7602; logon hours or "Log on to" without the DC
+      confirmed, then whether SHIP sign-in still works (LogonUser on the DC checks userWorkstations); smart card required
+- [ ] `Admin:AllowedNetworks` behind the Synology reverse proxy, with the port published on 127.0.0.1 and
+      TrustedProxyNetworks set to the proxy's exact address from event 7603: the address the portal sees (IPv4 and IPv6), the console from the LAN and refused from outside (7600) while My profile works, a Blazor reconnect
+      after changing networks
+- [ ] Extra host names on the NAS: ad.josh-nas.com and passwordreset.josh-nas.com as reverse proxy rules to the same
+      container, redirecting to ship.josh-nas.com; the env names with dots accepted by Container Manager
+- [ ] Nested admin routes as the admin: memberOf with extended DNs and the primary group read by SID, removing yourself
+      from a group nested in SHIP Admins refused, a second route allowing it; a self reset with must-change while the
+      change-password deny is set; ReadCannotChangePasswordAsync for your own account as a delegated admin
 
 ## Follow-ups
 

@@ -91,6 +91,19 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
         return (configuration, rootKey, dnsZones);
     }
 
+    /// <summary>Adds a security group with these members (by DN), for nested membership; its id.</summary>
+    public Guid AddGroup(int number, string name, params string[] memberDns)
+    {
+        var id = ObjectId(number);
+        _objects.Add(Group(id, $"CN={name},OU=Groups," + DomainDn, name, $"-{number}", unchecked((int)0x80000002)));
+        foreach (var dn in memberDns)
+        {
+            Add(Object(id), "member", dn);
+        }
+
+        return id;
+    }
+
     /// <summary>Adds <paramref name="count"/> users to a group "Big Group" (created on first use), to try ranged membership and paging.</summary>
     public Guid AddBigGroup(int count)
     {
@@ -116,6 +129,8 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
 
     public Task<AdminEntry?> ReadAsync(DirectoryAccount admin, AdminTarget? target, IReadOnlyCollection<string> attributes, int maxValues, CancellationToken cancellationToken)
     {
+        // Reads run as the admin (S4U), which needs their current name.
+        ActAs(admin);
         RequestedAttributes.AddRange(attributes);
         var found = target is null ? Object(DomainId)
             : _objects.FirstOrDefault(item => !HiddenFromAdmins.Contains(item.Id) && (item.Id == target.ObjectGuid ||
@@ -147,8 +162,19 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
         return Task.FromResult(Schema);
     }
 
-    public Task<bool?> IsProtectedFromDeletionAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken) =>
-        Task.FromResult(_objects.FirstOrDefault(item => item.Id == target)?.ProtectedFromDeletion);
+    /// <summary>Runs once before the next read of protection from accidental deletion (the start of a delete's checks).</summary>
+    public Action? BeforeProtectionRead { get; set; }
+
+    public Task<bool?> IsProtectedFromDeletionAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken)
+    {
+        if (BeforeProtectionRead is { } meanwhile)
+        {
+            BeforeProtectionRead = null;
+            meanwhile();
+        }
+
+        return Task.FromResult(_objects.FirstOrDefault(item => item.Id == target)?.ProtectedFromDeletion);
+    }
 
     public Task<AdminChangeOutcome> ModifyAsync(DirectoryAccount admin, Guid target, IReadOnlyList<AdminModification> modifications, bool permissive, CancellationToken cancellationToken)
     {

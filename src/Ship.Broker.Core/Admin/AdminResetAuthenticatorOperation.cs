@@ -11,7 +11,7 @@ namespace Ship.Broker.Core.Admin;
 /// sign-in. In the directory it runs with the admin's own rights.
 /// </summary>
 public sealed partial class AdminResetAuthenticatorOperation(
-    AdminActions actions, Authenticators authenticators, AuthenticatorThrottle throttle, ILogger<AdminResetAuthenticatorOperation> logger) : IBrokerOperation
+    AdminActions actions, Authenticators authenticators, AuthenticatorThrottle throttle, ILogger<AdminResetAuthenticatorOperation> logger) : IDirectoryWriteOperation
 {
     public string Name => AdminOperations.ResetAuthenticator;
 

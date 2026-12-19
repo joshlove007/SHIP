@@ -24,6 +24,7 @@ internal sealed partial class BulkActions(
     AdminConsoleAccess consoleAccess,
     MustChangeMembers mustChange,
     AdminMoves moves,
+    AdminGroupRoutes routes,
     IEnumerable<ILapsPasswordExpiry> laps,
     ILogger<BulkActions> logger)
 {
@@ -96,7 +97,7 @@ internal sealed partial class BulkActions(
             return refused;
         }
 
-        var self = string.Equals(sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase);
+        var self = AdminSelfChanges.IsSelf(admin, summary.Kind, summary.Id, sid);
         var effective = new HashSet<string>(entry.Texts("allowedAttributesEffective"), StringComparer.OrdinalIgnoreCase);
         BulkEvaluation Result(AdminBulkItemState state, string detail, string? code = null) =>
             new(summary.Id, summary.Name, summary.Kind, summary.Location, state, detail, code, entry);
@@ -139,6 +140,12 @@ internal sealed partial class BulkActions(
                     ? Result(AdminBulkItemState.Skip, "Active Directory doesn't let you unlock it.", AdminErrorCodes.AccessDenied)
                     : Result(AdminBulkItemState.Change, "Will be unlocked.");
 
+            case AdminBulkAction.RemoveFromGroup when (self || summary.Kind == AdminObjectKind.Group) &&
+                                                      await routes.KeepsAdminAsync(admin, [new AdminGroupRoutes.Edge(summary.Id, target.Group!.Id)], null, cancellationToken) != true:
+                return Result(AdminBulkItemState.Skip,
+                    "Removing it could take you out of the group that runs the directory admin console (or SHIP can't tell that it wouldn't). Ask another admin.",
+                    AdminErrorCodes.SelfAction);
+
             case AdminBulkAction.AddToGroup or AdminBulkAction.RemoveFromGroup:
                 return Membership(target, summary, entry, sid, self, Result);
 
@@ -167,6 +174,20 @@ internal sealed partial class BulkActions(
         {
             for (var attempt = 1; ; attempt++)
             {
+                // A destination is read again by objectGUID for each object, so a destination renamed or moved since the
+                // preview (or since the last object) is checked and named as it is now.
+                if (target.Request.Action == AdminBulkAction.Move)
+                {
+                    var (container, refused) = await DestinationAsync(admin, target.Request, cancellationToken);
+                    if (refused is { } why)
+                    {
+                        LogSkipped(logger, account, target.Description, label, planId, why.Reason);
+                        return new AdminBulkOutcome(id, name, AdminBulkOutcomeState.Skipped, why.Message, why.Code);
+                    }
+
+                    target = target with { Container = container };
+                }
+
                 var evaluation = await EvaluateAsync(admin, target, id, cancellationToken);
                 label = $"{evaluation.Name} ({id:D})";
                 if (evaluation.State == AdminBulkItemState.Skip)
@@ -189,7 +210,7 @@ internal sealed partial class BulkActions(
                 }
 
                 // A user added to a group may lose the right to change a password they must change; see MustChangeMembers.
-                using var watch = target.Request.Action == AdminBulkAction.AddToGroup && evaluation.Kind == AdminObjectKind.User
+                var watch = target.Request.Action == AdminBulkAction.AddToGroup && evaluation.Kind == AdminObjectKind.User
                     ? await mustChange.WatchAsync(admin.Account, [evaluation.Id], cancellationToken)
                     : null;
                 var outcome = await ChangeAsync(admin, target, evaluation, cancellationToken);
@@ -323,6 +344,13 @@ internal sealed partial class BulkActions(
     {
         // Read first, so a Copy, rename, move and delete section that can't be used refuses bulk moves as it refuses Move.
         _ = moves.MaxObjects;
+        var (container, refused) = await DestinationAsync(admin, request, cancellationToken);
+        return container is null ? (null, refused) : (new BulkTarget(request, $"Move to {Path(container.Details.Summary)}", Container: container), null);
+    }
+
+    private async Task<(AdminObjectState? Container, (string Code, string Message, string Reason)? Refusal)> DestinationAsync(
+        AdminSession admin, BulkRequest request, CancellationToken cancellationToken)
+    {
         if (await objects.ReadAsync(admin.Account, AdminTarget.FromGuid(request.Container!.Value), cancellationToken) is not { } container)
         {
             return (null, (AdminErrorCodes.NotFound, "That OU or container doesn't exist anymore, or you can't see it.", "the destination doesn't exist or isn't visible to the admin"));
@@ -333,7 +361,7 @@ internal sealed partial class BulkActions(
             return (null, (AdminErrorCodes.WrongKind, problem, $"{container.Label} isn't a place objects can be moved to"));
         }
 
-        return (new BulkTarget(request, $"Move to {Path(container.Details.Summary)}", Container: container), null);
+        return (container, null);
     }
 
     /// <summary>
@@ -526,13 +554,7 @@ internal sealed partial class BulkActions(
         _ => "this kind of object",
     };
 
-    private bool IsAdminGroup(AdminObjectState group)
-    {
-        var configured = gate.Policy.Group?.Trim();
-        return !string.IsNullOrEmpty(configured) &&
-               (string.Equals(configured, group.Details.Summary.SamAccountName, StringComparison.OrdinalIgnoreCase) ||
-                AdminDirectoryText.SameDn(configured, group.Entry.DistinguishedName));
-    }
+    private bool IsAdminGroup(AdminObjectState group) => gate.Policy.IsAdminGroup(group.Details.Summary.SamAccountName, group.Entry.DistinguishedName);
 
     private static bool IsPrimaryGroup(AdminObjectState group, string? memberSid, long? primaryGroupId) =>
         group.Details.Sid is { } groupSid && memberSid is not null && primaryGroupId is { } rid &&

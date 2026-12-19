@@ -11,7 +11,12 @@ namespace Ship.Broker.Core.Admin;
 /// hidden or longer than SHIP reads) one strict modify each, where one that isn't there is simply skipped; so exactly what
 /// was removed is known, and that is what's put back if the removal took the admin out of the admin group.
 /// </summary>
-public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, AdminObjects objects, AdminConsoleAccess access, MustChangeMembers mustChange) : IBrokerOperation
+/// <remarks>
+/// A removal that would take the acting admin out of the admin group, directly or through nested groups (Josh in IT, IT in
+/// SHIP Admins), is refused, and so is one where that can't be told (<see cref="AdminGroupRoutes"/>).
+/// </remarks>
+public sealed class AdminMembershipChangeOperation(
+    AdminObjectActions actions, AdminObjects objects, AdminGroupRoutes routes, AdminConsoleAccess access, MustChangeMembers mustChange) : IDirectoryWriteOperation
 {
     public string Name => AdminObjectOperations.ChangeMembership;
 
@@ -78,7 +83,7 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
                 return actions.Refuse(request, admin, action, group, BrokerErrorCodes.InvalidRequest, "A group can't be a member of itself.", "a group can't contain itself");
             }
 
-            if (!input.Add && IsAdminGroup(group) && members.Any(member => string.Equals(member.Details.Sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase)))
+            if (!input.Add && IsAdminGroup(group) && members.Any(member => AdminSelfChanges.IsSelf(admin, member.Details.Summary.Kind, member.Id, member.Details.Sid)))
             {
                 return actions.Refuse(request, admin, action, group, AdminErrorCodes.SelfAction,
                     "You can't remove yourself from the group that runs the directory admin console. Ask another admin.", "admin tried to remove themselves from the admin group");
@@ -92,10 +97,22 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
             groups.Add(group);
         }
 
+        // Removing the admin, or a group, could cut the admin's route into the admin group.
+        if (!input.Add && members.Any(member => member.Details.Summary.Kind == AdminObjectKind.Group || AdminSelfChanges.IsSelf(admin, member.Details.Summary.Kind, member.Id, member.Details.Sid)))
+        {
+            var removed = members.SelectMany(member => groups.Select(group => new AdminGroupRoutes.Edge(member.Id, group.Id))).ToList();
+            if (await routes.KeepsAdminAsync(admin, removed, removedGroups: null, cancellationToken) != true)
+            {
+                return actions.Refuse(request, admin, action, groups[0], AdminErrorCodes.SelfAction,
+                    "This could take you out of the group that runs the directory admin console, through the groups you're in it by (or SHIP can't tell that it wouldn't). Ask another admin.",
+                    "the removal could take the admin out of the admin group, or that couldn't be told");
+            }
+        }
+
         var dns = members.Select(member => System.Text.Encoding.UTF8.GetBytes(member.Entry.DistinguishedName)).ToList();
         var names = string.Join(", ", members.Select(member => member.Details.Summary.SamAccountName ?? member.Details.Summary.Name));
         var outcomes = new List<AdminMembershipOutcome>();
-        using var watch = input.Add
+        var watch = input.Add
             ? await mustChange.WatchAsync(admin.Account, members.Where(member => member.Details.Summary.Kind == AdminObjectKind.User).Select(member => member.Id), cancellationToken)
             : null;
         foreach (var group in groups)
@@ -207,13 +224,7 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
         static byte[] Dn(AdminObjectState member) => System.Text.Encoding.UTF8.GetBytes(member.Entry.DistinguishedName);
     }
 
-    private bool IsAdminGroup(AdminObjectState group)
-    {
-        var configured = actions.Gate.Policy.Group?.Trim();
-        return !string.IsNullOrEmpty(configured) &&
-               (string.Equals(configured, group.Details.Summary.SamAccountName, StringComparison.OrdinalIgnoreCase) ||
-                AdminDirectoryText.SameDn(configured, group.Entry.DistinguishedName));
-    }
+    private bool IsAdminGroup(AdminObjectState group) => actions.Gate.Policy.IsAdminGroup(group.Details.Summary.SamAccountName, group.Entry.DistinguishedName);
 
     private static List<AdminTarget>? Parse(IReadOnlyList<string> values)
     {

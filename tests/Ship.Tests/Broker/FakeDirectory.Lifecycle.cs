@@ -93,8 +93,17 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
         }
 
         moved.Values["name"] = [DistinguishedNames.FirstValue(newDn)];
+        if (AfterNextMove is { } meanwhile)
+        {
+            AfterNextMove = null;
+            meanwhile();
+        }
+
         return Task.FromResult(AdminChangeOutcome.Done);
     }
+
+    /// <summary>Runs once after the next successful move or rename.</summary>
+    public Action? AfterNextMove { get; set; }
 
     public Task<AdminChangeOutcome> DeleteAsync(DirectoryAccount admin, Guid target, bool subtree, CancellationToken cancellationToken)
     {
@@ -124,6 +133,9 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
         return Task.FromResult(AdminChangeOutcome.Done);
     }
 
+    /// <summary>Runs once after the next read of what's inside an object (what a delete checks), before it's returned.</summary>
+    public Action? AfterSubtreeRead { get; set; }
+
     public Task<AdminSubtree> ReadSubtreeAsync(Guid root, string ldapFilter, IReadOnlyList<string> attributes, int maxEntries, CancellationToken cancellationToken)
     {
         // As the broker: everything inside, hidden from admins or not. The filter only narrows what AD returns; the core
@@ -136,9 +148,16 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
         }
 
         var inside = _objects.Where(item => item != top && AdminLifecycleText.IsAtOrUnder(item.DistinguishedName, top.DistinguishedName)).ToList();
-        return Task.FromResult(new AdminSubtree(
+        var read = new AdminSubtree(
             [.. inside.Take(maxEntries).Select(item => new AdminSubtreeEntry(ToEntry(item, attributes, int.MaxValue), item.ProtectedFromDeletion ?? false))],
-            inside.Count > maxEntries));
+            inside.Count > maxEntries);
+        if (AfterSubtreeRead is { } meanwhile)
+        {
+            AfterSubtreeRead = null;
+            meanwhile();
+        }
+
+        return Task.FromResult(read);
     }
 
     /// <summary>The filters the core asked for what's inside an object with.</summary>

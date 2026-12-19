@@ -11,7 +11,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// are; the rest move. Moving the admin's own account needs their confirmation. The rules for each object and the move
 /// itself are <see cref="AdminMoves"/>, which the Move bulk action uses too.
 /// </summary>
-public sealed class AdminMoveOperation(AdminLifecycleActions actions, AdminMoves moves) : IBrokerOperation
+public sealed class AdminMoveOperation(AdminLifecycleActions actions, AdminMoves moves) : IDirectoryWriteOperation
 {
     private const string Action = "move";
 

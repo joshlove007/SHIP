@@ -1,8 +1,11 @@
 using System.Text;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Operations;
 using Ship.Channel;
 using Ship.Core.Directory;
 
@@ -122,7 +125,6 @@ public class AdminObjectTests
     [Fact]
     public async Task The_admin_groups_type_isnt_changed_in_the_attribute_editor_or_in_bulk()
     {
-        _policy["Queries:BulkAttributes:0"] = "groupType";
         var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId);
         // Named by DN, so only the type is guarded.
         _policy["Admin:Group"] = admins.DistinguishedName;
@@ -137,11 +139,8 @@ public class AdminObjectTests
         var staff = await EditAsync(session, FakeDirectory.StaffGroupId, new AdminAttributeEdit("groupType", [staffType], ["2"]));
 
         Assert.Equal(AdminErrorCodes.SelfAction, edit.ErrorCode);
-        var items = preview.PayloadAs<AdminBulkPlan>()!.Items;
-        var adminItem = items.Single(item => item.Id == FakeDirectory.ShipAdminsGroupId);
-        Assert.Equal(AdminBulkItemState.Skip, adminItem.State);
-        Assert.Contains("runs the directory admin console", adminItem.Detail, StringComparison.Ordinal);
-        Assert.Equal(AdminBulkItemState.Change, items.Single(item => item.Id == FakeDirectory.StaffGroupId).State);
+        // Bulk actions never set groupType (Queries:BulkAttributes can't list it).
+        Assert.Equal(AdminErrorCodes.NotEditable, preview.ErrorCode);
         Assert.True(staff.Success, staff.ErrorMessage);
         Assert.Equal(before, admins.Text("groupType"));
     }
@@ -170,7 +169,6 @@ public class AdminObjectTests
     [Fact]
     public async Task The_type_of_a_group_the_admin_is_in_isnt_changed_in_the_attribute_editor_or_in_bulk()
     {
-        _policy["Queries:BulkAttributes:0"] = "groupType";
         var staff = _directory.Object(FakeDirectory.StaffGroupId);
         _directory.GroupMembers[staff.DistinguishedName] = [FakeDirectory.Josh.Sid];
         var before = staff.Text("groupType")!;
@@ -181,7 +179,7 @@ public class AdminObjectTests
             [Id(FakeDirectory.StaffGroupId)], null, null, "groupType", "2"));
 
         Assert.Equal(AdminErrorCodes.SelfAction, edit.ErrorCode);
-        Assert.Equal(AdminBulkItemState.Skip, Assert.Single(preview.PayloadAs<AdminBulkPlan>()!.Items).State);
+        Assert.Equal(AdminErrorCodes.NotEditable, preview.ErrorCode);
         Assert.Equal(before, staff.Text("groupType"));
     }
 
@@ -437,6 +435,259 @@ public class AdminObjectTests
         var mixed = await SendAsync(AdminObjectOperations.ChangeMembership,
             new AdminMembershipChangeRequest(session, [Id(FakeDirectory.StaffGroupId), Id(FakeDirectory.WorkstationId)], [Id(FakeDirectory.VendorContactId)], true));
         Assert.Equal(AdminErrorCodes.WrongKind, mixed.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
+    public async Task Removals_that_would_cut_your_only_route_into_the_admin_group_through_nested_groups_are_refused()
+    {
+        // Josh is in SHIP Admins only through IT.
+        var josh = FakeDirectory.JoshAsTarget;
+        var it = _directory.AddGroup(4977, "IT", josh.DistinguishedName);
+        var itDn = _directory.Object(it).DistinguishedName;
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        admins.Remove(josh.DistinguishedName);
+        admins.Add(itDn);
+        var session = await SignInAsync();
+
+        var leaveIt = await MembershipAsync(session, it, josh.Summary.Id, add: false);
+        var itLeavesAdmins = await MembershipAsync(session, FakeDirectory.ShipAdminsGroupId, it, add: false);
+        var deleteIt = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(it), "IT", false, null));
+        Assert.Empty(Modifies());
+
+        // With a second route (directly in SHIP Admins), leaving IT is fine.
+        admins.Add(josh.DistinguishedName);
+        var leaveItNow = await MembershipAsync(session, it, josh.Summary.Id, add: false);
+
+        Assert.Equal(AdminErrorCodes.SelfAction, leaveIt.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, itLeavesAdmins.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, deleteIt.ErrorCode);
+        Assert.True(leaveItNow.Success, leaveItNow.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task A_distribution_list_is_never_counted_as_a_route_into_the_admin_group()
+    {
+        // Josh is in SHIP Admins through IT, and seemingly through the IT News list, which no token ever includes.
+        var josh = FakeDirectory.JoshAsTarget;
+        var it = _directory.AddGroup(4977, "IT", josh.DistinguishedName);
+        var news = _directory.AddGroup(4978, "IT News", josh.DistinguishedName);
+        _directory.Object(news).Values["groupType"] = ["8"];
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        admins.Remove(josh.DistinguishedName);
+        admins.Add(_directory.Object(it).DistinguishedName);
+        admins.Add(_directory.Object(news).DistinguishedName);
+        var session = await SignInAsync();
+
+        var itLeavesAdmins = await MembershipAsync(session, FakeDirectory.ShipAdminsGroupId, it, add: false);
+
+        Assert.Equal(AdminErrorCodes.SelfAction, itLeavesAdmins.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    /// <summary>Signs in a second admin, as another person using the console at the same time.</summary>
+    private async Task<SessionRequest> SecondAdminAsync()
+    {
+        var second = new DirectoryAccount("S-1-5-21-100-200-300-1201", "second.admin", "second.admin@example.test", "Second Admin",
+            "CN=Second Admin,CN=Users,DC=example,DC=test", true);
+        _directory.Replace(second);
+        _directory.GroupMembers[FakeDirectory.AdminGroup].Add(second.Sid);
+        return await Broker.SignInAsync(_time, "second.admin");
+    }
+
+    [Fact]
+    public async Task Another_admins_removal_is_made_before_yours_is_checked()
+    {
+        // Josh is in SHIP Admins through IT and through Ops, and nothing else.
+        var (it, admins) = OnlyThroughIt();
+        var josh = FakeDirectory.JoshAsTarget;
+        var ops = _directory.Object(_directory.AddGroup(4978, "Ops", josh.DistinguishedName));
+        admins.Add(ops.DistinguishedName);
+        var mine = await SignInAsync();
+        var other = await SecondAdminAsync();
+        Task<BrokerResponse>? own = null;
+        // The other admin takes Josh out of IT; just before that's written, Josh takes himself out of Ops.
+        _directory.BeforeNextModify = () => own = MembershipAsync(mine, ops.Id, josh.Summary.Id, add: false);
+
+        var removed = await MembershipAsync(other, it.Id, josh.Summary.Id, add: false);
+        var refused = await own!;
+
+        Assert.True(removed.Success, removed.ErrorMessage);
+        Assert.Equal(AdminErrorCodes.SelfAction, refused.ErrorCode);
+        Assert.Contains(josh.DistinguishedName, Values(ops, "member"));
+    }
+
+    [Fact]
+    public async Task Two_admins_cant_give_two_accounts_the_same_sign_in_name_at_once()
+    {
+        var mine = await SignInAsync();
+        var other = await SecondAdminAsync();
+        var ann = _directory.Object(FakeDirectory.Ann.Summary.Id);
+        var bob = _directory.Object(FakeDirectory.LockedBob.Summary.Id);
+        var bobs = bob.Text("sAMAccountName")!;
+        Task<BrokerResponse>? second = null;
+        // Just before Josh's rename of Ann is written, the other admin gives Bob the same name.
+        _directory.BeforeNextModify = () => second = EditAsync(other, bob.Id, new AdminAttributeEdit("sAMAccountName", [bobs], ["pat"]));
+
+        var first = await EditAsync(mine, ann.Id, new AdminAttributeEdit("sAMAccountName", [ann.Text("sAMAccountName")!], ["pat"]));
+        var clash = await second!;
+
+        Assert.True(first.Success, first.ErrorMessage);
+        Assert.Equal(AdminLifecycleErrorCodes.NameTaken, clash.ErrorCode);
+        Assert.Equal("pat", ann.Text("sAMAccountName"));
+        Assert.Equal(bobs, bob.Text("sAMAccountName"));
+    }
+
+    [Fact]
+    public async Task A_change_waits_for_the_one_before_it_or_says_the_broker_is_busy_and_reads_dont_wait()
+    {
+        var broker = TestBroker.Create(_directory, _time, policy: _policy, logs: _logs,
+            services: services => services.AddSingleton(new DirectoryWriteLock(TimeSpan.FromMilliseconds(100))));
+        var session = await broker.SignInAsync(_time);
+        var ann = Id(FakeDirectory.Ann.Summary.Id);
+        BrokerResponse? read = null;
+        BrokerResponse? busy = null;
+        // While Josh's first change is being checked, he reads Ann's page and saves another change.
+        _directory.BeforeMembershipCheck = async () =>
+        {
+            _directory.BeforeMembershipCheck = null;
+            read = await broker.SendAsync(_time, AdminObjectOperations.Get, new AdminObjectRequest(session, ann));
+            busy = await broker.SendAsync(_time, AdminObjectOperations.ChangeAttributes,
+                new AdminAttributeChangeRequest(session, ann, [new AdminAttributeEdit("description", [], ["Second"])]));
+        };
+
+        var first = await broker.SendAsync(_time, AdminObjectOperations.ChangeAttributes,
+            new AdminAttributeChangeRequest(session, ann, [new AdminAttributeEdit("title", [], ["First"])]));
+
+        Assert.True(first.Success, first.ErrorMessage);
+        Assert.True(read!.Success, read.ErrorMessage);
+        Assert.Equal(BrokerErrorCodes.Busy, busy!.ErrorCode);
+        Assert.Single(Modifies());
+    }
+
+    [Fact]
+    public async Task A_change_waits_at_most_half_its_requests_lifetime()
+    {
+        var session = await SignInAsync();
+        var ann = Id(FakeDirectory.Ann.Summary.Id);
+        BrokerResponse? busy = null;
+        var waited = TimeSpan.Zero;
+        // While Josh's first change is being checked, a change whose request lives 400 ms comes in.
+        _directory.BeforeMembershipCheck = async () =>
+        {
+            _directory.BeforeMembershipCheck = null;
+            var now = _time.GetUtcNow();
+            var payload = System.Text.Json.JsonSerializer.SerializeToElement(
+                new AdminAttributeChangeRequest(session, ann, [new AdminAttributeEdit("description", [], ["Second"])]), ChannelProtocol.JsonOptions);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            busy = await Broker.HandleAsync(new BrokerRequest(Guid.NewGuid(), AdminObjectOperations.ChangeAttributes, now, now.AddMilliseconds(400), payload),
+                TestContext.Current.CancellationToken);
+            waited = clock.Elapsed;
+        };
+
+        var first = await EditAsync(session, FakeDirectory.Ann.Summary.Id, new AdminAttributeEdit("title", [], ["First"]));
+
+        Assert.True(first.Success, first.ErrorMessage);
+        Assert.Equal(BrokerErrorCodes.Busy, busy!.ErrorCode);
+        Assert.True(waited < TimeSpan.FromSeconds(5), $"waited {waited}");
+        Assert.Single(Modifies());
+    }
+
+    /// <summary>Josh is in SHIP Admins only through IT; the admins group lists IT instead of him.</summary>
+    private (FakeDirectory.FakeObject It, List<string> Admins) OnlyThroughIt(int number = 4977)
+    {
+        var josh = FakeDirectory.JoshAsTarget;
+        var it = _directory.Object(_directory.AddGroup(number, "IT", josh.DistinguishedName));
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        admins.Remove(josh.DistinguishedName);
+        admins.Add(it.DistinguishedName);
+        return (it, admins);
+    }
+
+    [Fact]
+    public async Task The_admin_groups_name_and_the_type_of_groups_on_your_route_arent_changed_in_all_attributes()
+    {
+        var (it, _) = OnlyThroughIt();
+        var session = await SignInAsync();
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId);
+
+        var rename = await EditAsync(session, FakeDirectory.ShipAdminsGroupId, new AdminAttributeEdit("sAMAccountName", [admins.Text("sAMAccountName")!], ["Former Admins"]));
+        var adminsType = await EditAsync(session, FakeDirectory.ShipAdminsGroupId, new AdminAttributeEdit("groupType", [admins.Text("groupType")!], ["2"]));
+        // IT turned into a distribution group would no longer put Josh in SHIP Admins.
+        var itType = await EditAsync(session, it.Id, new AdminAttributeEdit("groupType", [it.Text("groupType")!], ["2"]));
+        var otherType = await EditAsync(session, FakeDirectory.StaffGroupId, new AdminAttributeEdit("groupType", [_directory.Object(FakeDirectory.StaffGroupId).Text("groupType")!], ["-2147483644"]));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, rename.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, adminsType.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, itType.ErrorCode);
+        Assert.True(otherType.Success, otherType.ErrorMessage);
+        Assert.Single(Modifies());
+        Assert.False(Ship.Broker.Core.Queries.QueriesPolicy.MayBulkSet("groupType"));
+        Assert.False(Ship.Broker.Core.Queries.QueriesPolicy.MayBulkSet("sAMAccountName"));
+    }
+
+    [Fact]
+    public async Task A_group_moved_while_its_delete_is_checked_still_counts_as_deleted()
+    {
+        var (it, admins) = OnlyThroughIt();
+        var session = await SignInAsync();
+        // Someone moves IT to another OU between reading it and checking the routes; Active Directory updates the links.
+        _directory.BeforeProtectionRead = () =>
+        {
+            var moved = $"CN=IT,OU=Staff,{FakeDirectory.DomainDn}";
+            admins[admins.IndexOf(it.DistinguishedName)] = moved;
+            it.DistinguishedName = moved;
+        };
+
+        var response = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(it.Id), "IT", false, null));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, response.ErrorCode);
+        Assert.DoesNotContain(_directory.LifecycleCalls, call => call.StartsWith("delete", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_route_check_that_would_read_too_many_objects_counts_as_unknown()
+    {
+        // Hundreds of distribution lists come before IT, the only route.
+        var josh = FakeDirectory.JoshAsTarget;
+        for (var i = 0; i < AdminGroupRoutes.MaxLookups; i++)
+        {
+            _directory.Object(_directory.AddGroup(6000 + i, $"List {i:D3}", josh.DistinguishedName)).Values["groupType"] = ["8"];
+        }
+
+        OnlyThroughIt();
+        var session = await SignInAsync();
+
+        var response = await MembershipAsync(session, FakeDirectory.StaffGroupId, josh.Summary.Id, add: false);
+
+        Assert.Equal(AdminErrorCodes.SelfAction, response.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
+    public async Task An_admin_group_named_by_a_differently_escaped_dn_is_still_found_on_the_route()
+    {
+        // The policy writes the comma as \2C; the directory returns it as \,.
+        const string configured = "CN=Ops\\2C East,OU=Groups," + FakeDirectory.DomainDn;
+        _policy["Admin:Group"] = configured;
+        _directory.GroupMembers[configured] = [FakeDirectory.Josh.Sid];
+        _directory.AddGroup(4979, "Ops\\, East", FakeDirectory.JoshAsTarget.DistinguishedName);
+        var session = await SignInAsync();
+
+        var leaveStaff = await MembershipAsync(session, FakeDirectory.StaffGroupId, FakeDirectory.JoshAsTarget.Summary.Id, add: false);
+
+        Assert.True(leaveStaff.Success, leaveStaff.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task A_route_into_the_admin_group_that_cant_be_read_refuses_removing_a_group()
+    {
+        _policy["Admin:HiddenAttributes:0"] = "memberOf";
+        var session = await SignInAsync();
+
+        var response = await MembershipAsync(session, FakeDirectory.AllStaffListId, FakeDirectory.StaffGroupId, add: false);
+
+        Assert.Equal(AdminErrorCodes.SelfAction, response.ErrorCode);
         Assert.Empty(Modifies());
     }
 
@@ -760,6 +1011,9 @@ public class AdminObjectTests
         Assert.Empty(Modifies());
         Assert.Contains(new AdminPolicy { HiddenAttributes = ["mail", " AdminCount "] }.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(new object())),
             result => result.MemberNames.Contains(nameof(AdminPolicy.HiddenAttributes)));
+        // pwdLastSet decides whether a change to an admin's own account would make them change a password they can't.
+        Assert.Contains(new AdminPolicy { HiddenAttributes = ["pwdLastSet"] }.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(new object())),
+            result => result.MemberNames.Contains(nameof(AdminPolicy.HiddenAttributes)));
     }
 
     [Fact]
@@ -852,6 +1106,12 @@ public class AdminObjectTests
 
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired,
             (await EditAsync(session, FakeDirectory.Ann.Summary.Id, new AdminAttributeEdit("servicePrincipalName", [], ["HTTP/web.example.test"]))).ErrorCode);
+        // Sign-in names need one too, as in Rename.
+        var ann = _directory.Object(FakeDirectory.Ann.Summary.Id);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired,
+            (await EditAsync(session, ann.Id, new AdminAttributeEdit("sAMAccountName", [ann.Text("sAMAccountName")!], ["ann.renamed"]))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, (await EditAsync(session, ann.Id,
+            new AdminAttributeEdit("userPrincipalName", ann.Text("userPrincipalName") is { } upn ? [upn] : [], ["ann.renamed@example.test"]))).ErrorCode);
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired,
             (await EditAsync(session, FakeDirectory.ProtectedDana.Summary.Id, new AdminAttributeEdit("title", [], ["Boss"]))).ErrorCode);
         Assert.True((await EditAsync(session, FakeDirectory.Ann.Summary.Id, new AdminAttributeEdit("title", [], ["Engineer"]))).Success);

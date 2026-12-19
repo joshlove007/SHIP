@@ -464,6 +464,130 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task A_rename_racing_a_new_admin_group_is_judged_against_the_new_group()
+    {
+        _directory.GroupMembers["Staff"] = [FakeDirectory.Josh.Sid];
+        var session = await Broker.SignInAsync(_time);
+        Task<BrokerResponse>? rename = null;
+        var checks = 0;
+        _directory.BeforeMembershipCheck = async () =>
+        {
+            // While Settings checks Josh is in Staff, about to make it the admin group, he renames Staff.
+            if (Interlocked.Increment(ref checks) == 3)
+            {
+                rename = SendAsync(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(session, FakeDirectory.StaffGroupId.ToString("D"),
+                    [new AdminAttributeEdit("sAMAccountName", ["Staff"], ["Former Staff"])]));
+                await Task.Delay(100);
+            }
+        };
+
+        var saved = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = "Staff" });
+        var renamed = await rename!;
+
+        Assert.Empty(saved.Errors);
+        Assert.Equal(AdminErrorCodes.SelfAction, renamed.ErrorCode);
+        Assert.Equal("Staff", _directory.Object(FakeDirectory.StaffGroupId).Text("sAMAccountName"));
+    }
+
+    [Fact]
+    public async Task Another_admins_rename_racing_a_new_admin_group_is_judged_against_the_new_group()
+    {
+        // Another admin makes Staff the admin group while Josh renames Staff.
+        var second = new DirectoryAccount("S-1-5-21-100-200-300-1201", "second.admin", "second.admin@example.test", "Second Admin",
+            "CN=Second Admin,CN=Users,DC=example,DC=test", true);
+        _directory.Replace(second);
+        _directory.GroupMembers[FakeDirectory.AdminGroup].Add(second.Sid);
+        // Josh is in Staff too, so he stays an admin once it's the admin group.
+        _directory.GroupMembers["Staff"] = [second.Sid, FakeDirectory.Josh.Sid];
+        var josh = await Broker.SignInAsync(_time);
+        var other = await Broker.SignInAsync(_time, "second.admin");
+        Task<BrokerResponse>? rename = null;
+        var checks = 0;
+        _directory.BeforeMembershipCheck = async () =>
+        {
+            // The second admin's save reads the section, checks they're an admin, then that they're in Staff: then Josh renames.
+            if (Interlocked.Increment(ref checks) == 3)
+            {
+                rename = SendAsync(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(josh, FakeDirectory.StaffGroupId.ToString("D"),
+                    [new AdminAttributeEdit("sAMAccountName", ["Staff"], ["Former Staff"])]));
+                await Task.Delay(100);
+            }
+        };
+
+        var saved = await SaveAsync(other, "Admin", new Dictionary<string, object?> { ["Group"] = "Staff" });
+        var renamed = await rename!;
+
+        Assert.Empty(saved.Errors);
+        Assert.Equal(AdminErrorCodes.SelfAction, renamed.ErrorCode);
+        Assert.Equal("Staff", _directory.Object(FakeDirectory.StaffGroupId).Text("sAMAccountName"));
+    }
+
+    [Fact]
+    public async Task A_removal_racing_a_new_admin_group_is_judged_against_the_new_group()
+    {
+        // Josh is in Staff directly, and is about to make Staff the admin group.
+        _directory.GroupMembers["Staff"] = [FakeDirectory.Josh.Sid];
+        var session = await Broker.SignInAsync(_time);
+        var josh = FakeDirectory.JoshAsTarget.Summary.Id;
+        Task<BrokerResponse>? removal = null;
+        var checks = 0;
+        _directory.BeforeMembershipCheck = async () =>
+        {
+            // While Settings checks Josh is in the new group (after reading the section and the save's own admin check), he
+            // removes himself from it, judged against the old one.
+            if (Interlocked.Increment(ref checks) == 3)
+            {
+                removal = SendAsync(AdminObjectOperations.ChangeMembership,
+                    new AdminMembershipChangeRequest(session, [FakeDirectory.StaffGroupId.ToString("D")], [josh.ToString("D")], Add: false));
+                await Task.Delay(100);
+            }
+        };
+
+        var saved = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = "Staff" });
+        var removed = await removal!;
+
+        Assert.Empty(saved.Errors);
+        Assert.Equal(AdminErrorCodes.SelfAction, removed.ErrorCode);
+        Assert.Contains(FakeDirectory.JoshAsTarget.DistinguishedName, _directory.Object(FakeDirectory.StaffGroupId).Values["member"]);
+    }
+
+    [Fact]
+    public async Task Allowed_networks_must_be_ranges_and_include_the_address_of_the_admin_saving_them()
+    {
+        var session = await Broker.SignInAsync(_time) with { ClientAddress = "192.168.1.20" };
+
+        var malformed = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "192.168.1.0/24", "192.168.1.5/24" } });
+        var shorthand = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "10.1/16" } });
+        var octal = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "192.168.1.0/24", "192.168.010.0/24" } });
+        var elsewhere = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "10.0.0.0/8", "fd00::/8" } });
+        var unknown = await SaveAsync(session with { ClientAddress = null }, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "192.168.1.0/24" } });
+        var home = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "192.168.1.0/24", "fd00::/8" } });
+
+        Assert.Equal("AllowedNetworks", Assert.Single(malformed.Errors).Field);
+        Assert.Contains("192.168.1.5/24", malformed.Errors[0].Message, StringComparison.Ordinal);
+        Assert.Equal("AllowedNetworks", Assert.Single(shorthand.Errors).Field);
+        Assert.Contains("192.168.010.0/24", Assert.Single(octal.Errors).Message, StringComparison.Ordinal);
+        Assert.Contains("192.168.1.20", Assert.Single(elsewhere.Errors).Message, StringComparison.Ordinal);
+        Assert.Equal("AllowedNetworks", Assert.Single(unknown.Errors).Field);
+        Assert.Empty(home.Errors);
+        Assert.Equal(2, File(_file)["Admin"]!["AllowedNetworks"]!.AsArray().Count);
+        Assert.Equal(2, _logs.GetSnapshot().Count(record => record.Id.Id == 7601));
+    }
+
+    [Fact]
+    public async Task Allowed_networks_cant_be_turned_on_while_the_portal_trusts_no_proxy_explicitly()
+    {
+        var session = await Broker.SignInAsync(_time) with { ClientAddress = "192.168.1.20", NoTrustedProxies = true };
+
+        var refused = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "192.168.1.0/24" } });
+        var cleared = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string>() });
+
+        Assert.Contains("Ship__Hosting__TrustedProxyNetworks", Assert.Single(refused.Errors).Message, StringComparison.Ordinal);
+        Assert.Empty(cleared.Errors);
+        Assert.Null(File(_file)["Admin"]!["AllowedNetworks"]);
+    }
+
+    [Fact]
     public async Task A_hand_edit_applies_at_once_and_a_broken_one_keeps_the_last_good_settings()
     {
         var session = await Broker.SignInAsync(_time);

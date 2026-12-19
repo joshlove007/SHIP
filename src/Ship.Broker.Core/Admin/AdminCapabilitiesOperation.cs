@@ -16,7 +16,7 @@ public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects obje
             return BrokerRequests.InvalidRequest(request);
         }
 
-        var (access, session) = await gate.CheckAsync(input, cancellationToken);
+        var (access, session) = await gate.CheckAsync(input, request.Operation, cancellationToken);
         if (access == AdminAccess.InvalidSession)
         {
             return SessionResolver.InvalidSession(request);
@@ -28,6 +28,7 @@ public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects obje
             access != AdminAccess.ConsoleDisabled,
             isAdmin ? gate.RecentSignInUntil(session!.Ticket) : null,
             gate.Policy.AllowProtectedAccounts,
-            objects.IsAvailable));
+            objects.IsAvailable,
+            access == AdminAccess.OutsideNetwork));
     }
 }

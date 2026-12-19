@@ -9,7 +9,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// admin, as a step of its own before a move or delete. It removes a safeguard, so it needs a recent sign-in, and it's audited
 /// on its own. Returns the delete preview as it is afterwards.
 /// </summary>
-public sealed class AdminClearProtectionOperation(AdminLifecycleActions actions, AdminDeletions deletions) : IBrokerOperation
+public sealed class AdminClearProtectionOperation(AdminLifecycleActions actions, AdminDeletions deletions) : IDirectoryWriteOperation
 {
     private const string Action = "clear protection from accidental deletion";
 

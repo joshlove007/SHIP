@@ -6,6 +6,7 @@ using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
 using Ship.Channel;
+using Ship.Core.Directory;
 using Ship.Ldap;
 using Ship.Ldap.Filters;
 using Ship.Tests.Broker;

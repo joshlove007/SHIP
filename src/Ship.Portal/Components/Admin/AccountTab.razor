@@ -25,6 +25,12 @@ else
     {
         <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@note</MudAlert>
     }
+    else if (tab.OwnAccount)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+            This is your own account. Changes need a recent sign-in, you can't disable it here, and SHIP asks before saving anything that could lock you out.
+        </MudAlert>
+    }
 
     <form @onsubmit="ReviewAsync">
         <MudGrid Spacing="3">
@@ -67,7 +73,8 @@ else
             <MudItem xs="12" md="6">
                 <MudPaper Class="pa-6 ship-card" Outlined="true">
                     <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Account options</MudText>
-                    <MudCheckBox T="bool" @bind-Value="draft.Disabled" Color="Color.Primary" Dense="true" Disabled="@Locked(AdminAccountFields.Options)" Label="Account is disabled" />
+                    <MudCheckBox T="bool" @bind-Value="draft.Disabled" Color="Color.Primary" Dense="true"
+                                 Disabled="@(Locked(AdminAccountFields.Options) || (tab.OwnAccount && !tab.State.Options.Disabled))" Label="Account is disabled" />
                     <MudCheckBox T="bool" @bind-Value="draft.SmartCardRequired" Color="Color.Primary" Dense="true" Disabled="@Locked(AdminAccountFields.Options)"
                                  Label="Smart card is required for interactive logon" />
                     <MudCheckBox T="bool" @bind-Value="draft.NotDelegated" Color="Color.Primary" Dense="true" Disabled="@Locked(AdminAccountFields.Options)"
@@ -433,10 +440,10 @@ else
         {
             { x => x.Lines, lines },
             { x => x.Name, tab.Target.Name },
-            { x => x.NeedsRecentSignIn, sensitive || tab.Target.IsProtected },
+            { x => x.NeedsRecentSignIn, sensitive || tab.Target.IsProtected || tab.OwnAccount },
         }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
         if (await dialog.Result is not { Canceled: false } || _draft != draft || Tab != tab ||
-            !await EnsureRecentSignInAsync(sensitive || tab.Target.IsProtected))
+            !await EnsureRecentSignInAsync(sensitive || tab.Target.IsProtected || tab.OwnAccount))
         {
             return;
         }
@@ -459,7 +466,20 @@ else
             }
 
             var user = await GetUserAsync();
-            var result = await Admin.ChangeAccountAsync(user, id, tab.State, draft.ToState(tab.State, endOfDay), CancellationToken.None);
+            var wanted = draft.ToState(tab.State, endOfDay);
+            var result = await Admin.ChangeAccountAsync(user, id, tab.State, wanted, confirmSelfLockout: false, CancellationToken.None);
+            if (result.ErrorCode == AdminErrorCodes.SelfLockoutUnconfirmed && generation == _generation && id == TargetId)
+            {
+                // Saving could lock the admin out of their own account: the broker says why, and only a confirmation saves it.
+                if (await Dialogs.ShowMessageBoxAsync("Save changes to your own account?", result.ErrorMessage ?? "This could lock you out of your own account.",
+                        yesText: "Save anyway", cancelText: "Cancel") != true || generation != _generation || id != TargetId)
+                {
+                    return;
+                }
+
+                result = await Admin.ChangeAccountAsync(user, id, tab.State, wanted, confirmSelfLockout: true, CancellationToken.None);
+            }
+
             if (generation != _generation || id != TargetId)
             {
                 return;
@@ -470,6 +490,13 @@ else
                 Tab = updated;
                 await ResetDraftAsync();
                 Snackbar.Add($"The account settings of {updated.Target.Name} were saved.", Severity.Success);
+                await OnSaved.InvokeAsync();
+            }
+            else if (result.ErrorCode == AdminErrorCodes.SavedButUnreadable)
+            {
+                // It was saved: the draft goes, and the tab starts again from what the directory has now.
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Warning);
+                await ReloadAsync();
                 await OnSaved.InvokeAsync();
             }
             else if (!TryHandleSessionError(user, result.ErrorCode))

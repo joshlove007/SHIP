@@ -592,6 +592,25 @@ public class QueriesTests
     }
 
     [Fact]
+    public async Task Bulk_removals_never_cut_your_only_route_into_the_admin_group()
+    {
+        // Josh is in SHIP Admins only through IT.
+        var josh = FakeDirectory.JoshAsTarget;
+        var it = _directory.AddGroup(4977, "IT", josh.DistinguishedName);
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        admins.Remove(josh.DistinguishedName);
+        admins.Add(_directory.Object(it).DistinguishedName);
+        var session = await SignInAsync();
+
+        var leave = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [Josh], group: it);
+        var nested = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [it], group: FakeDirectory.ShipAdminsGroupId);
+
+        Assert.Contains("directory admin console", Item(leave, Josh).Detail, StringComparison.Ordinal);
+        Assert.Equal(AdminBulkItemState.Skip, Item(nested, it).State);
+        Assert.Contains("directory admin console", Item(nested, it).Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_bulk_removal_still_removes_a_member_whose_groups_are_more_than_SHIP_reads()
     {
         // Ann is in Staff, but her memberOf stops before it.
@@ -626,7 +645,7 @@ public class QueriesTests
     }
 
     [Fact]
-    public async Task A_bulk_removal_SHIP_couldnt_confirm_is_put_back_or_says_it_wasnt_a_member()
+    public async Task A_bulk_removal_SHIP_couldnt_confirm_is_skipped_or_says_it_wasnt_a_member()
     {
         var staffDn = _directory.Object(FakeDirectory.StaffGroupId).DistinguishedName;
         _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(staffDn);
@@ -636,12 +655,12 @@ public class QueriesTests
         var session = await SignInAsync();
 
         var plan = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [FakeDirectory.StaffGroupId, Ann], group: FakeDirectory.ShipAdminsGroupId);
-        var applied = (await ApplyAsync(session, plan, FakeDirectory.StaffGroupId, Ann)).PayloadAs<AdminBulkApplyResult>()!;
+        var applied = (await ApplyAsync(session, plan, Ann)).PayloadAs<AdminBulkApplyResult>()!;
 
-        var staff = applied.Items.Single(item => item.Id == FakeDirectory.StaffGroupId);
-        var ann = applied.Items.Single(item => item.Id == Ann);
-        Assert.Equal((AdminBulkOutcomeState.Failed, AdminErrorCodes.SelfAction), (staff.State, staff.ErrorCode));
-        Assert.Equal(AdminConsoleAccess.PutBackMessage, staff.Message);
+        // Staff could be Josh's route into the admin group and SHIP can't follow it, so the preview already leaves it.
+        Assert.Equal(AdminBulkItemState.Skip, Item(plan, FakeDirectory.StaffGroupId).State);
+        Assert.Contains("directory admin console", Item(plan, FakeDirectory.StaffGroupId).Detail, StringComparison.Ordinal);
+        var ann = Assert.Single(applied.Items);
         Assert.Contains(staffDn, Values(FakeDirectory.ShipAdminsGroupId, "member"));
         Assert.Equal(AdminBulkOutcomeState.NoChange, ann.State);
         Assert.DoesNotContain(Values(FakeDirectory.ShipAdminsGroupId, "member"), member => member.StartsWith("CN=Ann Example,", StringComparison.Ordinal));
@@ -684,6 +703,20 @@ public class QueriesTests
         Assert.Equal("CN=Ann Example,OU=Groups,DC=example,DC=test", _directory.Object(Ann).DistinguishedName);
         Assert.Equal([$"move {Ann} to CN=Ann Example,OU=Groups,DC=example,DC=test by josh.lovelace"], _directory.LifecycleCalls);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7201 && record.Message.Contains("moved to OU=Groups", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_bulk_move_reads_the_destination_again_for_each_object()
+    {
+        var session = await SignInAsync();
+        var plan = await PlanAsync(session, AdminBulkAction.Move, [Ann, Bob], container: FakeDirectory.GroupsOuId);
+        // Once Ann has moved, someone renames the destination.
+        _directory.AfterNextMove = () => _ = _directory.MoveAsync(FakeDirectory.Josh, FakeDirectory.GroupsOuId, "OU=Teams", null, CancellationToken.None);
+
+        var applied = (await ApplyAsync(session, plan, Ann, Bob)).PayloadAs<AdminBulkApplyResult>()!;
+
+        Assert.All(applied.Items, item => Assert.Equal(AdminBulkOutcomeState.Done, item.State));
+        Assert.Equal($"move {Bob} to CN=Bob Locked,OU=Teams,DC=example,DC=test by josh.lovelace", _directory.LifecycleCalls[^1]);
     }
 
     [Fact]

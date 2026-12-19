@@ -5,6 +5,7 @@
 @inject BrokerHub Hub
 @inject NavigationManager Navigation
 @inject SessionActivity Activity
+@inject ClientAddress Address
 
 @switch (_state)
 {
@@ -96,6 +97,7 @@
         NotAdmin,
         Disabled,
         Unavailable,
+        OutsideNetworks,
     }
 
     private static readonly (string Href, string Label, string Icon, string[] Prefixes)[] Sections =
@@ -123,12 +125,18 @@
     private State _state;
     private AdminCapabilities? _capabilities;
 
-    private string GateIcon => _state == State.Unavailable ? Icons.Material.Outlined.CloudOff : Icons.Material.Outlined.Lock;
+    private string GateIcon => _state switch
+    {
+        State.Unavailable => Icons.Material.Outlined.CloudOff,
+        State.OutsideNetworks => Icons.Material.Outlined.WifiOff,
+        _ => Icons.Material.Outlined.Lock,
+    };
 
     private string GateTitle => _state switch
     {
         State.Disabled => "The directory admin console is turned off",
         State.Unavailable => "Can't reach the domain controller",
+        State.OutsideNetworks => ShipText.OutsideAllowedNetworks,
         _ => "Directory admins only",
     };
 
@@ -136,13 +144,25 @@
     {
         State.Disabled => "An administrator can turn it on by choosing an admin group in the SHIP broker's policy on the domain controller.",
         State.Unavailable => "SHIP can't reach the domain controller right now, so the console can't check your access. Try again shortly.",
+        State.OutsideNetworks => ShipText.OutsideAllowedNetworksDetail,
         _ => "Your account isn't in the group that may use the directory admin console. Ask your administrator if you need access.",
     };
 
-    protected override async Task OnInitializedAsync()
+    protected override Task OnInitializedAsync() => CheckAsync();
+
+    private int _checks;
+
+    /// <summary>Asks whether this user may use the console here; the newest check wins.</summary>
+    private async Task CheckAsync()
     {
+        var check = ++_checks;
         var user = (await AuthenticationState).User;
         var result = await Admin.GetCapabilitiesAsync(user, CancellationToken.None);
+        if (check != _checks)
+        {
+            return;
+        }
+
         if (result.ErrorCode == BrokerErrorCodes.InvalidSession)
         {
             ShipAuthentication.EndRejectedSession(user, Activity, Navigation);
@@ -153,6 +173,7 @@
         _state = result.Value switch
         {
             { IsAdmin: true } => State.Allowed,
+            { OutsideAllowedNetworks: true } => State.OutsideNetworks,
             { ConsoleEnabled: false } => State.Disabled,
             not null => State.NotAdmin,
             null => State.Unavailable,
@@ -183,7 +204,24 @@
         StateHasChanged();
     });
 
-    protected override void OnInitialized() => Navigation.LocationChanged += OnLocationChanged;
+    // The connection may now come from another network: ask the broker again, not the cache, and swap the console for the
+    // reason when it says no. (Every console page gets its data from the broker, which checks each request itself.)
+    private void OnReconnected() => _ = InvokeAsync(async () =>
+    {
+        Admin.Forget((await AuthenticationState).User);
+        await CheckAsync();
+        StateHasChanged();
+    });
 
-    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+    protected override void OnInitialized()
+    {
+        Navigation.LocationChanged += OnLocationChanged;
+        Address.Reconnected += OnReconnected;
+    }
+
+    public void Dispose()
+    {
+        Navigation.LocationChanged -= OnLocationChanged;
+        Address.Reconnected -= OnReconnected;
+    }
 }

@@ -22,7 +22,7 @@ internal static class QueryEndpoints
 
     public static void AddShipQueries(this WebApplicationBuilder builder)
     {
-        builder.Services.AddSingleton<QueriesClient>();
+        builder.Services.AddScoped<QueriesClient>();
         builder.Services.AddSingleton<QueryExportLinks>();
     }
 
@@ -111,7 +111,7 @@ internal static class QueryEndpoints
             var status = result.ErrorCode switch
             {
                 BrokerErrorCodes.InvalidSession => StatusCodes.Status401Unauthorized,
-                AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled or AdminErrorCodes.ObjectsUnavailable or AdminQueryErrorCodes.QueriesDisabled =>
+                AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled or AdminErrorCodes.ObjectsUnavailable or AdminQueryErrorCodes.QueriesDisabled or AdminErrorCodes.OutsideAllowedNetworks =>
                     StatusCodes.Status403Forbidden,
                 AdminQueryErrorCodes.UnknownQuery => StatusCodes.Status404NotFound,
                 BrokerErrorCodes.InvalidRequest or AdminQueryErrorCodes.InvalidQuery => StatusCodes.Status400BadRequest,

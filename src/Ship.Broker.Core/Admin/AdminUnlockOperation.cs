@@ -4,7 +4,7 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Admin;
 
 /// <summary><see cref="AdminOperations.Unlock"/>.</summary>
-public sealed class AdminUnlockOperation(AdminActions actions, IAdminDirectory directory) : IBrokerOperation
+public sealed class AdminUnlockOperation(AdminActions actions, IAdminDirectory directory) : IDirectoryWriteOperation
 {
     public string Name => AdminOperations.Unlock;
 

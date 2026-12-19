@@ -7,7 +7,7 @@ namespace Ship.Broker.Core.Admin;
 /// <see cref="AdminSecretOperations.ExpireLaps"/>: the rules for changing a computer (<see cref="AdminSecretGate.Purpose.Change"/>),
 /// then <see cref="AdminLapsExpiry"/>, which the bulk action uses too. Audited (event 7302).
 /// </summary>
-public sealed class AdminLapsExpireOperation(AdminSecretGate secrets, AdminLapsExpiry expiry) : IBrokerOperation
+public sealed class AdminLapsExpireOperation(AdminSecretGate secrets, AdminLapsExpiry expiry) : IDirectoryWriteOperation
 {
     private const string Action = "expire LAPS password";
     private const int Attempts = 3;

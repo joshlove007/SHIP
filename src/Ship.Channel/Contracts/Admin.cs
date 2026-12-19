@@ -65,6 +65,21 @@ public static class AdminErrorCodes
     /// <summary>Admins can't disable their own account from the console.</summary>
     public const string SelfAction = "admin_self_action";
 
+    /// <summary>
+    /// A change to the admin's own account could lock them out (expiry in the past, no logon hours, "Log on to", smart card
+    /// required). The message says why; the portal asks them to confirm and sends it again with the confirmation.
+    /// </summary>
+    public const string SelfLockoutUnconfirmed = "admin_self_lockout_unconfirmed";
+
+    /// <summary>
+    /// The request didn't come from one of the networks <c>Admin:AllowedNetworks</c> allows (or the portal couldn't tell where
+    /// it came from), so the directory admin console and Settings refuse it.
+    /// </summary>
+    public const string OutsideAllowedNetworks = "admin_outside_allowed_networks";
+
+    /// <summary>The change was saved, but SHIP couldn't read the object back afterwards. The page should reload rather than retry.</summary>
+    public const string SavedButUnreadable = "admin_saved_unreadable";
+
     /// <summary>"Must change at next sign-in" can't apply because the account's password is set never to expire.</summary>
     public const string MustChangeNotPossible = "admin_must_change_not_possible";
 
@@ -99,12 +114,18 @@ public static class AdminErrorCodes
 /// Until when this session counts as a recent sign-in for protected actions (password resets, actions on protected accounts).
 /// </param>
 /// <param name="DirectoryObjects">Whether groups, computers, OUs, the tree and the attribute editor are offered (not in direct LDAP mode).</param>
+/// <param name="OutsideAllowedNetworks">
+/// The user is an admin, but the request came from outside <c>Admin:AllowedNetworks</c> (or from an address the portal
+/// couldn't be sure of), so <see cref="IsAdmin"/> is false and the console and Settings say they're only available from the
+/// allowed networks.
+/// </param>
 public sealed record AdminCapabilities(
     bool IsAdmin,
     bool ConsoleEnabled,
     DateTimeOffset? RecentSignInUntil,
     bool AllowProtectedAccounts,
-    bool DirectoryObjects = true);
+    bool DirectoryObjects = true,
+    bool OutsideAllowedNetworks = false);
 
 /// <summary>Payload of <see cref="AdminOperations.SearchUsers"/>. Pages are zero-based; at most <see cref="MaxPageSize"/> results each.</summary>
 public sealed record AdminUserSearchRequest(SessionRequest Session, string? Query, int Page = 0, int PageSize = AdminUserSearchRequest.DefaultPageSize)

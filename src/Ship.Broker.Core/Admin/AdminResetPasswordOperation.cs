@@ -10,9 +10,13 @@ namespace Ship.Broker.Core.Admin;
 /// <see cref="AdminPasswordScreen"/>, as for every password an admin chooses for someone else. They're checked after the
 /// admin and the target are, so they say nothing to anyone else.
 /// </summary>
+/// <remarks>
+/// An admin resetting their own password with "must change" is refused while they can't change it, or SHIP can't read
+/// whether they can (the lockout guard of <see cref="AdminSelfChanges"/>).
+/// </remarks>
 public sealed class AdminResetPasswordOperation(
-    AdminActions actions, IAdminDirectory directory, IAdminAccountDirectory accounts, AdminAccountLocks locks, AdminPasswordScreen screen, AdminResetNotice notice)
-    : IBrokerOperation
+    AdminActions actions, IAdminDirectory directory, IAdminAccountDirectory accounts, AdminSelfChanges selfChanges, AdminPasswordScreen screen,
+    AdminResetNotice notice) : IDirectoryWriteOperation
 {
     public string Name => AdminOperations.ResetPassword;
 
@@ -38,11 +42,16 @@ public sealed class AdminResetPasswordOperation(
             },
             async (admin, user, ct) =>
             {
+                // Checked right before the reset, under the directory write lock, so "User cannot change password" can't be turned
+                // on in between: a user who may not change their password couldn't sign in having to.
                 AdminChangeOutcome outcome;
-                using (await locks.EnterAsync(user.Summary.Id, ct))
+                if (input.MustChangeAtNextSignIn && AdminSelfChanges.IsSelf(admin, user.Summary.Id, user.Summary.Sid) &&
+                    await selfChanges.ReadCannotChangePasswordAsync(admin, user.Summary.Id, ct) != false)
                 {
-                    // Checked with the account locked, right before the reset, so "User cannot change password" can't be turned on
-                    // in between: a user who may not change their password couldn't sign in having to.
+                    outcome = AdminChangeOutcome.SelfLockout;
+                }
+                else
+                {
                     outcome = input.MustChangeAtNextSignIn &&
                               await PasswordChangeAllowed.MayChangeAsync(accounts, admin.Account, user.Summary.Id, ct) != true
                         ? AdminChangeOutcome.MayNotChangePassword

@@ -12,7 +12,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// new one is added), so a change made meanwhile is refused instead of overwritten. Computers keep their pre-Windows 2000
 /// and DNS names: renaming those here would break the computer's trust with the domain.
 /// </summary>
-public sealed class AdminRenameOperation(AdminLifecycleActions actions, AdminAccountLocks locks) : IBrokerOperation
+public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IDirectoryWriteOperation
 {
     private const string Action = "rename";
 
@@ -39,9 +39,8 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions, AdminAcc
             return gone!;
         }
 
-        // One rename of an object at a time, read again inside: two dialogs can't both pass the check of what they saw and
-        // then write over each other.
-        using var held = await locks.EnterAsync(first.Id, cancellationToken);
+        // Read again under the directory write lock (the router holds it for this whole request): two dialogs can't both pass
+        // the check of what they saw and then write over each other.
         var (state, missing) = await actions.ReadAsync(request, admin, AdminTarget.FromGuid(first.Id), Action, cancellationToken);
         if (state is null)
         {
@@ -151,6 +150,12 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions, AdminAcc
                 "it would change the name Admin:Group uses");
         }
 
+        if (newSam is not null && kind == AdminObjectKind.User && AdminSelfChanges.IsSelf(admin, state.Id, state.Details.Sid) &&
+            AdminSelfChanges.NameRefusal(admin, newSam) is { } badName)
+        {
+            return actions.Refuse(request, admin, Action, state, badName.Code, badName.Message, badName.Reason);
+        }
+
         if ((newSam is not null || newUpn is not null) &&
             await actions.Directory.IsNameTakenAsync(new AdminNameCheck(newSam, newUpn, state.Id), cancellationToken))
         {
@@ -160,7 +165,7 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions, AdminAcc
 
         var changed = string.Join(", ", modifications.Select(modification => modification.Name));
         var label = AdminLifecycleActions.Label(state);
-        var self = string.Equals(state.Details.Sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase);
+        var self = AdminSelfChanges.IsSelf(admin, state.Details.Summary.Kind, state.Id, state.Details.Sid);
         if (modifications.Count > 0)
         {
             AdminChangeOutcome outcome;

@@ -83,6 +83,10 @@ public sealed record AdminAccountState(
 /// pwdLastSet is 0 but the password is set never to expire, so Windows ignores it for now: turning off "Password never
 /// expires" makes the user change their password at next logon.
 /// </param>
+/// <param name="OwnAccount">
+/// It's the admin's own account. When it can be changed (Admin:AllowSelfChanges), every change needs a recent sign-in, the
+/// account can't be disabled, and changes that could lock the admin out need their confirmation.
+/// </param>
 public sealed record AdminAccountTab(
     AdminObjectSummary Target,
     AdminAccountState State,
@@ -91,14 +95,19 @@ public sealed record AdminAccountTab(
     string? EditingNote,
     IReadOnlyDictionary<string, string> Locked,
     IReadOnlyList<string> Unread,
-    bool MustChangeWaiting = false);
+    bool MustChangeWaiting = false,
+    bool OwnAccount = false);
 
 /// <summary>
 /// Payload of <see cref="AdminAccountOperations.Change"/>. Only what differs between <see cref="Seen"/> (the tab as it was
 /// read) and <see cref="Wanted"/> changes. Account options are changed bit by bit, so options someone else changed meanwhile
 /// are kept; expiry, logon hours and workstations are refused if they changed since they were read.
 /// </summary>
-public sealed record AdminAccountChangeRequest(SessionRequest Session, string Target, AdminAccountState Seen, AdminAccountState Wanted)
+/// <param name="ConfirmSelfLockout">
+/// The admin confirmed a change to their own account that could lock them out, after
+/// <see cref="AdminErrorCodes.SelfLockoutUnconfirmed"/> explained why.
+/// </param>
+public sealed record AdminAccountChangeRequest(SessionRequest Session, string Target, AdminAccountState Seen, AdminAccountState Wanted, bool ConfirmSelfLockout = false)
 {
     public override string ToString() => $"{nameof(AdminAccountChangeRequest)} {{ Target = {Target} }}";
 }

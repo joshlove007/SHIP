@@ -2,7 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
-using Ship.Broker.Core.DirectoryText;
+using Ship.Core.Directory;
 
 namespace Ship.Ldap;
 
@@ -73,7 +73,9 @@ public sealed partial record LdapConnectionSettings
             problems.Add("Choose LDAPS or StartTLS.");
         }
 
-        if (string.IsNullOrWhiteSpace(Server) || Server.Length > 253 || !(HostName().IsMatch(Server) || IPAddress.TryParse(Server, out _)))
+        if (string.IsNullOrWhiteSpace(Server) || Server.Length > 253 || !(HostName().IsMatch(Server) || IPAddress.TryParse(Server, out _)) ||
+            // An IPv4 address must be plain decimal: .NET reads 192.168.010.5 as 192.168.8.5.
+            (Ship.Core.Network.NetworkRanges.LooksLikeIPv4(Server) && Ship.Core.Network.NetworkRanges.ParseAddress(Server) is null))
         {
             problems.Add("Enter the server's name, for example dc1.example.com, without ldap:// or a port.");
         }

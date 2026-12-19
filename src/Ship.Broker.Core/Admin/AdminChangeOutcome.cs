@@ -36,4 +36,10 @@ public enum AdminChangeOutcome
 
     /// <summary>SHIP doesn't make this change: the result wouldn't be what was asked (say, a deny it doesn't remove stays). Nothing was written.</summary>
     Unsupported,
+
+    /// <summary>
+    /// The admin asked to have to change their own password at next sign-in while they aren't allowed to change it (or SHIP
+    /// couldn't read whether they are), which would lock them out. Nothing was changed.
+    /// </summary>
+    SelfLockout,
 }

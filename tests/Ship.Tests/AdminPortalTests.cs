@@ -142,6 +142,29 @@ public class AdminPortalTests
     }
 
     [Fact]
+    public async Task Outside_the_allowed_networks_the_console_and_settings_say_so_and_self_service_still_works()
+    {
+        // The test server reports no client address, which counts as outside.
+        var policy = new Dictionary<string, string?>(AdminPolicy) { ["Admin:AllowedNetworks:0"] = "10.0.0.0/8" };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+
+        using var users = await browser.GetAsync(new Uri("/admin/users?q=ann", UriKind.Relative), ct);
+        using var settings = await browser.GetAsync(new Uri("/settings/Admin", UriKind.Relative), ct);
+        using var profile = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
+        var home = await browser.GetStringAsync(new Uri("/", UriKind.Relative), ct);
+
+        Assert.Equal(HttpStatusCode.Forbidden, users.StatusCode);
+        Assert.Contains("only available from your network", await users.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, settings.StatusCode);
+        Assert.Contains("only available from your network", await settings.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, profile.StatusCode);
+        Assert.DoesNotContain("aria-label=\"Directory admin\"", home, StringComparison.Ordinal);
+        Assert.Empty(portal.Directory.AdminCalls);
+    }
+
+    [Fact]
     public async Task Admins_get_the_console_link_the_user_list_and_user_details()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
@@ -290,7 +313,8 @@ public class AdminPortalTests
         var enrolled = portal.Factory.Services.GetRequiredService<EnrolledAuthenticators>();
         enrolled.Enrolled(ann.Sid, ann.SamAccountName, ann.UserPrincipalName);
         var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
-        var admin = portal.Factory.Services.GetRequiredService<AdminClient>();
+        using var scope = portal.Factory.Services.CreateScope();
+        var admin = scope.ServiceProvider.GetRequiredService<AdminClient>();
         using var browser = await SignInAsync(portal);
         var ct = TestContext.Current.CancellationToken;
         var page = new Uri($"/admin/users/{ann.Id:D}", UriKind.Relative);
