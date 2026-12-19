@@ -33,6 +33,6 @@ public sealed class AdminObjectSearchOperation(AdminGate gate, AdminObjects obje
             return unavailable;
         }
 
-        return BrokerResponse.Ok(request.Id, await objects.SearchAsync(admin.Account, input.Filter, input.Query?.Trim() ?? string.Empty, input.Page, pageSize, cancellationToken));
+        return BrokerResponse.Ok(request.Id, await objects.SearchAsync(admin.Account, input.Filter, input.Query?.Trim() ?? string.Empty, input.Page, pageSize, input.Advanced, cancellationToken));
     }
 }

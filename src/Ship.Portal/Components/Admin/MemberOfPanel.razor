@@ -37,8 +37,9 @@
     </MudText>
 }
 
-<MudTable T="AdminObjectLink" Items="Filtered" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_details is null && _error is null)"
-          Breakpoint="Breakpoint.Xs" Class="ship-card-table" MultiSelection="CanChange" @bind-SelectedItems="_selected" SelectOnRowClick="false" RowsPerPage="25" LoadingProgressColor="Color.Primary">
+@* No Loading: while it loads there are no rows, and MudTable would show a bare progress bar instead of the placeholder rows. *@
+<MudTable T="AdminObjectLink" Items="Filtered" Hover="true" Outlined="true" Elevation="0" Dense="true"
+          Breakpoint="Breakpoint.Xs" Class="ship-card-table" MultiSelection="CanChange" @bind-SelectedItems="_selected" SelectOnRowClick="false" RowsPerPage="25">
     <HeaderContent>
         <MudTh>Group</MudTh>
         <MudTh>Location</MudTh>

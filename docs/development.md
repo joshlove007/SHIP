@@ -250,8 +250,10 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   is the exact list, search and page, and the menu marks the section it was opened from. List rows mark their link with
   `data-ship-row="{id}"` and call `RevealReturnedRowAsync()` once their rows are shown. Tables are `Dense="true"`, dates
   get `ship-nowrap` (or the date with the time under it), a column that's empty on every row is left out, and toolbars only
-  render while something is selected. Lists search with `<SearchBar>` (their filters as its child content), show
-  `ListSkeleton` while loading and `EmptyState` when there's nothing; details lists (`dl.ship-details`) show a missing
+  render while something is selected. Lists keep their search, page and switches in the address (query string), so the
+  way back shows them as they were. Lists search with `<SearchBar>` (their filters as its child content), show
+  `ListSkeleton` while loading (in `NoRecordsContent`, passing `MudTable` `Loading` only while rows are already shown, or
+  it shows a bare progress bar instead) and `EmptyState` when there's nothing; details lists (`dl.ship-details`) show a missing
   value with `<DetailValue>`. Alerts use MudBlazor's default (tinted) variant.
 - **Accessibility:** headings follow the page (`HtmlTag="h2"` for card and dialog titles under the page's h1, h3 below
   that); anything a tooltip says is also in the text or the accessible name (a `ship-sr-only` span or `aria-label`); a
