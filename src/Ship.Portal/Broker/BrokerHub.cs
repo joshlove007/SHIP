@@ -230,8 +230,9 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
     }
 
     /// <summary>Sends a request to the broker and waits for its answer.</summary>
+    /// <param name="clientAddress">The browser's IP address, for requests that can lead to a security notice (<see cref="BrokerRequest.ClientAddress"/>).</param>
     /// <exception cref="BrokerUnavailableException">No broker is connected, or it didn't answer in time.</exception>
-    public async Task<BrokerResponse> SendAsync(string operation, object? payload, CancellationToken cancellationToken, TimeSpan? timeout = null)
+    public async Task<BrokerResponse> SendAsync(string operation, object? payload, CancellationToken cancellationToken, TimeSpan? timeout = null, string? clientAddress = null)
     {
         var lifetime = timeout ?? DefaultRequestTimeout;
         if (lifetime <= TimeSpan.Zero || lifetime > ReplayGuard.MaxRequestLifetime)
@@ -257,7 +258,8 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
             operation,
             now,
             now + lifetime,
-            payload is null ? null : JsonSerializer.SerializeToElement(payload, ChannelProtocol.JsonOptions));
+            payload is null ? null : JsonSerializer.SerializeToElement(payload, ChannelProtocol.JsonOptions),
+            Address(clientAddress));
 
         if (local is not null)
         {
@@ -286,6 +288,12 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
             session.Unregister(request.Id);
         }
     }
+
+    /// <summary>An address as the broker takes it (IPv4 written as IPv4), or null when it isn't one.</summary>
+    internal static string? Address(string? address) =>
+        address is { Length: > 0 and <= BrokerRequest.MaxClientAddressLength } && System.Net.IPAddress.TryParse(address, out var parsed)
+            ? (parsed.IsIPv4MappedToIPv6 ? parsed.MapToIPv4() : parsed).ToString()
+            : null;
 
     /// <summary>
     /// Runs a request on the in-process broker logic the way <see cref="BrokerChannelClient"/> runs one on a DC: a limit on

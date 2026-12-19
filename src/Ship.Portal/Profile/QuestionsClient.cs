@@ -11,8 +11,8 @@ internal sealed class QuestionsClient(BrokerClient broker)
     public Task<BrokerResult<SecurityQuestionsStatus>> GetMineAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
         broker.CallAsync<SecurityQuestionsStatus>(QuestionsOperations.Mine, ShipClaims.ToSessionRequest(user), cancellationToken);
 
-    public Task<BrokerResult<SecurityQuestionsStatus>> SaveAsync(ClaimsPrincipal user, IReadOnlyList<SecurityAnswer> answers, CancellationToken cancellationToken) =>
-        broker.CallAsync<SecurityQuestionsStatus>(QuestionsOperations.Save, new SecurityQuestionsSaveRequest(ShipClaims.ToSessionRequest(user), answers), cancellationToken);
+    public Task<BrokerResult<SecurityQuestionsStatus>> SaveAsync(ClaimsPrincipal user, IReadOnlyList<SecurityAnswer> answers, string? clientAddress, CancellationToken cancellationToken) =>
+        broker.CallAsync<SecurityQuestionsStatus>(QuestionsOperations.Save, new SecurityQuestionsSaveRequest(ShipClaims.ToSessionRequest(user), answers), cancellationToken, clientAddress: clientAddress);
 
     /// <summary>What to tell the user when saving didn't work (session and re-sign-in cases are handled by the caller).</summary>
     public static string Explain<T>(BrokerResult<T> result)

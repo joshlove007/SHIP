@@ -1,0 +1,76 @@
+using Ship.Broker.Core.Notifications;
+using Ship.Ldap.Client;
+
+namespace Ship.Ldap.Directory;
+
+// Notifications, with the service account's rights (reminders run with nobody signed in, and a notice goes to an account's
+// owner whoever changed it). Only reads: names, addresses and password dates; Ship.Broker.Core decides who gets what.
+// Active Directory and Samba give the expiry with fine-grained policies counted (msDS-UserPasswordExpiryTimeComputed);
+// OpenLDAP's comes from ppolicy (pwdChangedTime and the policy's pwdMaxAge), and an account whose expiry can't be told is left out.
+internal sealed partial class LdapDirectory : INotificationDirectory
+{
+    private const int SmartcardRequired = 0x40000;
+
+    private string[] ContactAttributes => [.. AccountAttributes, .. MapAll(["otherMailbox", "mail"])];
+
+    private string[] ExpiryAttributes => [.. ContactAttributes, .. _ad ? ["pwdLastSet", "msDS-UserPasswordExpiryTimeComputed"] : Array.Empty<string>()];
+
+    public Task<ExpiryScan> FindPasswordExpiriesAsync(ExpirySearch search, CancellationToken cancellationToken) =>
+        AsServiceAccount(async session =>
+        {
+            var found = new List<ExpiryCandidate>();
+            var scanned = 0;
+            foreach (var ou in search.Ous)
+            {
+                // One more than is left, so a full scan can be told apart from one that stopped at the limit.
+                var entries = await session.SearchAsync(ou, LdapScope.Subtree, UsersFilter, ExpiryAttributes, search.MaxScanned - scanned + 1, cancellationToken);
+                foreach (var entry in entries)
+                {
+                    if (++scanned > search.MaxScanned)
+                    {
+                        return new ExpiryScan(found, search.MaxScanned, Truncated: true);
+                    }
+
+                    if (!IsServiceAccount(entry) && await ToExpiryCandidateAsync(session, entry, search, cancellationToken) is { } candidate)
+                    {
+                        found.Add(candidate);
+                    }
+                }
+            }
+
+            return new ExpiryScan(found, scanned, Truncated: false);
+        }, cancellationToken);
+
+    public Task<NotificationContact?> FindContactAsync(string sid, CancellationToken cancellationToken) =>
+        AsServiceAccount(async session =>
+            await FindUserBySidAsync(session, sid, ContactAttributes, cancellationToken) is { } entry && !IsServiceAccount(entry)
+                ? new NotificationContact(ToAccount(entry), RecoveryEmailOf(entry), Text(entry, "mail")?.Trim())
+                : null, cancellationToken);
+
+    /// <summary>The entry as a candidate, or null when its password doesn't expire before <see cref="ExpirySearch.Until"/> (or that can't be told).</summary>
+    private async Task<ExpiryCandidate?> ToExpiryCandidateAsync(ILdapSession session, LdapEntry entry, ExpirySearch search, CancellationToken cancellationToken)
+    {
+        var state = await PasswordStateAsync(session, entry, cancellationToken);
+        if (state.ExpiryUnknown || state.NeverExpires || state.Expires is not { } expires || expires > search.Until)
+        {
+            return null;
+        }
+
+        // OpenLDAP has no smart card flag; in Active Directory, flags that can't be read count as needing one.
+        var smartcard = _ad && (UserAccountControl(entry) is not { } flags || (flags & SmartcardRequired) != 0);
+        var groups = search.WithGroups ? await GroupsOfAsync(session, entry, cancellationToken) : null;
+        return new ExpiryCandidate(
+            ToAccount(entry),
+            state.LastSet,
+            expires,
+            state.NeverExpires,
+            state.MustChange,
+            smartcard,
+            RecoveryEmailOf(entry),
+            Text(entry, "mail")?.Trim(),
+            groups is null ? null : [.. groups.Select(group => group.Sid)]);
+    }
+
+    private string? RecoveryEmailOf(LdapEntry entry) =>
+        Texts(entry, "otherMailbox").FirstOrDefault(address => address.Contains('@', StringComparison.Ordinal))?.Trim();
+}

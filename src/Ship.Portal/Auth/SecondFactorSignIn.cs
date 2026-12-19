@@ -115,7 +115,7 @@ internal static class SecondFactorSignIn
             return Results.LocalRedirect(PageWithError(pending.Setup, "missing"));
         }
 
-        var result = await authenticators.SignInVerifyAsync(pending.Challenge, pending.PortalSessionId, code.Trim(), context.RequestAborted);
+        var result = await authenticators.SignInVerifyAsync(pending.Challenge, pending.PortalSessionId, code.Trim(), context.Connection.RemoteIpAddress?.ToString(), context.RequestAborted);
         if (result.Value is { } signIn)
         {
             return await FinishAsync(context, signIn, pending.PortalSessionId, pending.ReturnUrl);

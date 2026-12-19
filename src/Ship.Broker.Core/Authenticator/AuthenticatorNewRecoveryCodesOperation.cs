@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -6,7 +7,7 @@ namespace Ship.Broker.Core.Authenticator;
 
 /// <summary><see cref="AuthenticatorOperations.NewRecoveryCodes"/>: replaces the signed-in user's recovery codes; the old ones stop working.</summary>
 public sealed partial class AuthenticatorNewRecoveryCodesOperation(
-    AuthenticatorGate gate, Authenticators authenticators, ILogger<AuthenticatorNewRecoveryCodesOperation> logger) : IBrokerOperation
+    AuthenticatorGate gate, Authenticators authenticators, SecurityNotices notices, ILogger<AuthenticatorNewRecoveryCodesOperation> logger) : IBrokerOperation
 {
     public string Name => AuthenticatorOperations.NewRecoveryCodes;
 
@@ -38,6 +39,7 @@ public sealed partial class AuthenticatorNewRecoveryCodesOperation(
         }
 
         LogNewCodes(logger, account.SamAccountName, codes.Count);
+        notices.ByOwner(SecurityEvent.RecoveryCodesReplaced, account, request);
         return BrokerResponse.Ok(request.Id, new AuthenticatorSaved(await gate.StatusAsync(session, cancellationToken), codes));
     }
 

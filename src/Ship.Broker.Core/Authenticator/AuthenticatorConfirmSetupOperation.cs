@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -15,6 +16,7 @@ public sealed partial class AuthenticatorConfirmSetupOperation(
     PendingSetups setups,
     SignInChallenges challenges,
     AuthenticatorThrottle throttle,
+    SecurityNotices notices,
     ILogger<AuthenticatorConfirmSetupOperation> logger) : IBrokerOperation
 {
     public string Name => AuthenticatorOperations.ConfirmSetup;
@@ -79,6 +81,7 @@ public sealed partial class AuthenticatorConfirmSetupOperation(
         throttle.Reset(AuthenticatorUse.SignIn, account.Sid);
         throttle.Reset(AuthenticatorUse.Recovery, account.Sid);
         LogSetUp(logger, account.SamAccountName, authenticators.Policy.Storage, record.Format);
+        notices.ByOwner(SecurityEvent.AuthenticatorAdded, account, request);
         return BrokerResponse.Ok(request.Id, new AuthenticatorSaved(await gate.StatusAsync(session, cancellationToken), codes));
     }
 
