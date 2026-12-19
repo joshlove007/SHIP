@@ -575,6 +575,36 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task A_choice_kept_at_its_default_stays_written_so_the_section_counts_as_set_up()
+    {
+        var session = await Broker.SignInAsync(_time);
+        Assert.False((await SectionAsync(session, "Registration")).IsWritten);
+        Assert.Equal(["Group"], (await SectionAsync(session, "Admin")).Written);
+
+        var anywhere = await SendAsync(SettingsOperations.Update, new SettingsUpdateRequest(session, "Admin", (await SectionAsync(session, "Admin")).Version,
+            JsonSerializer.SerializeToElement(new Dictionary<string, object?> { ["AllowedNetworks"] = Array.Empty<string>() }), KeepWritten: ["AllowedNetworks"]));
+        var off = await SendAsync(SettingsOperations.Update, new SettingsUpdateRequest(session, "Registration", (await SectionAsync(session, "Registration")).Version,
+            JsonSerializer.SerializeToElement(new Dictionary<string, object?> { ["Enabled"] = false }), KeepWritten: []));
+        var unknown = await SendAsync(SettingsOperations.Update, new SettingsUpdateRequest(session, "Mail", (await SectionAsync(session, "Mail")).Version,
+            JsonSerializer.SerializeToElement(new Dictionary<string, object?>()), KeepWritten: ["Nope"]));
+
+        Assert.True(anywhere.PayloadAs<SettingsUpdateResult>()!.Saved);
+        Assert.Empty(File(_file)["Admin"]!["AllowedNetworks"]!.AsArray());
+        Assert.True(off.PayloadAs<SettingsUpdateResult>()!.Section!.IsWritten);
+        Assert.Empty(File(_file)["Registration"]!.AsObject());
+        Assert.Equal("Nope", Assert.Single(unknown.PayloadAs<SettingsUpdateResult>()!.Errors).Field);
+        Assert.False(File(_file).ContainsKey("Mail"));
+
+        // Later saves keep what was written, even back at its default, and the section itself.
+        await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["ProtectedActionMaxSignInAge"] = "00:10:00" });
+        await SaveAsync(session, "Registration", new Dictionary<string, object?> { ["MaxPerHour"] = 5 });
+        await SaveAsync(session, "Registration", new Dictionary<string, object?> { ["MaxPerHour"] = 10 });
+
+        Assert.True((await SectionAsync(session, "Admin")).IsSettingWritten("AllowedNetworks"));
+        Assert.Equal(10, File(_file)["Registration"]!["MaxPerHour"]!.GetValue<int>());
+    }
+
+    [Fact]
     public async Task Allowed_networks_cant_be_turned_on_while_the_portal_trusts_no_proxy_explicitly()
     {
         var session = await Broker.SignInAsync(_time) with { ClientAddress = "192.168.1.20", NoTrustedProxies = true };

@@ -1,0 +1,859 @@
+@page "/setup/wizard"
+@page "/setup/wizard/{Step}"
+@attribute [Authorize]
+@using System.Security.Claims
+@using System.Text.Json.Nodes
+@implements IDisposable
+@inject SetupClient Setup
+@inject SettingsClient SettingsApi
+@inject AdminClient Admin
+@inject NavigationManager Navigation
+@inject SessionActivity Activity
+@inject ISnackbar Snackbar
+@inject TimeProvider Time
+@inject ClientAddress Address
+@inject Ship.Portal.DirectLdap.LdapModeStore LdapMode
+
+<ShipPageTitle Text="@(Current is { } titled ? $"{titled.Title} · Set up SHIP" : "Set up SHIP")" />
+
+<PageHeader Icon="@Icons.Material.Outlined.RocketLaunch" Title="Finish setting up SHIP" Color="Color.Info">
+    A few choices so SHIP fits your household or team. Each step explains what it does and suggests a sensible default, and you can
+    skip anything for later.
+</PageHeader>
+
+@switch (View?.Gate)
+{
+    case null:
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-8" Spacing="3">
+            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+            <MudText>Loading…</MudText>
+        </MudStack>
+        break;
+
+    case Gate.Claim or Gate.Allowed:
+        @if (View.Problem is { } fileProblem)
+        {
+            <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4" Icon="@Icons.Material.Outlined.ErrorOutline">
+                <MudText Typo="Typo.subtitle1" HtmlTag="h2">policy.json has a change the broker couldn't read</MudText>
+                <MudText Class="mt-1">@fileProblem</MudText>
+                <MudText Class="mt-2">Nothing can be saved until it's fixed or undone in policy.json on the domain controller.</MudText>
+            </MudAlert>
+        }
+
+        <div class="ship-settings ship-wizard">
+            <nav class="ship-settings-nav" aria-label="Setup steps">
+                @foreach (var step in SetupWizard.Steps)
+                {
+                    var done = Progress.IsDone(step);
+                    var icon = done ? Icons.Material.Filled.CheckCircle : step.Icon;
+                    @if (CanOpen(step))
+                    {
+                        <a href="@SetupWizard.PathOf(step)" class="ship-settings-link @(step == Current ? "active" : null)" aria-current="@(step == Current ? "step" : null)">
+                            <MudIcon Icon="@icon" Size="Size.Small" Color="@(done ? Color.Success : Color.Inherit)" /> @step.Title
+                            @if (done)
+                            {
+                                <span class="ship-sr-only">(done)</span>
+                            }
+                        </a>
+                    }
+                    else
+                    {
+                        <span class="ship-settings-link ship-wizard-locked" aria-disabled="true">
+                            <MudIcon Icon="@icon" Size="Size.Small" Color="@(done ? Color.Success : Color.Inherit)" /> @step.Title
+                            @if (done)
+                            {
+                                <span class="ship-sr-only">(done)</span>
+                            }
+                        </span>
+                    }
+                }
+            </nav>
+
+            <section class="ship-settings-body" aria-labelledby="ship-wizard-step">
+                @if (Current is not { } current)
+                {
+                    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">There's no such step. <MudLink Href="@SetupWizard.BasePath">Continue where you left off</MudLink>.</MudAlert>
+                }
+                else
+                {
+                    <div class="ship-wizard-mobile" aria-hidden="true">
+                        <MudProgressLinear Value="@StepNumber(current)" Max="@SetupWizard.Steps.Count" Color="Color.Primary" Rounded="true" />
+                    </div>
+                    <MudText Typo="Typo.overline" Class="mud-text-secondary d-block">Step @StepNumber(current) of @SetupWizard.Steps.Count</MudText>
+                    <MudText Typo="Typo.h5" HtmlTag="h2" id="ship-wizard-step" Class="mb-1">@current.Title</MudText>
+
+                    @if (_loading)
+                    {
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-4" Spacing="3">
+                            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+                            <MudText>Loading…</MudText>
+                        </MudStack>
+                    }
+                    else
+                    {
+                        @StepBody(current)
+                    }
+                }
+            </section>
+        </div>
+        break;
+
+    default:
+        <div class="ship-narrow">
+            <MudPaper Outlined="true" Class="pa-8 mt-6 ship-admin-gate">
+                <MudIcon Icon="@(View.Gate switch { Gate.Unavailable => Icons.Material.Outlined.CloudOff, Gate.OutsideNetworks => Icons.Material.Outlined.WifiOff, Gate.PolicyProblem => Icons.Material.Outlined.ErrorOutline, _ => Icons.Material.Outlined.Lock })" Size="Size.Large" />
+                <MudText Typo="Typo.h5" HtmlTag="h2" Class="mt-3 mb-2">@GateTitle</MudText>
+                <MudText Class="mud-text-secondary mb-6">@GateText</MudText>
+                @if (View.Gate is Gate.Unavailable or Gate.PolicyProblem)
+                {
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="ReloadAsync">Try again</MudButton>
+                }
+                else
+                {
+                    <MudButton Href="/" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Home">Back to start</MudButton>
+                }
+            </MudPaper>
+        </div>
+        break;
+}
+
+@code {
+    public enum Gate
+    {
+        /// <summary>No admin group yet, and this user (a domain administrator) may choose it.</summary>
+        Claim,
+        Allowed,
+        NotDomainAdministrator,
+        NotSupported,
+        PolicyProblem,
+        NotAdmin,
+        Disabled,
+        OutsideNetworks,
+        Unavailable,
+    }
+
+    /// <summary>A section the wizard doesn't have a step for, for "More settings".</summary>
+    public sealed record OtherSection(string Key, string Title, string? Description, bool Written);
+
+    /// <summary>
+    /// What the page shows for one step: the gate, the progress worked out from policy.json, and the step's section (only
+    /// that one, so the state handed to the interactive session stays small).
+    /// </summary>
+    public sealed record WizardView(
+        Gate Gate,
+        string? For,
+        IReadOnlyList<string> Done,
+        SettingsSection? Details = null,
+        string? AdminGroup = null,
+        IReadOnlyList<OtherSection>? Others = null,
+        IReadOnlyDictionary<string, string>? Summary = null,
+        DateTimeOffset? RecentSignInUntil = null,
+        string? Problem = null);
+
+    [Parameter]
+    public string? Step { get; set; }
+
+    /// <summary>On Import from PWM, the preview to show after an upload.</summary>
+    [SupplyParameterFromQuery(Name = "preview")]
+    public string? PreviewId { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    [PersistentState]
+    public WizardView? View { get; set; }
+
+    private ClaimsPrincipal _user = new();
+    private bool _loading;
+    private int _loadGeneration;
+
+    // The admin group step's own form.
+    private SettingsEditState _groupState = default!;
+    private string? _group = DefaultGroup;
+    private string? _claimError;
+    private bool _claimNeedsSignIn;
+    private bool _claiming;
+
+    // Admin access: whether the admin chose "only the networks I pick" (kept while the list is still empty).
+    private bool? _restrict;
+
+    private IReadOnlyList<string>? _suffixes;
+
+    private const string DefaultGroup = "Domain Admins";
+
+    private SetupStep? Current => SetupWizard.Find(Step);
+
+    private SetupProgress Progress => new(View?.Done ?? [SetupWizard.SignIn.Key]);
+
+    private bool HasRecentSignIn(DateTimeOffset? until) => until is { } value && value > Time.GetUtcNow();
+
+    private static int StepNumber(SetupStep step) => SetupWizard.Steps.ToList().IndexOf(step) + 1;
+
+    private bool CanOpen(SetupStep step) => step != SetupWizard.SignIn && (View?.Gate == Gate.Allowed || step == SetupWizard.AdminGroup);
+
+    private string? BackOf(SetupStep step) => SetupWizard.Previous(step) is { } previous && CanOpen(previous) ? SetupWizard.PathOf(previous) : null;
+
+    private string NextOf(SetupStep step) => SetupWizard.Next(step) is { } next ? SetupWizard.PathOf(next) : "/";
+
+    private string GateTitle => View?.Gate switch
+    {
+        Gate.NotDomainAdministrator => "A domain administrator finishes setup",
+        Gate.NotSupported => "Choose the admin group in policy.json",
+        Gate.PolicyProblem => "policy.json can't be read",
+        Gate.Disabled => "SHIP has no admin group",
+        Gate.OutsideNetworks => ShipText.OutsideAllowedNetworks,
+        Gate.Unavailable => "Can't reach the domain controller",
+        _ => "Admins only",
+    };
+
+    private string GateText => View?.Gate switch
+    {
+        Gate.NotDomainAdministrator =>
+            "SHIP doesn't have an admin group yet, and only a domain administrator (a member of Domain Admins, or of the domain's Administrators group) can choose it. Sign out and sign in with such an account to continue.",
+        Gate.NotSupported =>
+            "In direct LDAP mode SHIP can't tell who is a domain administrator, so it can't let anyone choose the admin group here. Set Admin:Group in policy.json in the portal's config folder (the setup page's direct LDAP form can write it too), then sign in again.",
+        Gate.PolicyProblem => View?.Problem is { } problem
+            ? $"policy.json on the domain controller can't be read as it is, so SHIP can't tell whether it names an admin group: {problem} Fix it there, then try again."
+            : "policy.json on the domain controller can't be read as it is, so SHIP can't tell whether it names an admin group. An administrator has to fix it there.",
+        Gate.Disabled => "policy.json names an empty admin group. Set Admin:Group in policy.json on the domain controller.",
+        Gate.OutsideNetworks => ShipText.OutsideAllowedNetworksDetail,
+        Gate.Unavailable => "SHIP can't reach the domain controller right now. Try again shortly.",
+        _ => "Your account isn't in SHIP's admin group, so it can't change SHIP's settings. Ask your administrator if you need access.",
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        _user = (await AuthenticationState).User;
+        _groupState = new SettingsEditState { SearchAsync = SearchGroupsAsync };
+        Address.Reconnected += OnReconnected;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (View is null || !string.Equals(View.For, Step, StringComparison.OrdinalIgnoreCase) || Step is null)
+        {
+            await LoadAsync();
+        }
+
+        if (View is { Gate: not (Gate.Allowed or Gate.Claim) } && HttpContext is { Response.HasStarted: false } http)
+        {
+            http.Response.StatusCode = View.Gate == Gate.Unavailable ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status403Forbidden;
+        }
+    }
+
+    // The connection may now come from another network: ask the broker again before anything stays on screen.
+    private void OnReconnected() => _ = InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    private async Task ReloadAsync()
+    {
+        View = null;
+        await LoadAsync();
+    }
+
+    /// <summary>Asks the broker where setup stands and loads the step's section. A load the page has moved on from is dropped.</summary>
+    private async Task LoadAsync()
+    {
+        var generation = ++_loadGeneration;
+        var key = Step;
+        _loading = true;
+        try
+        {
+            var status = await Setup.GetStatusAsync(_user, CancellationToken.None);
+            if (IsStale(generation, key))
+            {
+                return;
+            }
+
+            if (status.ErrorCode == BrokerErrorCodes.InvalidSession)
+            {
+                ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
+                return;
+            }
+
+            switch (status.Value?.AdminGroup)
+            {
+                case null:
+                    View = new WizardView(Gate.Unavailable, key, []);
+                    return;
+                case SetupAdminState.Claimable:
+                    if (!string.Equals(key, SetupWizard.AdminGroup.Key, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Navigation.NavigateTo(SetupWizard.PathOf(SetupWizard.AdminGroup), replace: true);
+                        return;
+                    }
+
+                    View = new WizardView(Gate.Claim, key, [SetupWizard.SignIn.Key], RecentSignInUntil: status.Value.RecentSignInUntil);
+                    return;
+                case SetupAdminState.NotDomainAdministrator:
+                    View = new WizardView(Gate.NotDomainAdministrator, key, []);
+                    return;
+                case SetupAdminState.NotSupported:
+                    View = new WizardView(Gate.NotSupported, key, []);
+                    return;
+                case SetupAdminState.PolicyProblem:
+                    View = new WizardView(Gate.PolicyProblem, key, [], Problem: status.Value.Problem);
+                    return;
+            }
+
+            var overview = await SettingsApi.GetAsync(_user, null, CancellationToken.None);
+            if (IsStale(generation, key))
+            {
+                return;
+            }
+
+            if (overview.Value is not { } settings)
+            {
+                View = new WizardView(overview.ErrorCode switch
+                {
+                    AdminErrorCodes.NotAdmin => Gate.NotAdmin,
+                    AdminErrorCodes.ConsoleDisabled => Gate.Disabled,
+                    AdminErrorCodes.OutsideAllowedNetworks => Gate.OutsideNetworks,
+                    _ => Gate.Unavailable,
+                }, key, []);
+                if (overview.ErrorCode == BrokerErrorCodes.InvalidSession)
+                {
+                    ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
+                }
+
+                return;
+            }
+
+            var progress = SetupWizard.Progress(settings.Details);
+            if (SetupWizard.Find(key) is not { } step)
+            {
+                if (key is null)
+                {
+                    Navigation.NavigateTo(SetupWizard.PathOf(progress.ResumeAt), replace: true);
+                    return;
+                }
+
+                View = new WizardView(Gate.Allowed, key, progress.Done);
+                return;
+            }
+
+            var admin = SetupWizard.Section(settings.Details, "Admin");
+            View = new WizardView(
+                Gate.Allowed,
+                key,
+                progress.Done,
+                step.Section is { } section ? SetupWizard.Section(settings.Details, section) : null,
+                SettingValueText.Text(SettingValueText.ToNode(admin?.Fields.FirstOrDefault(field => field.Key == "Group")?.Value)),
+                step.Kind == SetupStepKind.More ? Others(settings) : null,
+                step.Kind == SetupStepKind.Summary ? Summarize(settings.Details) : null,
+                settings.RecentSignInUntil,
+                settings.Problem);
+            _restrict = null;
+            if (step == SetupWizard.Registration && _suffixes is null)
+            {
+                var suffixes = await Admin.GetUpnSuffixesAsync(_user, CancellationToken.None);
+                if (!IsStale(generation, key))
+                {
+                    _suffixes = suffixes.Value?.Suffixes ?? [];
+                }
+            }
+        }
+        finally
+        {
+            if (generation == _loadGeneration)
+            {
+                _loading = false;
+            }
+        }
+    }
+
+    private bool IsStale(int generation, string? key) => generation != _loadGeneration || !string.Equals(key, Step, StringComparison.OrdinalIgnoreCase);
+
+    private static List<OtherSection> Others(SettingsOverview settings) =>
+        [.. settings.Details.Where(section => !SetupWizard.WizardSections.Contains(section.Key))
+            .OrderBy(section => section.Order)
+            .Select(section => new OtherSection(section.Key, section.Title, section.Description, section.IsWritten))];
+
+    /// <summary>One line per checklist step saying what's set now, in the same words Settings uses.</summary>
+    private static Dictionary<string, string> Summarize(IReadOnlyList<SettingsSection> sections)
+    {
+        string Value(string section, string key) =>
+            SetupWizard.Section(sections, section)?.Fields.FirstOrDefault(field => field.Key == key) is { } field
+                ? SettingValueText.Describe(field, SettingValueText.ToNode(field.Value))
+                : "unknown";
+
+        bool On(string section, string key) =>
+            SetupWizard.Section(sections, section)?.Fields.FirstOrDefault(field => field.Key == key)?.Value is { ValueKind: System.Text.Json.JsonValueKind.True };
+
+        var networks = SetupWizard.Section(sections, "Admin")?.Fields.FirstOrDefault(field => field.Key == "AllowedNetworks")?.Value;
+        return new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [SetupWizard.AdminGroup.Key] = Value("Admin", "Group"),
+            [SetupWizard.Authenticator.Key] = $"Ask for a code: {Value("Authenticator", "SignIn")}",
+            [SetupWizard.Networks.Key] = networks is { ValueKind: System.Text.Json.JsonValueKind.Array } list && list.GetArrayLength() > 0
+                ? $"Only from {string.Join(", ", list.EnumerateArray().Select(item => item.GetString()))}"
+                : "From anywhere",
+            [SetupWizard.Recovery.Key] = On("Recovery", "Enabled")
+                ? $"On. Code by email: {Value("Recovery", "EmailCode")}; security questions: {Value("Recovery", "SecurityQuestions")}; authenticator: {Value("Recovery", "Authenticator")}"
+                : "Off",
+            [SetupWizard.Registration.Key] = On("Registration", "Enabled") ? $"On, into {Value("Registration", "CreateIn")}" : "Off",
+            [SetupWizard.Mail.Key] = SetupWizard.Section(sections, "Mail")?.Fields.FirstOrDefault(field => field.Key == "Host")?.Value is { ValueKind: System.Text.Json.JsonValueKind.String } host
+                ? $"Through {host.GetString()}"
+                : "No mail server",
+        };
+    }
+
+    private async Task<IReadOnlyList<SettingsDirectoryEntry>> SearchGroupsAsync(SettingsDirectoryKind kind, string? query, CancellationToken cancellationToken)
+    {
+        var result = await Setup.SearchGroupsAsync(_user, query?.Trim(), cancellationToken);
+        return result.Value?.Entries ?? throw new InvalidOperationException(ShipText.Describe(result.ErrorCode, result.ErrorMessage ?? "The directory couldn't be searched. Type the group's name instead."));
+    }
+
+    private async Task ClaimAsync()
+    {
+        if (_groupState.IsSubmitSuppressed || _claiming || View?.Gate != Gate.Claim)
+        {
+            return;
+        }
+
+        var group = _group?.Trim();
+        if (string.IsNullOrEmpty(group))
+        {
+            _claimError = "Choose a group.";
+            return;
+        }
+
+        var step = Step;
+        _claiming = true;
+        _groupState.Disabled = true;
+        _claimError = null;
+        _claimNeedsSignIn = false;
+        try
+        {
+            var result = await Setup.ClaimAdminAsync(_user, group, CancellationToken.None);
+            if (!string.Equals(step, Step, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (result.Value is not null)
+            {
+                Admin.Forget(_user);
+                Snackbar.Add($"{group} is SHIP's admin group now.", Severity.Success);
+                Navigation.NavigateTo(SetupWizard.PathOf(SetupWizard.Import));
+                return;
+            }
+
+            switch (result.ErrorCode)
+            {
+                case BrokerErrorCodes.InvalidSession:
+                    ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
+                    return;
+                case AdminErrorCodes.ReauthenticationRequired:
+                    _claimNeedsSignIn = true;
+                    break;
+                case SetupErrorCodes.AdminGroupSet:
+                    await ReloadAsync();
+                    return;
+            }
+
+            _claimError = result.ErrorMessage is { Length: > 0 } message && result.ErrorCode is not (BrokerErrorCodes.Unavailable or BrokerErrorCodes.BrokerError)
+                ? message
+                : ShipText.Describe(result.ErrorCode, "The admin group couldn't be saved. Try again.");
+        }
+        finally
+        {
+            _claiming = false;
+            _groupState.Disabled = false;
+        }
+    }
+
+    private void OnSectionSaved(SetupStep step)
+    {
+        // Only if the page is still on that step; the next step's load shows the new progress.
+        if (Current == step)
+        {
+            Navigation.NavigateTo(NextOf(step));
+        }
+    }
+
+    private RenderFragment StepBody(SetupStep step) => step.Kind switch
+    {
+        SetupStepKind.AdminGroup => AdminGroupStep,
+        SetupStepKind.Import => ImportStep,
+        SetupStepKind.More => MoreStep,
+        SetupStepKind.Summary => SummaryStep,
+        SetupStepKind.Section when View?.Details is { } details => SectionStep(step, details),
+        _ => @<MudAlert Severity="Severity.Info" Variant="Variant.Outlined">This step isn't available.</MudAlert>,
+    };
+
+    private RenderFragment AdminGroupStep => @<div>
+        <MudText Class="mud-text-secondary mb-4">
+            Members of this group can open Settings and the directory admin console. Whatever they do there still runs with their own
+            Active Directory permissions, so SHIP never lets anyone do more than they could in Active Directory Users and Computers.
+        </MudText>
+        @if (View?.Gate == Gate.Allowed)
+        {
+            <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
+                SHIP's admin group is <b>@(View.AdminGroup ?? "set")</b>. To change it later, open
+                <MudLink Href="/settings/Admin">Settings, Directory admin</MudLink>.
+            </MudAlert>
+            <div class="ship-wizard-actions">
+                <span class="ship-wizard-spacer"></span>
+                <MudButton Href="@NextOf(SetupWizard.AdminGroup)" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward">Continue</MudButton>
+            </div>
+        }
+        else
+        {
+            <form @onsubmit="ClaimAsync">
+                <MudPaper Class="pa-6 ship-wizard-body" Outlined="true">
+                    <CascadingValue Value="_groupState" IsFixed="true">
+                        <DirectoryPicker Kind="SettingsDirectoryKind.Group" Label="Admin group" Value="@_group" ValueChanged="@(value => { _group = value; _claimError = null; })" />
+                    </CascadingValue>
+                    <div class="ship-setting-help">
+                        <span>
+                            Domain Admins is a safe start: only domain administrators can use Settings until you pick a smaller group, such as a
+                            "SHIP Admins" group you create. You have to be in the group you pick, so you can't lock yourself out. After this,
+                            only Settings can change it.
+                        </span>
+                    </div>
+                    @if (!HasRecentSignIn(View?.RecentSignInUntil) || _claimNeedsSignIn)
+                    {
+                        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mt-4" ContentAlignment="HorizontalAlignment.Start">
+                            For your security, choosing the admin group needs a recent sign-in.
+                            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Href="@AdminText.SignInAgainUrl(Navigation)">Sign in again</MudButton>
+                        </MudAlert>
+                    }
+                    else if (_claimError is { } error)
+                    {
+                        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mt-4">@error</MudAlert>
+                    }
+                </MudPaper>
+                <div class="ship-wizard-actions">
+                    <span class="ship-wizard-spacer"></span>
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" Disabled="_claiming">
+                        @(_claiming ? "Saving…" : "Use this group")
+                    </MudButton>
+                </div>
+            </form>
+        }
+    </div>;
+
+    private RenderFragment ImportStep => @<div>
+        <MudText Class="mud-text-secondary mb-4">
+            Moving from PWM? Upload its PwmConfiguration.xml and SHIP fills in what it can: recovery, registration, mail, security
+            questions and more. You check every value before anything is saved, and the next steps start from what you import.
+            Passwords in the file are never imported. Not using PWM? Skip this step.
+        </MudText>
+        <PwmImportSettings User="_user" PreviewId="@PreviewId" Path="@SetupWizard.PathOf(SetupWizard.Import)" ShowIntro="false" />
+        <div class="ship-wizard-actions">
+            <MudButton Href="@BackOf(SetupWizard.Import)" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ArrowBack">Back</MudButton>
+            <span class="ship-wizard-spacer"></span>
+            <MudButton Href="@NextOf(SetupWizard.Import)" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward">Continue</MudButton>
+        </div>
+    </div>;
+
+    private RenderFragment SectionStep(SetupStep step, SettingsSection details) => @<WizardSectionStep @key="@($"{step.Key}:{details.Version}")" User="_user" Details="details"
+        Shown="ShownFor(step)" KeepWritten="@(step == SetupWizard.Networks ? ["AllowedNetworks"] : [])" RecentSignInUntil="View?.RecentSignInUntil"
+        Back="@BackOf(step)" Next="@NextOf(step)" ShowActions="@(step == SetupWizard.Mail)" Intro="IntroOf(step)" OnSaved="@(_ => OnSectionSaved(step))" OnReload="ReloadAsync">
+        @SectionBody(step, context)
+    </WizardSectionStep>;
+
+    private static RenderFragment? IntroOf(SetupStep step) => step.Key switch
+    {
+        "signin-security" => @<MudText Class="mud-text-secondary mb-4">
+            An authenticator app (such as Microsoft Authenticator, Google Authenticator or 1Password) shows a 6-digit code that changes
+            every 30 seconds. When SHIP asks for it at sign-in, someone who learns a password still can't get in.
+        </MudText>,
+        "admin-access" => @<MudText Class="mud-text-secondary mb-4">
+            Settings and the directory admin console can be limited to your own network, so nobody on the internet can use them, even
+            with an admin's password. Signing in, changing passwords, My profile and People keep working from anywhere.
+        </MudText>,
+        "recovery" => @<MudText Class="mud-text-secondary mb-4">
+            Lets people reset a forgotten password themselves, after proving who they are, instead of asking you. Protected accounts
+            (such as Domain Admins) never can, unless you add a recovery profile for them in Settings.
+        </MudText>,
+        "registration" => @<MudText Class="mud-text-secondary mb-4">
+            Shows Create an account on the sign-in page, so family members (or new colleagues) can make their own accounts. New
+            accounts are ordinary users: SHIP never puts them in any group.
+        </MudText>,
+        "mail" => @<MudText Class="mud-text-secondary mb-4">
+            SHIP emails one-time codes (password recovery, confirming a recovery email) and notices (a password was reset) through
+            your mail server. For Gmail or Microsoft 365, use an app password: smtp.gmail.com or smtp.office365.com, port 587 with
+            STARTTLS. The password is stored encrypted on the domain controller and can't be read back.
+        </MudText>,
+        _ => null,
+    };
+
+    private static IReadOnlyList<string> ShownFor(SetupStep step) => step.Key switch
+    {
+        "signin-security" => ["Enabled", "SignIn", "EnrollmentDeadline"],
+        "admin-access" => ["AllowedNetworks"],
+        "recovery" => ["Enabled", "EmailCode", "SecurityQuestions", "Authenticator", "MinimumOptionalMethods", "AllowedOus"],
+        "registration" => ["Enabled", "CreateIn", "UpnSuffix", "RequireApproval", "VerifyRecoveryEmail"],
+        "mail" => ["Host", "Port", "Security", "From", "FromName", "Username", "Password"],
+        _ => [],
+    };
+
+    private RenderFragment SectionBody(SetupStep step, WizardDraft draft) => step.Key switch
+    {
+        "signin-security" => AuthenticatorBody(draft),
+        "admin-access" => NetworksBody(draft),
+        "recovery" => RecoveryBody(draft),
+        "registration" => RegistrationBody(draft),
+        _ => MailBody(draft),
+    };
+
+    private static readonly (string Value, string Title, string Text, bool Recommended)[] SignInChoices =
+    [
+        ("Off", "Never", "Nobody is asked for a code when signing in. People can still set up an app to reset a forgotten password, if you allow that.", false),
+        ("Optional", "Everyone who has set one up", "People choose for themselves in My profile. Once someone sets one up, they're asked for a code every time they sign in.", false),
+        ("RequiredForAdmins", "Required for admins", "Admins and protected accounts (such as Domain Admins) must set one up and use it; everyone else may. A stolen admin password alone isn't enough.", true),
+        ("RequiredForEveryone", "Required for everyone", "Everyone sets one up the next time they sign in (or by the deadline below), and gives a code every time.", false),
+    ];
+
+    private RenderFragment AuthenticatorBody(WizardDraft draft) => @<div>
+        <MudRadioGroup T="string" Value="@(draft.Text("SignIn") ?? "Optional")" ValueChanged="@(value => ChooseSignIn(draft, value))" Disabled="draft.Disabled">
+            @foreach (var (value, title, text, recommended) in SignInChoices)
+            {
+                <div class="ship-wizard-choice">
+                    <MudRadio Value="@value" Color="Color.Primary"><b>@title</b>@(recommended ? " (recommended)" : null)</MudRadio>
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary ship-wizard-choice-text">@text</MudText>
+                </div>
+            }
+        </MudRadioGroup>
+        <div class="ship-settings-fields mt-4">
+            @if (draft.Text("SignIn") is "Off")
+            {
+                <WizardField Draft="draft" Setting="Enabled" />
+            }
+            else if (draft.Text("SignIn") is "RequiredForAdmins" or "RequiredForEveryone")
+            {
+                <WizardField Draft="draft" Setting="EnrollmentDeadline" />
+            }
+        </div>
+    </div>;
+
+    private static void ChooseSignIn(WizardDraft draft, string? value)
+    {
+        draft.Set("SignIn", value is null ? null : JsonValue.Create(value));
+        // Asking for codes needs people to be able to set an app up.
+        if (value is not (null or "Off") && !draft.IsOn("Enabled"))
+        {
+            draft.Set("Enabled", JsonValue.Create(true));
+        }
+    }
+
+    private RenderFragment NetworksBody(WizardDraft draft) => @<div>
+        @if (!Address.ProxiesConfigured)
+        {
+            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4">
+                SHIP can't be sure where you're connecting from: Ship__Hosting__TrustedProxyNetworks isn't set, so it doesn't trust the
+                address a reverse proxy passes on. Set it to your reverse proxy's address and restart the container to limit admins to
+                your network. Until then, only "From anywhere" works.
+            </MudAlert>
+        }
+        else if (Suggestion is not { } suggested)
+        {
+            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4">
+                SHIP can't tell which address you're using right now (check that your reverse proxy sends X-Forwarded-For), so it can't
+                check a list keeps you in. Until it can, only "From anywhere" works.
+            </MudAlert>
+        }
+        else
+        {
+            <MudAlert Severity="Severity.Normal" Variant="Variant.Outlined" Class="mb-4" Icon="@Icons.Material.Outlined.Lan">
+                SHIP sees you at <b>@Address.Verified</b>, so your network is probably <b>@suggested</b>.
+            </MudAlert>
+        }
+        <MudRadioGroup T="bool" Value="@Restricting(draft)" ValueChanged="@(value => ChooseRestrict(draft, value))" Disabled="draft.Disabled">
+            <div class="ship-wizard-choice">
+                <MudRadio Value="false" Color="Color.Primary"><b>From anywhere</b></MudRadio>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary ship-wizard-choice-text">Admins can use Settings and the console wherever they are. A password (and authenticator code, if you ask for one) is all that protects them.</MudText>
+            </div>
+            <div class="ship-wizard-choice">
+                <MudRadio Value="true" Color="Color.Primary" Disabled="@(Suggestion is null)"><b>Only from networks I pick</b>@(Suggestion is null ? null : " (recommended)")</MudRadio>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary ship-wizard-choice-text">Admins have to be on one of these networks, for example at home or on your VPN.</MudText>
+            </div>
+        </MudRadioGroup>
+        @if (Restricting(draft))
+        {
+            <div class="mt-4">
+                <WizardField Draft="draft" Setting="AllowedNetworks" />
+                @if (Suggestion is { } range && !draft.List("AllowedNetworks").Contains(range, StringComparer.OrdinalIgnoreCase))
+                {
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" Class="mt-2" StartIcon="@Icons.Material.Outlined.Add"
+                               Disabled="draft.Disabled" OnClick="@(() => AddNetwork(draft, range))">Add @range</MudButton>
+                }
+            </div>
+        }
+    </div>;
+
+    /// <summary>The range to suggest: the /24 (IPv4) or /64 (IPv6) around the address SHIP can vouch for, or null.</summary>
+    private string? Suggestion => Address.ProxiesConfigured ? SetupWizard.SuggestNetwork(Address.Verified) : null;
+
+    private bool Restricting(WizardDraft draft) => _restrict ?? draft.List("AllowedNetworks").Count > 0;
+
+    private void ChooseRestrict(WizardDraft draft, bool restrict)
+    {
+        _restrict = restrict;
+        if (!restrict)
+        {
+            draft.Set("AllowedNetworks", new JsonArray());
+        }
+        else if (draft.List("AllowedNetworks").Count == 0 && Suggestion is { } range)
+        {
+            draft.Set("AllowedNetworks", new JsonArray(JsonValue.Create(range)));
+        }
+    }
+
+    private static void AddNetwork(WizardDraft draft, string range)
+    {
+        var items = draft.Values["AllowedNetworks"] is JsonArray current ? (JsonArray)current.DeepClone() : [];
+        items.Add(JsonValue.Create(range));
+        draft.Set("AllowedNetworks", items);
+    }
+
+    private RenderFragment RecoveryBody(WizardDraft draft) => @<div>
+        <div class="ship-settings-fields">
+            <WizardField Draft="draft" Setting="Enabled" />
+            @if (draft.IsOn("Enabled"))
+            {
+                <div class="ship-wizard-subhead">
+                    <MudText Typo="Typo.subtitle1" HtmlTag="h3">How people prove who they are</MudText>
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                        A code by email goes to the recovery email in their profile (it needs mail, a later step). Security questions use
+                        the answers they set up in My profile. An authenticator code uses the app they set up for signing in. Required
+                        methods are always asked for; optional ones count toward "Optional methods needed".
+                    </MudText>
+                </div>
+                <WizardField Draft="draft" Setting="EmailCode" />
+                <WizardField Draft="draft" Setting="SecurityQuestions" />
+                <WizardField Draft="draft" Setting="Authenticator" />
+                <WizardField Draft="draft" Setting="MinimumOptionalMethods" />
+                <WizardField Draft="draft" Setting="AllowedOus" />
+            }
+        </div>
+    </div>;
+
+    private RenderFragment RegistrationBody(WizardDraft draft) => @<div>
+        <div class="ship-settings-fields">
+            <WizardField Draft="draft" Setting="Enabled" />
+            @if (draft.IsOn("Enabled"))
+            {
+                <WizardField Draft="draft" Setting="CreateIn" />
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mt-n4">
+                    The built-in Users container (CN=Users) is fine for a family. An OU of their own lets you apply group policy to them.
+                </MudText>
+                @if (_suffixes is { Count: > 0 } suffixes && draft.Field("UpnSuffix") is { } suffixField)
+                {
+                    <div class="ship-setting">
+                        <MudSelect T="string" Value="@draft.Text("UpnSuffix")" ValueChanged="@(value => draft.Set("UpnSuffix", value is null ? null : JsonValue.Create(value)))"
+                                   Label="@suffixField.Label" Variant="Variant.Outlined" Disabled="draft.Disabled" Clearable="true"
+                                   Error="@(draft.State.ServerErrors.ContainsKey("UpnSuffix"))" ErrorText="@draft.State.ServerErrors.GetValueOrDefault("UpnSuffix")">
+                            @foreach (var suffix in Suffixes(suffixes, draft.Text("UpnSuffix")))
+                            {
+                                <MudSelectItem T="string" Value="@suffix">@suffix</MudSelectItem>
+                            }
+                        </MudSelect>
+                        <div class="ship-setting-help"><span>@suffixField.Description The list is your domain's UPN suffixes.</span></div>
+                    </div>
+                }
+                else
+                {
+                    <WizardField Draft="draft" Setting="UpnSuffix" />
+                }
+                <WizardField Draft="draft" Setting="RequireApproval" />
+                <WizardField Draft="draft" Setting="VerifyRecoveryEmail" />
+            }
+        </div>
+    </div>;
+
+    // The domain's suffixes, plus what's set now if it isn't one of them (so it shows rather than being dropped unseen).
+    private static IEnumerable<string> Suffixes(IReadOnlyList<string> suffixes, string? current) =>
+        current is { Length: > 0 } && !suffixes.Contains(current, StringComparer.OrdinalIgnoreCase) ? [current, .. suffixes] : suffixes;
+
+    private static RenderFragment MailBody(WizardDraft draft) => @<div>
+        <div class="ship-settings-fields">
+            <WizardField Draft="draft" Setting="Host" />
+            <WizardField Draft="draft" Setting="Port" />
+            <WizardField Draft="draft" Setting="Security" />
+            <WizardField Draft="draft" Setting="From" />
+            <WizardField Draft="draft" Setting="FromName" />
+            <WizardField Draft="draft" Setting="Username" />
+            <WizardField Draft="draft" Setting="Password" />
+        </div>
+    </div>;
+
+    private RenderFragment MoreStep => @<div>
+        <MudText Class="mud-text-secondary mb-4">
+            That's everything a household needs. These are optional; anything you imported from PWM shows as set, so you can check it.
+            Each opens in Settings.
+        </MudText>
+        <MudPaper Outlined="true" Class="pa-2">
+            <MudList T="string" Dense="false">
+                @foreach (var section in View?.Others ?? [])
+                {
+                    <MudListItem T="string" Href="@($"/settings/{Uri.EscapeDataString(section.Key)}")"
+                                 Icon="@(section.Written ? Icons.Material.Filled.CheckCircle : Icons.Material.Outlined.Tune)"
+                                 IconColor="@(section.Written ? Color.Success : Color.Default)">
+                        <div class="ship-picker-item">
+                            <span><b>@section.Title</b>@(section.Written ? " · set" : null)</span>
+                            @if (section.Description is { } description)
+                            {
+                                <span class="ship-admin-sub">@description</span>
+                            }
+                        </div>
+                    </MudListItem>
+                }
+            </MudList>
+        </MudPaper>
+        <div class="ship-wizard-actions">
+            <MudButton Href="@BackOf(SetupWizard.More)" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ArrowBack">Back</MudButton>
+            <span class="ship-wizard-spacer"></span>
+            <MudButton Href="@NextOf(SetupWizard.More)" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward">Continue</MudButton>
+        </div>
+    </div>;
+
+    private RenderFragment SummaryStep => @<div>
+        <MudText Class="mud-text-secondary mb-4">
+            @(Progress.IsComplete
+                ? "SHIP is set up. Everything here can be changed any time in Settings."
+                : "Steps you skipped stay on a \"Finish setting up SHIP\" card on Home, so you can come back to them. Everything can be changed any time in Settings.")
+        </MudText>
+        <MudPaper Outlined="true" Class="pa-2">
+            <ul class="ship-wizard-summary">
+                @foreach (var step in SetupWizard.Steps.Where(step => step.Tracked))
+                {
+                    var done = Progress.IsDone(step);
+                    <li>
+                        <MudIcon Icon="@(done ? Icons.Material.Filled.CheckCircle : Icons.Material.Outlined.RadioButtonUnchecked)" Color="@(done ? Color.Success : Color.Default)" />
+                        <div class="ship-picker-item">
+                            <span><b>@step.Title</b> · @(done ? "set up" : "not yet")</span>
+                            @if (View?.Summary?.GetValueOrDefault(step.Key) is { } text)
+                            {
+                                <span class="ship-admin-sub">@text</span>
+                            }
+                        </div>
+                        <MudButton Href="@SetupWizard.PathOf(step)" Variant="Variant.Text" Size="Size.Small" Color="Color.Primary"
+                                   aria-label="@($"{(done ? "Change" : "Set up")} {step.Title}")">@(done ? "Change" : "Set up")</MudButton>
+                    </li>
+                }
+            </ul>
+        </MudPaper>
+        <div class="ship-wizard-actions">
+            <MudButton Href="@BackOf(SetupWizard.Summary)" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ArrowBack">Back</MudButton>
+            <span class="ship-wizard-spacer"></span>
+            <MudButton Href="/" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward">Finish</MudButton>
+        </div>
+    </div>;
+
+    public void Dispose()
+    {
+        if (Address is not null)
+        {
+            Address.Reconnected -= OnReconnected;
+        }
+    }
+}

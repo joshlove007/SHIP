@@ -32,15 +32,27 @@
             </MudAlert>
             @if (_connected)
             {
-                <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" FullWidth="true">Sign in</MudButton>
+                <MudButton Href="@SetupWizard.BasePath" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" FullWidth="true">Sign in and finish setting up</MudButton>
             }
         }
         else if (!SetupCode.IsSetupOpen)
         {
-            <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
-                A broker is paired with this portal. To pair a different one, <a href="/settings/broker">sign in as an admin and open
-                Settings, Broker</a>, and unpair it there.
-            </MudAlert>
+            <MudPaper Class="pa-6" Outlined="true">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+                    <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Color="Color.Success" />
+                    <MudText Typo="Typo.h6" HtmlTag="h2">The broker is paired</MudText>
+                </MudStack>
+                <MudText Class="mb-4">
+                    Next, sign in with your directory account to finish setting up: choose who runs SHIP, then sign-in, password recovery,
+                    registration and mail. It takes a few minutes, and you can skip anything for later.
+                </MudText>
+                <MudButton Href="@SetupWizard.BasePath" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" FullWidth="true">
+                    Sign in and finish setting up
+                </MudButton>
+                <MudText Typo="Typo.caption" Class="mud-text-secondary mt-3 d-block">
+                    To pair a different broker, sign in as an admin and open <a href="/settings/broker">Settings, Broker</a>, and unpair it there.
+                </MudText>
+            </MudPaper>
         }
         else if (!Unlocked)
         {

@@ -21,6 +21,7 @@ using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Registration;
 using Ship.Broker.Core.Sessions;
 using Ship.Broker.Core.Settings;
+using Ship.Broker.Core.Setup;
 using Ship.Channel;
 
 namespace Ship.Broker.Core;
@@ -93,6 +94,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddAdminLifecycle(policy);
         services.AddPeople(policy);
         services.AddSettings();
+        services.AddSetup();
         services.AddPwmImport();
         return services;
     }

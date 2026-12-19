@@ -2343,3 +2343,102 @@ img.ship-avatar {
   margin: 0;
   padding-left: 1.25rem;
 }
+
+/* Setup wizard (after pairing): Settings' layout, with the steps as the menu */
+.ship-wizard-locked {
+  opacity: .5;
+  cursor: default;
+}
+
+.ship-wizard-locked:hover {
+  background: none;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-wizard-mobile {
+  display: none;
+  margin-bottom: .75rem;
+}
+
+@media (max-width: 900px) {
+  .ship-wizard .ship-settings-nav {
+    display: none;
+  }
+
+  .ship-wizard-mobile {
+    display: block;
+  }
+}
+
+.ship-wizard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+  margin-top: 1.25rem;
+}
+
+.ship-wizard-subhead {
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--mud-palette-lines-default);
+  font-weight: 650;
+}
+
+.ship-wizard-spacer {
+  flex: 1 1 auto;
+}
+
+.ship-wizard .mud-radio-group {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.ship-wizard-choice {
+  width: 100%;
+  padding: .35rem 0 .6rem;
+}
+
+.ship-wizard-choice + .ship-wizard-choice {
+  border-top: 1px solid var(--mud-palette-lines-default);
+}
+
+.ship-wizard-choice-text {
+  margin-left: 2.6rem;
+}
+
+.ship-wizard-summary {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ship-wizard-summary li {
+  display: flex;
+  align-items: center;
+  gap: .9rem;
+  padding: .75rem .75rem;
+}
+
+.ship-wizard-summary li + li {
+  border-top: 1px solid var(--mud-palette-lines-default);
+}
+
+.ship-wizard-summary .ship-picker-item {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ship-setup-card .ship-setup-list {
+  list-style: none;
+  margin: .5rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: .35rem;
+}
+
+.ship-setup-card .ship-setup-list li {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
