@@ -2076,7 +2076,7 @@ set-password links it sends work from anywhere.
 | `Enabled` | `false` | Turns the helpdesk on |
 | `Groups` | `[]` | Groups (sAMAccountName or distinguished name) whose members, nested ones included, may use the helpdesk. At least one is needed while it's on; a group that can't be found lets nobody in |
 | `ScopeOus` | `[]` | OUs (sub-OUs included) whose users the helpdesk finds and helps. At least one is needed while it's on; nobody outside them is shown or changed, and OUs outside the domain's own partition are never searched |
-| `ProfileFields` | `title`, `department`, `mail`, `telephoneNumber` | What the user card shows, in order. Only `title`, `department`, `company`, `physicalDeliveryOfficeName`, `mail`, `telephoneNumber`, `mobile` and `description` can be chosen; anything else is refused |
+| `ProfileFields` | `title`, `department`, `mail`, `telephoneNumber` | What the user card shows, in order. Only `title`, `department`, `company`, `physicalDeliveryOfficeName`, `mail`, `telephoneNumber`, `mobile` and `description` can be chosen; anything else is refused. Search results and cards carry the email only when `mail` is in the list |
 | `MaxSignInAge` | `00:15:00` | Password resets, clearing security questions and resetting authenticator apps need a sign-in at most this old (1 minute to 8 hours). Unlocking doesn't |
 | `AllowDirectLdap` | `false` | In direct LDAP mode the helpdesk can't act as the helpdesk user: changes use the service account's rights, only for accounts in `DirectLdap:AdminOus`. The helpdesk is only offered there when this is on |
 | `AllowPasswordReset`, `AllowUnlock`, `AllowClearQuestions`, `AllowResetAuthenticator` | `true` | What the helpdesk may do. At least one has to stay on while the helpdesk is |
@@ -2118,7 +2118,11 @@ How it works:
   since the link was sent, by anyone; so no link goes to an account that must already change its password at the next sign-in,
   whose pwdLastSet is 0 and couldn't tell a later reset apart) and the password is set as the helpdesk user who sent it, so Active Directory's
   delegation still decides; it unlocks the account only when the caller check done before it was sent also met
-  `UnlockVerification`. Any link that doesn't work gets the same answer, after the failure floor, which it waits out
+  `UnlockVerification`; when it doesn't unlock (not allowed, or it failed), the page tells the user their password is set
+  but the account is still locked. The card doesn't offer a link for an account that must already change its password.
+  The page checks the new password against the account's own rules (its fine-grained password policy's, read with the
+  broker's rights and never named, or the domain's, and SHIP's), which come with the link's check (event 7581 when they
+  can't be read). Any link that doesn't work gets the same answer, after the failure floor, which it waits out
   without holding the directory write lock. Generated and typed passwords follow SHIP's password rules strictly (the helpdesk can't accept a warning) and
   must be changed at the next sign-in unless `RequireMustChange` is off. They also follow the fine-grained password policy
   that applies to the user (`msDS-ResultantPSO`, read with the broker's rights like their own change-password checklist,
@@ -2925,6 +2929,7 @@ an object's history or activity doesn't name it as a target.
 | 7578 | Warning | Setting a password with a set-password link was refused, with the reason (the link doesn't work, the helpdesk user who sent it left the helpdesk, the account is protected or out of scope now, the password breaks a rule) |
 | 7579 | Warning | A helpdesk OU wasn't searched: it isn't in the domain, doesn't exist or can't be read |
 | 7580 | Warning | The fine-grained password policy of a user the helpdesk is resetting couldn't be read, so the generated password and the checklist followed the domain's rules |
+| 7581 | Warning | The password rules for a set-password link's account couldn't be read for the set-password page's checklist: its fine-grained password policy (the page shows the domain's rules), or the rules at all, for example while the `PasswordRules` section can't be used (the page asks again) |
 | **7600 to 7619** | | **Where admins may work from, and changes to their own account** |
 | 7600 | Warning | An admin's request to the console or Settings, or a helpdesk user's request to the helpdesk, was refused under `Admin:AllowedNetworks`, with the account, the address, the operation and why (outside the ranges, an address the portal couldn't vouch for, or a portal with no explicit `TrustedProxyNetworks`) |
 | 7601 | Warning | Settings refused an `Admin:AllowedNetworks` list, with why: it leaves out the address of the admin saving it, the portal couldn't vouch for that address, or the portal has no explicit `TrustedProxyNetworks` |
