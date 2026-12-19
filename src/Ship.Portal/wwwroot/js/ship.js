@@ -87,6 +87,15 @@ window.ship = {
   // Whether a media query matches now, for layouts that change behaviour on a phone (the logon hours grid turns sideways).
   matchesMedia: (query) => window.matchMedia(query).matches,
 
+  // Tells a component (a .NET object) when a media query starts or stops matching, by calling the named method with the
+  // new answer. Returns { stop } to remove the listener when the component goes.
+  watchMedia: (query, owner, method) => {
+    const list = window.matchMedia(query);
+    const onChange = (event) => owner.invokeMethodAsync(method, event.matches);
+    list.addEventListener('change', onChange);
+    return { stop: () => list.removeEventListener('change', onChange) };
+  },
+
   // Focuses the first input in a container, but only with a mouse or trackpad: on a touch screen focusing a search box
   // opens the keyboard over the list the person came to look at.
   focusIfFinePointer: (container) => {

@@ -173,6 +173,27 @@ public class ShipScriptTests
             """);
     }
 
+    [Fact]
+    public void A_media_watch_reports_each_change_until_it_is_stopped()
+    {
+        RunInNode(Page + """
+            let listener;
+            window.matchMedia = (query) => ({
+              query,
+              addEventListener: (type, handler) => { if (type === 'change') listener = handler; },
+              removeEventListener: (type, handler) => { if (listener === handler) listener = null; },
+            });
+            const calls = [];
+            const owner = { invokeMethodAsync: (method, matches) => calls.push([method, matches]) };
+            const watch = context.window.ship.watchMedia('(max-width: 600px)', owner, 'OnLayoutChanged');
+            listener({ matches: false });
+            listener({ matches: true });
+            assert.deepStrictEqual(calls, [['OnLayoutChanged', false], ['OnLayoutChanged', true]]);
+            watch.stop();
+            assert.strictEqual(listener, null);
+            """);
+    }
+
     [Theory]
     [InlineData(true, true)]
     [InlineData(false, false)]
