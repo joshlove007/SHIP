@@ -30,6 +30,9 @@ public sealed class AdminShell : IDisposable
         new("/admin/password-policies", "Password policies", Icons.Material.Outlined.Policy, "Manage"),
     ];
 
+    /// <summary>The sections offered in direct LDAP mode (no broker): users, and Activity, which says why it's empty.</summary>
+    public static readonly IReadOnlyList<string> OfferedWithoutObjects = ["/admin/users", "/admin/activity"];
+
     public const string BrowseSection = "/admin/browse";
 
     private const int MaxSteps = 12;

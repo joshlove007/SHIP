@@ -88,15 +88,12 @@
     // Brokers that don't report it offer everything.
     private bool ObjectsOffered => _capabilities?.DirectoryObjects != false;
 
-    // Direct LDAP mode: users, and the Activity page, which says why there's no activity log to show.
-    private static readonly string[] OfferedWithoutObjects = ["/admin/users", "/admin/activity"];
-
     // The pages that need the broker; in direct LDAP mode they say why instead.
     private static readonly string[] NeedObjects =
         ["admin/groups", "admin/computers", "admin/queries", "admin/password-policies", "admin/browse", "admin/objects", "admin/deleted"];
 
     private IReadOnlyList<AdminSection> VisibleSections =>
-        ObjectsOffered ? AdminShell.Sections : AdminShell.Sections.Where(section => OfferedWithoutObjects.Contains(section.Href)).ToList();
+        ObjectsOffered ? AdminShell.Sections : AdminShell.Sections.Where(section => AdminShell.OfferedWithoutObjects.Contains(section.Href)).ToList();
 
     private bool NeedsObjects => NeedObjects.Any(prefix => Navigation.ToBaseRelativePath(Navigation.Uri).StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 

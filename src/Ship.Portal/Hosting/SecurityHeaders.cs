@@ -15,6 +15,9 @@ internal static class SecurityHeaders
                "img-src 'self' data: blob:; " +
                "font-src 'self' data:; " +
                "connect-src 'self'; " +
+               // The service worker and the bot check's worker are SHIP's own scripts; the manifest is SHIP's too.
+               "worker-src 'self'; " +
+               "manifest-src 'self'; " +
                "form-action 'self'; " +
                // Blazor needs <base href="/">; 'self' still stops injected markup from pointing it elsewhere.
                "base-uri 'self'; " +

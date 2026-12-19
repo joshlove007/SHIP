@@ -33,7 +33,13 @@
                 <div class="ship-object-avatar" aria-hidden="true"><MudIcon Icon="@(Icon ?? AdminObjectUi.Icon(Kind ?? AdminObjectKind.Container))" /></div>
             }
             <div class="ship-object-header-text">
-                <MudText Typo="Typo.h4" HtmlTag="h1">@Title</MudText>
+                <div class="ship-object-header-title">
+                    <MudText Typo="Typo.h4" HtmlTag="h1">@Title</MudText>
+                    @if (Crumbs is null && Kind is { } pinKind)
+                    {
+                        <PinButton Kind="AdminPin.KindOf(pinKind)" Target="@Id.ToString("D")" Label="@Title" Detail="@AdminObjectUi.Label(pinKind)" />
+                    }
+                </div>
                 @if (Sub is not null)
                 {
                     <div class="ship-object-header-sub">@Sub</div>

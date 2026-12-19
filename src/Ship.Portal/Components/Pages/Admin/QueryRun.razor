@@ -21,6 +21,16 @@
             <MudText Typo="Typo.caption" Class="mud-text-secondary">@(saved.Shared ? $"Shared by {saved.Owner}" : "Only you can see this query.")</MudText>
         }
     </Meta>
+    <Actions>
+        @if (Definition is { } pinnable)
+        {
+            <PinButton Kind="PinKind.Query" Target="@pinnable.Id" Label="@pinnable.Name" Detail="Query" />
+        }
+        else if (Saved is { } pinnableSaved)
+        {
+            <PinButton Kind="PinKind.SavedQuery" Target="@pinnableSaved.Id.ToString("D")" Label="@pinnableSaved.Name" Detail="Saved query" />
+        }
+    </Actions>
 </ShipPageHeader>
 
 @if (Catalog is null || _error is not null)
