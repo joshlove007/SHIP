@@ -194,7 +194,8 @@ public sealed record AdminImportPreviewRequest(
     /// <summary>The most rows a preview may carry, whatever the policy allows.</summary>
     public const int MaxRowsAccepted = 5000;
 
-    public const int MaxColumns = 60;
+    /// <summary>As many as one attribute change carries (<see cref="AdminAttributeChangeRequest.MaxChanges"/>), since a row's values are applied in one.</summary>
+    public const int MaxColumns = AdminAttributeChangeRequest.MaxChanges;
     public const int MaxValueLength = 2048;
     public const int MaxGroupsPerRow = 20;
 

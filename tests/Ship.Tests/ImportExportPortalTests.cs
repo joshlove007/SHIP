@@ -192,5 +192,20 @@ public class ImportExportPortalTests
         Assert.Equal(HttpStatusCode.NotFound, others.StatusCode);
     }
 
+    [Fact]
+    public void The_mapping_never_shows_a_password_and_a_file_too_big_for_one_request_is_caught_before_sending()
+    {
+        var file = CsvReader.Read("Name,Password,Initial PWD,Note\nNora,Hunter-22-x,Other-33-y,hello\n", 10);
+        AdminImportRow[] small = [new(2, "a", new Dictionary<string, string> { ["title"] = "x" })];
+        var big = Enumerable.Range(2, 2000).Select(line => new AdminImportRow(line, "a", new Dictionary<string, string> { ["info"] = new string('漢', 2000), ["description"] = new string('字', 2000) })).ToList();
+
+        Assert.Equal("(hidden)", ImportMapping.Sample(file, 1, ImportTarget.Ignore));
+        Assert.Equal("(hidden)", ImportMapping.Sample(file, 2, ImportTarget.Ignore));
+        Assert.Equal("(hidden)", ImportMapping.Sample(file, 3, new ImportTarget(ImportTargetKind.Password)));
+        Assert.Equal("Nora", ImportMapping.Sample(file, 0, ImportTarget.Ignore));
+        Assert.True(ImportMapping.FitsOneRequest(small));
+        Assert.False(ImportMapping.FitsOneRequest(big));
+    }
+
     private static ClaimsPrincipal Principal(string sid) => new(new ClaimsIdentity([new Claim(ClaimTypes.PrimarySid, sid)], "test"));
 }

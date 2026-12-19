@@ -211,6 +211,11 @@ public static class ImportMapping
             return ([], "Choose at least one column to import.");
         }
 
+        if (chosen.Count(target => target.Kind == ImportTargetKind.Attribute) > AdminImportPreviewRequest.MaxColumns)
+        {
+            return ([], $"At most {AdminImportPreviewRequest.MaxColumns} columns can go to attributes in one import.");
+        }
+
         var rows = new List<AdminImportRow>();
         foreach (var record in file.Records)
         {
@@ -243,6 +248,39 @@ public static class ImportMapping
 
         return (rows, null);
     }
+
+    /// <summary>
+    /// What the mapping table shows of a column: its first value, or nothing for a column that goes to the password or looks
+    /// like it holds passwords (whether or not passwords may be imported), so the page never shows one.
+    /// </summary>
+    public static string Sample(CsvFile file, int column, ImportTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        ArgumentNullException.ThrowIfNull(target);
+        var key = new string([.. file.Header[column].Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant)]);
+        if (target.Kind == ImportTargetKind.Password || PasswordHeadings.Contains(key) || key.Contains("password", StringComparison.Ordinal) ||
+            key.Contains("passwd", StringComparison.Ordinal) || key.Contains("pwd", StringComparison.Ordinal) || key.Contains("secret", StringComparison.Ordinal))
+        {
+            return "(hidden)";
+        }
+
+        return file.Records.Select(record => record.Cells[column]).FirstOrDefault(cell => cell.Length > 0) is { } value
+            ? value.Length > 40 ? value[..40] + "…" : value
+            : "(empty)";
+    }
+
+    /// <summary>
+    /// Whether the rows fit in one preview request: a channel message holds at most 16 MiB, and JSON may write a character
+    /// as six bytes, so the rows are measured as they'd be sent, with room to spare.
+    /// </summary>
+    public static bool FitsOneRequest(IReadOnlyList<AdminImportRow> rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(rows, ChannelProtocol.JsonOptions).LongLength <= MaxRequestBytes;
+    }
+
+    /// <summary>The most a preview's rows may take as JSON, well under a channel message's 16 MiB.</summary>
+    public const long MaxRequestBytes = 12L * 1024 * 1024;
 
     public static List<string> Groups(string cell)
     {

@@ -85,7 +85,7 @@ else
                             var column = i;
                             <tr>
                                 <td>@loaded.Header[column]</td>
-                                <td><span class="ship-admin-sub">@Sample(loaded, column)</span></td>
+                                <td><span class="ship-admin-sub">@ImportMapping.Sample(loaded, column, _mapping[column])</span></td>
                                 <td>
                                     <MudSelect T="string" Value="@_mapping[column].Id" ValueChanged="id => OnTargetChanged(column, id)" Variant="Variant.Outlined" Margin="Margin.Dense"
                                                Disabled="Locked" aria-label="@($"Where {loaded.Header[column]} goes")" Dense="true">
@@ -478,6 +478,12 @@ else
             return;
         }
 
+        if (!ImportMapping.FitsOneRequest(rows))
+        {
+            _mappingProblem = "There's too much in this file to check at once. Split it into smaller files.";
+            return;
+        }
+
         var generation = ++_generation;
         var spec = new ImportSpec(_mode, rows, _match, _mode == AdminImportMode.CreateUsers ? _container?.Id : null,
             _mode == AdminImportMode.CreateUsers && _template != NoTemplate ? _template : null, _mode == AdminImportMode.CreateUsers && PasswordsFromFile,
@@ -668,8 +674,6 @@ else
 
     private static string CopiedText(AdminImportOutcome outcome) => $"The new password of {outcome.Target} is copied.";
 
-    private static string Sample(CsvFile file, int column) =>
-        file.Records.Select(record => record.Cells[column]).FirstOrDefault(cell => cell.Length > 0) is { } value ? value.Length > 40 ? value[..40] + "…" : value : "(empty)";
 
     private static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} {noun}s";
 

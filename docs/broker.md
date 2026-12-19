@@ -1859,11 +1859,15 @@ can read and change.
 - **The preview** reads and checks every row as the admin and changes nothing: what it would create or change (old and new
   values), what's already that way, and what's skipped and why. Every guard of the console applies: never the admin's own
   account, critical objects (krbtgt, domain controllers, the domain), or protected accounts and groups while
-  `Admin:AllowProtectedAccounts` is off; only the `Attributes` listed, never hidden or `ReadOnlyAttributes` ones (a column
-  naming one refuses the whole preview); values checked against their syntax and range as the All attributes tab checks
+  `Admin:AllowProtectedAccounts` is off; only the `Attributes` listed (at most 50 columns), never hidden or
+  `ReadOnlyAttributes` ones, a new user's names included (a column naming one refuses the whole preview), and for new users
+  only attributes users have; values checked against their syntax and range as the All attributes tab checks
   them, and only where the attribute holds at most one value; names checked the way the New user wizard checks them
   (format, then free across the domain), and two rows changing the same object or creating the same name skip the later
-  one; groups that resolve to exactly one group the admin may change. Previews need a recent sign-in, like bulk actions.
+  one; groups that resolve to exactly one group the admin may change, and a group never leaves a group when that could
+  take the admin out of the admin group (or SHIP can't tell), as the Members tab refuses it. Previews need a recent
+  sign-in, like bulk actions. What a template writes (its values, groups, default OU and options, as it resolves) is part
+  of what the preview approved.
 - **Applying** needs that preview, from the same admin, within 30 minutes, and goes a few rows at a time, each under the
   directory write lock. Each row is read and checked again first and applied only when it would still do exactly what the
   preview showed; otherwise it's left alone ("it changed since the preview"). The changes go through the console's own

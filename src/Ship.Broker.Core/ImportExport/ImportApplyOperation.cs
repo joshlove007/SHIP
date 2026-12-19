@@ -86,13 +86,24 @@ internal sealed partial class ImportApplyOperation(
                 }
                 else
                 {
-                    var work = await rows.EvaluateAsync(admin!, setup!, planned.Row with { Password = applied.Password }, request, input.Session, cancellationToken);
-                    if (work.Create is not null && !plan.Options.PasswordsFromFile)
+                    try
                     {
-                        passwordPolicy ??= await GeneratorPolicyAsync(cancellationToken);
-                    }
+                        var work = await rows.EvaluateAsync(admin!, setup!, planned.Row with { Password = applied.Password }, request, input.Session, cancellationToken);
+                        if (work.Create is not null && !plan.Options.PasswordsFromFile)
+                        {
+                            passwordPolicy ??= await GeneratorPolicyAsync(cancellationToken);
+                        }
 
-                    outcome = await ApplyAsync(request, input.Session, plan, planned, work, applied.Password, passwordPolicy, cancellationToken);
+                        outcome = await ApplyAsync(request, input.Session, plan, planned, work, applied.Password, passwordPolicy, cancellationToken);
+                    }
+#pragma warning disable CA1031 // One row failing (reading it again threw) must not lose the rows already done, their new passwords included.
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+                    {
+                        LogError(logger, ex, "check the row again", request.Id);
+                        outcome = new AdminImportOutcome(applied.Line, AdminImportOutcomeState.Failed, planned.Target, null,
+                            "SHIP couldn't read this row's object again to check it, so it was left alone. The broker's event log has the details.", BrokerErrorCodes.BrokerError);
+                    }
                 }
 
                 Log(admin!, plan, outcome);

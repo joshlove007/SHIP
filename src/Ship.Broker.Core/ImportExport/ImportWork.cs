@@ -28,6 +28,9 @@ internal sealed record ImportWork(
     /// <summary>For a new user: the creation, without its password.</summary>
     public AdminCreateRequest? Create { get; init; }
 
+    /// <summary>For a new user from a template: what the template writes, as it resolved (the create operation resolves it again).</summary>
+    public string? Template { get; init; }
+
     public AdminImportPreviewRow ToRow() => new(Line, Action, Target, TargetId, Changes, Problem, Code);
 
     public static ImportWork Skip(int line, string? target, Guid? id, string problem, string code) => new(line, AdminImportRowAction.Skip, target, id, [], problem, code);
@@ -59,6 +62,8 @@ internal sealed record ImportWork(
             {
                 Add(group.Id.ToString("D"));
             }
+
+            Add(Template);
 
             if (Create is { } create)
             {

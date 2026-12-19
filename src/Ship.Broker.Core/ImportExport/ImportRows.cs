@@ -20,11 +20,13 @@ namespace Ship.Broker.Core.ImportExport;
 /// </summary>
 internal sealed class ImportRows(
     AdminGate gate, AdminObjects objects, AdminAttributeSheets sheets, AdminSchemaCache schemaCache, AdminTemplates templates,
-    IAdminCreateDirectory createDirectory, IQueryDirectory directory, AdminPasswordScreen passwords)
+    IAdminCreateDirectory createDirectory, IQueryDirectory directory, AdminPasswordScreen passwords, AdminGroupRoutes routes)
 {
     private const int ShownValueLength = 80;
     private const int MaxKeyLength = 1024;
     private const int MaxGroupNameLength = 256;
+
+    private static readonly string[] UserClasses = ["top", "person", "organizationalPerson", "user"];
 
     /// <summary>A new user's names and description, which the New user wizard sets; every other column is an attribute.</summary>
     public static IReadOnlySet<string> CreateFields { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -44,6 +46,20 @@ internal sealed class ImportRows(
         if (schema.ClassCount == 0)
         {
             throw new InvalidOperationException("The directory schema couldn't be read.");
+        }
+
+        // A new user's names skip the allow-list (the New user wizard sets them), but never the policy's hidden and read-only lists.
+        foreach (var column in options.Columns)
+        {
+            if (objects.Rules.NeverRead.Contains(column) || ExportAttributes.IsSecretByName(column))
+            {
+                return (null, (AdminImportExportErrorCodes.AttributeRefused, $"{column} is a secret, or hidden by the broker policy, so it's never imported.", $"{column} can't be imported"));
+            }
+
+            if (gate.Policy.ReadOnly.Contains(column))
+            {
+                return (null, (AdminImportExportErrorCodes.AttributeRefused, $"{column} is read-only in the broker policy.", $"{column} can't be imported"));
+            }
         }
 
         var attributes = options.Columns.Where(column => options.Mode != AdminImportMode.CreateUsers || !CreateFields.Contains(column)).ToList();
@@ -271,9 +287,15 @@ internal sealed class ImportRows(
         // Other columns are set once the user exists, after the template's values (which a column replaces).
         var edits = new List<AdminAttributeEdit>();
         var changes = new List<string> { $"New user {display} ({sam}, {prefix}@{suffix}) in {AdminDirectoryText.ContainerPath(AdminNewObjects.ChildDistinguishedName(AdminNewObjectKind.User, name, parentDn))}" };
+        var userAttributes = setup.Schema.AllowedFor(UserClasses).Allowed;
         foreach (var (column, text) in values.Where(pair => !CreateFields.Contains(pair.Key) && pair.Value.Length > 0))
         {
             var attribute = setup.Schema.Attribute(column)!;
+            if (!userAttributes.Contains(attribute.Name))
+            {
+                return ImportWork.Skip(row.Line, display, null, $"{attribute.Name} isn't an attribute users have.", AdminErrorCodes.NotEditable);
+            }
+
             var encoded = AdminAttributeSheets.Encode(AdminAttributeRules.SyntaxOf(attribute), attribute, text);
             if (encoded.Message is { } message)
             {
@@ -337,7 +359,7 @@ internal sealed class ImportRows(
             changes.Add("Created disabled");
         }
 
-        return new ImportWork(row.Line, AdminImportRowAction.Create, display, null, changes) { Create = create, Edits = edits, Join = join };
+        return new ImportWork(row.Line, AdminImportRowAction.Create, display, null, changes) { Create = create, Edits = edits, Join = join, Template = TemplateContents(setup.Template) };
     }
 
     private async Task<ImportWork> EvaluateUpdateAsync(AdminSession admin, ImportSetup setup, AdminImportRow row, CancellationToken cancellationToken)
@@ -489,12 +511,28 @@ internal sealed class ImportRows(
                 leave.Add(group);
                 changes.Add(IsMember(group) ? $"Leaves {group.Name}" : $"Leaves {group.Name}, if it's a direct member");
             }
+
+            // A group leaving a group can be the admin's route into the console; the Members tab refuses that, so the
+            // preview does too, before anything of the row is written.
+            if (summary.Kind == AdminObjectKind.Group && leave.Count > 0 &&
+                await routes.KeepsAdminAsync(admin, [.. leave.Select(group => new AdminGroupRoutes.Edge(summary.Id, group.Id))], null, cancellationToken) != true)
+            {
+                return Skip("Leaving these groups could take you out of the group that runs the directory admin console (or SHIP can't tell that it wouldn't). Ask another admin.",
+                    AdminErrorCodes.SelfAction);
+            }
         }
 
         return changes.Count == 0
             ? new ImportWork(row.Line, AdminImportRowAction.NoChange, summary.Name, summary.Id, ["Already that way."])
             : new ImportWork(row.Line, AdminImportRowAction.Update, summary.Name, summary.Id, changes) { Edits = edits, Join = join, Leave = leave };
     }
+
+    /// <summary>What a template writes as it resolved just now: its values and its groups, in a fixed order.</summary>
+    private static string? TemplateContents(ResolvedTemplate? template) => template is null ? null :
+        string.Join('\u0001', template.Values.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase).ThenBy(pair => pair.Value, StringComparer.Ordinal).Select(pair => $"{pair.Key}={pair.Value}")
+            .Concat(template.Groups.Select(group => AdminObjects.Id(group)?.ToString("D") ?? string.Empty).Order(StringComparer.Ordinal))
+            .Append(template.DefaultContainer is { } container ? AdminObjects.Id(container)?.ToString("D") ?? string.Empty : string.Empty)
+            .Append(template.Template.MustChangePassword.ToString()).Append(template.Template.PasswordNeverExpires.ToString()).Append(template.Template.Disabled.ToString()));
 
     /// <summary>The row's values by the schema's names, trimmed.</summary>
     private static Dictionary<string, string> Values(ImportSetup setup, AdminImportRow row)

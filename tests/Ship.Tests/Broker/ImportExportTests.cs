@@ -418,6 +418,77 @@ public class ImportExportTests
         Assert.Equal(ImportPlan.Start.NotPending, plan.TryBeginApply([2]));
     }
 
+    [Fact]
+    public async Task A_new_users_names_follow_the_hidden_and_read_only_attributes_too()
+    {
+        _policy["Admin:ReadOnlyAttributes:0"] = "mail";
+        var session = await SignInAsync();
+
+        var response = await PreviewAsync(session, AdminImportMode.CreateUsers,
+            [new AdminImportRow(2, null, new Dictionary<string, string> { ["givenName"] = "Nora", ["sn"] = "Quinn", ["mail"] = "nora@example.test" })], FakeDirectory.StaffOuId);
+
+        Assert.Equal(AdminImportExportErrorCodes.AttributeRefused, response.ErrorCode);
+        Assert.Empty(_directory.CreateCalls);
+    }
+
+    [Fact]
+    public async Task A_group_leaving_the_group_that_is_your_only_route_into_the_console_is_skipped_in_the_preview()
+    {
+        // Josh is in SHIP Admins only through IT.
+        var josh = FakeDirectory.JoshAsTarget;
+        var it = _directory.AddGroup(4977, "IT", josh.DistinguishedName);
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        admins.Remove(josh.DistinguishedName);
+        admins.Add(_directory.Object(it).DistinguishedName);
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminImportMode.Update,
+            [new AdminImportRow(2, "IT", new Dictionary<string, string> { ["description"] = "Changed" }, RemoveFromGroups: [FakeDirectory.AdminGroup])]);
+
+        Assert.Equal(AdminErrorCodes.SelfAction, Line(plan, 2).Code);
+        Assert.Null(plan.PlanId);
+    }
+
+    [Fact]
+    public async Task New_users_only_get_attributes_users_have_and_a_row_never_has_more_columns_than_one_change_carries()
+    {
+        _policy["ImportExport:Attributes:0"] = "operatingSystem";
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminImportMode.CreateUsers,
+            [new AdminImportRow(2, null, new Dictionary<string, string> { ["givenName"] = "Nora", ["sn"] = "Quinn", ["operatingSystem"] = "Windows" })], FakeDirectory.StaffOuId);
+        var wide = await PreviewAsync(session, AdminImportMode.Update,
+            [new AdminImportRow(2, "ann.example", Enumerable.Range(1, AdminAttributeChangeRequest.MaxChanges + 1).ToDictionary(i => $"attribute{i}", _ => "x"))]);
+
+        Assert.Equal(AdminErrorCodes.NotEditable, Line(plan, 2).Code);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, wide.ErrorCode);
+    }
+
+    [Fact]
+    public async Task A_row_that_cant_be_read_again_fails_alone_and_the_rows_done_are_still_reported()
+    {
+        var session = await SignInAsync();
+        var plan = await PlanAsync(session, AdminImportMode.Update, [Row(2, "ann.example", ("title", "Engineer")), Row(3, "bob.locked", ("title", "Lead"))]);
+        _directory.AdminReadThrows.Add(Bob);
+
+        var applied = await OkAsync<AdminImportApplyResult>(AdminImportExportOperations.Apply,
+            new AdminImportApplyRequest(session, plan.PlanId!.Value, [new AdminImportApplyRow(2), new AdminImportApplyRow(3)]));
+
+        Assert.Equal(AdminImportOutcomeState.Done, applied.Rows.Single(row => row.Line == 2).State);
+        Assert.Equal(AdminImportOutcomeState.Failed, applied.Rows.Single(row => row.Line == 3).State);
+        Assert.Equal("Engineer", _directory.Object(Ann).Text("title"));
+        Assert.Single(Logs(7687));
+    }
+
+    [Fact]
+    public void What_a_template_writes_is_part_of_what_the_preview_approved()
+    {
+        var work = new ImportWork(2, AdminImportRowAction.Create, "Pia Lund", null, []) { Template = "department=Sales" };
+
+        Assert.NotEqual(work.Fingerprint, (work with { Template = "department=Support" }).Fingerprint);
+        Assert.Equal(work.Fingerprint, (work with { Changes = ["other text"] }).Fingerprint);
+    }
+
     private async Task<SessionRequest> SignInKimAsync()
     {
         _directory.Replace(Kim);
