@@ -62,6 +62,8 @@ builder.AddShipSettings(hosting.GetDataPath(builder.Environment.ContentRootPath)
 builder.AddShipPeople();
 builder.AddShipQueries();
 builder.AddShipRemoteInstall();
+builder.Services.AddSingleton<Ship.Portal.Discovery.IDomainControllerProbe, Ship.Portal.Discovery.NetworkDomainControllerProbe>();
+builder.Services.AddSingleton<Ship.Portal.Discovery.DomainControllerFinder>();
 
 var app = builder.Build();
 

@@ -43,6 +43,11 @@ internal sealed partial class DirectLdapSetupService(
             return Task.FromResult(LdapConnectionTestResult.Failed(refusal));
         }
 
+        if (SetupCodeService.IsHomeNetworkUnlock(unlockedWith))
+        {
+            return Task.FromResult(LdapConnectionTestResult.Failed(HomeNetworkRefusal));
+        }
+
         var connector = options.Connector is { } make
             ? make(settings, PasswordFile)
             : new NovellLdapConnector(settings, PasswordFile, loggers.CreateLogger<NovellLdapConnector>());
@@ -152,6 +157,10 @@ internal sealed partial class DirectLdapSetupService(
         LogTurnedOff(logger, admin);
         setup.ReopenInLogOnly();
     }
+
+    /// <summary>Why a page opened without the code (from the home network) can't set up direct LDAP.</summary>
+    public const string HomeNetworkRefusal =
+        "Direct LDAP sends the service account's password to the server entered here, so it needs the setup code from the container log (docker logs ship), even on your home network. Enter it above to choose direct LDAP.";
 
     private const string InstallRunning =
         "SHIP is installing the broker on a domain controller for you right now. Wait for it to finish, or cancel it, before choosing direct LDAP.";

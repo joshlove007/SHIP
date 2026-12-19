@@ -100,6 +100,12 @@ Beyond:
       path on the canonical address, X-Forwarded-Host only from trusted proxies, settings checked at startup
 - [~] One change at a time: every directory-changing broker operation (admin console, bulk, registration, Settings save and
       reset) runs whole under one broker-wide lock (`DirectoryWriteLock`, 30 s wait, then "busy"); reads never wait
+- [~] C46 household setup wizard (part): after pairing, /setup/wizard signs in and walks through the admin group
+      (`setup.claim-admin`: no Admin:Group yet, domain administrator by S4U token, member of the group; 3400 to 3403), PWM
+      import, sign-in and authenticator, admin networks, recovery, registration and mail, with progress read from policy.json
+      and a "Finish setting up SHIP" card on Home. Setup needs no code from the home network (`Ship__Setup__RequireCode`,
+      3410), offers Install it for me first, and finds the domain controller by DNS SRV and a /24 scan (3411, 3412).
+      Still to come: kid accounts and the other C46 household extras
 
 ## Known issues (from review)
 

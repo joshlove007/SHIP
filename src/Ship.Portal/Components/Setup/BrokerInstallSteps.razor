@@ -4,7 +4,7 @@
 @inject BrokerRelease Release
 @inject RemoteInstaller Installer
 
-@if (Release.IsConfigured && Installer.IsAvailable)
+@if (Release.IsConfigured && Installer.IsAvailable && OfferRemote)
 {
     <MudTabs Elevation="0" ApplyEffectsToContainer="true" TabPanelsClass="pt-4" @bind-ActivePanelIndex="_tab">
         <MudTabPanel Text="Paste a command">@PasteCommand</MudTabPanel>
@@ -46,6 +46,10 @@ else
     /// <summary>Which setup code unlocked the page (passed on to Install it for me).</summary>
     [Parameter]
     public long? UnlockedWith { get; set; }
+
+    /// <summary>Whether to offer "Install it for me" next to the command (the setup page offers it on its own).</summary>
+    [Parameter]
+    public bool OfferRemote { get; set; } = true;
 
     private bool _showManual;
     private int _tab;
