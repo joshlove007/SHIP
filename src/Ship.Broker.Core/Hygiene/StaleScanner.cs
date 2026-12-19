@@ -48,14 +48,16 @@ public static class StaleScanner
             }
 
             var nested = await search($"(&(objectCategory=group)(memberOf:{Queries.QueryText.InChain}:={LdapFilter.Escape(only.DistinguishedName)}))", MaxNestedGroups);
-            if (nested.More)
+            // A nested group whose SID can't be read can't be excluded as a primary group: then nothing may be listed.
+            var nestedSids = nested.Entries.Select(entry => AdminObjectText.SidText(entry.Bytes("objectSid"))).ToList();
+            if (nested.More || nestedSids.Any(nestedSid => nestedSid is null))
             {
                 return (null, name);
             }
 
             groups.Add(new ExcludedGroup(only.DistinguishedName, sid)
             {
-                NestedSids = [.. nested.Entries.Select(entry => AdminObjectText.SidText(entry.Bytes("objectSid"))).OfType<string>()],
+                NestedSids = [.. nestedSids.OfType<string>()],
             });
         }
 

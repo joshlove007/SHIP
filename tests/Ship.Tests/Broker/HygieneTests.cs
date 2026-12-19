@@ -472,6 +472,31 @@ public class HygieneTests
         Assert.Equal("512", primary.Text("userAccountControl"));
     }
 
+    [Fact]
+    public async Task A_hidden_lastLogon_is_never_fetched_another_way_and_a_nested_group_without_a_readable_SID_refuses_the_list()
+    {
+        _directory.DomainControllers.Add(FakeDirectory.OtherDc);
+        _directory.Object(FakeDirectory.LockedBob.Summary.Id).Values["lastLogonTimestamp"] = [FileTime(Now.AddDays(-200))];
+        _directory.SetSignIn(FakeDirectory.OtherDc, FakeDirectory.LockedBob.Summary.Id, lastLogon: Now.AddDays(-1));
+        _policy["Admin:HiddenAttributes:0"] = "lastLogon";
+        var session = await SignInAsync();
+
+        var result = await StaleAsync(session);
+
+        Assert.Equal(AdminSignInSource.Approximate, result.Accounts.Single(account => account.Item.Id == FakeDirectory.LockedBob.Summary.Id).Source);
+        Assert.Empty(_directory.SignInReads);
+        Assert.NotNull(result.ExactNote);
+
+        var parent = _directory.AddGroup(7020, "Exempt");
+        var child = _directory.AddGroup(7021, "Exempt Child");
+        _directory.Object(parent).Values["member"] = [_directory.Object(child).DistinguishedName];
+        _directory.Object(child).Values.Remove("objectSid");
+        _policy["Cleanup:ExcludeGroups:0"] = "Exempt";
+        _broker = null;
+        session = await SignInAsync();
+        Assert.Equal(AdminHygieneErrorCodes.ExclusionUnknown, (await Broker.SendAsync(_time, AdminHygieneOperations.Stale, new AdminStaleRequest(session))).ErrorCode);
+    }
+
     private static AdminCleanupOutcome Outcome(CleanupReport report, Guid id) => report.Entries.Single(entry => entry.Id == id).Outcome;
 
     private Task<BrokerResponse> PreviewAsync(SessionRequest session, AdminBulkAction action, IEnumerable<Guid> targets, string? value = null) =>

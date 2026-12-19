@@ -24,7 +24,7 @@ public sealed partial class ExactSignIns(ISignInActivityDirectory directory, Tim
     /// <param name="Note">Why some or all candidates stay approximate, for the admin.</param>
     public sealed record Result(IReadOnlyDictionary<Guid, DateTimeOffset?> LastSignIns, string? Note);
 
-    /// <param name="localRead">Whether the entries hold the broker's own DC's lastLogon (it was read, not hidden).</param>
+    /// <param name="localRead">Whether the entries hold the broker's own DC's lastLogon; false when the broker policy hides it from the admin, and then no DC is asked.</param>
     public async Task<Result> ReadAsync(IReadOnlyList<StaleCandidate> candidates, bool localRead, int budget, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(candidates);
@@ -32,6 +32,12 @@ public sealed partial class ExactSignIns(ISignInActivityDirectory directory, Tim
         if (candidates.Count == 0)
         {
             return new Result(known, null);
+        }
+
+        // The broker policy hides lastLogon from this admin: it isn't fetched another way either.
+        if (!localRead)
+        {
+            return new Result(known, "The broker policy hides lastLogon, so sign-ins are the approximate ones (lastLogonTimestamp, up to 14 days behind).");
         }
 
         DomainControllerList? list;
@@ -50,7 +56,7 @@ public sealed partial class ExactSignIns(ISignInActivityDirectory directory, Tim
             return new Result(known, "SHIP couldn't list the domain controllers, so sign-ins are the approximate ones (lastLogonTimestamp).");
         }
 
-        var local = localRead ? list.Items.FirstOrDefault(dc => dc.IsLocal) : null;
+        var local = list.Items.FirstOrDefault(dc => dc.IsLocal);
         var ask = list.Items.Where(dc => dc != local).ToList();
         if (ask.Count == 0)
         {
