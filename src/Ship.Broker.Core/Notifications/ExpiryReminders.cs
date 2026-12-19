@@ -45,6 +45,10 @@ public sealed partial class ExpiryReminders(
     private DateOnly? _lastScheduled;
     private string? _unsaved;
 
+    // When the last email went out, kept across runs so a run started right after another one waits its turn too. Only a
+    // run touches it, and only one runs at a time.
+    private DateTimeOffset? _lastSend;
+
     /// <summary>Whether a run is going on now.</summary>
     public bool IsRunning => Volatile.Read(ref _running) == 1;
 
@@ -192,7 +196,6 @@ public sealed partial class ExpiryReminders(
 
         LogStarted(logger, trigger, plan.Due.Count);
         var interval = TimeSpan.FromMinutes(1) / current.RemindersPerMinute;
-        DateTimeOffset? lastSend = null;
         var (sent, partly, failed, expired, failuresInARow, stoppedEarly) = (0, 0, 0, 0, 0, false);
         bool saved;
         try
@@ -241,40 +244,38 @@ public sealed partial class ExpiryReminders(
                     delivered++;
                 }
 
-                if (delivered == 0 && gone)
+                if (gone)
                 {
-                    // The password expired meanwhile; a reminder now would be wrong.
+                    // The password expired meanwhile (before every address had it); a reminder now would be wrong.
                     expired++;
-                    continue;
+                }
+                else if (delivered > 0 && failure is null)
+                {
+                    sent++;
+                }
+                else if (delivered > 0)
+                {
+                    partly++;
+                    LogReminderPartlyFailed(logger, failure!, account.SamAccountName, delivered, reminder.Addresses.Count, RetryDelays.Count + 1);
+                }
+                else
+                {
+                    failed++;
+                    LogReminderFailed(logger, failure!, account.SamAccountName, RetryDelays.Count + 1);
+                    if (++failuresInARow >= MaxFailuresInARow)
+                    {
+                        LogStoppedEarly(logger, MaxFailuresInARow);
+                        return true;
+                    }
                 }
 
                 if (delivered > 0)
                 {
                     failuresInARow = 0;
-                    if (failure is null)
-                    {
-                        sent++;
-                    }
-                    else
-                    {
-                        partly++;
-                        LogReminderPartlyFailed(logger, failure, account.SamAccountName, delivered, reminder.Addresses.Count, RetryDelays.Count + 1);
-                    }
-
                     if (++recorded % SaveEvery == 0 && !TrySave(state.ToJson()))
                     {
                         return true;
                     }
-
-                    continue;
-                }
-
-                failed++;
-                LogReminderFailed(logger, failure!, account.SamAccountName, RetryDelays.Count + 1);
-                if (++failuresInARow >= MaxFailuresInARow)
-                {
-                    LogStoppedEarly(logger, MaxFailuresInARow);
-                    return true;
                 }
             }
 
@@ -293,7 +294,7 @@ public sealed partial class ExpiryReminders(
                     await Task.Delay(RetryDelays[attempt - 1], timeProvider, cancellationToken);
                 }
 
-                if (lastSend is { } previous && previous + interval - timeProvider.GetUtcNow() is var wait && wait > TimeSpan.Zero)
+                if (_lastSend is { } previous && previous + interval - timeProvider.GetUtcNow() is var wait && wait > TimeSpan.Zero)
                 {
                     await Task.Delay(wait, timeProvider, cancellationToken);
                 }
@@ -304,7 +305,7 @@ public sealed partial class ExpiryReminders(
                     return (null, true);
                 }
 
-                lastSend = at;
+                _lastSend = at;
                 try
                 {
                     await mailer.SendAsync(Mail(current, reminder, address, at), cancellationToken);

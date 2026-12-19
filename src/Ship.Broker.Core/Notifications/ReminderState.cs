@@ -59,8 +59,9 @@ public sealed class ReminderState
     public void Record(string sid, DateTimeOffset passwordLastSet, int days, string address, DateTimeOffset sentAt)
     {
         var key = AddressKey(address);
+        // The most recent few are kept, so many address changes can't make a record its own reader refuses.
         Sent[sid] = Sent.TryGetValue(sid, out var record) && record.PasswordLastSet == passwordLastSet && record.Days == days && record.To is { } to
-            ? record with { SentAt = sentAt, To = [.. to.Append(key).Distinct(StringComparer.Ordinal)] }
+            ? record with { SentAt = sentAt, To = [.. to.Where(existing => existing != key).Append(key).TakeLast(MaxAddresses)] }
             : new ReminderRecord(passwordLastSet, days, sentAt, [key]);
     }
 

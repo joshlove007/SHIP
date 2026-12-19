@@ -449,6 +449,34 @@ public sealed class NotificationTests : IDisposable
     }
 
     [Fact]
+    public async Task A_password_that_expires_before_the_second_address_had_its_turn_counts_as_expired()
+    {
+        EnableReminders("7");
+        _policy["Notifications:SendTo"] = "Both";
+        _policy["Notifications:RemindersPerMinute"] = "1";
+        _directory.AddExpiring("3001", "both", _time.GetUtcNow().AddSeconds(30), change: candidate => candidate with { Mail = "both@work.example" });
+
+        var summary = await RunRemindersAsync();
+
+        Assert.Equal((0, 0, 1), (summary!.Sent, summary.PartlySent, summary.Expired));
+        Assert.Equal("both@personal.example", Assert.Single(_mailer.Sent).To);
+    }
+
+    [Fact]
+    public void A_record_of_many_addresses_for_one_reminder_stays_readable()
+    {
+        var state = new ReminderState();
+        for (var i = 0; i < 20; i++)
+        {
+            state.Record("S-1-5-21-1-2-3-4000", _time.GetUtcNow().AddDays(-80), 7, $"person{i}@example.test", _time.GetUtcNow());
+        }
+
+        var read = ReminderState.Parse(state.ToJson());
+
+        Assert.Equal(["person0@example.test"], read.Missing("S-1-5-21-1-2-3-4000", _time.GetUtcNow().AddDays(-80), 7, ["person19@example.test", "person0@example.test"]));
+    }
+
+    [Fact]
     public async Task With_both_addresses_each_email_waits_its_turn_and_only_the_one_that_failed_is_sent_again()
     {
         EnableReminders("7");
@@ -460,14 +488,14 @@ public sealed class NotificationTests : IDisposable
         _mailer.Refuses = mail => mail.To == "both@work.example";
 
         var first = await RunRemindersAsync();
-        var firstTries = tries.ToList();
+        var firstTries = tries.Count;
         _mailer.Refuses = null;
         var second = await RunRemindersAsync();
         var third = await RunRemindersAsync();
 
         Assert.Equal((0, 1, 0, 0), (first!.Sent, first.PartlySent, first.Failed, first.Left));
-        Assert.Equal(4, firstTries.Count);
-        Assert.All(firstTries.Zip(firstTries.Skip(1)), pair => Assert.True(pair.Second - pair.First >= TimeSpan.FromMinutes(1), $"{pair.First:O} then {pair.Second:O}"));
+        Assert.Equal((4, 5), (firstTries, tries.Count));
+        Assert.All(tries.Zip(tries.Skip(1)), pair => Assert.True(pair.Second - pair.First >= TimeSpan.FromMinutes(1), $"{pair.First:O} then {pair.Second:O}"));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6221);
         Assert.Equal((1, 0), (second!.Sent, second.AlreadySent));
         Assert.Equal((0, 1), (third!.Sent, third.AlreadySent));
