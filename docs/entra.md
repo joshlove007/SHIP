@@ -63,8 +63,11 @@ In the [Microsoft Entra admin center](https://entra.microsoft.com), signed in as
    - `onprem_sid`: the synced AD SID, which SHIP matches accounts by (needed for the default matching);
    - `auth_time`: when the person last entered credentials, so an Entra sign-in can count as a recent sign-in for protected
      admin actions;
-   - `upn`: only needed if you match by user principal name (SHIP never matches by `preferred_username`);
-   - `amr`: only needed if you turn on `RequireMfa`.
+   - `upn`: only needed if you match by user principal name (SHIP never matches by `preferred_username`).
+
+   `amr` is only needed if you turn on `RequireMfa`. It isn't in this list: Microsoft counts it as a v1.0 claim that v2.0
+   tokens only carry when asked for in the **Manifest**. Open *Manifest* and add it to `optionalClaims.idToken`:
+   `{ "name": "amr", "source": null, "essential": false, "additionalProperties": [] }`.
 
    If the portal offers to turn on the Microsoft Graph `email`/`profile` permissions for these claims, accept.
 4. **API permissions:** SHIP only needs the delegated sign-in scopes `openid` and `profile` (and `email`, if step 3 added
@@ -191,6 +194,6 @@ actions instead.
 | "Microsoft couldn't complete the sign-in" | container log: *Microsoft refused to redeem a sign-in code ... AADSTS700027* or *AADSTS7000215* | The certificate isn't uploaded (or was replaced), or the client secret is wrong or expired |
 | "Your Microsoft account isn't linked to an account that can sign in here" | event **1102** on the DC | *the token has no on-premises SID*: add the `onprem_sid` optional claim (Token configuration › Add optional claim › ID) or the user isn't synced from AD. *No AD account matches its on-premises SID*: the user is synced from a different domain. Otherwise the account is disabled, built-in, expired, locked out, not in `AllowedGroups`, or a protected account matched by name |
 | "Your Microsoft sign-in couldn't be verified" | event **1103** on the DC | Wrong `TenantId` or `ClientId` in policy.json, the DC's clock is off, or a guest account |
-| "This sign-in needs multifactor authentication" | event **1102** on the DC | `RequireMfa` is on and the token doesn't say MFA was used. *The token has no amr claim at all*: add the `amr` optional claim (Token configuration › Add optional claim › ID). Otherwise the sign-in didn't use MFA: require it with Conditional Access or security defaults |
+| "This sign-in needs multifactor authentication" | event **1102** on the DC | `RequireMfa` is on and the token doesn't say MFA was used. *The token has no amr claim at all*: add `amr` to `optionalClaims.idToken` in the app's **Manifest** (it isn't offered under Token configuration). Otherwise the sign-in didn't use MFA: require it with Conditional Access or security defaults |
 | "SHIP couldn't reach Microsoft to check your sign-in" | event **1104** on the DC | The DC can't reach `login.microsoftonline.com` over HTTPS (firewall, proxy, DNS) |
 | No button on the sign-in page | `EntraSignIn` in policy.json, event 1107 or 2006 on the DC | `Enabled` is off, `TenantId` or `ClientId` isn't a GUID, name matching without `AllowedGroups`, or a setting can't be read |
