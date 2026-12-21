@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/joshlove007/SHIP/security/advisories/new
+    about: Please report security problems privately, as SECURITY.md describes, never in a public issue.
+  - name: Setup and how-to guides
+    url: https://github.com/joshlove007/SHIP/wiki
+    about: Installation, upgrading, Sign in with Microsoft, troubleshooting by event ID and the FAQ.

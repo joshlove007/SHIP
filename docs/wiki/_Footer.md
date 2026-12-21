@@ -1,0 +1,1 @@
+SHIP (Self-Hosted Identity Portal) · [Apache 2.0](https://github.com/joshlove007/SHIP/blob/main/LICENSE) · These pages live in [`docs/wiki`](https://github.com/joshlove007/SHIP/tree/main/docs/wiki): something unclear or wrong? [Open an issue](https://github.com/joshlove007/SHIP/issues/new/choose) or a pull request.

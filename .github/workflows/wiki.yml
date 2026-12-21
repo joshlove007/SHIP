@@ -1,0 +1,34 @@
+name: Wiki
+
+# Publishes docs/wiki to the repository's GitHub wiki whenever it changes on main. docs/wiki is the source of truth:
+# edits made in the wiki's own editor are replaced by the next publish, so change the files here instead.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/wiki/**'
+      - '.github/workflows/wiki.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish wiki
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # pushing to the wiki uses the repository's contents permission
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Turns links like Installation.md into wiki page links, so the pages read the same here and in the wiki. Links to
+      # other files in the repository are written as full github.com URLs in the pages, since v5 leaves them as they are.
+      - uses: Andrew-Chen-Wang/github-wiki-action@v5
+        with:
+          path: docs/wiki
+          disable-empty-commits: true

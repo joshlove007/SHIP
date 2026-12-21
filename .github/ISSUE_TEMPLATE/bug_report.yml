@@ -1,0 +1,76 @@
+name: Bug report
+description: Something in SHIP doesn't work the way it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. **Security problems don't belong here:** please report them privately
+        as described in [SECURITY.md](https://github.com/joshlove007/SHIP/blob/main/SECURITY.md).
+
+        Never paste passwords, setup codes, pairing commands (`SHIP1....` tokens), tokens or private keys. The broker's
+        event log entries never contain them; in `docker logs ship`, leave out the line with the setup code.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+      placeholder: |
+        1. Signed in as an admin and opened a user's page
+        2. Chose Reset password
+        3. Expected ..., but saw ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Portal version
+      description: The image tag you run (for example `0.1.0-beta.12`, or `main`). Mention the broker's version too if you know it.
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: How SHIP reaches the directory
+      options:
+        - Broker on a domain controller
+        - Direct LDAP (Active Directory)
+        - Direct LDAP (Samba AD)
+        - Direct LDAP (OpenLDAP)
+        - Not set up yet
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Setup, setup wizard or broker install
+        - Sign-in, Sign in with Microsoft or authenticator apps
+        - Forgotten password, registration or My profile
+        - Directory admin console
+        - Helpdesk
+        - Family accounts
+        - Settings, email or push notifications
+        - Metrics, syslog or logs
+        - Something else
+  - type: textarea
+    id: logs
+    attributes:
+      label: Event IDs and log lines
+      description: |
+        Broker events are in the domain controller's Application log, source *SHIP Broker* (the event ID helps a lot).
+        Portal events are in `docker logs ship`.
+      render: text
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Docker host, reverse proxy, Windows Server version of the DC, browser, anything else that might matter.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I removed passwords, codes, tokens and anything else secret from this report.
+          required: true

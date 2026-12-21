@@ -354,6 +354,9 @@ PowerShell 5.1 as well as PowerShell 7. `BrokerInstallTests` runs it with `-What
   thread. The `Build`, `Docker image` and `Owner approval` checks must pass.
 - Write titles, descriptions, commit messages and replies the way a person would: plain language, no em dashes, and no
   "[Copilot]" prefixes.
+- The wiki is published from `docs/wiki` by `.github/workflows/wiki.yml` on every push to `main` that changes it (edits
+  made in the wiki's own editor are replaced). Update the guide pages there when a change affects what they describe, and
+  take screenshots from the dev harness, never from a real directory.
 
 ## Releasing
 

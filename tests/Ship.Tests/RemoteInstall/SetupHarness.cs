@@ -8,7 +8,7 @@ namespace Ship.Tests.RemoteInstall;
 /// Not a test: serves an unpaired portal on http://127.0.0.1:5400 (or $SHIP_DEV_PORT) for clicking through setup, including
 /// "Install it for me" against a pretend domain controller. Run it with
 /// <c>dotnet test --project tests/Ship.Tests -- --filter-class "*SetupHarness*" --explicit only</c> and stop it with Ctrl+C.
-/// It runs on 127.0.0.1, which counts as the home network, so no setup code is needed (with Ship__Setup__RequireCode=Always the code is written to %TEMP%\ship-dev-setup-code.txt). Find my domain controller finds a pretend WIN25VM01.local.josh-nas.com. Domain controllers: any name shows an HTTPS certificate to
+/// It runs on 127.0.0.1, which counts as the home network, so no setup code is needed (with Ship__Setup__RequireCode=Always the code is written to %TEMP%\ship-dev-setup-code.txt). Find my domain controller finds a pretend DC01.corp.example.com. Domain controllers: any name shows an HTTPS certificate to
 /// confirm; names starting with "http" have no HTTPS listener (allow HTTP to go on); names starting with "fail" refuse the
 /// password; names starting with "error" run an installer that fails.
 /// </summary>
@@ -39,15 +39,15 @@ public class SetupHarness
         await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
     }
 
-    /// <summary>A network with one domain controller, found in DNS like Josh's WIN25VM01.</summary>
+    /// <summary>A network with one domain controller, found in DNS.</summary>
     private sealed class PretendNetwork : Ship.Portal.Discovery.IDomainControllerProbe
     {
-        private static readonly System.Net.IPAddress Dc = System.Net.IPAddress.Parse("192.168.0.15");
+        private static readonly System.Net.IPAddress Dc = System.Net.IPAddress.Parse("192.168.1.10");
 
         public async Task<IReadOnlyList<string>> ResolveSrvAsync(string name, CancellationToken cancellationToken)
         {
             await Task.Delay(800, cancellationToken);
-            return name == "_ldap._tcp.dc._msdcs.local.josh-nas.com" ? ["win25vm01.local.josh-nas.com"] : [];
+            return name == "_ldap._tcp.dc._msdcs.corp.example.com" ? ["dc01.corp.example.com"] : [];
         }
 
         public Task<IReadOnlyList<System.Net.IPAddress>> ResolveAsync(string host, CancellationToken cancellationToken) =>
@@ -56,9 +56,9 @@ public class SetupHarness
         public Task<bool> IsOpenAsync(System.Net.IPAddress address, int port, TimeSpan timeout, CancellationToken cancellationToken) => Task.FromResult(address.Equals(Dc));
 
         public Task<Ship.Portal.Discovery.RootDse?> ReadRootDseAsync(System.Net.IPAddress address, CancellationToken cancellationToken) =>
-            Task.FromResult<Ship.Portal.Discovery.RootDse?>(new("WIN25VM01.local.josh-nas.com", "DC=local,DC=josh-nas,DC=com", true));
+            Task.FromResult<Ship.Portal.Discovery.RootDse?>(new("DC01.corp.example.com", "DC=corp,DC=example,DC=com", true));
 
-        public Task<IReadOnlyList<string>> LocalDomainsAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>(["local.josh-nas.com"]);
+        public Task<IReadOnlyList<string>> LocalDomainsAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>(["corp.example.com"]);
     }
 
     private sealed class PretendDomainController : IWinRmConnector

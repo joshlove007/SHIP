@@ -12,7 +12,7 @@ steer your own directory", keyhole for identity. The right half of the shield is
 | `ship-logo-dark.svg` | Same lockup for dark backgrounds. |
 | `ship-mark-512.png`, `ship-mark-128.png` | PNG renders of the mark (transparent background). |
 | `social-preview.png` | 1280x640 image for GitHub's social preview (Settings > General > Social preview). |
-| `social-preview.svg` | Source for the social preview. |
+| `social-preview.html` | Source for the social preview: the dark lockup, a line of text and a screenshot from `docs/screenshots`. |
 
 All text in the SVGs is converted to outlines, so they don't depend on installed fonts. The wordmark is set in
 [Sora](https://fonts.google.com/specimen/Sora) Bold and the tagline in [Inter](https://rsms.me/inter/) Medium (both
@@ -42,6 +42,8 @@ These line up with the portal's MudBlazor theme (primary blue, teal accent, navy
   ```sh
   docker run --rm -v "$PWD:/w" -w /w alpine sh -c "apk add --no-cache rsvg-convert >/dev/null && \
     rsvg-convert -w 512 -h 512 ship-mark.svg -o ship-mark-512.png && \
-    rsvg-convert -w 128 -h 128 ship-mark.svg -o ship-mark-128.png && \
-    rsvg-convert -w 1280 -h 640 social-preview.svg -o social-preview.png"
+    rsvg-convert -w 128 -h 128 ship-mark.svg -o ship-mark-128.png"
   ```
+
+- To re-render the social preview, open `social-preview.html` in a headless browser at 1280x640 and take a screenshot. The
+  comment at the top of the file has a one-line Playwright command for it.
