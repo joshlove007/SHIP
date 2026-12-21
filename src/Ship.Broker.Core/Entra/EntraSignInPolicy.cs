@@ -71,9 +71,9 @@ public sealed class EntraSignInPolicy : IValidatableObject
 
     /// <summary>
     /// Only accepts sign-ins where Entra says multifactor authentication was used (the token's <c>amr</c> claim contains
-    /// <c>mfa</c>). Needs the <c>amr</c> optional claim on the app registration. Default: off.
+    /// <c>mfa</c>). Needs <c>amr</c> in <c>optionalClaims.idToken</c> in the app registration's Manifest. Default: off.
     /// </summary>
-    [Display(Name = "Require multifactor authentication", Description = "Needs the amr optional claim on the app registration.", GroupName = "Accounts", Order = 22)]
+    [Display(Name = "Require multifactor authentication", Description = "Needs amr in optionalClaims.idToken in the app registration's Manifest (Token configuration doesn't list it). Conditional Access is the better place to require MFA.", GroupName = "Accounts", Order = 22)]
     public bool RequireMfa { get; set; }
 
     /// <summary>True when Entra sign-in is turned on and configured well enough to use.</summary>

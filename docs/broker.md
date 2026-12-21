@@ -2630,7 +2630,7 @@ registration in your tenant; [entra.md](entra.md) walks through it.
 | `ClientId` | none | The application (client) ID of SHIP's app registration, a GUID. Only tokens issued to this app are accepted |
 | `AccountMatching` | `OnPremisesSid` | How a token is tied to an AD account: `OnPremisesSid` (the synced objectSid in the `onprem_sid` claim), `OnPremisesSidOrUserPrincipalName` (the SID when the token has one, else the `upn` claim), or `UserPrincipalName` (the `upn` claim matched exactly to `userPrincipalName`; never `preferred_username`). **Matching by name lets a cloud-only Entra user with the same UPN as an unsynced AD account sign in as it**; it needs `AllowedGroups` and never reaches protected or SHIP admin accounts. See [entra.md](entra.md#how-accounts-are-matched) |
 | `AllowedGroups` | `[]` (everyone) | AD groups (sAMAccountName or distinguished name) whose members may sign in with Entra. Nested membership counts. Required when `AccountMatching` can match by name |
-| `RequireMfa` | `false` | Only accepts tokens whose `amr` claim contains `mfa`. Needs the `amr` optional claim; Conditional Access is the better place to require MFA, and this is a second check |
+| `RequireMfa` | `false` | Only accepts tokens whose `amr` claim contains `mfa`. Needs `amr` added to `optionalClaims.idToken` in the app registration's Manifest (Token configuration doesn't offer it); Conditional Access is the better place to require MFA, and this is a second check |
 
 **Network:** the DC needs outbound HTTPS (TCP 443) to `login.microsoftonline.com`. The broker fetches the tenant's signing
 keys from there (`/<tenant id>/v2.0/.well-known/openid-configuration` and the key set it names), keeps them for 12 hours,

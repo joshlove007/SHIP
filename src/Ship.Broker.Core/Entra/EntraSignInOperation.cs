@@ -119,7 +119,7 @@ public sealed partial class EntraSignInOperation(
         if (settings.RequireMfa && !identity.AuthenticationMethods.Contains(MfaMethod, StringComparer.OrdinalIgnoreCase))
         {
             LogSignInRefused(logger, account.SamAccountName, identity.AuthenticationMethods.Count == 0
-                ? "the policy requires multifactor authentication and the token has no amr claim at all. Add amr as an optional ID token claim on the app registration (Token configuration)"
+                ? "the policy requires multifactor authentication and the token has no amr claim at all. Add amr to optionalClaims.idToken in the app registration's Manifest (Token configuration doesn't list it)"
                 : "the policy requires multifactor authentication and the token doesn't show it (amr)");
             return BrokerResponse.Fail(request.Id, EntraErrorCodes.MfaRequired,
                 "This sign-in needs multifactor authentication. Sign in with Microsoft again and complete the extra verification.");
