@@ -1,7 +1,17 @@
+using System.Buffers.Text;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
 using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.Sessions;
+using Ship.Channel;
 
 namespace Ship.Tests.Broker;
 
@@ -15,7 +25,7 @@ public class SessionTicketTests
     public void A_ticket_validates_until_it_expires()
     {
         var service = new SessionTicketService(_key, _time);
-        var (ticket, expires) = service.Issue(FakeDirectory.Josh, PortalSession, "password");
+        var (ticket, expires, _) = service.Issue(FakeDirectory.Josh, PortalSession, "password");
 
         var session = service.Validate(ticket, PortalSession);
         Assert.NotNull(session);
@@ -30,7 +40,7 @@ public class SessionTicketTests
     public void Tickets_from_another_key_or_with_a_changed_payload_are_rejected()
     {
         var service = new SessionTicketService(_key, _time);
-        var (ticket, _) = service.Issue(FakeDirectory.Josh, PortalSession, "password");
+        var (ticket, _, _) = service.Issue(FakeDirectory.Josh, PortalSession, "password");
         var parts = ticket.Split('.');
         var forgedPayload = parts[1][..^2] + (parts[1][^2] == 'A' ? "B" : "A") + parts[1][^1];
 
@@ -43,15 +53,254 @@ public class SessionTicketTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("t1.")]
+    [InlineData("t2.")]
     [InlineData("t1.e30.AAAA")]
+    [InlineData("t2.e30.AAAA")]
     [InlineData("not-a-ticket")]
     [InlineData("t1.!!!.???")]
     public void Garbage_is_rejected_without_throwing(string? ticket)
     {
         Assert.Null(new SessionTicketService(_key, _time).Validate(ticket, PortalSession));
     }
+
+    [Fact]
+    public void A_t2_ticket_records_how_the_user_signed_in_the_account_guid_and_when_the_second_factor_was_proven()
+    {
+        var service = new SessionTicketService(_key, _time);
+        var account = FakeDirectory.Josh with { ObjectGuid = Guid.Parse("6f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b") };
+        var signedIn = _time.GetUtcNow();
+        _time.Advance(TimeSpan.FromSeconds(40));
+
+        var (withCode, _, issued) = service.Issue(account, PortalSession, "password", signedIn, new SecondFactorProof(OneTimeCode: true, _time.GetUtcNow()));
+        var (entraMfa, _, _) = service.Issue(account, PortalSession, "entra", signedIn, new SecondFactorProof(OneTimeCode: false, signedIn));
+        var (passwordOnly, _, _) = service.Issue(account, PortalSession, "password");
+
+        Assert.StartsWith("t2.", withCode, StringComparison.Ordinal);
+        var code = service.Validate(withCode, PortalSession)!;
+        Assert.Equal(issued.Amr, code.Amr);
+        Assert.Equal(issued with { Amr = code.Amr }, code);
+        Assert.Equal(["pwd", "otp", "mfa"], code.Amr);
+        Assert.Equal(account.ObjectGuid, code.ObjectGuid);
+        Assert.Equal(_time.GetUtcNow(), code.MfaAt);
+        Assert.Equal(signedIn, code.SignedInAt);
+        Assert.True(code.HasMfa);
+
+        var entra = service.Validate(entraMfa, PortalSession)!;
+        Assert.Equal(["pwd", "mfa"], entra.Amr);
+        Assert.Equal(signedIn, entra.MfaAt);
+
+        var password = service.Validate(passwordOnly, PortalSession)!;
+        Assert.Equal(["pwd"], password.Amr);
+        Assert.Null(password.MfaAt);
+        Assert.False(password.HasMfa);
+    }
+
+    [Fact]
+    public void A_t1_ticket_is_still_accepted_as_no_second_factor_and_an_unknown_guid()
+    {
+        var now = _time.GetUtcNow().ToUnixTimeSeconds();
+        var payload = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            sid = FakeDirectory.Josh.Sid,
+            sam = FakeDirectory.Josh.SamAccountName,
+            m = "password",
+            iat = now,
+            exp = now + 3600,
+            psh = Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes(PortalSession))),
+            at = now,
+        });
+        var body = "t1." + Base64Url.EncodeToString(payload);
+        var ticket = body + "." + Base64Url.EncodeToString(HMACSHA256.HashData(_key.Keys.Current.Span, Encoding.UTF8.GetBytes(body)));
+
+        var session = new SessionTicketService(_key, _time).Validate(ticket, PortalSession);
+
+        Assert.NotNull(session);
+        Assert.Equal(FakeDirectory.Josh.Sid, session.Sid);
+        Assert.Equal(["pwd"], session.Amr);
+        Assert.Null(session.ObjectGuid);
+        Assert.Null(session.MfaAt);
+        Assert.Equal(_time.GetUtcNow(), session.SignedInAt);
+    }
 }
 
+public sealed class TicketKeyFileTests : IDisposable
+{
+    private const string PortalSession = TestBroker.PortalSession;
+    private readonly FakeTimeProvider _time = TestBroker.Clock();
+    private readonly FakeLogCollector _logs = new();
+    private readonly TempDirectory _folder = new();
+
+    private string KeyPath => Path.Combine(_folder.Path, "ticket-key.bin");
+
+    // Stands in for DPAPI: what it didn't protect can't be unprotected.
+    private TicketKeyFileStorage Storage => new(KeyPath)
+    {
+        Protect = plain => [0x50, .. plain],
+        Unprotect = stored => stored is [0x50, .. var plain] ? plain : throw new CryptographicException("Not protected here."),
+    };
+
+    private TicketKeyFile NewFile() => new(Storage, _time, new FakeLogger<TicketKeyFile>(_logs));
+
+    private SessionTicketService Tickets(ITicketKey key) => new(key, _time);
+
+    public void Dispose() => _folder.Dispose();
+
+    [Fact]
+    public void Sessions_survive_a_restart()
+    {
+        var (ticket, _, _) = Tickets(NewFile()).Issue(FakeDirectory.Josh, PortalSession, "password");
+
+        // A second broker process (or the same one after a restart) on the same file.
+        Assert.NotNull(Tickets(NewFile()).Validate(ticket, PortalSession));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 5230);
+        Assert.Equal([KeyPath], Directory.GetFiles(_folder.Path).Where(path => !path.EndsWith(".lock", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void After_a_rotation_the_previous_key_still_verifies_and_a_second_rotation_ends_it()
+    {
+        var running = NewFile();
+        var (before, _, _) = Tickets(running).Issue(FakeDirectory.Josh, PortalSession, "password");
+
+        // ship-broker sessions rotate-key, from another process.
+        Assert.True(NewFile().Rotate());
+        Assert.NotNull(Tickets(NewFile()).Validate(before, PortalSession));
+        var (after, _, _) = Tickets(NewFile()).Issue(FakeDirectory.Josh, PortalSession, "password");
+
+        // The running broker picks the new key up on its next look at the file.
+        Assert.Null(Tickets(running).Validate(after, PortalSession));
+        _time.Advance(TicketKeyFile.RecheckInterval);
+        Assert.NotNull(Tickets(running).Validate(after, PortalSession));
+        Assert.NotNull(Tickets(running).Validate(before, PortalSession));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 5231 && record.Message.Contains("keep working", StringComparison.Ordinal));
+
+        Assert.True(NewFile().Rotate());
+        _time.Advance(TicketKeyFile.RecheckInterval);
+        Assert.Null(Tickets(running).Validate(before, PortalSession));
+        Assert.NotNull(Tickets(running).Validate(after, PortalSession));
+    }
+
+    [Fact]
+    public void Single_use_reset_tokens_and_email_proofs_still_end_at_a_restart()
+    {
+        // Which ones were used is only remembered in memory, so the key file mustn't let them outlive it.
+        var (token, _) = new Ship.Broker.Core.Recovery.ResetTokenService(NewFile(), _time).Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+        var (proof, _) = new Ship.Broker.Core.ContactVerification.RegistrationEmailProofs(NewFile(), _time).Issue(PortalSession, "ann@example.test");
+
+        Assert.Null(new Ship.Broker.Core.Recovery.ResetTokenService(NewFile(), _time).Claim(token, PortalSession));
+        Assert.Null(new Ship.Broker.Core.ContactVerification.RegistrationEmailProofs(NewFile(), _time).Claim(proof, PortalSession, "ann@example.test"));
+    }
+
+    [Fact]
+    public void A_clock_moved_back_doesnt_hold_off_picking_up_a_rotation()
+    {
+        var clock = new WallAndTicksClock(_time.GetUtcNow());
+        var running = new TicketKeyFile(Storage, clock, new FakeLogger<TicketKeyFile>(_logs));
+        var before = running.Keys.Current.ToArray();
+        NewFile().Rotate();
+
+        clock.Now -= TimeSpan.FromMinutes(5);
+        clock.Ticks += TicketKeyFile.RecheckInterval.Ticks;
+
+        Assert.Equal(before, running.Keys.Previous!.Value.ToArray());
+    }
+
+    [Fact]
+    public void A_damaged_file_is_set_aside_not_overwritten_and_a_new_key_signs_everyone_out()
+    {
+        var (ticket, _, _) = Tickets(NewFile()).Issue(FakeDirectory.Josh, PortalSession, "password");
+        byte[] garbage = [1, 2, 3, 4];
+        File.WriteAllBytes(KeyPath, garbage);
+
+        var replaced = NewFile();
+
+        Assert.Null(Tickets(replaced).Validate(ticket, PortalSession));
+        var backup = Assert.Single(Directory.GetFiles(_folder.Path, "ticket-key.bin.bad-*"));
+        Assert.Equal(garbage, File.ReadAllBytes(backup));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 5232 && record.Message.Contains(backup, StringComparison.Ordinal));
+        var (fresh, _, _) = Tickets(replaced).Issue(FakeDirectory.Josh, PortalSession, "password");
+        Assert.NotNull(Tickets(NewFile()).Validate(fresh, PortalSession));
+    }
+
+    [Fact]
+    public void A_file_that_cant_be_opened_is_left_alone_and_nothing_is_signed_until_it_can()
+    {
+        var (ticket, _, _) = Tickets(NewFile()).Issue(FakeDirectory.Josh, PortalSession, "password");
+        var stored = File.ReadAllBytes(KeyPath);
+        var starting = NewFile();
+
+        using (new FileStream(KeyPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Throws<InvalidOperationException>(() => starting.Keys);
+            Assert.Throws<InvalidOperationException>(() => Tickets(starting).Issue(FakeDirectory.Josh, PortalSession, "password"));
+        }
+
+        Assert.Equal(stored, File.ReadAllBytes(KeyPath));
+        Assert.Empty(Directory.GetFiles(_folder.Path, "ticket-key.bin.bad-*"));
+        Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 5233);
+        Assert.NotNull(Tickets(starting).Validate(ticket, PortalSession));
+    }
+
+    [Fact]
+    public async Task Brokers_starting_at_once_all_end_up_with_the_same_key()
+    {
+        var files = Enumerable.Range(0, 8).Select(_ => NewFile()).ToList();
+        using var start = new Barrier(files.Count);
+
+        var keys = await Task.WhenAll(files.Select(file => Task.Factory.StartNew(
+            () =>
+            {
+                start.SignalAndWait(TestContext.Current.CancellationToken);
+                return file.Keys.Current.ToArray();
+            },
+            TestContext.Current.CancellationToken,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default)));
+
+        Assert.All(keys, key => Assert.Equal(keys[0], key));
+        Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 5230);
+        Assert.Empty(Directory.GetFiles(_folder.Path, "*.tmp"));
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("false", false)]
+    public void PersistentKey_false_keeps_the_key_in_memory_and_removes_the_file(string? persistentKey, bool persistent)
+    {
+        File.WriteAllBytes(KeyPath, Storage.Protect([1, 1, .. new byte[TicketKeys.KeyLength]]));
+        var policy = new Dictionary<string, string?>();
+        if (persistentKey is not null)
+        {
+            policy["Sessions:PersistentKey"] = persistentKey;
+        }
+
+        var services = new ServiceCollection()
+            .AddSingleton<TimeProvider>(_time)
+            .AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
+            .AddTicketKeyFile(Storage)
+            .AddShipBrokerCore(new ConfigurationBuilder().AddInMemoryCollection(policy).Build());
+        using var provider = services.BuildServiceProvider();
+
+        var key = provider.GetRequiredService<ITicketKey>();
+
+        Assert.Equal(persistent, key is TicketKeyFile);
+        Assert.Equal(persistent, File.Exists(KeyPath));
+    }
+
+    /// <summary>A clock whose wall time and monotonic timestamp the test moves separately, as when the system clock is set back.</summary>
+    private sealed class WallAndTicksClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+
+        public long Ticks { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => Now;
+
+        public override long GetTimestamp() => Ticks;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    }
+}
 public class DirectoryTextTests
 {
     [Theory]

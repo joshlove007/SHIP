@@ -300,11 +300,15 @@ The broker reports its version to the portal. When it isn't the version the port
 status on the setup page and the directory admin console say **Broker update available** and show the same kind of
 command without a token. Paste it into PowerShell (**Run as administrator**) on the DC. It stops the service, installs the
 new `ship-broker.exe` in a new folder (keeping the old folder as `SHIP Broker.previous`), starts it again and waits until
-it has reconnected. The pairing, `policy.json` and the mail password stay as they are.
+it has reconnected. The pairing, `policy.json` and the mail password stay as they are, and so do signed-in sessions: the
+key session tickets are signed with is kept in `ticket-key.bin` (see [Sessions](#sessions-the-session-ticket-key)), so
+nobody is signed out by an upgrade or a restart. The one exception is the upgrade to the first version that keeps it:
+that version makes the key when it starts, so everyone signs in again once (event 5230).
 
 So the usual order is: update the portal container, then paste the update command on the DC. To go back, stop the service,
 rename `C:\Program Files\SHIP Broker` to something else, rename `SHIP Broker.previous` to `SHIP Broker` and start the
-service again.
+service again. Going back to a version without `ticket-key.bin` signs everyone out, and such a version refuses a
+`policy.json` with a `Sessions` section (an unknown section), so remove that section first if you added one.
 
 ## 4. Uninstalling
 
@@ -517,6 +521,9 @@ Here is a complete example with every section. Copy the parts you need:
   "SecureAccount": {
     "Enabled": true,
     "LinkLifetime": "7.00:00:00"
+  },
+  "Sessions": {
+    "PersistentKey": true
   },
   "Admin": {
     "Group": "SHIP Admins",
@@ -1411,6 +1418,59 @@ scanners open links too. **Secure my account** signs the account out of SHIP eve
 the account as its target, so it shows in its activity) and tells the person to change their password now, with links to
 change it and to Forgot password. A link that is damaged, expired, already used or switched off always gets the same
 answer, "This link can't be used", which names nobody. The page shares the sign-in form's per-address limit.
+
+### Sessions: the session ticket key
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `PersistentKey` | `true` | Keep the key session tickets are signed with in a file, so restarting or upgrading the broker doesn't sign anyone out. `false` keeps it in the broker's memory only (every restart signs everyone out) and removes the file. Read when the service starts, so restart it after changing this. Not shown in Settings |
+
+The broker signs every session ticket with a key only it has. (The reset tokens of Forgot password and registration's
+email proofs are signed with keys derived from it and a value that changes at every start: they work once, and which
+ones were used is only kept in memory, so they still end when the broker restarts.) It's kept in `ticket-key.bin` in
+`C:\ProgramData\SHIP Broker`, encrypted with DPAPI for this machine plus SHIP's own entropy and readable only by SYSTEM and
+Administrators, like `secure-link-key.bin`. In direct LDAP mode it's `ticket-key.bin` in the portal's key folder, readable
+only by the app. The file holds the **current** key, which signs new tickets, and after a rotation the **previous** one,
+which still verifies the tickets it signed until they expire (8 hours at most).
+
+**Rotating the key.** From PowerShell opened with **Run as administrator** on the DC:
+
+```powershell
+& "$env:ProgramFiles\SHIP Broker\ship-broker.exe" sessions rotate-key
+```
+
+It makes a new current key and keeps the old one as the previous key, so nobody is signed out: sessions signed before
+keep working until they expire, and new ones use the new key. The running service picks it up within 5 seconds (event
+5231); no restart is needed. It refuses while `policy.json` can't be used or says `PersistentKey` is `false`, and a service
+that started that way (event 5234) keeps its key in memory and doesn't see the file until it restarts. **Running it a second time signs everyone out**, since the key the first rotation kept is
+dropped: use that after a suspected compromise of the DC's data folder or a backup of it. Deleting
+`ticket-key.bin` signs everyone out too (the service makes a new key within 5 seconds), and so does each restart with
+`PersistentKey` set to `false`. Every change to the
+file (creating it, rotating, setting a damaged one aside) happens under a lock (`ticket-key.bin.lock`, which goes away
+again), and a new file is only ever created where none exists and then read back, so two processes never end up with two
+different keys.
+
+**When the file can't be used.** Nothing falls back to a weaker key:
+
+- A file that can't be decrypted (for example the data folder was restored on other hardware) or isn't a key file is
+  renamed to `ticket-key.bin.bad-<date>-<time>`, never overwritten, and a new key is made: everyone signs in again
+  (event 5232, then 5230). Delete the `.bad-` file once you've looked at it.
+- A file that can't be opened at all (its permissions were changed, or another program holds it) is left alone. A broker
+  that already has the key keeps using it; one that's starting signs nobody in and accepts no session until the file
+  can be read (event 5233, written once until it can). Fix the permissions or close the other program; nothing else is needed.
+- If `policy.json` can't be read when the service starts, the key is kept in memory for that run (event 5234) and the file
+  is left alone; the next start with a readable policy uses it again.
+
+The first start of the version that brought this file makes the key (event 5230), so everyone signs in once after that
+upgrade. Later upgrades and restarts keep everyone signed in.
+
+**What a ticket records.** Besides the account, when it was issued and when the user last proved who they are, a ticket
+records the account's objectGUID and how the user signed in as an ordered `amr` list (as in RFC 8176): `pwd` for the
+password or Microsoft sign-in, `otp` for a code from the authenticator app (or a recovery code), and `mfa` last when a
+second factor was proven, with when it was (`mfaAt`): a password and an authenticator code is `pwd otp mfa`, and a
+Microsoft sign-in that asked for MFA is `pwd mfa`, proven at its `auth_time`, as long as `Authenticator:TrustEntraMfa` trusts it (otherwise it's just `pwd`).
+The portal keeps these with the session for later features (step-up for framed pages, an OIDC provider's `amr`, `acr` and
+`auth_time`). Tickets issued by the version before (`t1.`) are still accepted for one release, as "no second factor known".
 
 ### Admin: the directory admin console
 
@@ -3018,7 +3078,7 @@ an object's history or activity doesn't name it as a target.
 | 5114 | Information | A registrant confirmed their recovery email |
 | 5115 | Warning | A registrant's code was refused (wrong, expired, used up, or for another address or browser session) |
 | 5116 | Warning | A registrant asked for or entered a code while registration, `Registration:VerifyRecoveryEmail` or mail is off |
-| **5200s** | | **Signed-in sessions and "Wasn't me" links** (5210 to 5221 are written by the portal to its own log, `docker logs ship`) |
+| **5200s** | | **Signed-in sessions and "Wasn't me" links** (5210 to 5221 are written by the portal to its own log, `docker logs ship`; 5230 to 5234, the session ticket key, by the broker, or by the portal in direct LDAP mode) |
 | 5200 | Warning | An admin signed a user out of SHIP everywhere (the portal ends the sessions) |
 | 5201 | Critical | Someone used a "Wasn't me" link: the account's owner says they didn't make a change. SHIP signs it out everywhere; check the account |
 | 5202 | Warning | A "Wasn't me" link was refused, with the reason (damaged or not from this broker, expired, already used, links off). Never the link itself |
@@ -3027,6 +3087,11 @@ an object's history or activity doesn't name it as a target.
 | 5205 | Warning | A link was refused because 10,000 used links are remembered already |
 | 5206 | Warning | A security email went out without its link because the link couldn't be made (for example `secure-link-key.bin` can't be read), with the exception |
 | 5207 | Warning | A "Wasn't me" link was used again within 5 minutes of its first use (its answer may not have reached the browser), so the account is signed out everywhere again |
+| 5230 | Warning | A new session ticket key was made in `ticket-key.bin` because there was none (the first start of the version that keeps it, the file was deleted, or a damaged one was set aside): everyone signed in before signs in again |
+| 5231 | Information | The running broker picked up a rotated session ticket key (`ship-broker sessions rotate-key`), and whether sessions signed before keep working (one rotation) or end (a second one) |
+| 5232 | Error | `ticket-key.bin` can't be decrypted or isn't a key file: it was renamed to `ticket-key.bin.bad-<date>-<time>` and a new key made, so everyone signs in again |
+| 5233 | Error | `ticket-key.bin` can't be opened (permissions, another program holds it), with the exception. It's left alone; a broker that has the key keeps using it, one that's starting signs nobody in until it can be read. Written once until it can |
+| 5234 | Warning | Session tickets are signed with a key kept in memory only, so a restart signs everyone out, with why: `Sessions:PersistentKey` is `false` (and whether `ticket-key.bin` was removed), or `policy.json` couldn't be used when the service started |
 | 5210 | Information | A user signed out one of their other sessions (portal) |
 | 5211 | Information | A user signed out everywhere else, with how many sessions ended (portal) |
 | 5212 | Information | A password change ended the account's other sessions (portal) |

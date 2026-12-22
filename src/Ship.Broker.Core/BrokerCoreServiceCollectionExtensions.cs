@@ -89,7 +89,8 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddSingleton<IBrokerRequestHandler, BrokerOperationRouter>();
         services.AddSingleton(_ => new DirectoryWriteLock());
         services.AddSingleton<IBrokerOperation, PingOperation>();
-        services.AddSingleton<ITicketKey, EphemeralTicketKey>();
+        services.AddBrokerPolicy<SessionsPolicy>(policy, SessionsPolicy.SectionName);
+        services.TryAddSingleton<ITicketKey, EphemeralTicketKey>();
         services.AddSingleton<SessionTicketService>();
         services.AddSingleton<SessionResolver>();
         services.AddSingleton<OneTimeCodeService>();

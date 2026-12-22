@@ -8,6 +8,7 @@ using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Observability;
 using Ship.Broker.Core.PushChannels;
 using Ship.Broker.Core.Questions;
+using Ship.Broker.Core.Sessions;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
 using Ship.Ldap;
@@ -19,7 +20,7 @@ namespace Ship.Portal.DirectLdap;
 /// Direct LDAP mode: runs the broker's decision logic (Ship.Broker.Core, the same code a broker runs on a DC) inside the
 /// portal, over <see cref="DirectLdapServices"/>' LDAP directory, and hands it to <see cref="BrokerHub"/> so every page and
 /// client works unchanged. Its policy is <c>policy.json</c> in the config folder; the answer pepper, the authenticator key,
-/// the authenticators, the SMTP password and which password expiry reminders went out live in the key folder. Notifications and audit forwarding run in the background while it serves. Started with the app when <see cref="LdapModeStore"/> has settings, or by the setup page.
+/// the authenticators, the session ticket key, the SMTP password and which password expiry reminders went out live in the key folder. Notifications and audit forwarding run in the background while it serves. Started with the app when <see cref="LdapModeStore"/> has settings, or by the setup page.
 /// </summary>
 internal sealed partial class DirectLdapHost(
     LdapModeStore store,
@@ -103,6 +104,12 @@ internal sealed partial class DirectLdapHost(
             services.AddSingleton(connector(settings, password));
         }
 
+        // Session tickets keep working when the portal restarts or direct LDAP is set up again (Sessions:PersistentKey).
+        services.AddTicketKeyFile(new TicketKeyFileStorage(Path.Combine(options.KeysPath, "ticket-key.bin"))
+        {
+            CreateFile = PrivateFile.Create,
+            Secure = PrivateFile.Secure,
+        });
         var document = new BrokerPolicyDocument(policyFile);
         services.AddShipBrokerCore(document);
         services.AddDirectLdap(settings, password, document.Configuration);
@@ -129,6 +136,15 @@ internal sealed partial class DirectLdapHost(
         }
 
         broker.GetRequiredService<AuthenticatorKeyCheck>().AtStart();
+        try
+        {
+            _ = broker.GetRequiredService<ITicketKey>().Keys;
+        }
+        catch (InvalidOperationException)
+        {
+            // Event 5233 says why; sign-in and sessions refuse until the file can be read.
+        }
+
         hub.AttachLocal(broker.GetRequiredService<IBrokerRequestHandler>(), Hello(settings));
         previousBackground?.Dispose();
         previous?.Dispose();

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Authenticator;
@@ -19,6 +20,7 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
     PendingSetups setups,
     IAccountDirectory directory,
     SecurityNotices notices,
+    ITicketKey ticketKey,
     ILogger<AuthenticatorSignInVerifyOperation> logger) : IBrokerOperation
 {
     public const string InvalidCodeMessage = "That code didn't work. Enter the newest code from your authenticator app, or one of your recovery codes.";
@@ -33,6 +35,10 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
         {
             return BrokerRequests.InvalidRequest(request);
         }
+
+        // A ticket key that can't be read (event 5233) fails the request here, before a code is used up or an authenticator
+        // set up while signing in is saved, rather than after with nothing to show for it.
+        _ = ticketKey.Keys;
 
         if (challenges.Find(input.Challenge, input.PortalSessionId) is not { } pending)
         {
@@ -60,7 +66,7 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
         {
             // Turned off while this sign-in waited: the password (or Entra) already counted, as it would now.
             challenges.Complete(input.Challenge, pending);
-            return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt);
+            return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt, pending.ProvenMfa);
         }
 
         if (!throttle.TryReserve(AuthenticatorUse.SignIn, account.Sid, policy, out var reservation))
@@ -114,7 +120,7 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
                     LogSignedIn(logger, account.SamAccountName);
                 }
 
-                return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt, authenticatorConfirmed: true);
+                return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt, pending.ProvenMfa, authenticatorConfirmed: true);
             case AuthenticatorCheck.NotSaved:
                 // A right code that couldn't be used isn't a wrong one.
                 throttle.Release(AuthenticatorUse.SignIn, account.Sid, reservation);
@@ -174,7 +180,7 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
         setups.RemoveAll(account.Sid);
         LogSetUpAtSignIn(logger, account.SamAccountName, authenticators.Policy.Storage, record.Format);
         notices.ByOwner(SecurityEvent.AuthenticatorAdded, account, request);
-        return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt, codes, authenticatorConfirmed: true);
+        return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt, pending.ProvenMfa, codes, authenticatorConfirmed: true);
     }
 
     private BrokerResponse Wrong(

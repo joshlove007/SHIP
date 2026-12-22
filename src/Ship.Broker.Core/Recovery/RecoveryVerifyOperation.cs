@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Recovery;
@@ -19,6 +20,7 @@ public sealed partial class RecoveryVerifyOperation(
     RecoveryProgress progress,
     RecoveryThrottle throttle,
     OneTimeCodeService codes,
+    ITicketKey ticketKey,
     ILogger<RecoveryVerifyOperation> logger) : IBrokerOperation
 {
     public const string InvalidCodeMessage = "That code didn't work. Check the latest email we sent, or ask for a new code.";
@@ -37,6 +39,10 @@ public sealed partial class RecoveryVerifyOperation(
         {
             return BrokerRequests.InvalidRequest(request);
         }
+
+        // A ticket key that can't be read (event 5233) fails the request here, before a code is used up, rather than when the
+        // token it earns is signed.
+        _ = ticketKey.Keys;
 
         if (recovery.RefuseIfUnavailable(request) is { } unavailable)
         {
