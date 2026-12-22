@@ -12,11 +12,12 @@ const VERSION = '__SHIP_VERSION__';
 const CACHE_PREFIX = 'ship-shell-';
 const CACHE = CACHE_PREFIX + VERSION;
 const OFFLINE_PAGE = '/offline.html';
-const PRECACHE = [OFFLINE_PAGE, '/icons/ship-192.png'];
+// The offline page and what it shows: the icon and the font (fonts/InterVariable.woff2, not fingerprinted, so only kept here).
+const PRECACHE = [OFFLINE_PAGE, '/icons/ship-192.png', '/fonts/InterVariable.woff2'];
 const MAX_ENTRIES = 120;
 
 // Only these folders (and single files at the root, such as app.css or ship-logo.svg) hold the static shell.
-const SHELL_FOLDERS = ['/_content/', '/_framework/', '/js/', '/icons/'];
+const SHELL_FOLDERS = ['/_content/', '/_framework/', '/js/', '/icons/', '/fonts/'];
 const SHELL_TYPES = /\.(css|js|mjs|woff2?|ttf|otf|png|svg|ico|webp)$/;
 // Never, whatever the name looks like: the Blazor connection and any API.
 const NEVER = ['/_blazor', '/api'];
@@ -92,7 +93,7 @@ const shouldStore = (response) => {
     !cacheControl.includes('private') && !type.startsWith('text/html');
 };
 
-// Drops the oldest stored files past the limit. The precached files (the offline page and its icon) are the oldest of all,
+// Drops the oldest stored files past the limit. The precached files (the offline page, its icon and font) are the oldest of all,
 // but they're never dropped: an offline page load still needs them.
 const trim = async (cache) => {
   const keys = (await cache.keys()).filter((key) => !PRECACHE.includes(new URL(key.url).pathname));

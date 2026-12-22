@@ -7,6 +7,10 @@
 @* The device's setting is followed only while the theme is System (nobody chose light or dark in the theme menu). *@
 <MudThemeProvider @ref="_themeProvider" Theme="ShipTheme.For(_branding.AccentColor)" IsDarkMode="_isDarkMode" IsDarkModeChanged="OnSystemDarkModeChangedAsync"
                   ObserveSystemDarkModeChange="!_themeChosen" />
+@if (_branding.AccentColor is not null)
+{
+    <style>@ShipTheme.AccentActionCss</style>
+}
 @if (Framed)
 {
     @* A home portal's light or dark choice applies in the browser alone (frame.js marks the page), on plain-HTML pages too. *@

@@ -468,7 +468,7 @@ public class ShipScriptTests
             const request = (url, extra = {}) => ({ url: 'https://ship.example' + url, method: 'GET', mode: 'no-cors', destination: 'script', headers: headers(), ...extra });
 
             for (const url of ['/_framework/blazor.web.abc123.js', '/_content/MudBlazor/MudBlazor.min.x1y2.css', '/app.k3j4.css', '/Ship.Portal.styles.css',
-                               '/js/ship.js', '/icons/ship-192.png', '/ship-logo.svg']) {
+                               '/js/ship.js', '/icons/ship-192.png', '/ship-logo.svg', '/fonts/InterVariable.woff2']) {
               assert.ok(shouldCache(request(url)), url);
             }
 
@@ -545,10 +545,12 @@ public class ShipScriptTests
               }
 
               assert.strictEqual(store.size, self.shipWorker.MAX_ENTRIES);
-              assert.ok(store.has('/offline.html') && store.has('/icons/ship-192.png'), 'the precached files stay');
+              assert.ok(store.has('/offline.html') && store.has('/icons/ship-192.png') && store.has('/fonts/InterVariable.woff2'), 'the precached files stay');
               assert.ok(!store.has('/app.k3j4.css') && store.has(`/_content/x/file${self.shipWorker.MAX_ENTRIES + 9}.abcd${self.shipWorker.MAX_ENTRIES + 9}.js`), 'the oldest go');
               offline = true;
               assert.deepStrictEqual((await dispatch(request('/me', { mode: 'navigate', destination: 'document' }))).result, { offline: '/offline.html' });
+              // The offline page's font comes from the cache too.
+              assert.deepStrictEqual((await dispatch(request('/fonts/InterVariable.woff2', { destination: 'font' }))).result, { offline: '/fonts/InterVariable.woff2' });
 
               // A new version takes over only when a page asks it to, then drops the older caches (and only SHIP's).
               listeners.message({ data: 'something else' });

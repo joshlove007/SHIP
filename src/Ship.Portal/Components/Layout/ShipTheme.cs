@@ -6,11 +6,10 @@ namespace Ship.Portal.Components.Layout;
 
 internal static class ShipTheme
 {
+    // Inter is self-hosted (wwwroot/fonts, see app.css); the rest is the fallback stack from docs/branding/tokens.md.
+    // MudBlazor quotes the names with spaces itself.
     private static readonly string[] FontStack =
-        ["\"Segoe UI Variable Text\"", "\"Segoe UI\"", "system-ui", "-apple-system", "Roboto", "\"Helvetica Neue\"", "Arial", "sans-serif"];
-
-    // Large headings use the display cut of Segoe UI Variable where there is one.
-    private static readonly string[] DisplayFontStack = ["\"Segoe UI Variable Display\"", .. FontStack];
+        ["Inter", "Segoe UI Variable Text", "Segoe UI", "system-ui", "-apple-system", "Roboto", "Helvetica Neue", "Arial", "sans-serif"];
 
     // Text on the brand colors: white on the light theme's darker colors, navy on the dark theme's lighter ones, and black
     // on mid-tones where neither reaches 4.5:1.
@@ -25,12 +24,20 @@ internal static class ShipTheme
     internal const string DarkBackground = "#0b1220";
 
     /// <summary>The dark theme's cards, the lightest thing an accent sits on in dark mode.</summary>
-    internal const string DarkSurface = "#131d33";
+    internal const string DarkSurface = "#111a2e";
 
     /// <summary>What an accent needs against the page to show as a focus ring, a link or a highlight (WCAG non-text contrast).</summary>
     internal const double MinimumAccentContrast = 3;
 
     private const double MinimumTextContrast = 4.5;
+
+    /// <summary>
+    /// With an admin's accent, filled main buttons run from the accent to its gradient end with the text color picked for
+    /// them (see <see cref="GradientEnd"/>) instead of the default action gradient in app.css.
+    /// </summary>
+    internal const string AccentActionCss =
+        ":root { --ship-action-start: var(--mud-palette-primary); --ship-action-end: var(--mud-palette-secondary); " +
+        "--ship-action-text: var(--mud-palette-primary-text); --ship-action-hover: brightness(1.08); }";
 
     private static readonly ConcurrentDictionary<string, MudTheme> Accented = new(StringComparer.OrdinalIgnoreCase);
 
@@ -67,8 +74,9 @@ internal static class ShipTheme
         var darkText = ReadableTextOn(darkPrimary);
         return new MudTheme
         {
-            // Status colors pass WCAG AA as text on the page and as white text on a filled button; the "darken" shades are
-            // what MudBlazor (and SHIP's badges) use for text on a tinted background.
+            // The colors are the shared design tokens (docs/branding/tokens.md). Status colors pass WCAG AA as text on the
+            // page and as white text on a filled button; the "darken" shades are what MudBlazor (and SHIP's badges) use
+            // for text on a tinted background.
             PaletteLight = new PaletteLight
             {
                 Primary = lightPrimary,
@@ -79,12 +87,16 @@ internal static class ShipTheme
                 Tertiary = "#7c3aed",
                 Success = "#15803d",
                 SuccessDarken = "#166534",
+                SuccessContrastText = White,
                 Warning = "#b45309",
                 WarningDarken = "#92400e",
+                WarningContrastText = White,
                 Error = "#b91c1c",
                 ErrorDarken = "#991b1b",
-                Info = "#0369a1",
-                InfoDarken = "#075985",
+                ErrorContrastText = White,
+                Info = "#1d4ed8",
+                InfoDarken = "#1e40af",
+                InfoContrastText = White,
                 AppbarBackground = "#0f172a",
                 AppbarText = "#f8fafc",
                 Background = LightBackground,
@@ -94,7 +106,7 @@ internal static class ShipTheme
                 TextSecondary = "#475569",
                 LinesDefault = "#e2e8f0",
                 // Field outlines need 3:1 against the page to be seen as fields.
-                LinesInputs = "#8391a7",
+                LinesInputs = "#7b8794",
             },
             PaletteDark = new PaletteDark
             {
@@ -111,20 +123,20 @@ internal static class ShipTheme
                 Warning = "#fbbf24",
                 WarningDarken = "#fcd34d",
                 WarningContrastText = Navy,
-                Error = "#f87171",
-                ErrorDarken = "#fca5a5",
+                Error = "#fca5a5",
+                ErrorDarken = "#fecaca",
                 ErrorContrastText = Navy,
-                Info = "#38bdf8",
-                InfoDarken = "#7dd3fc",
+                Info = "#93c5fd",
+                InfoDarken = "#bfdbfe",
                 InfoContrastText = Navy,
                 AppbarBackground = "#0f172a",
                 AppbarText = "#e2e8f0",
                 Background = DarkBackground,
                 Surface = DarkSurface,
-                DrawerBackground = "#0f172a",
+                DrawerBackground = DarkSurface,
                 TextPrimary = "#e2e8f0",
                 TextSecondary = "#94a3b8",
-                LinesDefault = "#263249",
+                LinesDefault = "#1e293b",
                 LinesInputs = "#64748b",
             },
             LayoutProperties = new LayoutProperties
@@ -136,11 +148,11 @@ internal static class ShipTheme
             {
                 Default = new DefaultTypography { FontFamily = FontStack },
                 // Page titles, section titles and card titles.
-                H4 = new H4Typography { FontFamily = DisplayFontStack, FontSize = "1.75rem", FontWeight = "650", LineHeight = "1.25", LetterSpacing = "-.015em" },
-                H5 = new H5Typography { FontFamily = DisplayFontStack, FontSize = "1.25rem", FontWeight = "600", LineHeight = "1.35", LetterSpacing = "-.01em" },
-                H6 = new H6Typography { FontFamily = FontStack, FontSize = "1.0625rem", FontWeight = "600", LineHeight = "1.4", LetterSpacing = "0" },
+                H4 = new H4Typography { FontFamily = FontStack, FontSize = "1.5rem", FontWeight = "650", LineHeight = "1.25", LetterSpacing = "-.01em" },
+                H5 = new H5Typography { FontFamily = FontStack, FontSize = "1.25rem", FontWeight = "600", LineHeight = "1.35", LetterSpacing = "-.01em" },
+                H6 = new H6Typography { FontFamily = FontStack, FontSize = "1.125rem", FontWeight = "600", LineHeight = "1.4", LetterSpacing = "0" },
                 Subtitle1 = new Subtitle1Typography { FontFamily = FontStack, FontSize = "1rem", LineHeight = "1.5" },
-                Body1 = new Body1Typography { FontFamily = FontStack, FontSize = ".9375rem", LineHeight = "1.55" },
+                Body1 = new Body1Typography { FontFamily = FontStack, FontSize = "1rem", LineHeight = "1.5" },
                 Body2 = new Body2Typography { FontFamily = FontStack, FontSize = ".875rem", LineHeight = "1.5" },
                 Caption = new CaptionTypography { FontFamily = FontStack, FontSize = ".75rem", LineHeight = "1.45" },
                 Button = new ButtonTypography { FontFamily = FontStack, FontWeight = "600", TextTransform = "none" },
@@ -158,8 +170,8 @@ internal static class ShipTheme
         return Contrast(color, text) < MinimumTextContrast && Contrast(color, Black) > Contrast(color, text) ? Black : text;
     }
 
-    // Primary buttons run from the primary to the secondary (app.css). The teal end is used when the text reads on every
-    // color along the way; otherwise the button is plain primary, which the text was chosen for.
+    // With an accent, primary buttons run from the primary to the secondary (AccentActionCss). The teal end is used when the
+    // text reads on every color along the way; otherwise the button is plain primary, which the text was chosen for.
     private static string GradientEnd(string primary, string text, string teal)
     {
         for (var step = 0; step <= 20; step++)
