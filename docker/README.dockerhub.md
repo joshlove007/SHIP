@@ -24,7 +24,7 @@ permissions apply.
 ```yaml
 services:
   ship:
-    image: joshlove007/ship:<version>   # the newest release tag; :latest arrives with 1.0
+    image: joshlove007/ship:latest   # or pin a version, for example 1.0.0
     container_name: ship
     restart: unless-stopped
     ports:

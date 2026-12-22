@@ -13,7 +13,7 @@ the SHA-256 of its own broker, so the usual order is **portal first, then broker
 
 ## 2. Upgrade the portal
 
-1. Change the `image:` tag in `compose.yaml` to the new version, for example `joshlove007/ship:0.1.0-beta.12`.
+1. Change the `image:` tag in `compose.yaml` to the new version, for example `joshlove007/ship:1.0.1`.
 2. Pull and recreate the container:
 
    ```bash

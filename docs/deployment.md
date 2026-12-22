@@ -10,7 +10,7 @@ a monitor, a dashboard) may rely on is in [integration-contract.md](integration-
 ```yaml
 services:
   ship:
-    image: joshlove007/ship:0.1.0-beta.12   # the newest release tag; :latest arrives with 1.0
+    image: joshlove007/ship:1.0.0   # or :latest for the newest release
     container_name: ship
     restart: unless-stopped
     ports:
