@@ -663,7 +663,8 @@ else
                 return;
         }
 
-        if (!StillShown())
+        // The confirmation may have stayed open past the step-up window: asked again then, for the user still shown.
+        if ((state.NeedsRecentSignIn && !await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs)) || !StillShown())
         {
             return;
         }

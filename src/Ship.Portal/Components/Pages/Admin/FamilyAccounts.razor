@@ -265,10 +265,10 @@ else
             <MudTd>
                 <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
                     <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => EditHours(context)" aria-label="@($"Sign-in hours for {context.DisplayName}")">Hours</MudButton>
-                    <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => SetParentsAsync(context)" aria-label="@($"Parents of {context.DisplayName}")">Parents</MudButton>
+                    <MudButton data-guard="family" Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => SetParentsAsync(context)" aria-label="@($"Parents of {context.DisplayName}")">Parents</MudButton>
                     @if (context.Parents.Count > 0)
                     {
-                        <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => RemoveParentsAsync(context)" aria-label="@($"Remove the parents of {context.DisplayName}")">Remove parents</MudButton>
+                        <MudButton data-guard="family" Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => RemoveParentsAsync(context)" aria-label="@($"Remove the parents of {context.DisplayName}")">Remove parents</MudButton>
                     }
                     @if (context.Paused)
                     {
@@ -661,7 +661,8 @@ else
         }
 
         var picked = await PickAsync($"Parents of {kid.DisplayName}", "Save", [AdminObjectFilter.User], multiple: overview.ParentAttribute != "manager", new HashSet<Guid> { kid.Id });
-        if (picked.Count > 0)
+        // Parents may set the kid's password from My family: inside a frame, changing who they are takes the step-up too.
+        if (picked.Count > 0 && !_busy && await ConfirmStepUpAsync(await GetUserAsync()))
         {
             await ChangeAsync(kid, (user, ct) => Family.SetParentsAsync(user, kid.Id, [.. picked.Select(parent => parent.Id)], ct), $"{kid.DisplayName}'s parents are saved.");
         }
@@ -672,7 +673,7 @@ else
     {
         if (_busy || await Dialogs.ShowMessageBoxAsync($"Remove {kid.DisplayName}'s parents?",
                 $"{string.Join(", ", kid.Parents)} won't be linked to {kid.DisplayName} anymore, so they can't manage this account from My family. The account isn't changed otherwise.",
-                yesText: "Remove", cancelText: "Cancel") != true || _busy)
+                yesText: "Remove", cancelText: "Cancel") != true || _busy || !await ConfirmStepUpAsync(await GetUserAsync()) || _busy)
         {
             return;
         }
