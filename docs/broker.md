@@ -1441,7 +1441,8 @@ which still verifies the tickets it signed until they expire (8 hours at most).
 
 It makes a new current key and keeps the old one as the previous key, so nobody is signed out: sessions signed before
 keep working until they expire, and new ones use the new key. The running service picks it up within 5 seconds (event
-5231); no restart is needed. **Running it a second time signs everyone out**, since the key the first rotation kept is
+5231); no restart is needed. It refuses while `policy.json` can't be used or says `PersistentKey` is `false`, and a service
+that started that way (event 5234) keeps its key in memory and doesn't see the file until it restarts. **Running it a second time signs everyone out**, since the key the first rotation kept is
 dropped: use that after a suspected compromise of the DC's data folder or a backup of it. Deleting
 `ticket-key.bin` signs everyone out too (the service makes a new key within 5 seconds), and so does each restart with
 `PersistentKey` set to `false`. Every change to the

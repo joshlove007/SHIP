@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Sessions;
 
@@ -25,11 +26,17 @@ internal static class SessionsCommand
         SessionsPolicy sessions;
         try
         {
-            sessions = error is null
-                ? BrokerPolicy.Read<SessionsPolicy>(policy, SessionsPolicy.SectionName)
-                : throw new InvalidOperationException($"{PolicyFile.DefaultPath} can't be read: {error}");
+            if (error is not null)
+            {
+                throw new InvalidOperationException($"{PolicyFile.DefaultPath} can't be read: {error}");
+            }
+
+            // Read the way the service reads it (an unknown section anywhere makes it unusable too), so both agree on whether
+            // the key file is in use.
+            using var services = new ServiceCollection().AddShipBrokerCore(policy).BuildServiceProvider();
+            sessions = services.GetRequiredService<IOptionsMonitor<SessionsPolicy>>().CurrentValue;
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException)
         {
             await Console.Error.WriteLineAsync($"{ex.Message} The broker keeps the session key in memory only until it's fixed; restart the SHIP Broker service to sign everyone out.");
             return 1;
@@ -60,6 +67,8 @@ internal static class SessionsCommand
         {
             Console.WriteLine("Running it again drops the previous key too, which signs everyone out.");
         }
+
+        Console.WriteLine("If the service logged event 5234 when it last started, it keeps its key in memory and doesn't use this file: restart it instead.");
 
         return 0;
     }
