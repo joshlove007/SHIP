@@ -2674,10 +2674,16 @@ that host: each page's CSP lists only the hosts allowed it), with these on top o
 
 - Sensitive buttons (password changes and resets, new and copied users, family passwords, authenticator and recovery
   changes, unlock, enable and disable, Settings saves) only take a click a person made, with the frame focused and the
-  button in plain sight for at least half a second; otherwise they ask to click again.
+  button in plain sight for at least half a second; otherwise they ask to click again. Where the browser can't say
+  whether a button is covered (no IntersectionObserver v2: Firefox, Safari), every such click also asks the person to
+  confirm it's them: a code from their authenticator app, or their current password when they have none.
 - Inside a frame, a change that needs a recent sign-in (resets for others, changes to protected accounts and the like),
   removing an authenticator app and making new recovery codes also take a current code from the person's authenticator
-  app, when they have one (events 1225 and 1226). Wrong codes count towards the sign-in pause.
+  app, when they have one (events 1225 and 1226). Wrong codes count towards the sign-in pause, wrong passwords like a
+  wrong sign-in.
+- On a page several hosts may frame (an admin page with a reset button, for example), setting someone else's password
+  works in the frame only after the page got a Dock welcome from a host allowed both the console and the account and
+  password pages (Dock 1.1 §12.2). Until then, or for any other host, it opens in SHIP's own window as before.
 - The portal's log records each such change with the host it was made in (event 8028).
 
 Whatever a host may do, these never show inside it: pairing (`/connect`), the setup wizard, "Wasn't me" links, Delegate
@@ -2935,7 +2941,7 @@ an object's history or activity doesn't name it as a target.
 | 1222 | Warning | Authenticator apps are on but the authenticator key didn't exist when the broker started: expected before anyone set one up, otherwise everyone's authenticators were lost with it (also shown in Settings) |
 | 1223 | Error | Portal: `authenticators.json` (the accounts it saw with an authenticator) can't be read, so it was set aside and nothing is remembered |
 | 1224 | Warning | Portal: `authenticators.json` couldn't be saved; the change is kept in memory and saved with the next one |
-| 1225 | Information | Someone confirmed a sensitive change made inside a home portal's frame with a code from their authenticator app |
+| 1225 | Information | Someone confirmed a sensitive change made inside a home portal's frame with a code from their authenticator app, or with their password when they have none |
 | 1226 | Warning | A code to confirm a change made inside a home portal's frame was refused, with the reason (wrong, already used, paused, none set up or can't be read) |
 | **1300s** | | **Password rules** (SHIP's own rules for new passwords, 1300 to 1349) |
 | 1300 | Information | A new password breaks the [password rules](#passwordrules-rules-for-new-passwords), naming the account, where (password change, recovery, registration, admin reset, new user or copy, by whom) and which rules (`banned_word`, `breached`, ...), never the password. The feature's own refusal event follows (1006, 6007, 4002, 7002, 7251) |

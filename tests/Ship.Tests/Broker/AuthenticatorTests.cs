@@ -278,15 +278,15 @@ public class AuthenticatorTests
     {
         var session = await Broker.SignInAsync(_time);
         Assert.Equal(AuthenticatorErrorCodes.Unavailable,
-            (await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorConfirmRequest(session, "123456"))).ErrorCode);
+            (await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Code: "123456"))).ErrorCode);
         var (secret, codes) = await SetUpAsync(session);
         var code = CodeFor(secret);
 
-        var right = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorConfirmRequest(session, code));
-        var again = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorConfirmRequest(session, code));
-        var recovery = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorConfirmRequest(session, codes[0]));
-        var wrong = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorConfirmRequest(session, "000000"));
-        var stranger = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorConfirmRequest(new SessionRequest("not-a-ticket", PortalSession), CodeFor(secret, 1)));
+        var right = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Code: code));
+        var again = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Code: code));
+        var recovery = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Code: codes[0]));
+        var wrong = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Code: "000000"));
+        var stranger = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(new SessionRequest("not-a-ticket", PortalSession), Code: CodeFor(secret, 1)));
 
         Assert.True(right.Success, right.ErrorMessage);
         Assert.Equal(_time.GetUtcNow(), right.PayloadAs<AuthenticatorStepUpResult>()!.CheckedAt);
@@ -301,6 +301,38 @@ public class AuthenticatorTests
     }
 
     [Fact]
+    public async Task A_step_up_takes_the_password_only_from_someone_without_an_authenticator_app()
+    {
+        var session = await Broker.SignInAsync(_time);
+
+        var right = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Password: FakeDirectory.Password));
+        var wrong = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Password: "not-the-password"));
+        var both = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Code: "123456", Password: FakeDirectory.Password));
+        var neither = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session));
+        await SetUpAsync(session);
+        var withApp = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Password: FakeDirectory.Password));
+
+        Assert.True(right.Success, right.ErrorMessage);
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, wrong.ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, both.ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, neither.ErrorCode);
+        Assert.Equal(AuthenticatorErrorCodes.InvalidCode, withApp.ErrorCode);
+        Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(FakeDirectory.Password, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_step_up_password_isnt_enough_while_the_authenticator_settings_cant_be_used()
+    {
+        _policy["Authenticator:Enabled"] = "false";
+        _policy["Authenticator:Issuer"] = "SHIP: Example";
+        var session = await Broker.SignInAsync(_time);
+
+        var refused = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Password: FakeDirectory.Password));
+
+        Assert.Equal(AuthenticatorErrorCodes.Unavailable, refused.ErrorCode);
+    }
+
+    [Fact]
     public async Task Wrong_step_up_codes_count_towards_the_sign_in_pause()
     {
         _policy["Authenticator:MaxWrongCodes"] = "3";
@@ -308,10 +340,10 @@ public class AuthenticatorTests
         var (secret, _) = await SetUpAsync(session);
         for (var i = 0; i < 3; i++)
         {
-            await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorConfirmRequest(session, "000000"));
+            await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Code: "000000"));
         }
 
-        var paused = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorConfirmRequest(session, CodeFor(secret)));
+        var paused = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Code: CodeFor(secret)));
 
         Assert.Equal(AuthenticatorErrorCodes.InvalidCode, paused.ErrorCode);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1207);

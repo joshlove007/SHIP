@@ -1,16 +1,30 @@
 @using System.Security.Claims
 @inject FramedStepUp StepUp
 
-@* Inside a home portal's frame, before a sensitive change: a current code from the person's authenticator app
-   (FramedStepUp). The broker checks it; nothing is saved. *@
+@* Inside a home portal's frame, before a sensitive change: a current code from the person's authenticator app, or (for a
+   guarded button in a browser that can't say whether it was in sight, when they have no authenticator app) their current
+   password (FramedStepUp). The broker checks it; nothing is saved. *@
 
 <MudDialog>
     <DialogContent>
         <form id="ship-stepup-form" @onsubmit="ConfirmAsync">
-            <MudText Class="mb-4">For your security, enter the current code from your authenticator app to make this change here.</MudText>
-            <MudTextField @bind-Value="_code" Label="Code from your authenticator app" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
-                          AutoFocus="true" MaxLength="10" InputMode="InputMode.numeric" Error="_error is not null" ErrorText="@_error"
-                          UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
+            <MudText Class="mb-4">
+                @(Proof == StepUpProof.Code
+                    ? "For your security, enter the current code from your authenticator app to make this change here."
+                    : "For your security, enter your current password to make this change here.")
+            </MudText>
+            @if (Proof == StepUpProof.Code)
+            {
+                <MudTextField @bind-Value="_value" Label="Code from your authenticator app" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
+                              AutoFocus="true" MaxLength="10" InputMode="InputMode.numeric" Error="_error is not null" ErrorText="@_error"
+                              UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
+            }
+            else
+            {
+                <MudTextField @bind-Value="_value" Label="Current password" InputType="InputType.Password" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
+                              AutoFocus="true" Error="_error is not null" ErrorText="@_error"
+                              UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "current-password" })" />
+            }
         </form>
     </DialogContent>
     <DialogActions>
@@ -28,7 +42,10 @@
     [Parameter, EditorRequired]
     public ClaimsPrincipal User { get; set; } = default!;
 
-    private string? _code;
+    [Parameter]
+    public StepUpProof Proof { get; set; }
+
+    private string? _value;
     private string? _error;
     private bool _busy;
 
@@ -39,9 +56,9 @@
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(_code))
+        if (string.IsNullOrWhiteSpace(_value))
         {
-            _error = "Enter the code your app shows now.";
+            _error = Proof == StepUpProof.Code ? "Enter the code your app shows now." : "Enter your current password.";
             return;
         }
 
@@ -49,14 +66,14 @@
         _error = null;
         try
         {
-            var result = await StepUp.VerifyAsync(User, _code.Trim(), CancellationToken.None);
+            var result = await StepUp.VerifyAsync(User, Proof, Proof == StepUpProof.Code ? _value.Trim() : _value, CancellationToken.None);
+            _value = null;
             if (result.Value is not null)
             {
                 Dialog.Close(true);
                 return;
             }
 
-            _code = null;
             _error = result.ErrorCode is AuthenticatorErrorCodes.InvalidCode or AuthenticatorErrorCodes.Unavailable && result.ErrorMessage is { Length: > 0 } message
                 ? message
                 : ShipText.DescribeForEveryone(result.ErrorCode, "That didn't work. Try again in a moment.");

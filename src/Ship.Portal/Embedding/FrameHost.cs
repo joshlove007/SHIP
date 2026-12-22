@@ -3,10 +3,12 @@ using Ship.Portal.Components.Layout;
 namespace Ship.Portal.Embedding;
 
 /// <summary>
-/// The home portal this live page (one Blazor circuit) is framed by, and what SHIP allows it. Known from the page's CSP when
-/// that names one host (<see cref="EmbedStart.HostOrigin"/>), or else from the Dock welcome the browser saw (frame.js tells
-/// the page the welcome's <c>event.origin</c>, which only a paired host can send). Used for what the page offers inside the
-/// frame and for the audit trail; the CSP still decides which host can show each page at all.
+/// The home portal this live page (one Blazor circuit) is framed by, and what SHIP allows it now. Dock 1.1 §12.2: whether a
+/// sensitive action runs inside the frame is decided by the origin of the <c>dock:welcome</c> the page received (frame.js
+/// passes on its <c>event.origin</c>, which only a paired host can send and the browser sets), checked against the pairings
+/// as they are now, so a host that lost the option loses it in open pages too. Until a welcome arrives, or for any other
+/// host, actions keep SHIP's top-level behavior. The CSP still decides which host can show each page at all, and the host
+/// it names (<see cref="EmbedStart.HostOrigin"/>) is also kept for the audit trail.
 /// </summary>
 internal sealed class FrameHost(DockHosts hosts, FrameAncestors ancestors)
 {
@@ -16,17 +18,20 @@ internal sealed class FrameHost(DockHosts hosts, FrameAncestors ancestors)
     /// <summary>Raised when a Dock welcome named the host.</summary>
     public event Action? Changed;
 
-    /// <summary>The host's origin, when known.</summary>
+    /// <summary>The host's origin as far as it's known (the CSP's, else the welcome's), for the audit trail.</summary>
     public string? Origin => _checked ?? _welcomed;
 
-    /// <summary>The host is known to be allowed the admin console.</summary>
-    public bool Console => Origin is { } origin && ancestors.ConsoleOrigins.Contains(origin, StringComparer.Ordinal);
+    /// <summary>The origin of the welcome this page received, or null before one (or when it contradicted the CSP).</summary>
+    public string? WelcomedOrigin => _welcomed;
 
-    /// <summary>The host is known to be allowed the account and password pages.</summary>
-    public bool AccountPages => Origin is { } origin && ancestors.AccountOrigins.Contains(origin, StringComparer.Ordinal);
+    /// <summary>The welcoming host is allowed the admin console now.</summary>
+    public bool Console => _welcomed is { } origin && ancestors.ConsoleOrigins.Contains(origin, StringComparer.Ordinal);
 
-    /// <summary>The host is known to be allowed both the console and the account and password pages.</summary>
-    public bool AccountConsole => Origin is { } origin && ancestors.AccountConsoleOrigins.Contains(origin, StringComparer.Ordinal);
+    /// <summary>The welcoming host is allowed the account and password pages now.</summary>
+    public bool AccountPages => _welcomed is { } origin && ancestors.AccountOrigins.Contains(origin, StringComparer.Ordinal);
+
+    /// <summary>The welcoming host is allowed both the console and the account and password pages now.</summary>
+    public bool AccountConsole => _welcomed is { } origin && ancestors.AccountConsoleOrigins.Contains(origin, StringComparer.Ordinal);
 
     /// <summary>The page was asked for in a frame whose CSP names one host: that's the host.</summary>
     public void Start(EmbedStart? embed)
@@ -37,10 +42,13 @@ internal sealed class FrameHost(DockHosts hosts, FrameAncestors ancestors)
         }
     }
 
-    /// <summary>A paired host welcomed the page (from frame.js). Ignored for an origin that isn't paired, or once the CSP named one.</summary>
+    /// <summary>
+    /// A paired host welcomed the page (from frame.js). Ignored for an origin that isn't paired, one that isn't the host the
+    /// page's CSP named, or a second welcome from another host.
+    /// </summary>
     public bool Welcomed(string? origin)
     {
-        if (_checked is not null || hosts.Find(origin) is not { } host || _welcomed == host.Origin)
+        if (hosts.Find(origin) is not { } host || (_checked is not null && _checked != host.Origin) || _welcomed is not null)
         {
             return false;
         }

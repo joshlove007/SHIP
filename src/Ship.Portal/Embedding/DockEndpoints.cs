@@ -93,7 +93,8 @@ internal static partial class DockEndpoints
         {
             ["url"] = "/",
             ["sameSiteRequired"] = true,
-            ["permissions"] = Strings([DockProtocol.Permissions.ClipboardWrite, DockProtocol.Permissions.PublicKeyCredentialsGet]),
+            // Only what SHIP uses (copy buttons). Passkeys would add publickey-credentials-get when SHIP has them.
+            ["permissions"] = Strings([DockProtocol.Permissions.ClipboardWrite]),
             ["sandbox"] = Strings([DockProtocol.Sandbox.AllowDownloads, DockProtocol.Sandbox.AllowModals]),
         };
         manifest["capabilities"] = Strings(DockProtocol.Capabilities.All);

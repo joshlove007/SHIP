@@ -74,7 +74,10 @@ seeing SHIP's address:
 - Each of those pages lets in only the portals allowed it (its own CSP), never every paired portal.
 - Buttons that change a password, an authenticator, recovery details, an account or Settings only take a click you made,
   with the tab focused and the button in plain sight for at least half a second. Otherwise SHIP says **Click again to
-  confirm**.
+  confirm**. Firefox and Safari can't tell SHIP whether something covers the tab, so there each such click also asks for
+  a code from your authenticator app (or your current password if you have none).
+- Setting someone else's password in the tab only starts once HomePort has introduced itself to SHIP (its Dock welcome).
+  Until then, it opens in SHIP's own window.
 - Inside the tab, password resets for others, changes to protected accounts, removing your authenticator app and making
   new recovery codes also ask for a code from your authenticator app, if you have one.
 - The portal's log names the portal each such change was made in (event 8028).
@@ -86,8 +89,8 @@ Directory admin (the admin group and allowed networks), Sign in with Microsoft, 
 General (the site and its home portal link), Notifications (the address emails link to), the broker or Direct LDAP
 connection, and Import from PWM.
 
-Passkeys (planned) make sign-in phishing-resistant on top of this; the iframe's `allow` already lists
-`publickey-credentials-get` for that.
+Passkeys (planned) would make sign-in phishing-resistant on top of this. SHIP doesn't use them yet, so it doesn't ask
+the portal for `publickey-credentials-get` either.
 
 ## The iframe
 
@@ -96,7 +99,7 @@ HomePort sets this up itself. For another portal, frame SHIP like this:
 ```html
 <iframe src="https://ship.example.com/" name="dock-v1" referrerpolicy="no-referrer"
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"
-        allow="clipboard-write; publickey-credentials-get"></iframe>
+        allow="clipboard-write"></iframe>
 ```
 
 - `allow-popups` and `allow-popups-to-escape-sandbox` are needed for the sign-in and password windows.

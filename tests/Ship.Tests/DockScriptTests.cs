@@ -523,32 +523,19 @@ public class DockScriptTests
             tick(5000);
             assert.strictEqual(unknown.location.replaced, undefined);
             assert.strictEqual(unknown.location.reloaded, 0);
-            """);
-    }
 
-    [Fact]
-    public void Setting_someone_elses_password_on_a_console_page_reloads_it_once_for_a_host_allowed_both()
-    {
-        RunInNode(Page + AccountHosts + """
-            const page = accountPage({ pathname: '/admin/users/1', dataset: { shipFrameGrants: 'console' } });
-            const frame = page.window.shipFrame;
-            assert.strictEqual(frame.upgrade('account-console'), false, 'not before the host is known');
+            // Without storage or cookies the page would come straight back to the button page: it stays there instead.
+            const noStorage = accountPage({ pathname: '/in-own-window', elements: check });
+            noStorage.window.sessionStorage = null;
             tick(0);
-            page.send(welcome(['sections']));
-            assert.strictEqual(frame.upgrade('account-console'), true);
-            assert.strictEqual(page.location.reloaded, 1);
-            assert.strictEqual(frame.upgrade('account-console'), false, 'once a minute, so it never loops');
-
-            const granted = accountPage({ pathname: '/admin/users/1', dataset: { shipFrameGrants: 'console account account-console' } });
+            noStorage.send(welcome(['sections']));
+            assert.strictEqual(noStorage.location.replaced, undefined);
+            const noCookies = accountPage({ pathname: '/in-own-window', elements: check, dataset: { shipFrameDeciding: '1' } });
+            Object.defineProperty(noCookies.document, 'cookie', { get: () => '', set: () => {} });
             tick(0);
-            granted.send(welcome(['sections']));
-            assert.strictEqual(granted.window.shipFrame.upgrade('account-console'), false, 'already allowed here');
-
-            const other = accountPage({ pathname: '/admin/users/1' });
-            tick(0);
-            other.send(welcome(['sections']), fromOther);
-            assert.strictEqual(other.window.shipFrame.upgrade('account-console'), false);
-            assert.strictEqual(other.location.reloaded, 0);
+            noCookies.send(welcome(['sections']));
+            assert.strictEqual(noCookies.location.replaced, undefined);
+            assert.strictEqual(noCookies.document.documentElement.dataset.shipFrameDeciding, undefined, 'the button shows at once');
             """);
     }
 
@@ -563,13 +550,17 @@ public class DockScriptTests
         const makeGuard = ({ framed = true, v2 = true, observer = true } = {}) => {
           const listeners = {};
           const observers = [];
+          const clicked = [];
           class Element {
-            constructor(guard) { this.guard = guard; this.attributes = {}; this.style = {}; this.hidden = false; this.textContent = ''; }
+            constructor(guard, dataset = {}) { this.guard = guard; this.dataset = dataset; this.attributes = {}; this.style = {}; this.hidden = false; this.textContent = ''; }
             closest(selector) { return selector === '[data-guard]' && this.guard ? this : null; }
             getBoundingClientRect() { return { bottom: 100, left: 20 }; }
             setAttribute(name, value) { this.attributes[name] = value; }
+            // What the page's own repeat of the click does: an untrusted click through the same listeners.
+            click() { clicked.push(this); dispatch(this, false); }
           }
-          const button = new Element(true);
+          const button = new Element(true, { guard: 'reset' });
+          const proof = new Element(true, { guard: 'password', guardProof: '' });
           const other = new Element(false);
           const appended = [];
           const document = {
@@ -577,7 +568,7 @@ public class DockScriptTests
             visibilityState: 'visible',
             focused: true,
             hasFocus() { return this.focused; },
-            querySelectorAll: (selector) => selector === '[data-guard]' ? [button] : [],
+            querySelectorAll: (selector) => selector === '[data-guard]' ? [button, proof] : [],
             addEventListener: (type, handler) => { (listeners['doc:' + type] ||= []).push(handler); },
             createElement: () => new Element(false),
             body: { append: (node) => appended.push(node) },
@@ -591,22 +582,27 @@ public class DockScriptTests
           }
           class MutationObserver { observe() {} }
           const context = {
-            window, document, Element, MutationObserver, Date: { now: () => now }, Math, WeakMap, WeakSet,
+            window, document, Element, MutationObserver, Date: { now: () => now }, Math, WeakMap, WeakSet, Promise,
             setTimeout: () => 0, clearTimeout: () => {},
           };
           if (observer) { context.IntersectionObserver = IntersectionObserver; }
+          if (observer && v2) { context.IntersectionObserverEntry = class { get isVisible() { return false; } }; }
+          const stepUps = [];
+          let answer = true;
+          window.shipFrame = { stepUp: () => { stepUps.push(now); return Promise.resolve(answer); } };
           vm.createContext(context);
           vm.runInContext(fs.readFileSync(`${dir}/click-guard.js`, 'utf8'), context);
-          const click = (target = button, trusted = true) => {
+          const dispatch = (target, trusted) => {
             const event = { target, isTrusted: trusted, prevented: false, stopped: false,
               preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; } };
             (listeners.click || []).forEach(({ handler }) => handler(event));
             return !(event.prevented || event.stopped);
           };
-          const seen = (entry) => observers.forEach((o) => o.callback([Object.assign({ target: button }, entry)]));
+          const click = (target = button, trusted = true) => dispatch(target, trusted);
+          const seen = (entry) => observers.forEach((o) => o.callback([button, proof].map((target) => Object.assign({ target }, entry))));
           const tab = (state) => { document.visibilityState = state; (listeners['doc:visibilitychange'] || []).forEach((handler) => handler()); };
-          return { click, seen, tab, button, other, document, observers, listeners, appended,
-            note: () => appended[0] };
+          return { click, seen, tab, button, other, proof, document, observers, listeners, appended, stepUps, clicked,
+            answer: (value) => { answer = value; }, note: () => appended[0] };
         };
 
         """;
@@ -618,7 +614,7 @@ public class DockScriptTests
             now = 0;
             const page = makeGuard();
             assert.strictEqual(JSON.stringify(page.observers[0].options), JSON.stringify({ trackVisibility: true, delay: 100, threshold: [0, 1] }));
-            assert.ok(page.observers[0].targets.length === 1 && page.observers[0].targets[0] === page.button);
+            assert.ok(page.observers[0].targets.length === 2 && page.observers[0].targets[0] === page.button);
             assert.ok(page.listeners.click[0].capture, 'before Blazor, in the capturing phase');
 
             assert.strictEqual(page.click(), false, 'not yet seen');
@@ -664,33 +660,60 @@ public class DockScriptTests
     }
 
     [Fact]
-    public void Without_IntersectionObserver_v2_a_guarded_click_needs_the_button_on_screen_for_half_a_second_and_top_level_pages_are_untouched()
+    public void Without_IntersectionObserver_v2_a_guarded_click_needs_the_button_on_screen_and_the_person_to_confirm_its_them()
     {
         RunInNode(GuardPage + """
-            now = 0;
-            const v1 = makeGuard();
-            v1.seen({ isIntersecting: true });
-            now = 499;
-            assert.strictEqual(v1.click(), false);
-            now = 500;
-            assert.strictEqual(v1.click(), true);
-            v1.seen({ isIntersecting: false });
-            now = 2000;
-            assert.strictEqual(v1.click(), false, 'scrolled out of sight');
+            (async () => {
+              now = 0;
+              const v1 = makeGuard({ v2: false });
+              v1.seen({ isIntersecting: true });
+              now = 499;
+              assert.strictEqual(v1.click(), false);
+              assert.strictEqual(v1.stepUps.length, 0, 'not even asked before it was on screen long enough');
+              now = 500;
+              assert.strictEqual(v1.click(), false, 'held until the person confirms');
+              assert.strictEqual(v1.note().textContent, 'Confirm it\'s you to go on');
+              assert.deepStrictEqual(v1.stepUps.slice(), [500]);
+              await new Promise((resolve) => setImmediate(resolve));
+              assert.strictEqual(v1.clicked.length, 1, 'confirmed: the click goes on, once');
+              assert.strictEqual(v1.clicked[0], v1.button);
+              assert.strictEqual(v1.note().hidden, true);
+              assert.strictEqual(v1.click(v1.button, false), false, 'and the pass is gone after it');
 
-            now = 0;
-            const none = makeGuard({ observer: false });
-            now = 499;
-            assert.strictEqual(none.click(), false, 'with nothing to measure, from when it appeared');
-            now = 500;
-            assert.strictEqual(none.click(), true);
+              v1.answer(false);
+              assert.strictEqual(v1.click(), false);
+              await new Promise((resolve) => setImmediate(resolve));
+              assert.strictEqual(v1.clicked.length, 1, 'cancelled: nothing happens');
+              assert.strictEqual(v1.note().textContent, 'Click again to confirm');
 
-            const top = makeGuard({ framed: false });
-            assert.strictEqual(top.listeners.click, undefined, 'SHIP\'s own window loads no guard at all');
-            assert.strictEqual(top.click(), true);
-            """);
+              assert.strictEqual(v1.click(v1.proof), true, 'a form that proves who\'s there itself isn\'t asked again');
+              v1.seen({ isIntersecting: false });
+              now = 2000;
+              assert.strictEqual(v1.click(), false, 'scrolled out of sight');
+
+              now = 0;
+              const none = makeGuard({ observer: false });
+              now = 499;
+              assert.strictEqual(none.click(none.proof), false, 'with nothing to measure, from when it appeared');
+              now = 500;
+              assert.strictEqual(none.click(none.proof), true);
+              assert.strictEqual(none.click(), false);
+              assert.strictEqual(none.stepUps.length, 1);
+
+              now = 0;
+              const chromium = makeGuard();
+              chromium.seen({ isVisible: true, isIntersecting: true });
+              now = 500;
+              assert.strictEqual(chromium.click(), true, 'IntersectionObserver v2 keeps the normal rules');
+              assert.strictEqual(chromium.stepUps.length, 0);
+
+              const top = makeGuard({ framed: false });
+              assert.strictEqual(top.listeners.click, undefined, 'SHIP\'s own window loads no guard at all');
+              assert.strictEqual(top.click(), true);
+              console.log('passed');
+            })().catch((error) => { console.error(error); process.exit(1); });
+            """, reportsItself: true);
     }
-
     private static void RunInNode(string script, bool reportsItself = false)
     {
         var node = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)

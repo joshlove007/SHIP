@@ -101,8 +101,16 @@ What a host may rely on besides the protocol itself:
 - **Inside a frame** sensitive buttons only take a click a person made, with the frame focused and the button in plain
   sight for at least 500 ms (IntersectionObserver v2 where the browser has it). A host must not cover, fade, filter or
   transform SHIP's frame (or what holds it) while it's in use: the browser then reports the buttons as not visible and they
-  keep asking to click again. Sensitive changes made in a frame ask for an authenticator code when the person has one.
+  keep asking to click again. Without IntersectionObserver v2 (Firefox, Safari) every guarded click also asks for an
+  authenticator code, or the current password when the person has no authenticator app. Sensitive changes made in a frame
+  ask for an authenticator code when the person has one.
+- **The welcome decides (Dock 1.1 §12.2):** on pages several hosts may frame, setting someone else's password runs in the
+  frame only once a `dock:welcome` came from a host allowed both the console and the account and password pages, checked
+  against the pairings as they are now. Before that, or for any other host, SHIP opens it in its own window. Pages reached
+  by client-side navigation inside a frame show "Open in a new tab" when the frame's CSP didn't cover them.
 - **Docked chrome:** once a host allowed the account and password pages welcomes a page, SHIP drops its own ways out of
   the dock ("Open in a new tab", its app tiles) and puts Sign out on My profile.
 - **Iframe:** the protocol's third-party sandbox set plus SHIP's `embed.sandbox` (`allow-downloads`, `allow-modals`), and
-  `allow="clipboard-write; publickey-credentials-get"`.
+  `allow="clipboard-write"`. SHIP's manifest asks for `clipboard-write` only (the copy buttons): it doesn't use passkeys yet.
+  The example manifest in [dock/](dock/example-dock-app.json) still lists `publickey-credentials-get` until Dock 1.1 updates
+  that copy.

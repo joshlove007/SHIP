@@ -740,6 +740,16 @@
         {
             var secrets = _state.Secrets.Select(entry => new SettingSecretChange(entry.Key, entry.Value)).ToList();
             var result = await SettingsApi.UpdateAsync(_user, details.Key, details.Version, JsonSerializer.SerializeToElement(_draft), secrets, CancellationToken.None);
+            // Saved is saved, even when the admin has moved on meanwhile: recorded, and the framing follows at once.
+            if (result.Value is { Saved: true, Section: { } written })
+            {
+                FramedAudit.Record(Embed, _user, $"saved the {details.Title} settings");
+                if (string.Equals(details.Key, DockPairing.Section, StringComparison.Ordinal))
+                {
+                    await RecordDockChangesAsync(details, written);
+                }
+            }
+
             if (IsStale(generation, details.Key))
             {
                 // The page shows another section now; its own load shows what was saved here.
@@ -751,12 +761,6 @@
                 case { Saved: true, Section: { } saved }:
                     View = View! with { Details = saved, Problem = null };
                     _draftFor = null;
-                    FramedAudit.Record(Embed, _user, $"saved the {details.Title} settings");
-                    if (string.Equals(details.Key, DockPairing.Section, StringComparison.Ordinal))
-                    {
-                        await RecordDockChangesAsync(details, saved);
-                    }
-
                     await PrepareSectionAsync();
                     Snackbar.Add("Saved. The changes apply right away.", Severity.Success);
                     break;

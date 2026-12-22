@@ -192,9 +192,16 @@
     }
   };
 
-  // What the host must be allowed for each kind of check, and what this page already may show without one.
+  const hintKept = (origin) => {
+    try {
+      return typeof document.cookie === 'string' && document.cookie.split(';').some((part) => part.trim() === `${HINT}=${encodeURIComponent(origin)}`);
+    } catch {
+      return false;
+    }
+  };
+
+  // What the host must be allowed for each kind of check.
   const checkLists = { console: () => strings(consoleOrigins), account: () => accountOrigins, 'account-console': () => accountConsoleOrigins };
-  const grants = (root.dataset.shipFrameGrants || '').split(' ').filter(Boolean);
 
   // Loads the page again (or, from the button page, the page itself) when the host is allowed it, so the browser checks
   // the host against that page's CSP: this grants nothing by itself. Once per page and minute, so it never loops. For the
@@ -207,7 +214,13 @@
       return false;
     }
 
+    // Pages that need the host hint only load again when both the once-a-minute note and the hint can be kept: otherwise
+    // the button page and the page would send the frame back and forth.
     const store = memory();
+    if (!store && kind !== 'console') {
+      return false;
+    }
+
     const key = `ship-frame-check:${kind}:${page}`;
     const last = store ? store.getItem(key) : null;
     if (last !== null && Date.now() - Number(last) < 60000) {
@@ -216,6 +229,9 @@
 
     store && store.setItem(key, String(Date.now()));
     setHint();
+    if (kind !== 'console' && !hintKept(origin)) {
+      return false;
+    }
     if (page === `${location.pathname}${location.search}`) {
       location.reload();
     } else {
@@ -315,10 +331,12 @@
       }
     },
 
-    // For an action this page can't do in a frame yet (a password reset for someone else on a console page): loads the
-    // page again when the host is allowed it (the CSP then names that host), so the action works here after the reload.
-    // False when the host isn't known to be allowed it, or the page was just loaded again for it.
-    upgrade: (kind) => typeof kind === 'string' && !grants.includes(kind) && reloadFor(kind, `${location.pathname}${location.search}`),
+    // For a guarded click in a browser that can't say whether the button was in sight (click-guard.js): the live page asks
+    // the person to confirm (a code from their authenticator app, or their current password). Resolves true when they did,
+    // false when not, and null when there's no live page to ask yet.
+    stepUp: () => (bridge
+      ? Promise.resolve(bridge.invokeMethodAsync('StepUpForGuard')).then((confirmed) => confirmed === true, () => false)
+      : Promise.resolve(null)),
 
     // The host's light or dark choice, for this page only: the palettes the server scoped to html[data-ship-host-theme]
     // take over, and SHIP's own theme cookie isn't touched.

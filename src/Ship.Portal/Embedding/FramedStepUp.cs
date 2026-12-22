@@ -11,20 +11,27 @@ namespace Ship.Portal.Embedding;
 /// <summary>
 /// Step-up inside a home portal's frame: before a sensitive change made there (a password reset for someone else, a change
 /// that needs a recent sign-in, removing an authenticator, new recovery codes), a person with an authenticator app also
-/// enters a current code from it, on top of the checks SHIP's own window makes. Whether the page is framed comes from how it
-/// was requested (Sec-Fetch-Dest, carried into the live page by the server), never from the browser later. A code counts for
-/// <see cref="Window"/> in this page, except where a fresh one is asked for. Pages outside a frame skip all of this.
+/// enters a current code from it, on top of the checks SHIP's own window makes. Where the browser can't say whether a
+/// guarded button is really in sight (no IntersectionObserver v2), every guarded click asks first: a code, or the current
+/// password for someone without an authenticator app (<see cref="ConfirmGuardedAsync"/>). Whether the page is framed comes
+/// from how it was requested (Sec-Fetch-Dest, carried into the live page by the server), never from the browser later. A
+/// confirmation counts for <see cref="Window"/> in this page, except where a fresh one is asked for. Pages outside a frame
+/// skip all of this.
 /// </summary>
 internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerClient broker, ClientAddress client, TimeProvider time)
 {
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(5);
 
+    /// <summary>How long a guarded click's confirmation also counts as the fresh one the change behind it asks for.</summary>
+    public static readonly TimeSpan GuardedFresh = TimeSpan.FromSeconds(30);
+
     private DateTimeOffset _until = DateTimeOffset.MinValue;
+    private DateTimeOffset _guarded = DateTimeOffset.MinValue;
 
     /// <summary>
     /// True when the change may go ahead: not framed, no authenticator to ask for, or a code from it checked out (now, or
-    /// within <see cref="Window"/> unless <paramref name="fresh"/>). False when it was cancelled or can't be checked: the
-    /// caller stops, and the person was told why.
+    /// within <see cref="Window"/> unless <paramref name="fresh"/>; a fresh one may be the code just given for the click
+    /// that started this). False when it was cancelled or can't be checked: the caller stops, and the person was told why.
     /// </summary>
     public async Task<bool> ConfirmAsync(ClaimsPrincipal user, EmbedStart? embed, IDialogService dialogs, bool fresh = false)
     {
@@ -35,11 +42,58 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
             return true;
         }
 
-        if (!fresh && time.GetUtcNow() < _until)
+        var now = time.GetUtcNow();
+        if (fresh ? now - _guarded < GuardedFresh : now < _until)
+        {
+            // A guarded click's confirmation is used up by the one change it started.
+            _guarded = DateTimeOffset.MinValue;
+            return true;
+        }
+
+        if (await ProofFor(user, dialogs) is not { } proof)
+        {
+            return false;
+        }
+
+        if (proof == StepUpProof.Password)
+        {
+            // No authenticator app: nothing more to ask for than SHIP's own window does.
+            return true;
+        }
+
+        return await AskAsync(user, dialogs, proof, guarded: false);
+    }
+
+    /// <summary>
+    /// For a guarded click where the browser can't prove the button was in sight: a code from the person's authenticator app,
+    /// or their current password when they have none. True when it checked out.
+    /// </summary>
+    public async Task<bool> ConfirmGuardedAsync(ClaimsPrincipal user, EmbedStart? embed, IDialogService dialogs)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        ArgumentNullException.ThrowIfNull(dialogs);
+        if (embed?.Framed != true)
         {
             return true;
         }
 
+        return await ProofFor(user, dialogs) is { } proof && await AskAsync(user, dialogs, proof, guarded: true);
+    }
+
+    /// <summary>Asks the broker whether the code or password is right for the person signed in.</summary>
+    public Task<BrokerResult<AuthenticatorStepUpResult>> VerifyAsync(ClaimsPrincipal user, StepUpProof proof, string value, CancellationToken cancellationToken) =>
+        broker.CallAsync<AuthenticatorStepUpResult>(
+            AuthenticatorOperations.StepUp,
+            proof == StepUpProof.Code
+                ? new AuthenticatorStepUpRequest(ShipClaims.ToSessionRequest(user), Code: value)
+                : new AuthenticatorStepUpRequest(ShipClaims.ToSessionRequest(user), Password: value),
+            cancellationToken,
+            clientAddress: client.Value);
+
+    // A code when the person has an authenticator app, else the password (which only the guard asks for). Null, after
+    // saying so, when that can't be found out.
+    private async Task<StepUpProof?> ProofFor(ClaimsPrincipal user, IDialogService dialogs)
+    {
         var mine = await authenticators.GetMineAsync(user, CancellationToken.None);
         if (mine.Value is not { } status || status.Unreadable)
         {
@@ -48,32 +102,36 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
                 "Confirm it's you",
                 "SHIP couldn't check your authenticator app just now, so this can't be done here. Try again, or open SHIP in its own window.",
                 yesText: "OK");
-            return false;
+            return null;
         }
 
-        if (!status.Enabled || !status.IsSet)
-        {
-            return true;
-        }
+        return status is { Enabled: true, IsSet: true } ? StepUpProof.Code : StepUpProof.Password;
+    }
 
+    private async Task<bool> AskAsync(ClaimsPrincipal user, IDialogService dialogs, StepUpProof proof, bool guarded)
+    {
         var dialog = await dialogs.ShowAsync<Components.Common.StepUpDialog>("Confirm it's you",
-            new DialogParameters<Components.Common.StepUpDialog> { { x => x.User, user } },
+            new DialogParameters<Components.Common.StepUpDialog> { { x => x.User, user }, { x => x.Proof, proof } },
             new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnEscapeKey = true });
         if (await dialog.Result is not { Canceled: false })
         {
             return false;
         }
 
-        if (!fresh)
+        var now = time.GetUtcNow();
+        _until = now + Window;
+        if (guarded)
         {
-            _until = time.GetUtcNow() + Window;
+            _guarded = now;
         }
 
         return true;
     }
+}
 
-    /// <summary>Asks the broker whether <paramref name="code"/> is a current, unused code from the person's own app.</summary>
-    public Task<BrokerResult<AuthenticatorStepUpResult>> VerifyAsync(ClaimsPrincipal user, string code, CancellationToken cancellationToken) =>
-        broker.CallAsync<AuthenticatorStepUpResult>(
-            AuthenticatorOperations.StepUp, new AuthenticatorConfirmRequest(ShipClaims.ToSessionRequest(user), code), cancellationToken, clientAddress: client.Value);
+/// <summary>What step-up asks the person for.</summary>
+public enum StepUpProof
+{
+    Code,
+    Password,
 }

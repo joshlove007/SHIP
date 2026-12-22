@@ -31,14 +31,21 @@ public static class AuthenticatorOperations
     public const string SignInSetup = "authenticator.signIn.setup";
 
     /// <summary>
-    /// <see cref="AuthenticatorConfirmRequest"/> → <see cref="AuthenticatorStepUpResult"/>: a current code from the signed-in
-    /// user's own app (not a recovery code), asked for again before a sensitive change made inside a home portal's frame.
-    /// Wrong codes count towards the same pause as signing in.
+    /// <see cref="AuthenticatorStepUpRequest"/> → <see cref="AuthenticatorStepUpResult"/>: asked before a sensitive change made
+    /// inside a home portal's frame. A current code from the signed-in user's own app (not a recovery code); or, only for
+    /// someone with no authenticator app, their current password. Wrong codes count towards the same pause as signing in,
+    /// wrong passwords like a wrong sign-in.
     /// </summary>
     public const string StepUp = "authenticator.stepUp";
 }
 
-/// <summary>A code checked for <see cref="AuthenticatorOperations.StepUp"/>.</summary>
+/// <summary>Payload of <see cref="AuthenticatorOperations.StepUp"/>: exactly one of a code or a password.</summary>
+public sealed record AuthenticatorStepUpRequest(SessionRequest Session, string? Code = null, string? Password = null)
+{
+    public override string ToString() => nameof(AuthenticatorStepUpRequest);
+}
+
+/// <summary>A code or password checked for <see cref="AuthenticatorOperations.StepUp"/>.</summary>
 /// <param name="CheckedAt">When the broker accepted it.</param>
 public sealed record AuthenticatorStepUpResult(DateTimeOffset CheckedAt);
 

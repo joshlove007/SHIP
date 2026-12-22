@@ -14,6 +14,8 @@
 @inject TimeProvider Time
 @inject IJSRuntime Browser
 @inject FrameHost FrameHost
+@inject FramedStepUp StepUp
+@inject IDialogService Dialogs
 
 @* SHIP's one slim row inside a portal's frame, instead of the top bar: SHIP's sections, search, "Open in a new tab", the
    theme and the account menu. Once a Dock host welcomes the page, frame.js hides it (CSS on html[data-ship-host]) and the
@@ -70,6 +72,9 @@
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
 
     /// <summary>This page's address (path and query).</summary>
     [Parameter, EditorRequired]
@@ -212,6 +217,18 @@
     /// </summary>
     [JSInvokable]
     public void HostWelcomed(string? hostOrigin) => FrameHost.Welcomed(hostOrigin);
+
+    /// <summary>
+    /// A guarded button was clicked in a browser that can't say whether it was really in sight (no IntersectionObserver v2):
+    /// the click only goes on once the person confirms with a code from their authenticator app, or their current password
+    /// when they have none (click-guard.js). False when they cancel, aren't signed in, or it can't be checked.
+    /// </summary>
+    [JSInvokable]
+    public async Task<bool> StepUpForGuard()
+    {
+        var user = (await AuthenticationState).User;
+        return user.Identity?.IsAuthenticated == true && await StepUp.ConfirmGuardedAsync(user, Embed ?? new EmbedStart(true), Dialogs);
+    }
 
     // Calls from the browser can overlap, so the limits are kept under a lock.
     private bool TryStartSearch()

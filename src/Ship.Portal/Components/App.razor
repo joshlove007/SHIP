@@ -6,7 +6,6 @@
       data-ship-dock-hosts="@(_framed ? DockHostsJson : null)" data-ship-console-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.ConsoleOrigins) : null)"
       data-ship-account-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.AccountOrigins) : null)"
       data-ship-account-console-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.AccountConsoleOrigins) : null)"
-      data-ship-frame-grants="@(_framed ? FrameGrants : null)"
       data-ship-app="@(_framed ? JsonSerializer.Serialize(new { id = DockEndpoints.AppId, name = Branding.Current.SiteName, version = DockEndpoints.AppVersion }) : null)">
 
 <head>
@@ -36,7 +35,7 @@
    without SHIP's top bar. *@
 <body data-enhance-nav="@(_framed ? "false" : null)">
     <Routes @rendermode="PageRenderMode" DarkMode="_dark" ThemeChosen="_themeChosen" Framed="_framed" ConsoleAllowed="_frame.ConsoleAllowed"
-            AccountAllowed="_frame.AccountAllowed" AccountConsoleAllowed="_frame.AccountConsoleAllowed" HostOrigin="_frame.HostOrigin" />
+            AccountAllowed="_frame.AccountAllowed" AccountConsoleAllowed="_frame.AccountConsoleAllowed" HostOrigin="@_frame.HostOrigin" />
     <ReconnectModal />
     <script src="@Assets["_framework/blazor.web.js"]"></script>
     <script src="@Assets["_content/MudBlazor/MudBlazor.min.js"]"></script>
@@ -82,9 +81,6 @@
             HttpContext.Response.Headers.Append("Vary", "Sec-Fetch-Dest, Sec-Fetch-Site, Cookie");
         }
     }
-
-    // What this frame may already show without asking the host again (frame.js reloads a page that needs more).
-    private string FrameGrants => string.Join(" ", new[] { _frame.ConsoleAllowed ? "console" : null, _frame.AccountAllowed ? "account" : null, _frame.AccountConsoleAllowed ? "account-console" : null }.OfType<string>());
 
     // Pages marked [ExcludeFromInteractiveRouting] (the error page) render as plain HTML.
     private IComponentRenderMode? PageRenderMode =>

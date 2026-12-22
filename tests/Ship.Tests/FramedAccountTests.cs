@@ -249,7 +249,6 @@ public class FramedAccountTests
         Assert.Equal($"'self' {Account}", AncestorsOf(Assert.Single(hinted.Headers.GetValues("Content-Security-Policy"))));
         Assert.False(hinted.Headers.Contains("X-Frame-Options"));
         var html = WebUtility.HtmlDecode(await hinted.Content.ReadAsStringAsync(Ct));
-        Assert.Contains("data-ship-frame-grants=\"account\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("data-ship-popup=", html, StringComparison.Ordinal);
         Assert.Contains("click-guard", html, StringComparison.Ordinal);
         // A host's own load of its frame never reads the hint (another portal's frame may have left it), nor a frame without one.
@@ -378,33 +377,78 @@ public class FramedAccountTests
         Assert.Equal(expected, MainLayout.FramedViewOf(path, new EmbedStart(true, console, account, both)).ToString());
 
     [Fact]
-    public void Someone_elses_password_is_set_in_a_frame_only_for_a_host_allowed_both()
+    public async Task Someone_elses_password_is_set_in_a_frame_only_after_a_welcome_from_a_host_allowed_both_and_only_while_it_still_is()
     {
-        Assert.True(OwnWindowDialog.SetsPasswordsHere(null, null));
-        Assert.True(OwnWindowDialog.SetsPasswordsHere(new EmbedStart(false), null));
-        Assert.False(OwnWindowDialog.SetsPasswordsHere(new EmbedStart(true, ConsoleAllowed: true, AccountAllowed: true), null));
-        Assert.True(OwnWindowDialog.SetsPasswordsHere(new EmbedStart(true, AccountConsoleAllowed: true), null));
-    }
-
-    [Fact]
-    public async Task A_welcome_from_a_paired_host_allowed_both_lets_the_frame_set_passwords_and_an_unknown_one_doesnt()
-    {
-        await using var portal = await StartAsync();
+        var file = new InMemoryPolicyFile(Policy);
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        var hosts = portal.Factory.Services.GetRequiredService<DockHosts>();
+        await hosts.RefreshNowAsync();
         using var scope = portal.Factory.Services.CreateScope();
         var host = scope.ServiceProvider.GetRequiredService<FrameHost>();
-        var framed = new EmbedStart(true, ConsoleAllowed: true);
+        // Even a page whose CSP only lets in hosts allowed both waits for the welcome (Dock 1.1 §12.2).
+        var framed = new EmbedStart(true, ConsoleAllowed: true, AccountAllowed: true, AccountConsoleAllowed: true);
 
+        Assert.True(OwnWindowDialog.SetsPasswordsHere(null, null));
+        Assert.True(OwnWindowDialog.SetsPasswordsHere(new EmbedStart(false), null));
+        Assert.False(OwnWindowDialog.SetsPasswordsHere(framed, host));
         Assert.False(host.Welcomed("https://stranger.example.com"));
         Assert.False(OwnWindowDialog.SetsPasswordsHere(framed, host));
         Assert.True(host.Welcomed(Both));
         Assert.True(OwnWindowDialog.SetsPasswordsHere(framed, host));
+        Assert.False(host.Welcomed(Account), "one welcome per page");
         Assert.Equal(Both, host.Origin);
 
-        // Once the page's CSP named the host, a welcome can't change it.
+        // The host loses the option: pages already open in it stop setting passwords too.
+        file.Edit(Policy.Replace("\"AllowConsole\": true, \"AccountPages\": true", "\"AllowConsole\": true", StringComparison.Ordinal));
+        await WaitForAsync(async () =>
+        {
+            await hosts.RefreshNowAsync();
+            return !OwnWindowDialog.SetsPasswordsHere(framed, host);
+        });
+
+        // A welcome from another host than the one the page's CSP named isn't taken.
         using var other = portal.Factory.Services.CreateScope();
         var checkedHost = other.ServiceProvider.GetRequiredService<FrameHost>();
         checkedHost.Start(new EmbedStart(true, HostOrigin: Console));
-        Assert.False(checkedHost.Welcomed(Both));
+        Assert.False(checkedHost.Welcomed(Account));
+        Assert.True(checkedHost.Welcomed(Console));
         Assert.False(OwnWindowDialog.SetsPasswordsHere(framed, checkedHost));
+    }
+
+    [Fact]
+    public async Task Pages_already_open_lose_what_a_host_was_allowed_once_the_pairing_changes()
+    {
+        var file = new InMemoryPolicyFile(Policy);
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        var hosts = portal.Factory.Services.GetRequiredService<DockHosts>();
+        await hosts.RefreshNowAsync();
+        var ancestors = portal.Factory.Services.GetRequiredService<FrameAncestors>();
+        var hinted = new EmbedStart(true, true, true, true, Both);
+
+        Assert.Equal("Shown", MainLayout.FramedViewOf("/admin/new/user", MainLayout.Still(hinted, ancestors)).ToString());
+
+        file.Edit(Policy.Replace("\"AllowConsole\": true, \"AccountPages\": true", "\"AllowConsole\": true", StringComparison.Ordinal));
+        await WaitForAsync(async () =>
+        {
+            await hosts.RefreshNowAsync();
+            return MainLayout.FramedViewOf("/admin/new/user", MainLayout.Still(hinted, ancestors)).ToString() == "AccountConsoleCheck";
+        });
+        Assert.Equal("Password", MainLayout.FramedViewOf("/password", MainLayout.Still(hinted, ancestors)).ToString());
+        Assert.Equal("Shown", MainLayout.FramedViewOf(UserPath, MainLayout.Still(hinted, ancestors)).ToString());
+    }
+
+    private static async Task WaitForAsync(Func<Task<bool>> done)
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            if (await done())
+            {
+                return;
+            }
+
+            await Task.Delay(50, Ct);
+        }
+
+        Assert.Fail("It didn't happen within five seconds.");
     }
 }
