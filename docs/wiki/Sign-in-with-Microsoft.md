@@ -59,11 +59,11 @@ consent for** your tenant, so nobody sees a consent prompt.
 
 ## 4. Certificate or client secret
 
-SHIP proves it's the registered app with a **certificate it creates itself**. The private key stays in the container's
-`/config/keys`; you only upload the public part.
+SHIP proves it's the registered app with a **certificate it creates itself** when you ask. The private key stays in the
+container's `/config/keys`; you only upload the public part.
 
-1. In SHIP, open **Settings › Sign in with Microsoft**. It shows the redirect URI, the certificate's thumbprint and
-   **Download certificate** (the first download creates the certificate).
+1. In SHIP, open **Settings › Sign in with Microsoft**. It shows the redirect URI and, the first time, **Create
+   certificate**. Press it and reload the page: it then shows the certificate's thumbprint and **Download certificate**.
 
    ![Sign in with Microsoft in Settings](images/settings-entra.png)
 

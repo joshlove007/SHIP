@@ -188,6 +188,10 @@ Beyond:
       and a "Finish setting up SHIP" card on Home. Setup needs no code from the home network (`Ship__Setup__RequireCode`,
       3410), offers Install it for me first, and finds the domain controller by DNS SRV and a /24 scan (3411, 3412).
       Still to come: the other C46 household extras (kid accounts are C47)
+- [~] Web hardening (#335): no GET changes anything. Starting Sign in with Microsoft and "I've saved them" after new
+      recovery codes are form posts with antiforgery (loading the codes page only looks, so a framed load can't use them
+      up), and the Entra certificate is made only by Settings' Create certificate. Over https the session, second-step,
+      Microsoft flow and antiforgery cookies are `__Host-` cookies, so sibling hosts can't toss them (one sign-out on upgrade)
 
 ## Known issues (from review)
 
@@ -287,7 +291,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Profile writes as the user (S4U) with broker fallback; photo upload
 - [ ] Admin console: reset rejections (0000052D), must-change on a never-expires account, atomic enable/disable
 - [ ] Settings: policy.json write keeps its ACL, file watcher, pickers, SMTP password file with endpoint binding
-- [ ] People search as the user; Entra sign-in end to end with the real tenant
+- [ ] People search as the user; Entra sign-in end to end with the real tenant (the form post's page going on to
+      Microsoft, from a framed sign-in's popup too, and `__Host-` cookies behind the proxy)
 - [ ] One-paste installer, upgrade, uninstall from a real release
 - [ ] Install it for me: HTTPS listener with an enterprise CA certificate, with a self-signed one (confirm the thumbprint),
       HTTP with encryption, a wrong password, NTLM blocked; from the Linux container (managed NTLM)

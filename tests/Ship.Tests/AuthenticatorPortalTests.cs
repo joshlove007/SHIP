@@ -187,15 +187,37 @@ public partial class AuthenticatorPortalTests
 
         using var finished = await PostCodeAsync(browser, "/signin/setup", CurrentCode(secret));
         Assert.Equal("/signin/recovery-codes?returnUrl=%2Fme", finished.Headers.Location?.OriginalString);
-        var codes = await browser.GetStringAsync(new Uri(finished.Headers.Location!.OriginalString, UriKind.Relative), ct);
-        var again = await browser.GetStringAsync(new Uri(finished.Headers.Location!.OriginalString, UriKind.Relative), ct);
+        var page = new Uri(finished.Headers.Location!.OriginalString, UriKind.Relative);
+        var codes = await browser.GetStringAsync(page, ct);
+        // Loading the page again (or another page pointing a frame at it) doesn't use the codes up, and neither does a post
+        // without the page's antiforgery token.
+        var again = await browser.GetStringAsync(page, ct);
+        using var withoutToken = new FormUrlEncodedContent(new Dictionary<string, string> { ["returnUrl"] = "/me" });
+        using var forged = await browser.PostAsync(new Uri("/auth/signin/recovery-codes", UriKind.Relative), withoutToken, ct);
+        var afterForged = await browser.GetStringAsync(page, ct);
 
         Assert.Equal(10, RecoveryCode().Count(codes));
-        Assert.Contains("href=\"/me\"", codes, StringComparison.Ordinal);
-        // The theme button posts and reloads the page, which would lose the codes, so it isn't offered there.
+        Assert.Equal(RecoveryCode().Matches(codes).Select(match => match.Value), RecoveryCode().Matches(again).Select(match => match.Value));
+        Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
+        Assert.Equal(10, RecoveryCode().Count(afterForged));
+        Assert.Contains("<form method=\"post\" action=\"/auth/signin/recovery-codes\">", codes, StringComparison.Ordinal);
+        Assert.Contains("name=\"returnUrl\" value=\"/me\"", codes, StringComparison.Ordinal);
+        // The theme button posts and reloads the page, so it isn't offered there.
         Assert.DoesNotContain("action=\"/theme\"", codes, StringComparison.Ordinal);
-        Assert.Equal(0, RecoveryCode().Count(again));
         Assert.True(_files.Files.ContainsKey(FakeDirectory.Josh.Sid));
+
+        // "I've saved them" lets go of them.
+        using var withToken = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(afterForged),
+            ["returnUrl"] = "/me",
+        });
+        using var saved = await browser.PostAsync(new Uri("/auth/signin/recovery-codes", UriKind.Relative), withToken, ct);
+        var afterSaved = await browser.GetStringAsync(page, ct);
+
+        Assert.Equal("/me", saved.Headers.Location?.OriginalString);
+        Assert.Equal(0, RecoveryCode().Count(afterSaved));
+        Assert.Contains("The recovery codes were already shown", afterSaved, StringComparison.Ordinal);
     }
 
     [Fact]
