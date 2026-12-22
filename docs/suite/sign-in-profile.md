@@ -1,0 +1,186 @@
+# Suite sign-in profile
+
+**Version 1, 2026-12-22.** Apache-2.0, like the Dock protocol.
+
+This is the shared rulebook for how the apps in Josh's suite sign people in: SHIP, HomePort, Rigging, and any app that
+wants to join. Each app keeps its own sign-in code; this document and [`sign-in-vectors.json`](sign-in-vectors.json)
+are what they share. Every app SHOULD run the vectors in its own tests, so the apps agree on what "valid" means without
+sharing a library.
+
+Keywords MUST, SHOULD and MAY are as in RFC 2119.
+
+## 1. Which ways to sign in
+
+| Way | When | Notes |
+|---|---|---|
+| **OpenID Connect** (SHIP, Entra ID, others) | The preferred way, everywhere | §2. SHIP is the preferred provider for directory accounts once its provider is live |
+| **Local break-glass admin** | Every app has one | §5. For when the provider or directory is down |
+| **LDAP password sign-in** | Standalone installs with no provider | §4. **Off by default.** Every app that takes directory passwords is one more place a compromise can collect them, and an LDAP bind can't prove a second factor |
+
+An app that offers several ways MUST key accounts by provider and subject (§2.4), never by a name or email that two
+ways could share.
+
+## 2. OpenID Connect
+
+### 2.1 Flow
+
+- Authorization code flow with **PKCE S256** (RFC 7636). No implicit flow, no hybrid flow, no resource owner password
+  grant, and never `plain` PKCE.
+- A fresh, unguessable `state` and `nonce` for every sign-in, kept server-side or in an encrypted, short-lived cookie,
+  and single use.
+- Redirect URIs are registered exactly: https only (http only for loopback during development), with no wildcards.
+- Confidential clients authenticate to the token endpoint. Prefer `private_key_jwt` where the provider supports it,
+  because then no shared secret exists. Otherwise use a client secret from a file or a secret store, never from a
+  command line or the image.
+- Discovery (`/.well-known/openid-configuration`) and the JWKS are fetched over https. The app caches them, and on an
+  unknown `kid` it refreshes at most once a minute.
+
+### 2.2 Checking the ID token
+
+After the signature checks out against the provider's JWKS, the app MUST check all of the following, in any order. The
+`idToken` vectors cover each rule.
+
+| Rule | Reject with |
+|---|---|
+| `alg` is the provider's signing algorithm (RS256 for SHIP and Entra). Never `none`, never an HMAC algorithm | `algorithm` |
+| `iss` equals the configured issuer **exactly**: no trailing-slash or case tolerance | `issuer` |
+| `aud` is the client id, or an array containing it, and every other value in it is an audience the app explicitly trusts (none by default; OIDC Core §3.1.3.7) | `audience` |
+| If `aud` has more than one value, `azp` is present and equals the client id | `azp` |
+| `exp` is after now, minus at most 60 s of clock skew | `expired` |
+| `iat` is not after now plus 60 s | `issued-in-future` |
+| `nbf`, if present, is not after now plus 60 s | `not-yet-valid` |
+| `nonce` is present and equals the one sent | `nonce` |
+| `sub` is present and not empty | `subject` |
+| When the app sent `max_age`: `auth_time` is present, and now − `auth_time` ≤ `max_age` + 60 s | `auth-time` |
+| For an admin sign-in (§2.3): proof of a second factor | `mfa-required` |
+
+### 2.3 Admins need a second factor
+
+A sign-in that grants an app's admin role MUST prove a second factor:
+- `acr` equals `mfa` (SHIP's value), **or**
+- `amr` contains `mfa` (RFC 8176, which Entra uses).
+
+The app SHOULD ask for it rather than just check it: `acr_values=mfa` for SHIP, and a Conditional Access policy or
+`claims` request for Entra. For Entra, `amr` only appears after it's enabled in the app registration's manifest.
+
+A sign-in without that proof MAY still get a non-admin role. The app then offers "Sign in again with your second
+factor" for admin pages, rather than failing the whole sign-in.
+
+### 2.4 Accounts and claims
+
+- An account is identified by **(`iss`, `sub`)**. For SHIP, `sub` is the account's `objectGUID` (§6), stable across
+  renames and moves.
+- `preferred_username`, `upn`, `email` and `name` are for display, and for matching **only** when the admin links an
+  existing local account once, by hand.
+- An email address is never used to link or create accounts unless `email_verified` is `true`. SHIP sends `false`
+  unless its admin opted in, because nobody verifies AD's `mail`.
+
+### 2.5 Groups and roles
+
+The `groupMapping` vectors cover this.
+- The app maps groups to its roles through a table its admin sets, **one table per source**: per provider issuer
+  (group names from SHIP; group object ids from an Entra tenant), and one for LDAP sign-in. A value from one source is
+  only ever looked up in that source's table, so a group someone can name in one source never matches an entry meant
+  for another.
+- Values compare with **ASCII-only case-insensitivity**: `A`-`Z` equal `a`-`z`, and every other character must match
+  exactly. There's no trimming, no Unicode case folding and no normalization. That's the same in every language, and
+  it never lets a look-alike character (a soft hyphen, a zero-width space, the Kelvin sign U+212A, the long s U+017F)
+  match.
+  Admins type non-ASCII group names into the table with the same case the directory uses. Never use a culture-aware
+  comparer, a collation or Unicode case folding. Entra ids are GUIDs, so this is plain case-insensitive hex.
+- With several matches, the **highest** role wins, by the app's own role order.
+- **Fail closed:** no `groups` claim, an empty one, SHIP's `_ship_groups_truncated: true`, or Entra's group overage
+  (`_claim_names.groups`, or `hasgroups: true`) all mean **no mapped role**.
+  - The app says why ("Too many groups to read; ask your admin"), and never treats a missing or cut list as "no
+    restrictions".
+  - An app MAY resolve Entra's overage through Microsoft Graph, with its own permission.
+- SHIP only sends groups in the client's `GroupClaimFilter`, so an app sees only the groups its admin allowed.
+
+### 2.6 Sessions and sign-out
+
+- The app's session lasts at most as long as its own policy. It re-checks with the provider (`prompt=none`) at least
+  every 8 hours, and ends the session when that fails with `login_required` or the account is gone.
+- **RP-initiated logout:** the app's "Sign out" ends its own session, then sends the browser to the provider's
+  `end_session_endpoint` with `id_token_hint` and a registered `post_logout_redirect_uri`.
+- **Back-channel logout:** if the app registers a back-channel URI, it validates every logout token (the
+  `logoutToken` vectors) and ends every session that matches `sid`, or every session of `sub` when there's no `sid`.
+
+| Rule for a logout token | Reject with |
+|---|---|
+| Signature, `alg`, `iss` and `aud` as in §2.2 | `algorithm`, `issuer`, `audience` |
+| `exp` is present and after now, minus at most 60 s (Back-Channel Logout §2.4 requires it) | `expired` |
+| `iat` is not after now plus 60 s, and not older than 300 s | `issued-in-future`, `too-old` |
+| `jti` is present and not seen before (keep seen values for at least 10 minutes) | `replay` |
+| `events` is an object containing `http://schemas.openid.net/event/backchannel-logout` | `events` |
+| `sub` or `sid` is present | `subject` |
+| `nonce` is **absent** | `nonce` |
+
+## 3. PKCE
+
+`code_verifier`: 43 to 128 characters from `A-Z a-z 0-9 - . _ ~`, with at least 256 bits of randomness.
+`code_challenge = BASE64URL(SHA256(ASCII(code_verifier)))`, without padding. The `pkce` vector is RFC 7636's own
+example.
+
+## 4. LDAP password sign-in (standalone installs only)
+
+- **Off by default**, and the admin's choice. The settings page says that the app will see directory passwords, and
+  that LDAP can't prove a second factor, so admin roles from LDAP sign-in need the app's own second factor (TOTP).
+- **LDAPS** (or StartTLS) only, never plain LDAP. Trust the directory's **CA certificate** (for AD, the AD CS root),
+  pinned in the app's settings, rather than the server's leaf certificate, which renews. The server name is checked.
+- **Bind as the user.** Validate the password by binding as that person, never by comparing hashes. A search account,
+  if one is needed to find the user, is read-only and holds no other rights.
+- **Never bind with an empty password.** RFC 4513 §5.1.2 treats a name with an empty password as an "unauthenticated"
+  bind. It says servers SHOULD refuse those and clients SHOULD disallow empty passwords, but servers such as Active
+  Directory accept the bind anyway, so it "succeeds" without checking anything. Refuse it before contacting the
+  server, whatever the server does (`empty-password` in the `ldapBind` vectors).
+- **Escape everything you build** (`ldapFilterEscape` and `ldapDnEscape` vectors):
+  - values inside a search filter with RFC 4515 (`\` `*` `(` `)` and NUL, as `\5c` `\2a` `\28` `\29` `\00`);
+  - values inside a DN with RFC 4514.
+- **Failures look the same:** an unknown user, a wrong password, a disabled account and an expired password give the
+  same "That didn't work" answer and take similar time. Per-account and per-address throttling apply as for any
+  sign-in.
+- Group membership comes from the directory (`memberOf`, or AD's `tokenGroups` for nested groups), mapped as in §2.5.
+
+## 5. Local break-glass admin
+
+- One local admin, created at setup, for when the provider or directory is down.
+- It requires the app's own second factor (TOTP), and by default works only from the local network (the app's LAN
+  ranges, judged from the trusted-proxy rules).
+- Every use is audited and raises the app's security alert. The password is long, random and kept in the owner's
+  password manager.
+- It isn't a daily account. Apps SHOULD show a banner while it's signed in.
+
+## 6. objectGUID as text
+
+When an app writes an AD `objectGUID` as text (SHIP's `sub`, Dock's `subject.id`), it uses the 36-character lower-case
+form, in the byte order Windows and .NET (`new Guid(byte[])`) use: the first three groups are little-endian. The
+`objectGuid` vectors show it.
+
+## 7. Using the vectors
+
+[`sign-in-vectors.json`](sign-in-vectors.json) holds the cases. Every section lists its fixed inputs, then cases with
+an expected result:
+- `accept`;
+- `reject` with the reason token from the tables above;
+- `attempt` (an LDAP bind that goes ahead);
+- for group mapping, the `role` (or `null`) and whether the list was `truncated`;
+- or an exact output.
+
+Each case fails at most one rule, so the reason is unambiguous.
+
+**How a case combines with its section's `base`:**
+- `header` and `claims` merge **one level deep**: each key the case lists replaces the base's value **whole** (arrays
+  and objects aren't merged further), and a key set to `null` is **removed**.
+- `admin: true` means the sign-in would grant an admin role (§2.3).
+- `maxAge` is the `max_age` the app sent, or `null` for none.
+- In `groupMapping`, `issuer` is the source (`context.defaultIssuer` when absent; `ldap` for LDAP sign-in), and the
+  case is looked up in that source's table in `context.maps`.
+- Context fields: `trustedAudiences` are the extra audiences the app trusts (§2.2); `seenJti` are logout-token ids
+  already used (§2.6).
+
+Signatures aren't part of the vectors; each app tests its JWKS handling with its own keys. SHIP's tests check the LDAP,
+DN and objectGUID vectors against SHIP's own code.
+
+## Changes
+
+- **1** (2026-12-22): first version.
