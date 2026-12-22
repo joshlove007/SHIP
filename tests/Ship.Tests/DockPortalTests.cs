@@ -277,6 +277,7 @@ public class DockPortalTests
     [InlineData("/register")]
     [InlineData("/set-password?token=abc")]
     [InlineData("/signin/code")]
+    [InlineData("/signin?error=admin_reauth_required&returnUrl=%2Fme")]
     public async Task Pages_that_take_a_password_are_never_framed_and_a_frame_gets_a_button_that_opens_them_in_a_popup(string path)
     {
         using var factory = new PortalFactory(("Ship:Hosting:FrameAncestors:0", Configured));
@@ -300,7 +301,9 @@ public class DockPortalTests
         if (path.StartsWith("/signin", StringComparison.Ordinal))
         {
             // Sign-in in the popup ends on the page that tells the frame; the frame then goes where sign-in was meant to lead.
-            Assert.Contains($"href=\"/signin?returnUrl={Uri.EscapeDataString(DockRoutes.PopupDonePath)}&ship-popup=1\"", html, StringComparison.Ordinal);
+            // Its own parameters come along (a sign-in asked for again still makes Microsoft ask again).
+            var error = path.Contains("error=", StringComparison.Ordinal) ? "error=admin_reauth_required&" : string.Empty;
+            Assert.Contains($"href=\"/signin?{error}returnUrl={Uri.EscapeDataString(DockRoutes.PopupDonePath)}&ship-popup=1\"", html, StringComparison.Ordinal);
             Assert.Contains(path == "/signin/code" ? "data-ship-popup=\"/\"" : "data-ship-popup=\"/me\"", html, StringComparison.Ordinal);
         }
     }

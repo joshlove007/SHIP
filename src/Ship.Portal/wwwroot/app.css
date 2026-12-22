@@ -5050,10 +5050,25 @@ html .ship-query-run:focus-visible {
   }
 }
 
-html[data-ship-host] .ship-framed-bar,
-html[data-ship-dock-pending] .ship-framed-bar,
 .ship-framed-foot {
   display: none;
+}
+
+/* Hidden rather than removed: SHIP's own search lives in the row, and Ctrl+K still opens it when the host doesn't take
+   the shortcut. */
+html[data-ship-host] .ship-framed-bar,
+html[data-ship-dock-pending] .ship-framed-bar {
+  visibility: hidden;
+  height: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+}
+
+html[data-ship-host] .ship-framed-bar :is(.ship-palette, .ship-palette-backdrop),
+html[data-ship-dock-pending] .ship-framed-bar :is(.ship-palette, .ship-palette-backdrop) {
+  visibility: visible;
 }
 
 /* "Continue in a new window" and "Close this window" in a popup: shown by frame.js. */

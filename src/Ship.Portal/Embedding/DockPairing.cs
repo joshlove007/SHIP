@@ -40,7 +40,8 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
         return ChangeAsync(user, list =>
         {
             list.RemoveAll(host => IsOrigin(host, request.Origin));
-            list.Add(entry);
+            // A copy each time: a retry after a conflict builds a new list.
+            list.Add((JsonObject)entry.DeepClone());
             return true;
         }, cancellationToken);
     }

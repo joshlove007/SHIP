@@ -36,15 +36,15 @@ public class DockScriptTests
           close() { channels.splice(channels.indexOf(this), 1); }
         }
 
-        const makePage = ({ framed = true, dataset = {}, search = '', pathname = '/me', bar = {}, elements = {}, opener = null, top = null }) => {
+        const makePage = ({ framed = true, dataset = {}, search = '', hash = '', pathname = '/me', bar = {}, elements = {}, opener = null, top = null, session = {} }) => {
           const listeners = {};
           const docListeners = {};
           const posted = [];
           const parent = { postMessage: (data, origin) => posted.push({ data: JSON.parse(JSON.stringify(data)), origin }) };
-          const storage = new Map();
+          const storage = new Map(Object.entries(session));
           const store = { getItem: (k) => storage.has(k) ? storage.get(k) : null, setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) };
           const location = {
-            origin: 'https://ship.example.com', pathname, search, assigned: null, reloaded: 0,
+            origin: 'https://ship.example.com', pathname, search, hash, assigned: null, reloaded: 0,
             assign(path) { this.assigned = path; }, reload() { this.reloaded += 1; },
           };
           const barElement = { dataset: Object.assign({ shipSignedIn: 'true', shipSections: '[]', shipCurrent: '', shipBadge: 'null', shipPath: pathname }, bar) };
@@ -319,7 +319,8 @@ public class DockScriptTests
     public void A_password_page_opens_in_a_popup_and_the_frame_carries_on_when_the_popup_says_so_on_the_channel_even_without_an_opener()
     {
         RunInNode(Page + """
-            const link = { dataset: { shipPopup: '/me' }, getAttribute: () => '/signin?returnUrl=%2Fauth%2Fpopup-done&ship-popup=1' };
+            const link = { dataset: { shipPopup: '/me' }, href: '/signin?returnUrl=%2Fauth%2Fpopup-done&ship-popup=1',
+              getAttribute() { return this.href; }, setAttribute(name, value) { this[name] = value; } };
             const reload = { hidden: true };
             const frame = docked({ pathname: '/in-own-window', elements: { 'a[data-ship-popup]': link, '[data-ship-popup-reload]': reload } });
             let prevented = false;
@@ -328,6 +329,21 @@ public class DockScriptTests
             assert.deepStrictEqual(frame.window.opened.map((popup) => popup.url), ['/signin?returnUrl=%2Fauth%2Fpopup-done&ship-popup=1']);
             assert.ok(prevented, 'the popup opened, so the link does nothing more');
             assert.strictEqual(reload.hidden, false, '"Finished? Reload" shows');
+
+            // A set-password link keeps its token (in the fragment) in the popup and in the new-tab fallback.
+            const tokenLink = { dataset: { shipPopup: '/' }, href: '/set-password?ship-popup=1',
+              getAttribute() { return this.href; }, setAttribute(name, value) { this[name] = value; } };
+            const withToken = docked({ pathname: '/in-own-window', hash: '#t=abc', elements: { 'a[data-ship-popup]': tokenLink, 'a[data-ship-popup][href]': tokenLink } });
+            assert.strictEqual(tokenLink.href, '/set-password?ship-popup=1#t=abc');
+            const tokenTarget = Object.assign(new withToken.context.Element(), { closest: (selector) => selector.includes('a[data-ship-popup]') ? tokenLink : null });
+            withToken.docListeners.click.forEach((handler) => handler({ button: 0, target: tokenTarget, preventDefault: () => {} }));
+            assert.deepStrictEqual(withToken.window.opened.map((popup) => popup.url), ['/set-password?ship-popup=1#t=abc']);
+
+            // Asked to sign in again right after a finished popup (a portal on another site): say so.
+            const crossSite = { hidden: true };
+            docked({ pathname: '/in-own-window', session: { 'ship-popup-finished': String(now - 5000) },
+              elements: { 'a[data-ship-popup][href]': link, '[data-ship-popup-cross-site]': crossSite } });
+            assert.strictEqual(crossSite.hidden, false);
             """);
         // The popup's last page, with no opener (COOP cut it off), tells the frame on the channel and closes.
         RunInNode(Page + """

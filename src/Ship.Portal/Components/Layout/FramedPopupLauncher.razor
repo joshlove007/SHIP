@@ -10,6 +10,12 @@
         <a class="ship-auth-button ship-framed-open" href="@PopupUrl" target="_blank" data-ship-popup="@FrameReturn">@Button</a>
         <p class="ship-auth-muted ship-framed-popup-note">When you're done there, this page carries on by itself.</p>
         <button type="button" class="ship-popup-close" data-ship-popup-reload hidden>Finished? Reload</button>
+        @* frame.js shows this when the page is still asking right after a finished popup: the browser keeps SHIP's sign-in
+           out of a portal on another site. *@
+        <div class="ship-auth-alert ship-auth-alert-info mt-3" role="status" data-ship-popup-cross-site hidden>
+            Still asked to sign in? This portal is probably on a different site from SHIP, so your browser keeps SHIP's sign-in
+            out of it. <a href="@FrameReturn" target="_blank" rel="noopener">Open SHIP in a new tab</a> instead.
+        </div>
     </ChildContent>
 </AuthShell>
 
@@ -30,10 +36,28 @@
 
     private string Button => IsSignIn ? "Sign in" : "Continue in a new window";
 
-    // Sign-in ends on the popup's last page, which tells this frame; the other pages tell it from their success state.
-    private string PopupUrl => IsSignIn
-        ? $"{ShipAuthentication.SignInPath}?returnUrl={Uri.EscapeDataString(Ship.Portal.Embedding.DockRoutes.PopupDonePath)}&{Ship.Portal.Embedding.DockRoutes.PopupParameter}=1"
-        : $"{CurrentPath}{(CurrentPath.Contains('?', StringComparison.Ordinal) ? "&" : "?")}{Ship.Portal.Embedding.DockRoutes.PopupParameter}=1";
+    // Sign-in ends on the popup's last page, which tells this frame; the other pages tell it from their success state. The
+    // page's own parameters come along (a sign-in asked for again, for example, still makes Microsoft ask again).
+    private string PopupUrl
+    {
+        get
+        {
+            var query = CurrentPath.IndexOf('?', StringComparison.Ordinal);
+            var kept = (query < 0 ? new Dictionary<string, Microsoft.Extensions.Primitives.StringValues>() : QueryHelpers.ParseQuery(CurrentPath[query..]))
+                .Where(pair => !(IsSignIn && pair.Key.Equals("returnUrl", StringComparison.OrdinalIgnoreCase)) &&
+                               !pair.Key.Equals(Ship.Portal.Embedding.DockRoutes.PopupParameter, StringComparison.OrdinalIgnoreCase))
+                .SelectMany(pair => pair.Value.Select(value => new KeyValuePair<string, string?>(pair.Key, value)))
+                .ToList();
+            if (IsSignIn)
+            {
+                kept.Add(new("returnUrl", Ship.Portal.Embedding.DockRoutes.PopupDonePath));
+            }
+
+            kept.Add(new(Ship.Portal.Embedding.DockRoutes.PopupParameter, "1"));
+            // Any step of signing in starts again at the sign-in page itself.
+            return (IsSignIn ? ShipAuthentication.SignInPath : query < 0 ? CurrentPath : CurrentPath[..query]) + QueryString.Create(kept);
+        }
+    }
 
     // Where this frame goes once the popup is done: where sign-in was meant to lead, else Home.
     private string FrameReturn

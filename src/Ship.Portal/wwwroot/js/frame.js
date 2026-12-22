@@ -321,10 +321,30 @@
   // popup blockers step in), and this frame goes on once the popup says it's done. A blocked popup leaves the link's own
   // target=_blank: a new tab, which tells this frame the same way.
   let popup = null;
+  const FINISHED = 'ship-popup-finished';
   const finish = () => {
     const link = document.querySelector('a[data-ship-popup]');
+    const store = memory();
+    store && store.setItem(FINISHED, String(Date.now()));
     location.assign(link && localPath(link.dataset.shipPopup) ? localPath(link.dataset.shipPopup) : '/');
   };
+
+  // A page's own fragment goes along to the popup (a set-password link carries its token there), on the new-tab fallback too.
+  const launcher = document.querySelector('a[data-ship-popup][href]');
+  if (launcher && location.hash) {
+    launcher.setAttribute('href', `${launcher.getAttribute('href').split('#')[0]}${location.hash}`);
+  }
+
+  // Asked to sign in again right after a popup said it was done: on a portal on another site the browser keeps SHIP's
+  // session cookie out of the frame, so say so and offer SHIP in its own tab.
+  const finishedAt = memory() ? Number(memory().getItem(FINISHED)) : 0;
+  if (finishedAt) {
+    memory().removeItem(FINISHED);
+    const crossSite = document.querySelector('[data-ship-popup-cross-site]');
+    if (crossSite && launcher && Date.now() - finishedAt < 60000) {
+      crossSite.hidden = false;
+    }
+  }
   try {
     const channel = new BroadcastChannel(AUTH_CHANNEL);
     channel.onmessage = (event) => {
@@ -355,12 +375,14 @@
       return;
     }
 
-    const href = localPath(link.getAttribute('href'));
+    const raw = link.getAttribute('href') || '';
+    const href = localPath(raw.split('#')[0]);
     if (!href) {
       return;
     }
 
-    popup = window.open(href, 'ship-popup', 'popup,width=520,height=760');
+    const hash = raw.includes('#') ? raw.slice(raw.indexOf('#')) : '';
+    popup = window.open(`${href}${hash}`, 'ship-popup', 'popup,width=520,height=760');
     if (popup) {
       event.preventDefault();
     }

@@ -71,14 +71,31 @@ internal sealed partial class DockHosts(BrokerClient broker, TimeProvider time, 
         }
     }
 
-    /// <summary>Forgets the list's age, so the next request asks the broker (after a pairing changed it).</summary>
-    public Task RefreshNowAsync()
+    /// <summary>
+    /// Reads the list again after a pairing changed it: a read already running may have started before the change, so it's
+    /// waited for and then a new one is made.
+    /// </summary>
+    public async Task RefreshNowAsync()
     {
+        Task? running;
         lock (_gate)
         {
-            _tried = DateTimeOffset.MinValue;
-            return StartRefresh();
+            running = _refresh;
         }
+
+        if (running is not null)
+        {
+            await running;
+        }
+
+        Task fresh;
+        lock (_gate)
+        {
+            fresh = _refresh ??= Task.Run(RefreshAsync);
+            _tried = time.GetUtcNow();
+        }
+
+        await fresh;
     }
 
     // Called under the lock. Task.Run so the refresh never finishes inside it.
