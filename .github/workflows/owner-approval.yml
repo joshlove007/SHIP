@@ -4,8 +4,11 @@ name: Owner approval
 # requests from the repository owner (and Dependabot). Anyone else's pull request also needs the
 # owner's own approval on its latest commit before this check passes.
 #
-# pull_request_target runs this file from the default branch, so a pull request can't change the
-# rules for itself. Nothing from the pull request is checked out or executed.
+# pull_request_target runs this file from the default branch, but pull_request_review runs the pull
+# request's own copy. So .github/ is in CODEOWNERS and the ruleset requires a code owner's review,
+# which stops a pull request from changing this check to pass itself. That review can't be Copilot's,
+# so the owner's own .github/ changes merge through the admin bypass, and Dependabot's Actions updates
+# need the owner's approval (or the bypass). Nothing from the pull request is checked out or executed.
 
 on:
   pull_request_target:
@@ -34,7 +37,7 @@ jobs:
         run: |
           case "$AUTHOR" in
             "$OWNER" | "dependabot[bot]")
-              echo "Opened by $AUTHOR, so a Copilot approval is enough."
+              echo "Opened by $AUTHOR, so a Copilot approval is enough for this check (changes under .github/ also need a code owner's review)."
               exit 0
               ;;
           esac
