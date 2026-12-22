@@ -669,9 +669,18 @@ else
         }
 
         var action = state.Action;
-        if (await RunAsync((user, id) => Helpdesk.RunAsync(user, id, action, CancellationToken.None), updated => updated) is { Value: not null })
+        // Recorded as soon as it's done, even if the page has moved on to someone else meanwhile.
+        if (await RunAsync(async (user, id) =>
+            {
+                var done = await Helpdesk.RunAsync(user, id, action, CancellationToken.None);
+                if (done.Value is not null)
+                {
+                    FramedAudit.Record(Embed, user, $"{ActionName(action).ToLowerInvariant()} for {card.Summary.SamAccountName} at the helpdesk");
+                }
+
+                return done;
+            }, updated => updated) is { Value: not null })
         {
-            FramedAudit.Record(Embed, (await AuthenticationState).User, $"{ActionName(action).ToLowerInvariant()} for {card.Summary.SamAccountName} at the helpdesk");
             Snackbar.Add(action switch
             {
                 HelpdeskAction.Unlock => "Unlocked. They can sign in again now.",
@@ -770,7 +779,17 @@ else
         var typed = mode == HelpdeskResetMode.Typed ? _typed : null;
         var mustChange = _mustChange || card.Reset?.MustChangeRequired == true;
         var unlock = mode != HelpdeskResetMode.Link && _unlock && WantsUnlock(card);
-        var result = await RunAsync((user, id) => Helpdesk.ResetPasswordAsync(user, id, mode, typed, mustChange, unlock, CancellationToken.None), value => value.User);
+        var result = await RunAsync(async (user, id) =>
+        {
+            var reset = await Helpdesk.ResetPasswordAsync(user, id, mode, typed, mustChange, unlock, CancellationToken.None);
+            // Recorded as soon as it's done, even if the page has moved on to someone else meanwhile.
+            if (reset.Value is not null)
+            {
+                FramedAudit.Record(Embed, user, $"reset the password of {card.Summary.SamAccountName} at the helpdesk");
+            }
+
+            return reset;
+        }, value => value.User);
         if (result is null)
         {
             return;
@@ -778,7 +797,6 @@ else
 
         if (result.Value is { } done)
         {
-            FramedAudit.Record(Embed, (await AuthenticationState).User, $"reset the password of {card.Summary.SamAccountName} at the helpdesk");
             _resetting = false;
             _typed = null;
             _refusal = null;
