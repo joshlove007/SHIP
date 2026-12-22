@@ -63,7 +63,7 @@ Counters start again at 0 when the portal restarts.
 
 ## Docking (contract version 2)
 
-SHIP implements **Dock protocol 1, revision 1.0** (wire version 1) as an app: a home portal that implements the
+SHIP implements **Dock protocol 1, revision 1.0.1** (wire version 1) as an app: a home portal that implements the
 protocol (a Dock host, for example HomePort) can show SHIP as one of its tabs. The protocol, the manifest schema and SHIP's
 own manifest as an example are in [dock/](dock/protocol.md), unchanged from the protocol's canonical copy.
 

@@ -84,14 +84,18 @@ internal sealed record DockPairingRequest(string Origin, string Name, Uri Return
 
     public override string ToString() => $"{nameof(DockPairingRequest)} {{ Origin = {Origin} }}";
 
-    /// <summary>Text as §6 asks: no controls, bidi overrides or zero-width characters, whitespace collapsed; null when too long.</summary>
+    /// <summary>
+    /// Text as §6 asks: tab, LF and CR become a space; other controls, bidi overrides and zero-width characters are removed
+    /// (before whitespace is mapped, since .NET counts VT, FF and NEL as whitespace); whitespace collapsed; null when too long.
+    /// </summary>
     internal static string? Clean(string? text)
     {
-        var kept = new string([.. (text ?? string.Empty).Select(c => char.IsWhiteSpace(c) ? ' ' : c).Where(c => !IsHidden(c))]);
+        var kept = new string([.. (text ?? string.Empty).Where(c => !IsHidden(c)).Select(c => char.IsWhiteSpace(c) ? ' ' : c)]);
         var collapsed = string.Join(' ', kept.Split(' ', StringSplitOptions.RemoveEmptyEntries));
         return collapsed.Length <= DockProtocol.Limits.MaxNameLength ? collapsed : null;
     }
 
     private static bool IsHidden(char c) =>
-        char.IsControl(c) || c is >= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069' or >= '\u200B' and <= '\u200F' or '\uFEFF';
+        (char.IsControl(c) && c is not ('\t' or '\n' or '\r')) ||
+        c is >= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069' or >= '\u200B' and <= '\u200F' or '\uFEFF';
 }
