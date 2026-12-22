@@ -8,6 +8,14 @@
     <title>SHIP needs a connection</title>
     <link rel="icon" href="/icons/ship-192.png" />
     <style>
+        /* The service worker keeps the font with this page, so it shows offline too. */
+        @font-face {
+            font-family: "Inter";
+            font-style: normal;
+            font-weight: 100 900;
+            font-display: swap;
+            src: url("/fonts/InterVariable.woff2") format("woff2");
+        }
         :root { color-scheme: light dark; }
         body {
             margin: 0;
