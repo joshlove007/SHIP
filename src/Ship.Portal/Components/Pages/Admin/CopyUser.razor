@@ -448,8 +448,12 @@
             return;
         }
 
-        // Like every new user, a copy gets a password, which needs a recent sign-in.
-        if (!await EnsureRecentSignInAsync(required: true) || !await StillSetsPasswordsHereAsync())
+        // Like every new user, a copy gets a password, which needs a recent sign-in. The page may have moved to another source
+        // while that (or a code) was asked for: then the form in front of the admin isn't this one any more.
+        var shownId = Id;
+        var shownVersion = _version;
+        if (!await EnsureRecentSignInAsync(required: true) || !await StillSetsPasswordsHereAsync() ||
+            shownId != Id || shownVersion != _version || !ReferenceEquals(Template, template) || !ReferenceEquals(_container, container) || !CanSubmit)
         {
             return;
         }

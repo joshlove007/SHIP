@@ -18,7 +18,7 @@ namespace Ship.Portal.Embedding;
 /// confirmation counts for <see cref="Window"/> in this page, except where a fresh one is asked for. Pages outside a frame
 /// skip all of this.
 /// </summary>
-internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerClient broker, ClientAddress client, TimeProvider time)
+internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerClient broker, ClientAddress client, FrameHost host, TimeProvider time)
 {
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(5);
 
@@ -79,7 +79,22 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
             return true;
         }
 
-        return await ProofFor(user, dialogs) is { } proof && await AskAsync(user, dialogs, proof, guarded: true);
+        if (await ProofFor(user, dialogs) is not { } proof)
+        {
+            return false;
+        }
+
+        // A password is only ever typed into the frame of a host allowed the account and password pages.
+        if (proof == StepUpProof.Password && !host.AccountPages)
+        {
+            await dialogs.ShowMessageBoxAsync(
+                "Confirm it's you",
+                "This needs your password, and this portal doesn't take passwords for SHIP. Open SHIP in its own window to do this.",
+                yesText: "OK");
+            return false;
+        }
+
+        return await AskAsync(user, dialogs, proof, guarded: true);
     }
 
     /// <summary>Asks the broker whether the code or password is right for the person signed in.</summary>

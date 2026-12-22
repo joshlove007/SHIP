@@ -19,6 +19,7 @@
 @inject ILogger<DockPairing> DockLogger
 @inject FramedAuditor FramedAudit
 @inject FramedStepUp StepUp
+@inject FrameHost FrameHost
 
 <ShipPageTitle Text="@(CurrentTitle is { } title ? $"{title} · Settings" : "Settings")" />
 
@@ -724,7 +725,7 @@
             new DialogParameters<ChangesDialog> { { x => x.Changes, changes } },
             new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
         // Inside a home portal's frame, a code from the admin's authenticator app too (as for the admin console's changes).
-        if (await dialog.Result is not { Canceled: false } || !await StepUp.ConfirmAsync(_user, Embed, Dialogs))
+        if (await dialog.Result is not { Canceled: false } || !await StepUp.ConfirmAsync(_user, Embed, Dialogs) || !FramedWriteAllowed())
         {
             return;
         }
@@ -805,6 +806,19 @@
         }
     }
 
+    // Inside a home portal's frame, Settings change only while the host that welcomed the page may still show them (it may
+    // have lost that while a dialog was open; the page itself is hidden then, but the dialog isn't).
+    private bool FramedWriteAllowed()
+    {
+        if (Embed?.Framed != true || FrameHost.AccountConsole)
+        {
+            return true;
+        }
+
+        Snackbar.Add("This portal can't change settings any more. Open SHIP in its own window.", Severity.Warning);
+        return false;
+    }
+
     // Which paired portals may show the account and password pages is recorded on its own (besides event 8001), and the
     // framing follows at once rather than with the next read of the list.
     private async Task RecordDockChangesAsync(SettingsSection before, SettingsSection after)
@@ -843,7 +857,7 @@
                 $"Reset {details.Title} to defaults?",
                 "Everything written for this section in policy.json is removed, so every setting in it goes back to its default right away. Write-only settings such as passwords are kept. This can't be undone.",
                 yesText: "Reset", cancelText: "Cancel") != true ||
-            !await StepUp.ConfirmAsync(_user, Embed, Dialogs))
+            !await StepUp.ConfirmAsync(_user, Embed, Dialogs) || !FramedWriteAllowed())
         {
             return;
         }

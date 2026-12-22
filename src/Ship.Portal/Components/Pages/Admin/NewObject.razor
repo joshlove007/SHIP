@@ -1077,9 +1077,16 @@ else
 
     private async Task CreateAsync(AdminNewObjectKind kind)
     {
-        // Only into the destination the page shows: options still loading for another one have no container yet.
-        if (Options?.Parent is not { } parent || !OptionsAreCurrent(OptionsKey, kind, In) || !await EnsureRecentSignInAsync(kind == AdminNewObjectKind.User) ||
-            (kind == AdminNewObjectKind.User && !await StillSetsPasswordsHereAsync()))
+        // Only into the destination the page shows: options still loading for another one have no container yet. A sign-in or
+        // code asked for below may take a while; if the form or its destination changed meanwhile, nothing is created.
+        if (Options?.Parent is not { } parent || !OptionsAreCurrent(OptionsKey, kind, In))
+        {
+            return;
+        }
+
+        var askedVersion = _formVersion;
+        if (!await EnsureRecentSignInAsync(kind == AdminNewObjectKind.User) || (kind == AdminNewObjectKind.User && !await StillSetsPasswordsHereAsync()) ||
+            askedVersion != _formVersion || Options?.Parent?.Id != parent.Id || !OptionsAreCurrent(OptionsKey, kind, In))
         {
             return;
         }
