@@ -753,7 +753,9 @@ else
         // The code is asked for the user shown now; if the page moved on while it was typed, nothing is sent.
         var shown = card.Summary.Id;
         var version = _loadVersion;
-        if (!await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs) || version != _loadVersion || Id != shown || Card?.Summary.Id != shown)
+        // The host may also have lost the option while the code was typed.
+        if (!await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs) || version != _loadVersion || Id != shown || Card?.Summary.Id != shown ||
+            !OwnWindowDialog.SetsPasswordsHere(Embed, FrameHost))
         {
             return;
         }
