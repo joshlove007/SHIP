@@ -6,8 +6,8 @@ namespace Ship.Core.Dock;
 /// <summary>
 /// A Dock host's origin, in the form browsers give it (<c>event.origin</c>) and the CSP's <c>frame-ancestors</c> takes: a
 /// lowercase scheme and host (IDN as punycode), and a port only when it isn't the scheme's default. https, or plain http only
-/// to a private or loopback IP address (a home network, or a test page on the same machine); nothing after the host, no user
-/// name, never a wildcard or <c>null</c>.
+/// to a private or loopback IPv4 address (a home network, or a test page on the same machine); nothing after the host, no user
+/// name, never a wildcard or <c>null</c>. Never an IPv6 literal: CSP host sources can't name one, so it could never frame SHIP.
 /// </summary>
 public static class DockOrigin
 {
@@ -18,7 +18,7 @@ public static class DockOrigin
     {
         var text = value?.Trim();
         if (text is null || text.Length > MaxLength || text.IndexOfAny(['?', '#', '*']) >= 0 || AppTileUrl.Parse(text, MaxLength) is not { } uri ||
-            uri.AbsolutePath != "/" || uri.HostNameType == UriHostNameType.Unknown)
+            uri.AbsolutePath != "/" || uri.HostNameType is UriHostNameType.Unknown or UriHostNameType.IPv6)
         {
             return null;
         }

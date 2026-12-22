@@ -2640,7 +2640,7 @@ Each host:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `Origin` | (required) | The portal's origin only, lowercase, like `https://homepage.example.com`: https, or plain http only to a private or loopback IP address; nothing after the host name |
+| `Origin` | (required) | The portal's origin only, lowercase, like `https://homepage.example.com`: https, or plain http only to a private or loopback IPv4 address; nothing after the host name. Never an IPv6 literal (a CSP can't name one) |
 | `Name` | none | What the portal calls itself. Information only |
 | `Capabilities` | `[]` | What it may do: any of `theme`, `navigate`, `sections`, `badge`, `search`, `shortcuts`. Anything else is refused; anything not listed is ignored at runtime |
 | `Search` | `Pages` | What its search covers: `Pages` (SHIP's pages the person may open) or `PagesAndDirectory` (also users, groups and devices, as the signed-in person, for hosts allowed the console) |

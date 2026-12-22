@@ -600,5 +600,7 @@ public class DockPortalTests
     [InlineData("https://homepage.example.com/?a", null)]
     [InlineData("https://*.example.com", null)]
     [InlineData("null", null)]
+    [InlineData("http://[fd00::5]", null)]
+    [InlineData("https://[2001:db8::1]", null)]
     public void Dock_host_origins_are_canonical(string value, string? expected) => Assert.Equal(expected, DockOrigin.Parse(value));
 }
