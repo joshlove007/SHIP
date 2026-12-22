@@ -259,19 +259,23 @@
     /// <summary>
     /// Whether "Account and password pages" starts ticked: only for an https host name on the same site as SHIP (the same
     /// registrable domain). Plain http, an IP address, another site, or a site that can't be told apart from a shared
-    /// public suffix start unticked; the admin may still tick it.
+    /// public suffix start unticked; the admin may still tick it. Without the Public Suffix List only the plain case counts:
+    /// both names are the domain itself or one label under it (homepage.example.com and ship.example.com), and neither is
+    /// under a provider's shared domain (x.westus.cloudapp.azure.com, someone.duckdns.org).
     /// </summary>
     internal static bool AccountPagesByDefault(string hostOrigin, string appHost) =>
         Uri.TryCreate(hostOrigin, UriKind.Absolute, out var host) && host.Scheme == Uri.UriSchemeHttps && host.HostNameType == UriHostNameType.Dns &&
         Uri.CheckHostName(appHost) == UriHostNameType.Dns &&
         RegistrableDomain(host.IdnHost) is { } site && site == RegistrableDomain(new Uri($"https://{appHost}/").IdnHost);
 
-    // Suffixes under which unrelated people get names (not the Public Suffix List, but the ones a home lab meets): a name
-    // there needs one more label in common to count as the same site.
+    // Domains under which unrelated people get names (not the Public Suffix List, but the ones a home lab meets): a name
+    // under one never starts ticked.
     private static readonly HashSet<string> SharedSuffixes = new(StringComparer.Ordinal)
     {
         "github.io", "duckdns.org", "ddns.net", "no-ip.org", "dynv6.net", "freeddns.org", "synology.me", "myds.me", "ts.net",
         "azurewebsites.net", "herokuapp.com", "netlify.app", "vercel.app", "pages.dev", "workers.dev", "ngrok.io", "ngrok-free.app",
+        "myqnapcloud.com", "asuscomm.com", "tplinkdns.com", "dyndns.org", "mooo.com", "dynu.net", "trycloudflare.com", "quickconnect.to",
+        "cloudapp.azure.com", "amazonaws.com", "core.windows.net", "cloudfront.net", "onrender.com", "fly.dev", "railway.app",
     };
 
     // Second-level labels country domains hand out to everyone (example.co.uk, example.com.au).
@@ -281,19 +285,21 @@
         "lg", "nic", "web", "info", "biz", "gen", "int",
     };
 
-    /// <summary>The name's registrable domain as far as these rules tell (example.com, example.co.uk), or null when it has none.</summary>
+    /// <summary>
+    /// The name's registrable domain when these rules can tell it (example.com, example.co.uk), or null: no domain, a name
+    /// under a provider's shared domain, or more than one label below the domain.
+    /// </summary>
     internal static string? RegistrableDomain(string host)
     {
         var labels = host.TrimEnd('.').ToLowerInvariant().Split('.');
-        if (labels.Length < 2 || labels.Any(label => label.Length == 0) || System.Net.IPAddress.TryParse(host, out _))
+        if (labels.Length < 2 || labels.Any(label => label.Length == 0) || System.Net.IPAddress.TryParse(host, out _) ||
+            Enumerable.Range(0, labels.Length - 1).Any(start => SharedSuffixes.Contains(string.Join('.', labels[start..]))))
         {
             return null;
         }
 
-        var suffix = SharedSuffixes.Contains(string.Join('.', labels[^2..])) ||
-                     (labels[^1].Length == 2 && CountrySecondLevels.Contains(labels[^2]))
-            ? 2
-            : 1;
-        return labels.Length > suffix ? string.Join('.', labels[^(suffix + 1)..]) : null;
+        var suffix = labels[^1].Length == 2 && CountrySecondLevels.Contains(labels[^2]) ? 2 : 1;
+        // The domain itself, or one label under it.
+        return labels.Length - suffix is 1 or 2 ? string.Join('.', labels[^(suffix + 1)..]) : null;
     }
 }

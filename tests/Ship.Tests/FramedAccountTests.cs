@@ -386,7 +386,11 @@ public class FramedAccountTests
     [InlineData("https://unrelated.co.uk", "ship.example.co.uk", false)]
     [InlineData("https://home.example.co.uk", "ship.example.co.uk", true)]
     [InlineData("https://someone.duckdns.org", "ship.duckdns.org", false)]
-    [InlineData("https://home.josh.duckdns.org", "ship.josh.duckdns.org", true)]
+    [InlineData("https://home.josh.duckdns.org", "ship.josh.duckdns.org", false)]
+    [InlineData("https://evil.westus.cloudapp.azure.com", "ship.eastus.cloudapp.azure.com", false)]
+    [InlineData("https://a.eu.ngrok.io", "b.eu.ngrok.io", false)]
+    [InlineData("https://x.myqnapcloud.com", "ship.myqnapcloud.com", false)]
+    [InlineData("https://home.lab.example.com", "ship.lab.example.com", false)]
     [InlineData("https://example.com", "ship.example.com", true)]
     public void Account_pages_start_ticked_only_for_an_https_host_on_ships_own_site(string host, string app, bool ticked) =>
         Assert.Equal(ticked, ConnectDock.AccountPagesByDefault(host, app));
