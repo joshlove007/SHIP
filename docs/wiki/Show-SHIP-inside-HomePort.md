@@ -29,7 +29,7 @@ It's off until you pair a portal.
    | Theme | SHIP follows HomePort's light or dark mode | Nothing |
    | Navigate | HomePort's address follows the SHIP page, and HomePort can open SHIP pages | Which page is open (address and title) |
    | Sections | SHIP's sections in HomePort's bar | The sections the signed-in person may use |
-   | Badge | A note on the tab | "Your password expires in 3 days", "Set up a way to reset your password" |
+   | Badge | A note on the tab | "Your password expires in 3 days", "Set up your security questions" |
    | Search | SHIP in HomePort's Ctrl+K | What people type there is sent to SHIP, which answers with names and links they may open |
    | Shortcuts | Ctrl+K inside SHIP opens HomePort's search | Only that the keys were pressed |
 

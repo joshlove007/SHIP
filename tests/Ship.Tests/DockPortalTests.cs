@@ -628,7 +628,7 @@ public class DockPortalTests
         Assert.Equal(new FramedBadge("warning", "Your password expires in 3 days", "password-expiry"), FramedBadge.For(Profile(now.AddDays(2.5)), false, now));
         Assert.Equal("danger", FramedBadge.For(Profile(now.AddDays(-1)), false, now)!.Tone);
         Assert.Equal("danger", FramedBadge.For(Profile(null, mustChange: true), false, now)!.Tone);
-        Assert.Equal(new FramedBadge("info", "Set up a way to reset your password", "recovery-missing"), FramedBadge.For(Profile(now.AddDays(60)), true, now));
+        Assert.Equal(new FramedBadge("info", "Set up your security questions", "recovery-missing"), FramedBadge.For(Profile(now.AddDays(60)), true, now));
         Assert.Null(FramedBadge.For(Profile(now.AddDays(-1), never: true), false, now));
         Assert.Null(FramedBadge.For(null, false, now));
     }

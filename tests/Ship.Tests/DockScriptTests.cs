@@ -75,7 +75,7 @@ public class DockScriptTests
             window, document, location, navigator: { platform: 'Win32', userAgent: 'test' }, URL, URLSearchParams, JSON, Date: { now: () => now },
             setTimeout: (run, ms) => { const timer = { at: now + (ms || 0), run }; timers.push(timer); return timer; },
             clearTimeout: (timer) => { timers = timers.filter((other) => other !== timer); },
-            BroadcastChannel, MutationObserver, Element: class {}, Promise, Map, Set, Number, Array, Object, Math, String, decodeURIComponent,
+            BroadcastChannel, MutationObserver, TextEncoder, Element: class {}, Promise, Map, Set, Number, Array, Object, Math, String, decodeURIComponent,
           };
           context.window.location = location;
           vm.createContext(context);
@@ -156,6 +156,7 @@ public class DockScriptTests
             page.send(welcome(['theme'], { dock: 2, version: 2 }));
             page.send(Object.assign(welcome(['theme']), { type: 'welcome' }));
             page.send(Object.assign(welcome(['theme']), { padding: 'x'.repeat(17 * 1024) }));
+            page.send(Object.assign(welcome(['theme']), { padding: '\u754c'.repeat(8000) }), {});
             assert.strictEqual(page.document.documentElement.dataset.shipHost, undefined, 'none of those count');
 
             page.send(welcome(['theme', 'search', 'made-up'], { theme: { mode: 'dark' } }));

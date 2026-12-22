@@ -91,7 +91,8 @@
 
     try {
       const text = JSON.stringify(data);
-      return typeof text === 'string' && text.length <= dock.limits.message;
+      // The limit is in UTF-8 bytes (§6), not UTF-16 code units.
+      return typeof text === 'string' && text.length <= dock.limits.message && new TextEncoder().encode(text).length <= dock.limits.message;
     } catch {
       return false;
     }

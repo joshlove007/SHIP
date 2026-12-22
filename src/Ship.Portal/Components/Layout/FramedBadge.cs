@@ -13,7 +13,7 @@ internal sealed record FramedBadge(string Tone, string Label, string Reason)
     /// <summary>How many days before it expires a password counts as expiring soon (as on My profile).</summary>
     public const int NoticeDays = 14;
 
-    /// <param name="promptRecovery">The broker asks this person to set up a way to reset a forgotten password (they have none yet).</param>
+    /// <param name="promptRecovery">The policy asks this person to set up security questions after signing in, and they haven't yet.</param>
     public static FramedBadge? For(Channel.UserProfile? profile, bool promptRecovery, DateTimeOffset now)
     {
         if (profile is { PasswordMustChange: true })
@@ -37,6 +37,6 @@ internal sealed record FramedBadge(string Tone, string Label, string Reason)
             }
         }
 
-        return promptRecovery ? new(DockProtocol.Tones.Info, "Set up a way to reset your password", DockProtocol.BadgeReasons.RecoveryMissing) : null;
+        return promptRecovery ? new(DockProtocol.Tones.Info, "Set up your security questions", DockProtocol.BadgeReasons.RecoveryMissing) : null;
     }
 }
