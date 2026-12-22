@@ -113,7 +113,7 @@
     letter-spacing: normal;
     padding: .6rem 1.25rem;
     border: 1px solid var(--mud-palette-lines-inputs, #cbd5e1);
-    border-radius: 10px;
+    border-radius: 8px;
     background: transparent;
     color: var(--mud-palette-primary, #2563eb);
     font: inherit;
@@ -123,16 +123,20 @@
 
 #components-reconnect-modal button.components-reconnect-primary {
     border: 0;
-    color: var(--mud-palette-primary-text, #fff);
-    background: linear-gradient(135deg, var(--mud-palette-primary, #2563eb), var(--mud-palette-secondary, #0d9488));
+    color: var(--ship-action-text, #fff);
+    background: linear-gradient(135deg, var(--ship-action-start, #2563eb), var(--ship-action-end, #0f766e));
 }
 
 #components-reconnect-modal button:hover {
     filter: brightness(1.08);
 }
 
+#components-reconnect-modal button.components-reconnect-primary:hover {
+    filter: var(--ship-action-hover, brightness(.92));
+}
+
 #components-reconnect-modal button:focus-visible {
-    outline: 2px solid var(--mud-palette-primary, #2563eb);
+    outline: 2px solid var(--mud-palette-primary, #1d4ed8);
     outline-offset: 2px;
 }
 
