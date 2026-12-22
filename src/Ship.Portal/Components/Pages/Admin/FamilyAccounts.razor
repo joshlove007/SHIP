@@ -272,15 +272,15 @@ else
                     }
                     @if (context.Paused)
                     {
-                        <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => PauseAsync(context, false)" aria-label="@($"Unpause {context.DisplayName}")">Unpause</MudButton>
+                        <MudButton data-guard="family" Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => PauseAsync(context, false)" aria-label="@($"Unpause {context.DisplayName}")">Unpause</MudButton>
                     }
                     else if (context.Enabled || context.AtBedtime)
                     {
-                        <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => PauseAsync(context, true)" aria-label="@($"Pause {context.DisplayName}")">Pause</MudButton>
+                        <MudButton data-guard="family" Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => PauseAsync(context, true)" aria-label="@($"Pause {context.DisplayName}")">Pause</MudButton>
                     }
                     @if (context.ExtensionUntil is not null)
                     {
-                        <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => EndExtensionAsync(context)" aria-label="@($"End the extra time for {context.DisplayName}")">End extra time</MudButton>
+                        <MudButton data-guard="family" Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => EndExtensionAsync(context)" aria-label="@($"End the extra time for {context.DisplayName}")">End extra time</MudButton>
                     }
                 </MudStack>
             </MudTd>

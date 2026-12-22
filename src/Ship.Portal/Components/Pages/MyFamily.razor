@@ -101,17 +101,17 @@
                     }
                     @if (kid.ExtensionUntil is not null)
                     {
-                        <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="() => EndExtensionAsync(kid)">End the extra time</MudButton>
+                        <MudButton data-guard="family" Variant="Variant.Text" Disabled="_busy" OnClick="() => EndExtensionAsync(kid)">End the extra time</MudButton>
                     }
                     @if (kid.Paused)
                     {
-                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PlayCircle" Disabled="_busy" OnClick="() => PauseAsync(kid, false)">
+                        <MudButton data-guard="family" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PlayCircle" Disabled="_busy" OnClick="() => PauseAsync(kid, false)">
                             @(_busyKid == kid.Id ? "Unpausing…" : "Unpause")
                         </MudButton>
                     }
                     else if (kid.Enabled || kid.AtBedtime)
                     {
-                        <MudButton Variant="Variant.Outlined" Color="Color.Warning" StartIcon="@Icons.Material.Outlined.PauseCircle" Disabled="_busy" OnClick="() => PauseAsync(kid, true)">
+                        <MudButton data-guard="family" Variant="Variant.Outlined" Color="Color.Warning" StartIcon="@Icons.Material.Outlined.PauseCircle" Disabled="_busy" OnClick="() => PauseAsync(kid, true)">
                             @(_busyKid == kid.Id ? "Pausing…" : "Pause")
                         </MudButton>
                     }
@@ -183,7 +183,7 @@
                             <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">@_formError</MudAlert>
                         }
                         <MudStack Row="true" Spacing="2" Class="mt-3">
-                            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Saving…" : "Give more time")</MudButton>
+                            <MudButton data-guard="family" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Saving…" : "Give more time")</MudButton>
                             <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="Close">Cancel</MudButton>
                         </MudStack>
                     </form>

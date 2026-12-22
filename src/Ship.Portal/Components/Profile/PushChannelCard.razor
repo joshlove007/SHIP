@@ -8,6 +8,8 @@
 @inject IDialogService Dialogs
 @inject ISnackbar Snackbar
 @inject TimeProvider Time
+@inject FramedStepUp StepUp
+@inject FramedAuditor FramedAudit
 
 <MudPaper Class="pa-6 ship-card" Outlined="true" id="push">
     <div class="ship-card-header">
@@ -95,7 +97,7 @@
                 </MudStack>
                 <MudText Typo="Typo.body2" Class="mud-text-secondary">Confirmed @ShipText.Date(current.ConfirmedAt, "a while ago"). Reset codes and security notices can go there.</MudText>
                 <div class="ship-form-actions">
-                    <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Delete" OnClick="RemoveAsync" Disabled="_busy">Remove</MudButton>
+                    <MudButton data-guard="push" Variant="Variant.Text" Color="Color.Error" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Delete" OnClick="RemoveAsync" Disabled="_busy">Remove</MudButton>
                 </div>
             }
             else
@@ -108,6 +110,9 @@
 </MudPaper>
 
 @code {
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
     private enum Mode
     {
         View,
@@ -241,7 +246,8 @@
 
     private async Task ConfirmAsync(string code)
     {
-        if (_busy || _pending is not { } pending)
+        // Inside a home portal's frame, a code from the authenticator app too (changing where reset codes go needs a recent sign-in).
+        if (_busy || _pending is not { } pending || !await StepUp.ConfirmAsync(User, Embed, Dialogs) || _pending != pending)
         {
             return;
         }
@@ -251,6 +257,7 @@
             var result = await Push.ConfirmAsync(User, pending.Kind, pending.Address, code, Client.Value, CancellationToken.None);
             if (result.Value is { } status)
             {
+                FramedAudit.Record(Embed, User, "changed their push channel");
                 _mode = Mode.View;
                 _pending = null;
                 _address = null;
@@ -280,7 +287,8 @@
             return;
         }
 
-        if (await Dialogs.ShowMessageBoxAsync("Remove your push channel?", "Reset codes and security notices will only go to your email.", yesText: "Remove", cancelText: "Cancel") != true)
+        if (await Dialogs.ShowMessageBoxAsync("Remove your push channel?", "Reset codes and security notices will only go to your email.", yesText: "Remove", cancelText: "Cancel") != true ||
+            !await StepUp.ConfirmAsync(User, Embed, Dialogs))
         {
             return;
         }
@@ -290,6 +298,7 @@
             var result = await Push.RemoveAsync(User, Client.Value, CancellationToken.None);
             if (result.Value is { } status)
             {
+                FramedAudit.Record(Embed, User, "removed their push channel");
                 await StatusChanged.InvokeAsync(status);
                 Snackbar.Add("Your push channel was removed.", Severity.Success);
                 return;
