@@ -5,12 +5,14 @@
 @inject IJSRuntime Browser
 @inject ISnackbar Snackbar
 @inject BrandingStore Branding
+@inject SignInRedirect Redirect
 
 @* The phone app bar's one account button: the name, the places the wide app bar links to, dark mode and Sign out. Which
    links show is read when the menu opens (the app bar's own links have usually asked already, so it comes from the cache). *@
 
 <form method="post" action="/auth/signout" class="ship-account-signout" @ref="_signOut">
     <AntiforgeryToken />
+    <input type="hidden" name="@SignInRedirect.FormField" value="@Redirect.PageId" />
 </form>
 @* Until the page is interactive (and on pages that never are, such as the recovery codes) it's a plain-HTML disclosure:
    My profile, dark mode and Sign out as a link and two form posts, which work without a live connection. *@
@@ -40,6 +42,7 @@
             }
             <form method="post" action="/auth/signout">
                 <AntiforgeryToken />
+                <input type="hidden" name="@SignInRedirect.FormField" value="@Redirect.PageId" />
                 <button type="submit" class="ship-account-static-item">
                     <MudIcon Icon="@Icons.Material.Outlined.Logout" Size="Size.Small" /> Sign out
                 </button>

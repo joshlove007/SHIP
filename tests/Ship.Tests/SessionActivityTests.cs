@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -283,6 +284,52 @@ public class SessionActivityTests
     }
 
     [Fact]
+    public async Task Signing_out_leaves_the_page_it_was_done_on_to_the_form_post_and_sends_its_other_tabs_to_sign_in()
+    {
+        var activity = new SessionActivity(_time);
+        activity.Start("laptop", Josh());
+        activity.Start("phone", Josh());
+        activity.Start("tablet", Josh());
+        var (here, hereNavigation) = Page();
+        var (otherTab, otherTabNavigation) = Page();
+        var (phonePage, _) = Page();
+        using var hereCircuit = Circuit(activity, SignedIn(JoshSid, "laptop"), here);
+        using var otherTabCircuit = Circuit(activity, SignedIn(JoshSid, "laptop"), otherTab);
+        using var phoneCircuit = Circuit(activity, SignedIn(JoshSid, "phone"), phonePage);
+
+        // A sign-out naming a page of another session leaves that page alone.
+        activity.End("tablet", phonePage.PageId);
+        activity.End("laptop", here.PageId);
+        here.Go("/signin?error=invalid_session&returnUrl=%2Fme");
+        otherTab.Go("/signin?error=invalid_session&returnUrl=%2Fme");
+
+        Assert.False((await hereCircuit.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated);
+        Assert.False((await otherTabCircuit.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated);
+        Assert.True((await phoneCircuit.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated);
+        Assert.Equal((true, false, false), (here.SignedOutHere, otherTab.SignedOutHere, phonePage.SignedOutHere));
+        Assert.Empty(hereNavigation.Visited);
+        Assert.Equal(["https://ship.example.com/signin?error=invalid_session&returnUrl=%2Fme"], otherTabNavigation.Visited);
+    }
+
+    [Fact]
+    public async Task A_page_whose_browser_is_away_goes_to_sign_in_once_it_is_back()
+    {
+        var (page, navigation) = Page();
+        var handler = new SignInRedirectCircuitHandler(page);
+
+        await handler.OnConnectionDownAsync(null!, TestContext.Current.CancellationToken);
+        page.Go("/signin?returnUrl=%2Fme");
+        page.Go("/signin?error=invalid_session&returnUrl=%2Fme");
+        Assert.Empty(navigation.Visited);
+
+        await handler.OnConnectionUpAsync(null!, TestContext.Current.CancellationToken);
+        await handler.OnConnectionDownAsync(null!, TestContext.Current.CancellationToken);
+        await handler.OnConnectionUpAsync(null!, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["https://ship.example.com/signin?error=invalid_session&returnUrl=%2Fme"], navigation.Visited);
+    }
+
+    [Fact]
     public async Task An_open_circuit_ignores_input_once_its_session_has_ended_even_from_a_client_that_stays()
     {
         var activity = new SessionActivity(_time);
@@ -397,10 +444,25 @@ public class SessionActivityTests
         }
     }
 
-    private ShipAuthenticationStateProvider Circuit(SessionActivity activity, ClaimsPrincipal user)
+    private ShipAuthenticationStateProvider Circuit(SessionActivity activity, ClaimsPrincipal user, SignInRedirect? redirect = null)
     {
-        var provider = new ShipAuthenticationStateProvider(NullLoggerFactory.Instance, activity, _time);
+        var provider = new ShipAuthenticationStateProvider(NullLoggerFactory.Instance, activity, _time, redirect);
         provider.SetAuthenticationState(Task.FromResult(new AuthenticationState(user)));
         return provider;
+    }
+
+    private static (SignInRedirect Redirect, RecordingNavigation Navigation) Page()
+    {
+        var navigation = new RecordingNavigation();
+        return (new SignInRedirect(navigation), navigation);
+    }
+
+    private sealed class RecordingNavigation : NavigationManager
+    {
+        public RecordingNavigation() => Initialize("https://ship.example.com/", "https://ship.example.com/me");
+
+        public List<string> Visited { get; } = [];
+
+        protected override void NavigateToCore(string uri, NavigationOptions options) => Visited.Add(ToAbsoluteUri(uri).ToString());
     }
 }

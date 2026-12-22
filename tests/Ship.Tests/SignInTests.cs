@@ -101,7 +101,7 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
     private static partial Regex TokenValue();
 }
 
-public class SignInTests
+public partial class SignInTests
 {
     [Fact]
     public async Task Signing_in_through_the_broker_opens_the_profile()
@@ -183,10 +183,17 @@ public class SignInTests
         (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
 
         var home = await browser.GetStringAsync(new Uri("/", UriKind.Relative), ct);
-        using var content = new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(home) });
+        var page = PageField().Match(home).Groups[1].Value;
+        string? signedOutFrom = null;
+        portal.Factory.Services.GetRequiredService<Ship.Portal.Auth.SessionActivity>().SignedOut += (_, from) => signedOutFrom = from;
+        using var content = new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(home), ["page"] = page });
         using var signOut = await browser.PostAsync(new Uri("/auth/signout", UriKind.Relative), content, ct);
 
         Assert.Equal(HttpStatusCode.Redirect, signOut.StatusCode);
+        // The plain sign-in page, not "Your session has ended", and the page the button was on is told apart.
+        Assert.Equal("/signin", signOut.Headers.Location?.OriginalString);
+        Assert.NotEmpty(page);
+        Assert.Equal(page, signedOutFrom);
         using var profile = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
         Assert.Equal(HttpStatusCode.Redirect, profile.StatusCode);
     }
@@ -342,4 +349,7 @@ public class SignInTests
     {
         Assert.Equal(expected, Ship.Portal.Components.Common.ShipText.Duration(TimeSpan.FromSeconds(seconds)));
     }
+
+    [GeneratedRegex("name=\"page\" value=\"([^\"]+)\"")]
+    private static partial Regex PageField();
 }

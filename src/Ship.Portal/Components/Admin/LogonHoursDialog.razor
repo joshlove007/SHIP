@@ -258,7 +258,7 @@
                 await _layoutWatch.InvokeVoidAsync("stop");
                 await _layoutWatch.DisposeAsync();
             }
-            catch (Exception e) when (e is JSException or JSDisconnectedException)
+            catch (Exception e) when (e is JSException or JSDisconnectedException or OperationCanceledException)
             {
                 // The page is gone, and its listener with it.
             }
