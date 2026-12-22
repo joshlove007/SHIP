@@ -178,8 +178,9 @@ with TLS for the website.
 3. **Install the broker.** Pick the domain controller SHIP found, then choose **Install it for me** (a domain admin
    account typed once, used over WinRM and never stored) or paste one PowerShell command on the DC. Either way the
    installer checks the release's SHA-256 before it runs anything.
-4. **Finish setting up.** Sign in, and the setup wizard walks through the admin group, importing from PWM, sign-in and
-   authenticator apps, admin access, password recovery, registration and mail.
+4. **Finish setting up.** Sign in with your own domain admin account (the built-in Administrator can't sign in to SHIP),
+   and the setup wizard walks through the admin group, importing from PWM, sign-in and authenticator apps, admin access,
+   password recovery, registration and mail.
 
 What the broker needs: Windows PowerShell 5.1 or PowerShell 7 to install it, outbound HTTPS to github.com for the download (or copy the files
 over), and a route from the DC to the portal's channel port (8443). The DC needs no inbound firewall rule.

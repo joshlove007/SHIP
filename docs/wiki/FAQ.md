@@ -26,6 +26,18 @@ Only if you say so: a recovery profile that names the admins' group and turns on
 with two required methods (a code by email and security answers). Without such a profile, protected accounts can't use
 recovery. The built-in Administrator, Guest and krbtgt accounts never can.
 
+### Why can't I sign in as Administrator?
+
+SHIP never signs in the domain's built-in Administrator (RID 500), Guest or krbtgt, with a password or with Microsoft.
+The built-in Administrator is the classic password-spraying target, because it never locks out. Its password still works
+for RSAT, WinRM and Remote Desktop; only SHIP refuses it.
+
+With a password, the sign-in page says "That username and password didn't work", the same as for a wrong password, on
+purpose: a public page that told these accounts apart would let anyone find out which accounts exist. The broker logs the
+real reason, event 1002 "account may not use SHIP" (1102 for a Microsoft sign-in, which gets the usual "isn't linked"
+answer). Sign in with a named admin account instead, a member of Domain Admins for the setup wizard and of SHIP's admin
+group after that. If the built-in Administrator is your only domain admin, add a named account to Domain Admins first.
+
 ### Does SHIP work without Microsoft Entra ID?
 
 Yes. People sign in with their AD password (and an authenticator app if you ask for one). Entra sign-in is optional.

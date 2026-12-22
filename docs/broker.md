@@ -143,7 +143,8 @@ before you enter a domain admin's password for it.
 ### Finishing setup: the setup wizard
 
 Once the broker is paired (or direct LDAP is on), the setup page offers **Sign in and finish setting up**. You sign in with
-your directory account, and `/setup/wizard` walks through:
+your own directory account (a named one: the built-in Administrator can't sign in to SHIP, see
+[Accounts that can't sign in](#accounts-that-cant-sign-in)), and `/setup/wizard` walks through:
 
 1. **Admin group.** Who may use Settings and the directory admin console, defaulting to Domain Admins (found by its RID,
    512, so a non-English domain's own name for it is suggested). Only a domain
@@ -171,6 +172,22 @@ Each can be skipped ("Do this later"). How far setup has got comes from `policy.
 section (for Admin access, `Admin:AllowedNetworks`) is written there, even at its defaults, so an install set up by hand
 picks up at the right step. Until every step is done, admins see a **Finish setting up SHIP** card on Home with what's
 left; **Hide this** hides it in that browser, and Settings, Guided setup opens the wizard any time.
+
+### Accounts that can't sign in
+
+SHIP never signs in the domain's built-in **Administrator** (RID 500), **Guest** (501) or **krbtgt** (502), computer
+accounts or disabled accounts, with a password or with Microsoft, and they can't use password recovery either. The built-in
+Administrator is what password spraying goes after, because it never locks out. Its password still works everywhere else
+(RSAT, WinRM, Remote Desktop); only SHIP refuses it.
+
+A password sign-in for these accounts gets exactly the answer a wrong password gets ("That username and password didn't
+work"), so the public page can't be used to find out which accounts exist or may sign in. The broker records the real
+reason: event 1002, `Sign-in refused for 'Administrator': account may not use SHIP.` A Microsoft sign-in that matches one
+gets the usual "isn't linked to an account that can sign in here" answer, and event 1102 with the same reason.
+
+So set SHIP up, and use the admin console, with a **named admin account**: a member of Domain Admins for the setup
+wizard's first step, and of `Admin:Group` after that. On a small domain where the built-in Administrator is the only
+domain admin, add a named account to Domain Admins (or to the group you choose for SHIP) before you start.
 
 ### Let SHIP install it for you (WinRM)
 
@@ -1391,7 +1408,9 @@ answer, "This link can't be used", which names nobody. The page shares the sign-
 
 ### Admin: the directory admin console
 
-The console is off until you name the AD group whose members may use it.
+The console is off until you name the AD group whose members may use it. Its members sign in with their own accounts; the
+built-in Administrator never can (see [Accounts that can't sign in](#accounts-that-cant-sign-in)), so make sure the group
+has a named member.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -2824,7 +2843,7 @@ an object's history or activity doesn't name it as a target.
 |---|---|---|
 | **1000s** | | **Sign-in and passwords** |
 | 1001 | Information | Signed in with a password |
-| 1002 | Warning | Sign-in refused, with the reason (wrong password, unknown or disallowed account, throttled, password must be changed) |
+| 1002 | Warning | Sign-in refused, with the reason (wrong password, unknown or disallowed account, throttled, password must be changed). "Account may not use SHIP" is the built-in Administrator, Guest or krbtgt, a computer account or a disabled account (see [Accounts that can't sign in](#accounts-that-cant-sign-in)) |
 | 1004 | Warning | Windows refused the sign-in for a reason other than a wrong password (disabled, locked out, logon hours), with the Windows error |
 | 1005 | Information | Password changed by its owner |
 | 1006 | Warning | Password change refused, with the reason |

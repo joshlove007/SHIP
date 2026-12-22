@@ -270,9 +270,11 @@ to any install command to see what it would do without changing anything.
 ## 7. The setup wizard
 
 Once the broker is paired, the setup page offers **Sign in and finish setting up**. Sign in with your own domain admin
-account. The wizard at `/setup/wizard` has ten steps; every one explains itself, suggests a sensible default, and can be
-skipped with **Do this later**. Each step saves through Settings, with the same checks and audit events as a change made
-there.
+account: the built-in Administrator can never sign in to SHIP (it gets the usual "That username and password didn't
+work", see the [FAQ](FAQ.md#why-cant-i-sign-in-as-administrator)), so if it's your only domain admin, add a named account
+to Domain Admins first. The wizard at `/setup/wizard` has ten steps; every one explains itself, suggests a sensible
+default, and can be skipped with **Do this later**. Each step saves through Settings, with the same checks and audit
+events as a change made there.
 
 ![The setup page once the broker is paired](images/setup-paired.png)
 

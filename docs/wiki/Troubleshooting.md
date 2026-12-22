@@ -41,6 +41,7 @@ Start with the logs:
 | Symptom | Look for | What to do |
 |---|---|---|
 | A sign-in is refused | 1002 (reason), 1004 (Windows refused: disabled, locked out, logon hours) | The person sees the same message whatever the reason; the event says which |
+| The built-in Administrator gets "That username and password didn't work" with the right password | 1002 "account may not use SHIP" | By design: SHIP never signs in the built-in Administrator, Guest or krbtgt ([FAQ](FAQ.md#why-cant-i-sign-in-as-administrator)). Use a named admin account in Domain Admins or SHIP's admin group |
 | Authenticator codes don't work | 1202 (reason), 1207 (paused), 1208 (stored authenticator can't be used) | Almost always the phone's clock (or the DC's). An admin can reset the authenticator on the user's page |
 | Sign in with Microsoft fails | 1101 to 1107 | See [Sign in with Microsoft](Sign-in-with-Microsoft.md#when-it-doesnt-work) |
 | Signed-in sessions end | 5200 (an admin signed them out), 5201 ("Wasn't me" link used) | 5201 is Critical: check that account |
