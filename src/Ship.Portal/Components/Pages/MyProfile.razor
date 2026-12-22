@@ -611,9 +611,19 @@ else
                     {
                         // Show what's really in the directory now; the form keeps what the user typed.
                         await LoadProfileAsync();
+                        if (changes.TryGetValue(ProfileAttributes.RecoveryEmail, out var wanted) &&
+                            string.Equals(Profile?.RecoveryEmail ?? string.Empty, wanted ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+                        {
+                            FramedAudit.Record(Embed, _user, "changed their recovery email");
+                        }
                     }
 
                     return false;
+                }
+
+                if (changes.ContainsKey(ProfileAttributes.RecoveryEmail))
+                {
+                    FramedAudit.Record(Embed, _user, "changed their recovery email");
                 }
 
                 // From here the saved values are the current ones, so trying again only resends what's left.

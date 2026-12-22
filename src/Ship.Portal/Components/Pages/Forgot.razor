@@ -4,6 +4,7 @@
 @inject RecoveryClient Recovery
 @inject BrokerClient Broker
 @inject ClientAddress Client
+@inject FramedAuditor FramedAudit
 
 <ShipPageTitle Text="Forgot password" />
 
@@ -297,6 +298,9 @@
     }
 </AuthShell>
 @code {
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
     private enum Step
     {
         Account,
@@ -833,6 +837,7 @@
             var result = await Recovery.ResetAsync(Client.Value, _verified!.ResetToken!, _portalSessionId, attempted, CancellationToken.None, _verified.SamAccountName);
             if (result.Value is { } reset)
             {
+                FramedAudit.Record(Embed, null, $"reset the forgotten password of {_verified.SamAccountName}");
                 _new = _confirm = null;
                 _refusal = null;
                 _verified = null;

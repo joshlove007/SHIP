@@ -59,6 +59,9 @@ public abstract partial class AdminPageBase : ComponentBase
     /// </summary>
     private protected async Task<bool> StillSetsPasswordsHereAsync() => !await RefuseInFrameAsync(passwordForOthers: true);
 
+    /// <summary>Inside a home portal's frame, a code from the admin's authenticator app when the last one is too old (FramedStepUp).</summary>
+    private protected Task<bool> ConfirmStepUpAsync(ClaimsPrincipal user) => StepUp.ConfirmAsync(user, Embed, Dialogs);
+
     /// <summary>Records a sensitive change made inside a home portal's frame, with the host (event 8028); nothing outside one.</summary>
     private protected async Task RecordFramedAsync(string action) => FramedAudit.Record(Embed, await GetUserAsync(), action);
 

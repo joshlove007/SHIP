@@ -78,6 +78,8 @@ public abstract partial class AdminPageBase
                 { x => x.Policy, policy },
                 { x => x.Principal, principal },
                 { x => x.StillAllowed, Frame?.Framed == true ? () => Common.OwnWindowDialog.SetsPasswordsHere(Frame, FrameHost) : null },
+                // The dialog may stay open past the step-up window; the code is asked for again then, right before sending.
+                { x => x.Confirm, Frame?.Framed == true ? () => ConfirmStepUpAsync(principal) : null },
                 // Recorded when the password changes, not when the dialog closes (the page may be gone by then).
                 { x => x.Changed, () => RecordFramedAsync($"reset the password of {user.Summary.SamAccountName}") },
             },

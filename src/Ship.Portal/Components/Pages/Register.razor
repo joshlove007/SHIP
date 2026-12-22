@@ -7,6 +7,7 @@
 @inject BrokerClient Broker
 @inject RegistrationLimiter Limiter
 @inject ClientAddress Client
+@inject FramedAuditor FramedAudit
 
 <ShipPageTitle Text="Create an account" />
 
@@ -197,6 +198,9 @@
 </AuthShell>
 
 @code {
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
     [PersistentState]
     public RegistrationSettings? Settings { get; set; }
 
@@ -454,6 +458,7 @@
             var result = await Registration.RegisterAsync(request, Client.Value, proof, CancellationToken.None);
             if (result.Value is not null)
             {
+                FramedAudit.Record(Embed, null, $"registered the account {result.Value.SamAccountName}");
                 _result = result.Value;
                 _password = _confirm = null;
                 _refusal = null;
