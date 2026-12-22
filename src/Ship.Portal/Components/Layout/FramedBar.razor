@@ -25,7 +25,7 @@
     <nav class="ship-framed-sections" aria-label="Sections">
         @foreach (var section in _sections)
         {
-            <a href="@section.Path" class="ship-framed-link" aria-current="@(section.Id == _current ? "page" : null)">
+            <a href="@section.Path" class="ship-framed-link" aria-label="@section.Label" title="@section.Label" aria-current="@(section.Id == _current ? "page" : null)">
                 <MudIcon Icon="@section.Svg" Size="Size.Small" aria-hidden="true" />
                 <span class="ship-framed-label">@section.Label</span>
             </a>

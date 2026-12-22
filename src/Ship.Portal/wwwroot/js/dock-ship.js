@@ -239,6 +239,23 @@
     return true;
   };
 
+  // Its own listener, ahead of SHIP's palette (which isn't on every page, the sign-in button page for one): what the host
+  // takes, or what's left to the system, never reaches the palette, so one key press is one message at most.
+  window.addEventListener('keydown', (event) => {
+    if ((event.key !== 'k' && event.key !== 'K') || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
+      return;
+    }
+
+    const taken = frame.onShortcut(event);
+    if (taken === true) {
+      event.preventDefault();
+    }
+
+    if (taken) {
+      event.stopImmediatePropagation();
+    }
+  }, true);
+
   frame.watch((page) => publish(page, false));
 
   // §7: hello to each paired host (the browser delivers it only to the real parent), at 0, 500 and 1,000 ms until welcome.

@@ -237,7 +237,7 @@ internal static partial class DockEndpoints
     private static partial void LogPaired(ILogger logger, string admin, string origin, string name, string capabilities, string search, bool console);
 
     /// <summary>An admin unpaired a Dock host in Settings.</summary>
-    [LoggerMessage(EventId = 8022, Level = LogLevel.Information, Message = "{Admin} unpaired {Origin}: it can no longer show SHIP in a frame.")]
+    [LoggerMessage(EventId = 8022, Level = LogLevel.Information, Message = "{Admin} unpaired {Origin} as a Dock host: its Dock pairing and capabilities are removed.")]
     public static partial void LogUnpaired(ILogger logger, string admin, string origin);
 
     [LoggerMessage(EventId = 8023, Level = LogLevel.Information, Message = "{Account} declined to pair {Origin} as a Dock host.")]

@@ -16,6 +16,9 @@
     [CascadingParameter]
     private EmbedStart? Embed { get; set; }
 
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
     [SupplyParameterFromQuery(Name = DockRoutes.LauncherPageParameter)]
     public string? Page { get; set; }
 
@@ -30,7 +33,10 @@
             return;
         }
 
-        if (Embed?.Framed != true)
+        // A browser that says it's loading the whole window goes straight to the page. A request that says nothing (a
+        // portal's credential-free check of "/", which lands here) gets the button page, frameable, and frame.js sends a
+        // top-level browser on to the page anyway.
+        if (Embed?.Framed != true && HttpContext?.Request.Headers.ContainsKey("Sec-Fetch-Dest") != false)
         {
             Navigation.NavigateTo(page, forceLoad: true);
             return;

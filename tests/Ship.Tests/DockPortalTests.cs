@@ -27,12 +27,12 @@ public class DockPortalTests
             { "Origin": "{{Console}}", "Capabilities": [ "sections" ], "AllowConsole": {{(consoleHost ? "true" : "false")}} } ] } }
         """;
 
-    private static async Task<HttpResponseMessage> GetAsync(HttpClient client, string path, bool framed = false)
+    private static async Task<HttpResponseMessage> GetAsync(HttpClient client, string path, bool framed = false, string? destination = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(path, UriKind.Relative));
-        if (framed)
+        if ((framed ? "iframe" : destination) is { } dest)
         {
-            request.Headers.Add("Sec-Fetch-Dest", "iframe");
+            request.Headers.Add("Sec-Fetch-Dest", dest);
         }
 
         return await client.SendAsync(request, Ct);
@@ -315,13 +315,37 @@ public class DockPortalTests
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
 
         var done = await (await GetAsync(client, DockRoutes.PopupDonePath)).Content.ReadAsStringAsync(Ct);
-        using var top = await GetAsync(client, $"{DockRoutes.LauncherPath}?page=%2Fpassword");
+        using var top = await GetAsync(client, $"{DockRoutes.LauncherPath}?page=%2Fpassword", destination: "document");
         using var elsewhere = await GetAsync(client, $"{DockRoutes.LauncherPath}?page=%2F%2Fevil.example");
 
         Assert.Contains("data-ship-popup-done=\"signin\"", done, StringComparison.Ordinal);
         Assert.Contains("<script src=\"/js/frame.js\"></script>", done, StringComparison.Ordinal);
         Assert.Equal("/password", top.Headers.Location?.PathAndQuery);
         Assert.Equal("/", elsewhere.Headers.Location?.PathAndQuery);
+    }
+
+    [Fact]
+    public async Task A_portals_credential_free_check_of_the_embed_address_ends_on_a_frameable_page_while_browsers_still_sign_in()
+    {
+        using var factory = new PortalFactory(("Ship:Hosting:FrameAncestors:0", Configured));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        // Dock §10: the host follows redirects on SHIP's origin and reads the last answer's frame-ancestors.
+        using var check = await GetAsync(client, "/");
+        var landing = check.Headers.Location!.OriginalString;
+        using var page = await GetAsync(client, landing);
+        var html = WebUtility.HtmlDecode(await page.Content.ReadAsStringAsync(Ct));
+        using var browser = await GetAsync(client, "/", destination: "document");
+        using var unframeable = new PortalFactory();
+        using var plain = await GetAsync(unframeable.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }), "/");
+
+        Assert.Equal($"{DockRoutes.LauncherPath}?{DockRoutes.LauncherPageParameter}=%2Fsignin", landing);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains(Configured, FrameAncestorsOf(page), StringComparison.Ordinal);
+        Assert.Contains("data-ship-popup-page=\"/signin\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("type=\"password\"", html, StringComparison.Ordinal);
+        Assert.Equal("/signin", browser.Headers.Location?.OriginalString);
+        Assert.Equal("/signin", plain.Headers.Location?.OriginalString);
     }
 
     private static string PairingQuery(string origin = Host, string returnUri = Host + "/admin/tabs/dock-return", string state = "s7ate_value-123",

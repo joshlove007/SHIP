@@ -155,19 +155,20 @@
   };
 
   // A console page this frame wasn't cleared for: reload it when the host is one allowed the console (the browser then
-  // checks the CSP again, so this grants nothing by itself). Once per page and minute, so it never loops.
+  // checks the CSP again, so this grants nothing by itself). Firefox doesn't tell a frame who its parent is, so with no
+  // Dock host to say so either, it tries too. Once per page and minute, so it never loops.
   const checkConsole = () => {
     const notice = document.querySelector('[data-ship-console-check]');
     const ancestor = location.ancestorOrigins && location.ancestorOrigins.length ? location.ancestorOrigins[0] : null;
     const origin = hostOrigin || ancestor;
-    if (!notice || !origin || !Array.isArray(consoleOrigins) || !consoleOrigins.includes(origin)) {
+    if (!notice || !Array.isArray(consoleOrigins) || consoleOrigins.length === 0 || (origin && !consoleOrigins.includes(origin))) {
       return;
     }
 
     const store = memory();
     const key = `ship-console-check:${location.pathname}`;
     const last = store ? Number(store.getItem(key)) : 0;
-    if (Date.now() - last < 60000) {
+    if (last && Date.now() - last < 60000) {
       return;
     }
 
@@ -214,7 +215,6 @@
         if (pending === null) {
           pending = setTimeout(() => {
             pending = null;
-            checkConsole();
             callback(window.shipFrame.page());
           }, 50);
         }
@@ -305,6 +305,13 @@
       link.textContent = 'Open in a new tab';
       notice.append(text, link);
       document.body.append(notice);
+      return;
+    }
+
+    // The button page in the whole window (a browser that didn't say what it was loading): go to the page itself.
+    const button = document.querySelector('a[data-ship-popup-page]');
+    if (button) {
+      location.replace(`${localPath(button.dataset.shipPopupPage) || '/'}${location.hash}`);
       return;
     }
 
@@ -400,5 +407,7 @@
     }
   }, true);
 
+  // A console page reached inside the live page (no new load) shows its notice later.
   checkConsole();
+  window.shipFrame.watch(checkConsole);
 })();

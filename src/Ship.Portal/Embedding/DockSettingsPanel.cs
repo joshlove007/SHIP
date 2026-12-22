@@ -27,6 +27,8 @@ internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestor
                 $"Admin console: {(host.AllowConsole && ancestors.Scope == FrameScope.All ? "allowed" : "not allowed")}.",
                 Copyable: false));
             var origin = host.Origin;
+            // The container's settings may allow the same origin to frame SHIP: unpairing then removes only its Dock grants.
+            var stillConfigured = ancestors.Configured.Contains(origin, StringComparer.OrdinalIgnoreCase);
             actions.Add(new SettingsPanelAction(
                 $"Unpair {origin}",
                 async (run, _, token) =>
@@ -35,12 +37,16 @@ internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestor
                     if (outcome.Saved)
                     {
                         DockEndpoints.LogUnpaired(logger, run.User.Identity?.Name ?? "someone", origin);
-                        return new SettingsActionResult(true, $"{origin} is unpaired. It can't show SHIP from its next page load. Reload this page to see the list.");
+                        return new SettingsActionResult(true, stillConfigured
+                            ? $"{origin} is unpaired and loses its Dock capabilities. It can still show SHIP because Ship__Hosting__FrameAncestors allows it: remove it there too. Reload this page to see the list."
+                            : $"{origin} is unpaired. It can't show SHIP from its next page load. Reload this page to see the list.");
                     }
 
                     return new SettingsActionResult(false, outcome.Problem ?? Components.Common.ShipText.Describe(outcome.ErrorCode));
                 },
-                $"{origin} won't be able to show SHIP inside it any more. People can still open SHIP directly.",
+                stillConfigured
+                    ? $"{origin} loses its Dock capabilities, but Ship__Hosting__FrameAncestors still lets it show SHIP until it's removed there."
+                    : $"{origin} won't be able to show SHIP inside it any more. People can still open SHIP directly.",
                 NeedsSavedSettings: false,
                 Live: true));
         }

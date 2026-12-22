@@ -45,7 +45,7 @@ public class DockScriptTests
           const store = { getItem: (k) => storage.has(k) ? storage.get(k) : null, setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) };
           const location = {
             origin: 'https://ship.example.com', pathname, search, hash, assigned: null, reloaded: 0,
-            assign(path) { this.assigned = path; }, reload() { this.reloaded += 1; },
+            assign(path) { this.assigned = path; }, replace(path) { this.replaced = path; }, reload() { this.reloaded += 1; },
           };
           const barElement = { dataset: Object.assign({ shipSignedIn: 'true', shipSections: '[]', shipCurrent: '', shipBadge: 'null', shipPath: pathname }, bar) };
           const document = {
@@ -85,7 +85,7 @@ public class DockScriptTests
           const send = (data, { origin = 'https://homepage.example.com', source = parent } = {}) =>
             (listeners.message || []).forEach((handler) => handler({ data, origin, source }));
           const changed = () => observers.forEach((observer) => observer.callback([]));
-          return { window, document, location, posted, parent, send, barElement, changed, store, docListeners, context };
+          return { window, document, location, posted, parent, send, barElement, changed, store, docListeners, listeners, context };
         };
 
         const hosts = JSON.stringify([
@@ -305,13 +305,62 @@ public class DockScriptTests
             const page = docked();
             tick(0);
             const key = (extra) => Object.assign({ key: 'k', ctrlKey: true, metaKey: false, target: {} }, extra);
+            // The page's own key listener, so pages without SHIP's palette (the sign-in button page) hand the key on too.
+            const press = (extra) => {
+              const event = Object.assign(key(extra), { altKey: false, shiftKey: false, prevented: false, stopped: false,
+                preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; } });
+              page.listeners.keydown.forEach((handler) => handler(event));
+              return event;
+            };
             assert.strictEqual(page.window.shipFrame.onShortcut(key()), false, 'not before welcome');
+            let event = press();
+            assert.ok(!event.prevented && !event.stopped, 'SHIP\'s own palette gets it');
             page.send(welcome(['shortcuts']));
-            assert.strictEqual(page.window.shipFrame.onShortcut(key()), true);
+            event = press();
+            assert.ok(event.prevented && event.stopped, 'the host takes it and SHIP\'s palette never sees it');
             assert.deepStrictEqual(ofType(page, 'dock:shortcut').map((m) => m.data), [{ dock: 1, type: 'dock:shortcut', name: 'search' }]);
-            page.window.shipFrame.onShortcut(key());
-            page.window.shipFrame.onShortcut(key());
+            assert.ok(!press({ key: 'j' }).stopped);
+            press();
+            press();
             assert.strictEqual(ofType(page, 'dock:shortcut').length, 2, 'two a second');
+            """);
+    }
+
+    [Fact]
+    public void A_console_page_reached_inside_the_live_page_reloads_once_when_the_browser_doesnt_say_who_the_parent_is()
+    {
+        RunInNode(Page + """
+            // Firefox has no location.ancestorOrigins, and a portal allowed by the container's settings sends no welcome.
+            const elements = {};
+            const page = makePage({ elements, dataset: { shipDockHosts: '[]', shipConsoleOrigins: JSON.stringify(['https://homepage.example.com']) } });
+            tick(100);
+            assert.strictEqual(page.location.reloaded, 0);
+            elements['[data-ship-console-check]'] = {};
+            page.changed();
+            tick(50);
+            assert.strictEqual(page.location.reloaded, 1, 'the browser checks the CSP again');
+            page.changed();
+            tick(50);
+            assert.strictEqual(page.location.reloaded, 1, 'once a minute');
+
+            const later = {};
+            const known = makePage({ elements: later, dataset: { shipDockHosts: '[]', shipConsoleOrigins: JSON.stringify(['https://console.example.com']) } });
+            known.location.ancestorOrigins = ['https://homepage.example.com'];
+            later['[data-ship-console-check]'] = {};
+            known.changed();
+            tick(50);
+            assert.strictEqual(known.location.reloaded, 0, 'a parent the browser names and that isn\'t allowed the console');
+            """);
+    }
+
+    [Fact]
+    public void The_sign_in_button_page_in_the_whole_window_goes_straight_to_the_page()
+    {
+        RunInNode(Page + """
+            const page = makePage({ framed: false, hash: '#k', elements: { 'a[data-ship-popup-page]': { dataset: { shipPopupPage: '/signin' } } } });
+            assert.strictEqual(page.location.replaced, '/signin#k');
+            const odd = makePage({ framed: false, elements: { 'a[data-ship-popup-page]': { dataset: { shipPopupPage: '//evil.example' } } } });
+            assert.strictEqual(odd.location.replaced, '/');
             """);
     }
 

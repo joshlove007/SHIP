@@ -275,17 +275,7 @@ window.ship.palette = {
   listen: (owner) => {
     const onKey = (event) => {
       if ((event.key === 'k' || event.key === 'K') && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
-        // Docked with the shortcuts capability, the host's palette opens instead (frame.js, dock-ship.js).
-        const docked = window.shipFrame && typeof window.shipFrame.onShortcut === 'function' ? window.shipFrame.onShortcut(event) : false;
-        if (docked === 'leave') {
-          return;
-        }
-
-        if (docked) {
-          event.preventDefault();
-          return;
-        }
-
+        // Docked with the shortcuts capability, dock-ship.js hands the key to the host first and stops it reaching here.
         if (window.ship.modal.current || document.querySelector('.mud-dialog-container')) {
           return;
         }
