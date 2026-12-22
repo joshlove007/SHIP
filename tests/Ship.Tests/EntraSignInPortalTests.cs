@@ -318,7 +318,13 @@ public sealed class EntraSignInPortalTests : IDisposable
 
         using var before = await admin.GetAsync(new Uri(EntraSignInEndpoints.CertificatePath, UriKind.Relative), ct);
         var offered = await panel.DescribeAsync(context, ct);
+        // Nor does a sign-in: without a certificate uploaded to Entra it can't work anyway.
+        using var signingIn = portal.CreateBrowser();
+        var authorize = await StartSignInAsync(signingIn);
+        using var callback = await CallbackAsync(signingIn, $"?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}");
 
+        Assert.Equal("/signin?error=entra_failed&returnUrl=%2Fme", callback.Headers.Location?.OriginalString);
+        Assert.Empty(_server.TokenRequests);
         Assert.Equal(HttpStatusCode.NotFound, before.StatusCode);
         Assert.Null(certificates.Current);
         Assert.Empty(offered!.Links!);
