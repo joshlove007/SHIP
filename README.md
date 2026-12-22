@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/joshlove007/SHIP/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/joshlove007/SHIP/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/joshlove007/SHIP/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/joshlove007/SHIP?include_prereleases&sort=semver&label=release"></a>
+  <a href="https://github.com/joshlove007/SHIP/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/joshlove007/SHIP?sort=semver&label=release"></a>
   <a href="https://hub.docker.com/r/joshlove007/ship"><img alt="Docker pulls" src="https://img.shields.io/docker/pulls/joshlove007/ship"></a>
   <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/github/license/joshlove007/SHIP"></a>
 </p>
@@ -34,8 +34,8 @@ reach for in **Active Directory Users and Computers**, in the browser and on a p
 [PWM](https://github.com/pwm-project/pwm) and [LDAP Account Manager](https://github.com/LDAPAccountManager/lam) for
 homelabs, families and small businesses.
 
-> **Status: 1.0 release candidate.** SHIP is feature-complete for 1.0 and runs a real household's domain as a beta.
-> Releases are tagged `0.1.0-beta.N` until v1.0.0 is cut; see [Releases](https://github.com/joshlove007/SHIP/releases).
+> **Status: 1.0.** SHIP 1.0.0 is released and runs a real household's domain.
+> See [Releases](https://github.com/joshlove007/SHIP/releases) for what's new; `:latest` is always the newest release.
 
 ## Why SHIP
 
@@ -154,7 +154,7 @@ with TLS for the website.
    ```yaml
    services:
      ship:
-       image: joshlove007/ship:0.1.0-beta.12   # the newest release tag; :latest arrives with 1.0
+       image: joshlove007/ship:1.0.0   # or :latest for the newest release
        container_name: ship
        restart: unless-stopped
        ports:

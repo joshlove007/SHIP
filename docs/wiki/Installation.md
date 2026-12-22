@@ -39,7 +39,7 @@ Create a folder for SHIP with a `config` folder in it, and a `compose.yaml`:
 ```yaml
 services:
   ship:
-    image: joshlove007/ship:0.1.0-beta.12   # the newest release tag; :latest arrives with 1.0
+    image: joshlove007/ship:1.0.0   # or :latest for the newest release
     container_name: ship
     restart: unless-stopped
     ports:
@@ -239,8 +239,8 @@ image.
    ```text
    SHIP broker installer
 
-   ==> Installing SHIP broker 0.1.0-beta.12
-       Downloading https://github.com/joshlove007/SHIP/releases/download/v0.1.0-beta.12/ship-broker.exe
+   ==> Installing SHIP broker 1.0.0
+       Downloading https://github.com/joshlove007/SHIP/releases/download/v1.0.0/ship-broker.exe
 
    ==> Checking ship-broker.exe
        SHA-256 matches: 3f9c...e21a
@@ -258,7 +258,7 @@ image.
    ==> Starting the broker
        Waiting for the broker to connect to the portal...
 
-   Done. SHIP broker 0.1.0-beta.12 is running and connected to the SHIP portal.
+   Done. SHIP broker 1.0.0 is running and connected to the SHIP portal.
    ```
 
 4. Back on the setup page, the **Broker** card shows **Connected**.
