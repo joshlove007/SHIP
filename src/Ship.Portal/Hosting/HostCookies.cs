@@ -81,60 +81,51 @@ internal static class HostCookies
     }
 
     /// <summary>
-    /// The request's cookies as SHIP's code reads them: in a secure request the prefixed ones under their plain names, and
-    /// none of the protected ones sent without the prefix. Null when nothing changes.
+    /// A secure request's Cookie header as SHIP's code reads it: the prefixed protected cookies under their plain names, and
+    /// none sent any other way (a plain name, or the prefix spelled differently, which only browsers that enforce its rules
+    /// for every spelling would refuse to let another site set). Works on the header as the browser sent it, before
+    /// ASP.NET Core merges names that differ only in case. Null when nothing changes.
     /// </summary>
-    internal static IRequestCookieCollection? ForSecureRequest(IRequestCookieCollection cookies)
+    internal static string? ForSecureRequest(string cookieHeader)
     {
-        ArgumentNullException.ThrowIfNull(cookies);
-        if (!cookies.Keys.Any(key => IsProtected(key) || key.StartsWith(Prefix, StringComparison.Ordinal)))
+        ArgumentNullException.ThrowIfNull(cookieHeader);
+        var kept = new List<string>();
+        var mapped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var changed = false;
+        foreach (var part in cookieHeader.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
-            return null;
+            var equals = part.IndexOf('=', StringComparison.Ordinal);
+            var name = (equals < 0 ? part : part[..equals]).Trim();
+            var prefixed = name.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase);
+            var plain = prefixed ? name[Prefix.Length..] : name;
+            if (!IsProtected(plain))
+            {
+                kept.Add(part);
+                continue;
+            }
+
+            changed = true;
+            if (prefixed && name.StartsWith(Prefix, StringComparison.Ordinal) && equals > 0 && mapped.Add(plain))
+            {
+                kept.Add(plain + part[equals..]);
+            }
         }
 
-        var kept = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, value) in cookies)
-        {
-            // The prefix exactly as written: browsers only enforce its rules for that spelling, so "__host-" could be planted.
-            if (key.StartsWith(Prefix, StringComparison.Ordinal) && IsProtected(key[Prefix.Length..]))
-            {
-                kept.TryAdd(key[Prefix.Length..], value);
-            }
-            else if (!IsProtected(key))
-            {
-                kept.TryAdd(key, value);
-            }
-        }
-
-        return new Collection(kept);
+        return changed ? string.Join("; ", kept) : null;
     }
 
     /// <summary>Takes the prefix off the protected cookies of secure requests (see <see cref="ForSecureRequest"/>).</summary>
     internal static IApplicationBuilder UseShipHostCookies(this IApplicationBuilder app, PortalHostingOptions hosting) =>
         app.Use((context, next) =>
         {
-            if (hosting.UsesSecureCookies(context) && ForSecureRequest(context.Request.Cookies) is { } cookies)
+            var headers = context.Request.Headers;
+            if (headers.Cookie.Count > 0 && hosting.UsesSecureCookies(context) &&
+                ForSecureRequest(string.Join("; ", headers.Cookie.Where(value => !string.IsNullOrEmpty(value)))) is { } cookies)
             {
-                context.Features.Set<IRequestCookiesFeature>(new RequestCookiesFeature(cookies));
+                headers.Cookie = cookies;
+                context.Features.Set<IRequestCookiesFeature>(new RequestCookiesFeature(context.Features));
             }
 
             return next(context);
         });
-
-    private sealed class Collection(Dictionary<string, string> cookies) : IRequestCookieCollection
-    {
-        public string? this[string key] => cookies.GetValueOrDefault(key);
-
-        public int Count => cookies.Count;
-
-        public ICollection<string> Keys => cookies.Keys;
-
-        public bool ContainsKey(string key) => cookies.ContainsKey(key);
-
-        public bool TryGetValue(string key, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? value) => cookies.TryGetValue(key, out value);
-
-        public IEnumerator<KeyValuePair<string, string>> GetEnumerator() => cookies.GetEnumerator();
-
-        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
-    }
 }

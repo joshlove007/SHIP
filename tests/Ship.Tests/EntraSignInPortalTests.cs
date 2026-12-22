@@ -6,10 +6,12 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Entra;
 using Ship.Channel;
 using Ship.Portal.Auth;
@@ -312,7 +314,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         var certificates = portal.Factory.Services.GetRequiredService<EntraClientCertificate>();
         using var scope = portal.Factory.Services.CreateScope();
         var panel = scope.ServiceProvider.GetServices<ISettingsPanel>().Single(panel => panel.Section == "EntraSignIn");
-        var context = new SettingsPanelContext(new ClaimsPrincipal(), new Uri("http://localhost/"));
+        var context = new SettingsPanelContext(await SignedInUserAsync(portal), new Uri("http://localhost/"));
         using var admin = portal.CreateBrowser();
         (await PortalWithBroker.PostSignInAsync(admin, "josh.lovelace", FakeDirectory.Password)).Dispose();
 
@@ -331,6 +333,18 @@ public sealed class EntraSignInPortalTests : IDisposable
         var create = Assert.Single(offered.Actions!);
         Assert.Equal("Create certificate", create.Label);
 
+        // The button asks the broker again: a page left open after the admin lost the right can't create it.
+        var admins = portal.Directory.GroupMembers[FakeDirectory.AdminGroup];
+        var members = admins.ToList();
+        admins.Clear();
+        var refused = await create.RunAsync(context, null, ct);
+        Assert.False(refused.Succeeded);
+        Assert.Null(certificates.Current);
+        foreach (var member in members)
+        {
+            admins.Add(member);
+        }
+
         var created = await create.RunAsync(context, null, ct);
         using var after = await admin.GetAsync(new Uri(EntraSignInEndpoints.CertificatePath, UriKind.Relative), ct);
         var shown = await panel.DescribeAsync(context, ct);
@@ -340,6 +354,26 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.Contains(shown!.Items!, item => item.Value == certificates.Current!.Thumbprint);
         Assert.Single(shown.Links!);
         Assert.Empty(shown.Actions!);
+    }
+
+    /// <summary>Signs josh.lovelace in and returns the user the portal sees for that session.</summary>
+    private static async Task<ClaimsPrincipal> SignedInUserAsync(PortalWithBroker portal)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var browser = portal.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        using var page = await browser.GetAsync(new Uri("/signin", UriKind.Relative), ct);
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(await page.Content.ReadAsStringAsync(ct)),
+            ["username"] = "josh.lovelace",
+            ["password"] = FakeDirectory.Password,
+        });
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/auth/signin", UriKind.Relative)) { Content = form };
+        request.Headers.Add("Cookie", page.Headers.GetValues("Set-Cookie").Single(cookie => cookie.StartsWith("ship.antiforgery=", StringComparison.Ordinal)).Split(';')[0]);
+        using var signedIn = await browser.SendAsync(request, ct);
+        var session = signedIn.Headers.GetValues("Set-Cookie").Single(cookie => cookie.StartsWith("ship.session=", StringComparison.Ordinal)).Split(';')[0];
+        var options = portal.Factory.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(CookieAuthenticationDefaults.AuthenticationScheme);
+        return options.TicketDataFormat.Unprotect(session["ship.session=".Length..])!.Principal;
     }
 
     /// <summary>

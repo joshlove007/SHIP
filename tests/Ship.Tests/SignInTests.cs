@@ -254,19 +254,31 @@ public partial class SignInTests
         Assert.Equal(HttpStatusCode.Redirect, afterwards.StatusCode);
     }
 
-    [Fact]
-    public void Only_the_exact_Host_prefix_counts_and_protected_cookies_under_plain_names_are_dropped()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Only_the_exact_Host_prefix_counts_and_protected_cookies_under_other_names_are_dropped(bool plantedFirst, bool manyCookies)
     {
+        // Some browsers enforce the prefix's rules only for that exact spelling, so "__host-" could have been planted. ASP.NET
+        // Core merges names that differ only in case (with more than a few cookies, keeping the first name and the last
+        // value), so this works on the header as sent.
+        string[] real = ["__Host-ship.session=real", "__Host-ship.sessionC1=chunk"];
+        string[] planted = ["ship.session=planted", "SHIP.SESSION=planted", "__host-ship.session=planted", "__HOST-ship.sessionC1=planted", "__host-ship.antiforgery=planted"];
+        var others = manyCookies ? Enumerable.Range(0, 12).Select(i => $"other{i}=x") : [];
+        string[] cookies = [.. plantedFirst ? planted.Concat(real) : real.Concat(planted), .. others, "ship-theme=dark"];
         var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
-        context.Request.Headers.Cookie = "ship.session=planted; __Host-ship.session=real; __Host-ship.sessionC1=chunk; __host-ship.antiforgery=planted; ship-theme=dark";
+        context.Request.Headers.Cookie = Ship.Portal.Hosting.HostCookies.ForSecureRequest(string.Join("; ", cookies));
 
-        var cookies = Ship.Portal.Hosting.HostCookies.ForSecureRequest(context.Request.Cookies)!;
+        var parsed = context.Request.Cookies;
 
-        Assert.Equal("real", cookies["ship.session"]);
-        Assert.Equal("chunk", cookies["ship.sessionC1"]);
-        // Browsers enforce the prefix's rules only for that exact spelling, so another one could have been planted.
-        Assert.Null(cookies["ship.antiforgery"]);
-        Assert.Equal("dark", cookies["ship-theme"]);
+        Assert.Equal("real", parsed["ship.session"]);
+        Assert.Equal("chunk", parsed["ship.sessionC1"]);
+        Assert.Null(parsed["ship.antiforgery"]);
+        Assert.Null(parsed["__Host-ship.session"]);
+        Assert.Equal("dark", parsed["ship-theme"]);
+        Assert.Null(Ship.Portal.Hosting.HostCookies.ForSecureRequest("ship-theme=dark; other=1"));
     }
     private static IEnumerable<string> SetCookies(HttpResponseMessage response) =>
         response.Headers.TryGetValues("Set-Cookie", out var values) ? values : [];

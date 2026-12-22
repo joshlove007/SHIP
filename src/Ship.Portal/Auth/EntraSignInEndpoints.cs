@@ -55,7 +55,8 @@ internal static partial class EntraSignInEndpoints
         builder.Services.AddSingleton<EntraTokenClient>();
         builder.Services.AddSingleton(services => new EntraClientCertificate(PrivateDirectory.Ensure(keys), services.GetRequiredService<TimeProvider>()));
         builder.Services.AddHttpClient(EntraTokenClient.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15));
-        builder.Services.AddSingleton<ISettingsPanel, EntraSettingsPanel>();
+        // Scoped: its Create certificate asks the broker as the signed-in admin (AdminClient), within their connection.
+        builder.Services.AddScoped<ISettingsPanel, EntraSettingsPanel>();
     }
 
     public static void MapShipEntraSignIn(this WebApplication app)

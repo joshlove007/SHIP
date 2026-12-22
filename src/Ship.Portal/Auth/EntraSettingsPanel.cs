@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Microsoft.Extensions.Options;
 using Ship.Channel;
+using Ship.Portal.Broker;
 using Ship.Portal.Settings;
 
 namespace Ship.Portal.Auth;
@@ -10,7 +11,8 @@ namespace Ship.Portal.Auth;
 /// register and the certificate to upload (its thumbprint and a download link, or a button that creates it), or a note that a
 /// client secret is used.
 /// </summary>
-internal sealed partial class EntraSettingsPanel(IOptions<EntraSignInOptions> options, EntraClientCertificate certificate, ILogger<EntraSettingsPanel> logger) : ISettingsPanel
+internal sealed partial class EntraSettingsPanel(
+    IOptions<EntraSignInOptions> options, EntraClientCertificate certificate, AdminClient admin, ILogger<EntraSettingsPanel> logger) : ISettingsPanel
 {
     public string Section => "EntraSignIn";
 
@@ -67,17 +69,24 @@ internal sealed partial class EntraSettingsPanel(IOptions<EntraSignInOptions> op
             actions));
     }
 
-    private Task<SettingsActionResult> CreateCertificateAsync(SettingsPanelContext context, string? input, CancellationToken cancellationToken)
+    private async Task<SettingsActionResult> CreateCertificateAsync(SettingsPanelContext context, string? input, CancellationToken cancellationToken)
     {
+        // Asked again now, like any settings change: the page may have been open since before the admin lost the right.
+        var (allowed, errorCode) = await admin.AuthorizeChangeAsync(context.User, cancellationToken);
+        if (!allowed)
+        {
+            return new SettingsActionResult(false, Components.Common.ShipText.Describe(errorCode, "SHIP couldn't check that you may change settings. Try again."));
+        }
+
         try
         {
             var thumbprint = certificate.Create().Thumbprint;
-            return Task.FromResult(new SettingsActionResult(true, $"SHIP created its certificate (thumbprint {thumbprint}). Reload this page to download it, then upload it to the app registration."));
+            return new SettingsActionResult(true, $"SHIP created its certificate (thumbprint {thumbprint}). Reload this page to download it, then upload it to the app registration.");
         }
         catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException)
         {
             LogCertificateNotCreated(logger, ex);
-            return Task.FromResult(new SettingsActionResult(false, "SHIP couldn't create its certificate in /config/keys. Check the container log."));
+            return new SettingsActionResult(false, "SHIP couldn't create its certificate in /config/keys. Check the container log.");
         }
     }
 
