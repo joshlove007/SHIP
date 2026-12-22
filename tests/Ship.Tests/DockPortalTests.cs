@@ -348,6 +348,20 @@ public class DockPortalTests
         Assert.Equal("/signin", plain.Headers.Location?.OriginalString);
     }
 
+    [Fact]
+    public async Task The_hosts_check_waits_for_the_paired_hosts_when_only_the_policy_allows_framing()
+    {
+        var file = new InMemoryPolicyFile(PolicyWithHosts());
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        using var client = portal.CreateBrowser();
+
+        using var check = await GetAsync(client, "/");
+        var landing = check.Headers.Location!.OriginalString;
+        using var page = await GetAsync(client, landing);
+
+        Assert.Equal($"{DockRoutes.LauncherPath}?{DockRoutes.LauncherPageParameter}=%2Fsignin", landing);
+        Assert.Equal($"'self' {Host} {Console}", FrameAncestorsOf(page));
+    }
     private static string PairingQuery(string origin = Host, string returnUri = Host + "/admin/tabs/dock-return", string state = "s7ate_value-123",
         string capabilities = "theme navigate sections badge search shortcuts") =>
         $"{DockRoutes.PairingPath}?dock=1&host_origin={Uri.EscapeDataString(origin)}&host_name=HomePort&return_uri={Uri.EscapeDataString(returnUri)}" +

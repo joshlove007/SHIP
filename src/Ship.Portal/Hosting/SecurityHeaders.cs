@@ -73,7 +73,15 @@ internal static class SecurityHeaders
         return app.Use(async (context, next) =>
         {
             var path = context.Request.Path.Value ?? "/";
-            // A page a portal frames needs the current list of paired hosts, or the browser refuses it.
+            // A page a portal frames needs the current list of paired hosts, or the browser refuses it. So does a host's
+            // credential-free check of "/" (Dock §10: no Sec-Fetch-Dest), which ends on the sign-in button page.
+            var hostCheck = !context.Request.Headers.ContainsKey("Sec-Fetch-Dest") &&
+                (path == "/" || path.Equals(DockRoutes.LauncherPath, StringComparison.OrdinalIgnoreCase));
+            if (hostCheck)
+            {
+                await ancestors.EnsureFreshAsync(context.RequestAborted);
+            }
+
             if (FramePaths.IsNested(context.Request))
             {
                 await ancestors.EnsureFreshAsync(context.RequestAborted);
