@@ -156,7 +156,7 @@ domain has none, with confirmation), so the anonymous flows no longer need the D
 - No automatic configuration backups are written. Export is an explicit admin action, and exports never contain keys.
 - Broker policy (allowed OUs, attribute allow-lists, rate limits, SMTP for one-time codes) lives on the DC, in
   `C:\ProgramData\SHIP Broker\policy.json`. [broker.md](broker.md#5-policy-policyjson) documents every setting.
-- Portal settings that only change how the site looks (name, tagline, logo, accent color) live in `/config` too
+- Portal settings that only change how the site looks (name, tagline, logo, accent color, the optional home portal link) live in `/config` too
   (`branding.json` and a `branding` folder).
 - Each admin's pins (C35) are in `/config/pins`, one small file per admin named by a hash of their SID: at most 30 pins,
   each a kind, a GUID or query id and the name it had. A pin only leads to a console page, which checks the admin's rights

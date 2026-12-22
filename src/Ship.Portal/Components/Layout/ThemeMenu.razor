@@ -1,0 +1,70 @@
+@* The app bar's theme choice: System, Light or Dark. On live pages a small menu that switches at once; on plain-HTML pages
+   (sign-in and its steps, and any page until its live connection starts) a disclosure whose buttons post the choice. *@
+
+@if (!RendererInfo.IsInteractive)
+{
+    <details class="ship-account-static ship-theme-static">
+        <summary class="ship-account-button" aria-label="@AccessibleName" title="@AccessibleName">
+            <MudIcon Icon="@IconOf(Choice)" aria-hidden="true" />
+        </summary>
+        <div class="ship-account-static-list">
+            <ThemeChoiceForm Choice="@Choice" ReturnUrl="@ReturnUrl" />
+        </div>
+    </details>
+}
+else
+{
+    <MudMenu AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" PopoverClass="ship-theme-popover" Open="_open" OpenChanged="open => _open = open">
+        <ActivatorContent>
+            <MudTooltip Text="@AccessibleName" Placement="Placement.Left">
+                <button type="button" class="ship-account-button" aria-haspopup="menu" aria-expanded="@(_open ? "true" : "false")"
+                        aria-label="@AccessibleName" @onclick="context.ToggleAsync">
+                    <MudIcon Icon="@IconOf(Choice)" aria-hidden="true" />
+                </button>
+            </MudTooltip>
+        </ActivatorContent>
+        <ChildContent>
+            @foreach (var (value, label, icon) in Choices)
+            {
+                <MudMenuItem Icon="@icon" OnClick="() => OnChoose.InvokeAsync(value)" role="menuitemradio" aria-checked="@(Choice == value ? "true" : "false")">
+                    <span class="ship-theme-row">
+                        @label
+                        @if (Choice == value)
+                        {
+                            <MudIcon Icon="@Icons.Material.Outlined.Check" Size="Size.Small" aria-hidden="true" />
+                        }
+                    </span>
+                </MudMenuItem>
+            }
+        </ChildContent>
+    </MudMenu>
+}
+
+@code {
+    /// <summary>System, Light and Dark as the menus offer them: the value posted, the label and the icon.</summary>
+    internal static readonly (string Value, string Label, string Icon)[] Choices =
+    [
+        (ThemePreference.SystemTheme, "System", Icons.Material.Outlined.BrightnessAuto),
+        (ThemePreference.Light, "Light", Icons.Material.Outlined.LightMode),
+        (ThemePreference.Dark, "Dark", Icons.Material.Outlined.DarkMode),
+    ];
+
+    private bool _open;
+
+    /// <summary>"system", "light" or "dark": what's chosen now.</summary>
+    [Parameter, EditorRequired]
+    public string Choice { get; set; } = ThemePreference.SystemTheme;
+
+    [Parameter]
+    public EventCallback<string> OnChoose { get; set; }
+
+    /// <summary>Where the plain-HTML post comes back to: this page.</summary>
+    [Parameter]
+    public string ReturnUrl { get; set; } = "/";
+
+    private string AccessibleName => $"Theme: {LabelOf(Choice)}";
+
+    internal static string LabelOf(string choice) => Choices.FirstOrDefault(c => c.Value == choice).Label ?? "System";
+
+    internal static string IconOf(string choice) => Choices.FirstOrDefault(c => c.Value == choice).Icon ?? Icons.Material.Outlined.BrightnessAuto;
+}

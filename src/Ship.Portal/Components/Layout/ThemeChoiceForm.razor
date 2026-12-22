@@ -1,0 +1,23 @@
+@* System, Light and Dark as plain-HTML buttons for pages without a live connection: each posts its choice to /theme, which
+   remembers it (System forgets it) and comes back to this page. *@
+
+<form method="post" action="@ThemePreference.PostPath" class="ship-theme-form">
+    <AntiforgeryToken />
+    <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+    <div role="group" aria-label="Theme" class="ship-theme-choices">
+        @* Text only: these render on every page until it's live, so they stay light (the chosen one gets a check from app.css). *@
+        @foreach (var (value, label, _) in ThemeMenu.Choices)
+        {
+            <button type="submit" name="mode" value="@value" class="ship-account-static-item ship-theme-choice" aria-pressed="@(Choice == value ? "true" : "false")">@label</button>
+        }
+    </div>
+</form>
+
+@code {
+    /// <summary>"system", "light" or "dark": what's chosen now.</summary>
+    [Parameter, EditorRequired]
+    public string Choice { get; set; } = ThemePreference.SystemTheme;
+
+    [Parameter]
+    public string ReturnUrl { get; set; } = "/";
+}

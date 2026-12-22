@@ -4,7 +4,7 @@
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
 
-@* The device's setting is followed only while nobody has chosen light or dark with the button. *@
+@* The device's setting is followed only while the theme is System (nobody chose light or dark in the theme menu). *@
 <MudThemeProvider @ref="_themeProvider" Theme="ShipTheme.For(_branding.AccentColor)" IsDarkMode="_isDarkMode" IsDarkModeChanged="OnSystemDarkModeChangedAsync"
                   ObserveSystemDarkModeChange="!_themeChosen" />
 <MudPopoverProvider />
@@ -29,7 +29,8 @@
         <AuthorizeView>
             <Authorized>
                 <CommandPalette />
-                @* From 600 px: the links, the name, Sign out and dark mode side by side. On phones: one account menu. *@
+                <span class="ship-appbar-wide">@HomePortalButton</span>
+                @* From 600 px: the home portal, the links, the name, Sign out and the theme side by side. On phones: one account menu. *@
                 <nav class="ship-appnav ship-appbar-wide" aria-label="Main">
                     <PeopleNavButton Path="@NavPath" />
                     <HelpdeskNavButton Path="@NavPath" />
@@ -48,17 +49,18 @@
                 </form>
                 @if (!KeepsPage)
                 {
-                    <span class="ship-appbar-wide">@ThemeToggle</span>
+                    <span class="ship-appbar-wide"><ThemeMenu Choice="@ThemeChoice" OnChoose="ChooseThemeAsync" ReturnUrl="@CurrentPath" /></span>
                 }
-                <AccountMenu Class="ship-appbar-narrow" Name="@ShipClaims.DisplayNameOf(context.User)" IsDarkMode="_isDarkMode" OnToggleDarkMode="ToggleDarkModeAsync"
-                             ShowDarkMode="!KeepsPage" ReturnUrl="@CurrentPath" />
+                <AccountMenu Class="ship-appbar-narrow" Name="@ShipClaims.DisplayNameOf(context.User)" ThemeChoice="@ThemeChoice" OnChooseTheme="ChooseThemeAsync"
+                             ShowTheme="!KeepsPage" ReturnUrl="@CurrentPath" HomePortal="_branding.HomePortal" />
             </Authorized>
             <NotAuthorized>
+                @HomePortalButton
                 @if (!OnAuthPage)
                 {
                     <MudButton Href="/signin" Variant="Variant.Outlined" Color="Color.Inherit" Size="Size.Small" Class="mr-2">Sign in</MudButton>
                 }
-                @ThemeToggle
+                <ThemeMenu Choice="@ThemeChoice" OnChoose="ChooseThemeAsync" ReturnUrl="@CurrentPath" />
             </NotAuthorized>
         </AuthorizeView>
     </MudAppBar>
@@ -111,9 +113,7 @@
 
     private string MainHref => CurrentPath + "#main";
 
-    private string ThemeTooltip => _isDarkMode ? "Switch to light mode" : "Switch to dark mode";
-
-    private string ThemeIcon => _isDarkMode ? Icons.Material.Outlined.LightMode : Icons.Material.Outlined.DarkMode;
+    private string ThemeChoice => ThemePreference.ChoiceOf(_isDarkMode, _themeChosen);
 
     protected override void OnInitialized()
     {
@@ -168,20 +168,35 @@
         await ShowThemeAsync();
     }
 
-    private async Task ToggleDarkModeAsync()
+    // Light or dark is remembered and wins over the device; System forgets it, and the device decides again from now on.
+    private async Task ChooseThemeAsync(string choice)
     {
-        _isDarkMode = !_isDarkMode;
-        _themeChosen = true;
-        await CallThemeScriptAsync("ship.setTheme");
+        switch (ThemePreference.ParseChoice(choice))
+        {
+            case ThemePreference.SystemTheme:
+                _themeChosen = false;
+                await CallThemeScriptAsync("ship.setTheme", ThemePreference.SystemTheme);
+                if (_themeProvider is not null)
+                {
+                    _isDarkMode = await _themeProvider.GetSystemDarkModeAsync();
+                }
+
+                break;
+            case { } chosen:
+                _isDarkMode = chosen == ThemePreference.Dark;
+                _themeChosen = true;
+                await CallThemeScriptAsync("ship.setTheme", chosen);
+                break;
+        }
     }
 
-    private Task ShowThemeAsync() => CallThemeScriptAsync("ship.showTheme");
+    private Task ShowThemeAsync() => CallThemeScriptAsync("ship.showTheme", _isDarkMode ? ThemePreference.Dark : ThemePreference.Light);
 
-    private async Task CallThemeScriptAsync(string function)
+    private async Task CallThemeScriptAsync(string function, string mode)
     {
         try
         {
-            await JS.InvokeVoidAsync(function, _isDarkMode ? ThemePreference.Dark : ThemePreference.Light);
+            await JS.InvokeVoidAsync(function, mode);
         }
         catch (JSException)
         {
@@ -195,27 +210,14 @@
     // The path for "you are here" in the app bar (no leading slash, query or fragment).
     private string NavPath => AppNav.PathOf(Navigation);
 
-    // Interactive pages switch at once and remember it; plain-HTML pages (sign-in and its steps), and any page until its
-    // live connection starts, post the choice instead.
-    private RenderFragment ThemeToggle => __builder =>
+    // The way back to the home portal an admin set in Settings: a plain link in the same tab. Nothing when there's none.
+    private RenderFragment HomePortalButton => __builder =>
     {
-        if (!RendererInfo.IsInteractive)
+        if (_branding.HomePortal is { } home)
         {
-            <form method="post" action="@ThemePreference.PostPath" class="ship-inline-form">
-                <AntiforgeryToken />
-                <input type="hidden" name="mode" value="@(_isDarkMode ? ThemePreference.Light : ThemePreference.Dark)" />
-                <input type="hidden" name="returnUrl" value="@CurrentPath" />
-                <MudTooltip Text="@ThemeTooltip" Placement="Placement.Left">
-                    <MudIconButton ButtonType="ButtonType.Submit" Icon="@ThemeIcon" Color="Color.Inherit" aria-label="Dark mode"
-                                   aria-pressed="@(_isDarkMode ? "true" : "false")" />
-                </MudTooltip>
-            </form>
-        }
-        else
-        {
-            <MudTooltip Text="@ThemeTooltip" Placement="Placement.Left">
-                <MudIconButton Icon="@ThemeIcon" Color="Color.Inherit" OnClick="ToggleDarkModeAsync" aria-label="Dark mode"
-                               aria-pressed="@(_isDarkMode ? "true" : "false")" />
+            <MudTooltip Text="@home.Name" Placement="Placement.Bottom">
+                <MudIconButton Href="@home.Url" Rel="@HomePortalLink.Rel" Icon="@Icons.Material.Outlined.Home" Color="Color.Inherit" aria-label="@home.Name"
+                               Class="ship-home-portal" />
             </MudTooltip>
         }
     };

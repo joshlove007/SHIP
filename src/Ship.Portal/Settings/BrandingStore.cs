@@ -2,27 +2,54 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Ship.Channel;
+using Ship.Core.AppTiles;
 using Ship.Portal.Components.Layout;
 
 namespace Ship.Portal.Settings;
 
-/// <summary>How the portal looks: its name, tagline, logo and accent color. Not secret, and nothing here decides who may do what.</summary>
+/// <summary>
+/// How the portal looks: its name, tagline, logo, accent color and an optional link back to a home portal. Not secret, and
+/// nothing here decides who may do what.
+/// </summary>
 /// <param name="LogoFile">The uploaded logo's file name in the branding folder, or null for SHIP's own logo.</param>
 /// <param name="Version">Changes with every save, so browsers fetch a new logo.</param>
+/// <param name="HomePortalUrl">
+/// Where "Back to …" links go: the home page or dashboard people came from. Null (the default) shows no link anywhere.
+/// </param>
+/// <param name="HomePortalName">What those links call it; null means <see cref="DefaultHomePortalName"/>.</param>
 internal sealed record PortalBranding(
     string SiteName = PortalBranding.DefaultSiteName,
     string Tagline = PortalBranding.DefaultTagline,
     string? AccentColor = null,
     string? LogoFile = null,
-    long Version = 0)
+    long Version = 0,
+    string? HomePortalUrl = null,
+    string? HomePortalName = null)
 {
     public const string DefaultSiteName = "SHIP";
     public const string DefaultTagline = "Self-Hosted Identity Portal";
+    public const string DefaultHomePortalName = "Home";
     public const int MaxSiteNameLength = 40;
     public const int MaxTaglineLength = 80;
+    public const int MaxHomePortalUrlLength = 2048;
+    public const int MaxHomePortalNameLength = 40;
     public const int MaxLogoBytes = 256 * 1024;
 
     public string LogoUrl => LogoFile is null ? "ship-logo.svg" : $"{BrandingEndpoints.LogoPath}?v={Version}";
+
+    /// <summary>The link back to the home portal, checked again here, or null when there's none (or it isn't one SHIP shows).</summary>
+    public HomePortalLink? HomePortal =>
+        BrandingStore.HomePortalProblem(HomePortalUrl, HomePortalName) is null && BrandingStore.HomePortalUri(HomePortalUrl) is { } uri
+            ? new HomePortalLink(uri.AbsoluteUri, string.IsNullOrWhiteSpace(HomePortalName) ? DefaultHomePortalName : HomePortalName.Trim())
+            : null;
+}
+
+/// <summary>A plain link back to the home portal: same tab, no referrer, and SHIP never calls it.</summary>
+public sealed record HomePortalLink(string Url, string Name)
+{
+    public const string Rel = "noopener noreferrer";
+
+    public string BackText => $"Back to {Name}";
 }
 
 /// <summary>
@@ -49,7 +76,14 @@ internal sealed partial class BrandingStore
             if (File.Exists(_path) && JsonSerializer.Deserialize<PortalBranding>(File.ReadAllBytes(_path), ChannelProtocol.JsonOptions) is { } stored &&
                 CheckShape(stored.SiteName, stored.Tagline, stored.AccentColor) is null)
             {
-                _current = stored with { LogoFile = stored.LogoFile is { } logo && IsLogoName(logo) && File.Exists(Path.Combine(_logoFolder, logo)) ? logo : null };
+                var homeOk = HomePortalProblem(stored.HomePortalUrl, stored.HomePortalName) is null;
+                _current = stored with
+                {
+                    LogoFile = stored.LogoFile is { } logo && IsLogoName(logo) && File.Exists(Path.Combine(_logoFolder, logo)) ? logo : null,
+                    // A hand-edited link SHIP wouldn't save is dropped, not shown; the rest of the look stays.
+                    HomePortalUrl = homeOk ? stored.HomePortalUrl : null,
+                    HomePortalName = homeOk ? stored.HomePortalName : null,
+                };
             }
         }
         catch (JsonException)
@@ -86,6 +120,64 @@ internal sealed partial class BrandingStore
         : accentColor is not null && !Color().IsMatch(accentColor) ? "Choose a color like #1d4ed8."
         : null;
 
+    /// <summary>
+    /// What's wrong with a home portal link, or null when it can be saved (both empty included). It's an https address, or
+    /// plain http only to a private IP address (RFC 1918 or an IPv6 unique local address), never the device itself, with no
+    /// username or password in it; the name is plain text.
+    /// </summary>
+    public static string? HomePortalProblem(string? url, string? name)
+    {
+        if (name is not null && name.Any(char.IsControl))
+        {
+            return "Use plain text for the home portal's name, on one line.";
+        }
+
+        if (name?.Trim().Length > PortalBranding.MaxHomePortalNameLength)
+        {
+            return $"Keep the home portal's name to {PortalBranding.MaxHomePortalNameLength} characters.";
+        }
+
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return string.IsNullOrWhiteSpace(name) ? null : "Enter the home portal's address too, or clear its name.";
+        }
+
+        if (url.Trim().Length > PortalBranding.MaxHomePortalUrlLength)
+        {
+            return $"Keep the home portal's address to {PortalBranding.MaxHomePortalUrlLength} characters.";
+        }
+
+        if (HomePortalUri(url) is not { } uri)
+        {
+            return "Enter the home portal's full address, for example https://home.example.com.";
+        }
+
+        if (AppTileUrl.IsLoopback(uri))
+        {
+            return "This address points at the device the link is opened on. Use the home portal's own address.";
+        }
+
+        if (HasScriptInFragment(uri))
+        {
+            return "Remove the part after # from the address.";
+        }
+
+        return uri.Scheme == Uri.UriSchemeHttps || AppTileUrl.IsPrivateIPLiteral(uri)
+            ? null
+            : "Use an https address. Plain http is only allowed to a private IP address on your network, for example http://192.168.1.10.";
+    }
+
+    /// <summary>The home portal's address as a URI when it has the shape of one (an absolute http or https address); otherwise null.</summary>
+    internal static Uri? HomePortalUri(string? url) => AppTileUrl.Parse(url, PortalBranding.MaxHomePortalUrlLength);
+
+    // A fragment only matters to the page it opens, but one that reads like script or markup has no business in a link.
+    private static bool HasScriptInFragment(Uri uri)
+    {
+        var fragment = Uri.UnescapeDataString(uri.Fragment);
+        return fragment.Contains("script", StringComparison.OrdinalIgnoreCase) || fragment.IndexOfAny(['<', '>', '"', '\'', '`']) >= 0;
+    }
+
+    /// <summary>Saves the name, tagline and accent color and keeps the home portal link as it is.</summary>
     public void Save(string siteName, string? tagline, string? accentColor)
     {
         if (Check(siteName, tagline, accentColor) is { } problem)
@@ -94,6 +186,25 @@ internal sealed partial class BrandingStore
         }
 
         Update(current => current with { SiteName = siteName.Trim(), Tagline = tagline?.Trim() ?? string.Empty, AccentColor = accentColor?.ToLowerInvariant() });
+    }
+
+    /// <summary>Saves everything the General settings page edits, in one step.</summary>
+    public void Save(string siteName, string? tagline, string? accentColor, string? homePortalUrl, string? homePortalName)
+    {
+        if ((Check(siteName, tagline, accentColor) ?? HomePortalProblem(homePortalUrl, homePortalName)) is { } problem)
+        {
+            throw new ArgumentException(problem, nameof(siteName));
+        }
+
+        var home = HomePortalUri(homePortalUrl)?.AbsoluteUri;
+        Update(current => current with
+        {
+            SiteName = siteName.Trim(),
+            Tagline = tagline?.Trim() ?? string.Empty,
+            AccentColor = accentColor?.ToLowerInvariant(),
+            HomePortalUrl = home,
+            HomePortalName = home is null || string.IsNullOrWhiteSpace(homePortalName) ? null : homePortalName.Trim(),
+        });
     }
 
     /// <summary>Stores a PNG, JPEG or WebP logo; returns why not when it isn't one.</summary>
@@ -173,6 +284,10 @@ internal sealed partial class BrandingStore
         : null;
 
     private static bool IsLogoName(string name) => LogoName().IsMatch(name);
+
+    /// <summary>The General settings page's audit line: who changed the look, what changed, and where the home portal link goes now.</summary>
+    [LoggerMessage(EventId = 8020, Level = LogLevel.Information, Message = "{Admin} changed the site's look in Settings: {Fields}. Home portal link: {HomePortal}.")]
+    public static partial void LogLookChanged(ILogger logger, string admin, string fields, string homePortal);
 
     [GeneratedRegex(@"\A#[0-9a-fA-F]{6}\z")]
     private static partial Regex Color();

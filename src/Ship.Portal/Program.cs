@@ -108,7 +108,7 @@ app.UseAuthorization();
 app.UseAntiforgery();
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30), KeepAliveTimeout = TimeSpan.FromSeconds(30) });
 
-app.MapHealthChecks("/healthz");
+app.MapShipHealth();
 app.MapShipMetrics();
 app.MapShipBrokerChannel();
 app.MapShipAuthentication();

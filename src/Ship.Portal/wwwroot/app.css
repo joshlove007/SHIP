@@ -628,7 +628,8 @@ span.ship-appbar-wide {
   min-height: 48px;
 }
 
-.ship-account-switch-row {
+/* System, Light and Dark: the chosen one has a check at the end of its row (the row is a menuitemradio). */
+.ship-theme-row {
   display: flex;
   flex: 1;
   align-items: center;
@@ -636,36 +637,49 @@ span.ship-appbar-wide {
   gap: 1rem;
 }
 
-/* The dark mode row's on/off look (the row itself is the menuitemcheckbox). */
-.ship-account-switch {
-  position: relative;
-  flex-shrink: 0;
-  width: 34px;
-  height: 14px;
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--mud-palette-text-secondary) 45%, transparent);
+.ship-theme-popover {
+  min-width: 180px;
 }
 
-.ship-account-switch::after {
-  content: "";
-  position: absolute;
-  top: -3px;
-  left: -2px;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--mud-palette-surface);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, .4);
-  transition: transform .15s ease;
+.ship-theme-popover .mud-menu-item {
+  min-height: 44px;
 }
 
-.ship-account-switch.on {
-  background: color-mix(in srgb, var(--mud-palette-primary) 55%, transparent);
+.ship-account-menu-label,
+.ship-account-static-label {
+  padding: .5rem 1rem .25rem;
+  font-size: .75rem;
+  font-weight: 600;
+  letter-spacing: .02em;
+  color: var(--mud-palette-text-secondary);
 }
 
-.ship-account-switch.on::after {
-  transform: translateX(18px);
-  background: var(--mud-palette-primary);
+.ship-theme-form {
+  margin: 0;
+}
+
+.ship-theme-choices {
+  display: flex;
+  flex-direction: column;
+}
+
+.ship-theme-choice {
+  justify-content: space-between;
+}
+
+.ship-theme-choice[aria-pressed="true"] {
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--mud-palette-primary);
+}
+
+/* aria-pressed already says it; the empty alternative keeps screen readers from reading the check too. */
+.ship-theme-choice[aria-pressed="true"]::after {
+  content: "\2713";
+  content: "\2713" / "";
+}
+
+.ship-theme-static .ship-account-static-list {
+  min-width: 180px;
 }
 
 /* A page's sections as one list to pick from (SectionPicker), shown on phones instead of tabs or a sidebar. */

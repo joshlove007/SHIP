@@ -19,9 +19,12 @@ public static class AppTileUrl
     private static readonly string[] LocalSuffixes = [".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain"];
 
     /// <summary>The link as a URI, when it's an absolute http(s) address with a host and no user name; otherwise null.</summary>
-    public static Uri? Parse(string? url)
+    public static Uri? Parse(string? url) => Parse(url, MaxLength);
+
+    /// <summary>The same, for a link that may be longer than a tile's (at most <paramref name="maxLength"/> characters).</summary>
+    public static Uri? Parse(string? url, int maxLength)
     {
-        if (url?.Trim() is not { Length: > 0 and <= MaxLength } text ||
+        if (url?.Trim() is not { Length: > 0 } text || text.Length > maxLength ||
             text.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c == '\\') ||
             !Uri.TryCreate(text, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) ||
@@ -76,7 +79,7 @@ public static class AppTileUrl
         var host = uri.IdnHost.Trim('[', ']');
         if (IPAddress.TryParse(host, out var literal))
         {
-            return IsPrivateAddress(literal);
+            return IsPrivateAddress(literal, sharedAddressSpace: true);
         }
 
         if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
@@ -89,9 +92,20 @@ public static class AppTileUrl
                LocalSuffixes.Any(suffix => host.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
     }
 
-    // localhost, *.localhost or a loopback address: wherever the link is opened, it would point at that device itself.
-    private static bool IsLoopback(Uri uri)
+    /// <summary>
+    /// Whether the address is a private IP address written as such: RFC 1918 IPv4 or an IPv6 unique local address. Names,
+    /// loopback, link-local and 100.64.0.0/10 never count.
+    /// </summary>
+    public static bool IsPrivateIPLiteral(Uri uri)
     {
+        ArgumentNullException.ThrowIfNull(uri);
+        return IPAddress.TryParse(uri.IdnHost.Trim('[', ']'), out var literal) && IsPrivateAddress(literal, sharedAddressSpace: false);
+    }
+
+    /// <summary>localhost, *.localhost or a loopback address: wherever the link is opened, it would point at that device itself.</summary>
+    public static bool IsLoopback(Uri uri)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
         var host = uri.IdnHost.Trim('[', ']');
         return IPAddress.TryParse(host, out var literal)
             ? IPAddress.IsLoopback(NetworkRanges.Normalize(literal))
@@ -99,7 +113,7 @@ public static class AppTileUrl
               host.TrimEnd('.').EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsPrivateAddress(IPAddress address)
+    private static bool IsPrivateAddress(IPAddress address, bool sharedAddressSpace)
     {
         address = NetworkRanges.Normalize(address);
         if (address.AddressFamily == AddressFamily.InterNetwork)
@@ -108,7 +122,7 @@ public static class AppTileUrl
             {
                 [10, ..] or [192, 168, ..] => true,
                 [172, var second, ..] when second is >= 16 and <= 31 => true,
-                [100, var second, ..] when second is >= 64 and <= 127 => true,
+                [100, var second, ..] when sharedAddressSpace && second is >= 64 and <= 127 => true,
                 _ => false,
             };
         }

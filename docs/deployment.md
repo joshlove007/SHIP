@@ -1,8 +1,9 @@
 # Running the portal
 
-How to run the SHIP portal container: the compose file, the settings you can pass it, metrics and extra host names. For a
-step-by-step first install (reverse proxy, setup page, broker, setup wizard), see the [Installation](wiki/Installation.md)
-guide. The broker side is in [broker.md](broker.md).
+How to run the SHIP portal container: the compose file, the settings you can pass it, health checks, metrics and extra
+host names. For a step-by-step first install (reverse proxy, setup page, broker, setup wizard), see the
+[Installation](wiki/Installation.md) guide. The broker side is in [broker.md](broker.md). What other apps (a home portal,
+a monitor, a dashboard) may rely on is in [integration-contract.md](integration-contract.md).
 
 ## The compose file
 
@@ -58,6 +59,19 @@ through the proxy once, find the address its requests come from in `docker logs 
 | `Ship__Metrics__Enabled` | `false` | Serve Prometheus metrics at `/metrics`. See [Metrics](#metrics) |
 | `Ship__Metrics__TokenFile` | `/run/secrets/ship_metrics_token` if it exists | A file with the bearer token Prometheus must send |
 | `Ship__Metrics__AllowedNetworks__N` | none | Address ranges that may read `/metrics` directly (never through the reverse proxy) |
+
+## Health checks
+
+Two anonymous plain-text endpoints on the website port, for Docker and for uptime monitors. Neither is rate-limited,
+neither depends on `Admin:AllowedNetworks` or extra host names, and both answer `Cache-Control: no-store`.
+
+| Path | Answers |
+|---|---|
+| `/healthz` | Liveness: `200 Healthy` while the portal runs. The image's `HEALTHCHECK` uses it (the app checks itself with `--healthcheck`, since the image has no shell or curl), so a restart only happens when the portal itself is stuck |
+| `/healthz/ready` | Readiness: `200 ready` while a broker is connected (or direct LDAP mode serves the portal), otherwise `503 not ready: broker not connected`. The same signal as the `ship_broker_connected` metric, without turning metrics on |
+
+Point Uptime Kuma, a dashboard or a load balancer at `/healthz/ready` to see when sign-in and password changes would
+fail. Keep Docker's health check on `/healthz`: a broker that's down (a DC reboot) is no reason to restart the container.
 
 ## Metrics
 
