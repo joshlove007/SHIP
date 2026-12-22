@@ -80,6 +80,7 @@ public static class PaletteCatalog
     [
         (SettingsMenu.General, "General"),
         ("AppTiles", "App tiles"),
+        ("Dock", "Docking"),
         ("EntraSignIn", "Sign in with Microsoft"),
         ("Authenticator", "Authenticator apps"),
         ("ProofOfWork", "Bot check"),

@@ -1,8 +1,6 @@
 @using Ship.Portal.People
 @implements IAsyncDisposable
-@inject AdminClient Admin
-@inject HelpdeskClient Helpdesk
-@inject PeopleClient People
+@inject PaletteSearch Search
 @inject AdminPins Pins
 @inject NavigationManager Navigation
 @inject IJSRuntime Browser
@@ -231,31 +229,12 @@
 
     // Who this is may change between openings (a session refused, the admin group changed), so it's read every time; the
     // clients keep their own short caches.
-    private async Task<(PaletteAccess Access, string? PinsKey)> LoadAccessAsync()
-    {
-        var user = (await AuthenticationState).User;
-        if (user.Identity?.IsAuthenticated != true)
-        {
-            return (PaletteAccess.None, null);
-        }
-
-        var admin = Admin.GetCapabilitiesAsync(user, CancellationToken.None);
-        var helpdesk = Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None);
-        var people = People.GetOptionsAsync(user, CancellationToken.None);
-        var capabilities = (await admin).Value;
-        var isAdmin = capabilities?.IsAdmin == true;
-        var access = new PaletteAccess(
-            isAdmin,
-            isAdmin && capabilities!.DirectoryObjects,
-            isAdmin && capabilities!.AllowProtectedAccounts,
-            (await helpdesk).Value?.IsHelpdesk == true,
-            (await people).Value?.Enabled == true);
-        return (access, isAdmin ? AdminPins.KeyFor(user) : null);
-    }
+    private async Task<(PaletteAccess Access, string? PinsKey)> LoadAccessAsync() =>
+        await Search.LoadAccessAsync((await AuthenticationState).User, CancellationToken.None);
 
     private void Rebuild()
     {
-        var pins = _access.IsAdmin && _pinsKey is { } key ? Pins.List(key) : [];
+        var pins = Search.PinsOf(_access, _pinsKey);
         var shown = ActiveItem;
         _items = PaletteCatalog.Build(_access, _query, pins, _directory);
 
@@ -299,14 +278,7 @@
     }
     private async Task SearchAsync(string name, int generation)
     {
-        var user = (await AuthenticationState).User;
-        var objects = _access.DirectoryObjects;
-        var users = Admin.SearchUsersAsync(user, name, 0, CancellationToken.None);
-        var groups = objects ? Admin.SearchObjectsAsync(user, name, AdminObjectFilter.Group, 0, CancellationToken.None, PaletteCatalog.MaxPerKind) : null;
-        var computers = objects ? Admin.SearchObjectsAsync(user, name, AdminObjectFilter.Computer, 0, CancellationToken.None, PaletteCatalog.MaxPerKind) : null;
-        var found = await users;
-        var foundGroups = groups is null ? null : await groups;
-        var foundComputers = computers is null ? null : await computers;
+        var (directory, failed) = await Search.SearchDirectoryAsync((await AuthenticationState).User, _access, name, CancellationToken.None);
 
         // Typing on, closing or reopening meanwhile: this answer is for a search nobody's looking at.
         if (generation != _generation || !_open)
@@ -315,12 +287,8 @@
         }
 
         _searching = false;
-        _searchFailed = found.Value is null || foundGroups is { Value: null } || foundComputers is { Value: null };
-        _directory = new PaletteDirectory(
-            name,
-            found.Value?.Users ?? [],
-            foundGroups?.Value?.Items ?? [],
-            foundComputers?.Value?.Items ?? []);
+        _searchFailed = failed;
+        _directory = directory;
         Rebuild();
         StateHasChanged();
     }

@@ -46,7 +46,8 @@ through the proxy once, find the address its requests come from in `docker logs 
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `Ship__Hosting__FrameAncestors__N` | none | Origins allowed to show SHIP in a frame |
+| `Ship__Hosting__FrameAncestors__N` | none | Origins allowed to show SHIP in a frame, besides the home portals paired in Settings, Docking (see [Show SHIP inside HomePort](wiki/Show-SHIP-inside-HomePort.md)). They get the framed layout but no Dock messages |
+| `Ship__Hosting__FrameScope` | `All` | `SelfService` keeps the admin console and the helpdesk out of every frame, whatever a pairing allows. Settings, the setup wizard, Delegate control, BitLocker key search, password pages and pairing are never framed either way |
 | `Ship__Hosting__TrustedProxyNetworks__N` | loopback and private ranges | Networks whose `X-Forwarded-*` headers are trusted. If your proxy isn't covered, every visitor appears to come from the proxy, which breaks per-visitor limits such as setup-code throttling. Set it to your reverse proxy's exact address (for example `172.17.0.1/32`) to use `Admin:AllowedNetworks`: only an explicit list lets SHIP vouch for a visitor's address. Ranges are read strictly (plain decimal, starting at the range's first address); anything else stops the portal starting. See [broker.md](broker.md#admin-the-directory-admin-console) ("Only from your network") |
 | `Ship__Hosting__PublicUrl` | none | SHIP's canonical address, such as `https://ship.example.com`, which extra host names redirect to |
 | `Ship__Hosting__HostRedirects__<host>` | none | An extra host name and the path on `PublicUrl` it redirects to, for example `Ship__Hosting__HostRedirects__ad.example.com=/admin`. See [Extra host names](#extra-host-names) |

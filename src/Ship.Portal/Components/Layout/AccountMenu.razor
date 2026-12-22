@@ -145,6 +145,10 @@ else
     [Parameter]
     public string? Class { get; set; }
 
+    /// <summary>False in a home portal's frame, where installing SHIP as an app makes no sense.</summary>
+    [Parameter]
+    public bool AllowInstall { get; set; } = true;
+
     private ElementReference _signOut;
     private bool _open;
     private bool _isAdmin;
@@ -166,7 +170,7 @@ else
             return;
         }
 
-        _canInstall = await CanInstallAsync();
+        _canInstall = AllowInstall && await CanInstallAsync();
         var admin = Admin.GetCapabilitiesAsync(user, CancellationToken.None);
         var people = People.GetOptionsAsync(user, CancellationToken.None);
         var helpdesk = Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None);

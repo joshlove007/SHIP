@@ -1,0 +1,106 @@
+using System.Globalization;
+using System.Security.Claims;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Ship.Channel;
+using Ship.Portal.Broker;
+
+namespace Ship.Portal.Embedding;
+
+/// <summary>
+/// Pairs and unpairs Dock hosts by changing the broker policy's <c>Dock</c> section through Settings, as the admin: the
+/// broker checks an admin with a recent sign-in, refuses a change made from an older copy (then this reads again and
+/// retries), and records it (event 8001). The portal never keeps a list of its own.
+/// </summary>
+internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, TimeProvider time)
+{
+    public const string Section = "Dock";
+    private const string HostsKey = "Hosts";
+    private const int Attempts = 3;
+
+    /// <summary>The outcome: saved, or the broker's error code, or what Settings said was wrong.</summary>
+    public sealed record Outcome(bool Saved, string? ErrorCode = null, string? Problem = null);
+
+    /// <summary>Adds the host (or replaces its earlier pairing) with exactly what the admin approved.</summary>
+    public Task<Outcome> PairAsync(
+        ClaimsPrincipal user, DockPairingRequest request, IReadOnlyList<string> approved, bool directorySearch, bool allowConsole, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        ArgumentNullException.ThrowIfNull(request);
+        var entry = new JsonObject
+        {
+            ["Origin"] = request.Origin,
+            ["Name"] = request.Name.Length > 0 ? request.Name : null,
+            ["Capabilities"] = new JsonArray([.. approved.Select(token => (JsonNode)JsonValue.Create(token))]),
+            ["Search"] = directorySearch ? "PagesAndDirectory" : "Pages",
+            ["AllowConsole"] = allowConsole,
+            ["PairedAt"] = time.GetUtcNow().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
+            ["PairedBy"] = user.Identity?.Name,
+        };
+        return ChangeAsync(user, list =>
+        {
+            list.RemoveAll(host => IsOrigin(host, request.Origin));
+            list.Add(entry);
+            return true;
+        }, cancellationToken);
+    }
+
+    /// <summary>Removes the host; saved (with nothing to do) when it wasn't paired.</summary>
+    public Task<Outcome> UnpairAsync(ClaimsPrincipal user, string origin, CancellationToken cancellationToken) =>
+        ChangeAsync(user, list => list.RemoveAll(host => IsOrigin(host, origin)) > 0, cancellationToken);
+
+    private async Task<Outcome> ChangeAsync(ClaimsPrincipal user, Func<List<JsonObject>, bool> change, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < Attempts; attempt++)
+        {
+            var read = await settings.GetAsync(user, Section, cancellationToken);
+            if (read.Value?.Details.FirstOrDefault(section => section.Key == Section) is not { } section)
+            {
+                return new Outcome(false, read.ErrorCode ?? SettingsErrorCodes.UnknownSection);
+            }
+
+            if (!section.CanSave)
+            {
+                return new Outcome(false, Problem: section.Problem);
+            }
+
+            var list = Current(section);
+            if (!change(list))
+            {
+                return new Outcome(true);
+            }
+
+            var values = JsonSerializer.SerializeToElement(new JsonObject { [HostsKey] = new JsonArray([.. list]) });
+            var saved = await settings.UpdateAsync(user, Section, section.Version, values, [], cancellationToken, keepWritten: [HostsKey]);
+            if (saved.ErrorCode == SettingsErrorCodes.Conflict)
+            {
+                continue;
+            }
+
+            if (saved.Value is not { } result)
+            {
+                return new Outcome(false, saved.ErrorCode);
+            }
+
+            if (result.Errors.Count > 0)
+            {
+                return new Outcome(false, Problem: string.Join(" ", result.Errors.Select(error => error.Message).Distinct(StringComparer.Ordinal)));
+            }
+
+            await hosts.RefreshNowAsync();
+            return new Outcome(true);
+        }
+
+        return new Outcome(false, SettingsErrorCodes.Conflict);
+    }
+
+    // The section's hosts as they are now, each as the JSON object Settings gave (so fields this portal doesn't know survive).
+    private static List<JsonObject> Current(SettingsSection section) =>
+        section.Fields.FirstOrDefault(field => string.Equals(field.Key, HostsKey, StringComparison.OrdinalIgnoreCase))?.Value is { ValueKind: JsonValueKind.Array } value
+            ? [.. value.EnumerateArray().Select(item => JsonNode.Parse(item.GetRawText()) as JsonObject).OfType<JsonObject>()]
+            : [];
+
+    private static bool IsOrigin(JsonObject host, string origin) =>
+        host.FirstOrDefault(pair => string.Equals(pair.Key, "Origin", StringComparison.OrdinalIgnoreCase)).Value is JsonValue value &&
+        value.TryGetValue<string>(out var text) && string.Equals(text, origin, StringComparison.OrdinalIgnoreCase);
+}

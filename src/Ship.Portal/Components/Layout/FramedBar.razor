@@ -1,0 +1,244 @@
+@using Ship.Portal.People
+@using Ship.Portal.Profile
+@using Ship.Core.Dock
+@implements IAsyncDisposable
+@inject AdminClient Admin
+@inject HelpdeskClient Helpdesk
+@inject PeopleClient People
+@inject BrokerClient Broker
+@inject QuestionsClient Questions
+@inject PaletteSearch Palette
+@inject FrameAncestors Ancestors
+@inject DockHosts Hosts
+@inject NavigationManager Navigation
+@inject TimeProvider Time
+@inject IJSRuntime Browser
+
+@* SHIP's one slim row inside a portal's frame, instead of the top bar: SHIP's sections, search, "Open in a new tab", the
+   theme and the account menu. Once a Dock host welcomes the page, frame.js hides it (CSS on html[data-ship-host]) and the
+   account essentials move to FramedFooter. Its data attributes are what frame.js and dock-ship.js read: the sections and
+   the current one, where the page is, whether someone is signed in, and the badge. *@
+
+<div class="ship-framed-bar" data-ship-framed-bar data-ship-signed-in="@(_signedIn ? "true" : "false")" data-ship-path="@CurrentPath"
+     data-ship-sections="@SectionsJson" data-ship-current="@(_current ?? string.Empty)" data-ship-badge="@BadgeJson"
+     data-ship-live="@(RendererInfo.IsInteractive ? "1" : null)">
+    <nav class="ship-framed-sections" aria-label="Sections">
+        @foreach (var section in _sections)
+        {
+            <a href="@section.Path" class="ship-framed-link" aria-current="@(section.Id == _current ? "page" : null)">
+                <MudIcon Icon="@section.Svg" Size="Size.Small" aria-hidden="true" />
+                <span class="ship-framed-label">@section.Label</span>
+            </a>
+        }
+    </nav>
+    <span class="ship-framed-tools">
+        @if (_signedIn)
+        {
+            <CommandPalette />
+        }
+        <MudTooltip Text="Open in a new tab" Placement="Placement.Bottom">
+            <MudIconButton Href="@CurrentPath" Target="_blank" Rel="noopener" Icon="@Icons.Material.Outlined.OpenInNew" Color="Color.Inherit" Size="Size.Small"
+                           aria-label="Open in a new tab" />
+        </MudTooltip>
+        @if (ShowTheme)
+        {
+            <span class="ship-framed-theme"><ThemeMenu Choice="@ThemeChoice" OnChoose="OnChooseTheme" ReturnUrl="@CurrentPath" /></span>
+        }
+        @if (_signedIn)
+        {
+            <AccountMenu Name="@_name" ThemeChoice="@ThemeChoice" OnChooseTheme="OnChooseTheme" ShowTheme="false" ReturnUrl="@CurrentPath" AllowInstall="false" />
+        }
+        else if (!FramePaths.TakesPassword(CurrentPath))
+        {
+            <MudButton Href="/signin" Variant="Variant.Outlined" Color="Color.Inherit" Size="Size.Small">Sign in</MudButton>
+        }
+    </span>
+</div>
+
+@code {
+    private static readonly TimeSpan SearchWindow = TimeSpan.FromSeconds(1);
+
+    /// <summary>How many searches a second a host may ask for (Dock allows the app to keep it to at least 2); more get nothing.</summary>
+    internal const int MaxSearchesPerSecond = 4;
+
+    // Within the manifest's 500 ms: who the person is (usually cached), then the directory with what's left of 400 ms.
+    private static readonly TimeSpan AccessTimeout = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan SearchBudget = TimeSpan.FromMilliseconds(400);
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    /// <summary>This page's address (path and query).</summary>
+    [Parameter, EditorRequired]
+    public string CurrentPath { get; set; } = "/";
+
+    [Parameter]
+    public string ThemeChoice { get; set; } = ThemePreference.SystemTheme;
+
+    [Parameter]
+    public EventCallback<string> OnChooseTheme { get; set; }
+
+    /// <summary>False on a page the plain-HTML theme post would reload and lose.</summary>
+    [Parameter]
+    public bool ShowTheme { get; set; } = true;
+
+    private bool _signedIn;
+    private string _name = string.Empty;
+    private IReadOnlyList<FramedSection> _sections = [];
+    private string? _current;
+    private FramedBadge? _badge;
+    private DateTimeOffset _badgeAt;
+    private string _lastPath = string.Empty;
+    private readonly Queue<DateTimeOffset> _searches = new();
+    private bool _searching;
+    private DotNetObjectReference<FramedBar>? _self;
+
+    private string SectionsJson => JsonSerializer.Serialize(_sections.Select(section =>
+        new { id = section.Id, label = section.Label, path = section.Path, console = section.Console }));
+
+    private string BadgeJson => _badge is { } badge ? JsonSerializer.Serialize(new { tone = badge.Tone, label = badge.Label, reason = badge.Reason }) : "null";
+
+    protected override async Task OnInitializedAsync()
+    {
+        Navigation.LocationChanged += OnLocationChanged;
+        var user = (await AuthenticationState).User;
+        _signedIn = user.Identity?.IsAuthenticated == true;
+        if (_signedIn)
+        {
+            _name = ShipClaims.DisplayNameOf(user);
+            var admin = Admin.GetCapabilitiesAsync(user, CancellationToken.None);
+            var helpdesk = Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None);
+            var people = People.GetOptionsAsync(user, CancellationToken.None);
+            _sections = FramedSections.Build(
+                true, (await admin).Value?.IsAdmin == true, (await helpdesk).Value?.IsHelpdesk == true, (await people).Value?.Enabled == true,
+                Ancestors.ConsoleOrigins.Count > 0);
+        }
+
+        MarkCurrent();
+        // The badge asks the broker for the profile, so only once the page is live (not again for the prerendered copy).
+        if (_signedIn && RendererInfo.IsInteractive)
+        {
+            await RefreshBadgeAsync(user);
+        }
+    }
+
+    private void MarkCurrent()
+    {
+        _lastPath = AppNav.PathOf(Navigation);
+        _current = FramedSections.CurrentOf(_sections, _lastPath);
+    }
+
+    // The password or recovery may have just changed on My profile; otherwise once a minute is plenty.
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => _ = InvokeAsync(async () =>
+    {
+        var left = _lastPath;
+        MarkCurrent();
+        StateHasChanged();
+        if (_signedIn && (AppNav.IsCurrent(left, "me") || Time.GetUtcNow() - _badgeAt > TimeSpan.FromMinutes(1)))
+        {
+            await RefreshBadgeAsync((await AuthenticationState).User);
+        }
+    });
+
+    private async Task RefreshBadgeAsync(System.Security.Claims.ClaimsPrincipal user)
+    {
+        _badgeAt = Time.GetUtcNow();
+        var profile = Broker.GetMyProfileAsync(user, CancellationToken.None);
+        var questions = Questions.GetMineAsync(user, CancellationToken.None);
+        var badge = FramedBadge.For((await profile).Value, (await questions).Value?.PromptToSetUp == true, Time.GetUtcNow());
+        if (badge != _badge)
+        {
+            _badge = badge;
+            StateHasChanged();
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || !RendererInfo.IsInteractive)
+        {
+            return;
+        }
+
+        try
+        {
+            _self = DotNetObjectReference.Create(this);
+            await Browser.InvokeVoidAsync("shipFrame.connect", _self);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException)
+        {
+            // No search from the host then; everything else works.
+        }
+    }
+
+    /// <summary>
+    /// A Dock host's search (<c>dock:search</c>), run as the person signed in here, covering what SHIP approved for that host:
+    /// SHIP's pages, and the directory when allowed. Navigation only: no pins, no quick actions, nothing in the console for a
+    /// host not allowed it. At most <see cref="MaxSearchesPerSecond"/> a second and one at a time; the query is never logged.
+    /// </summary>
+    /// <param name="hostOrigin">The origin the search came from (the browser's own <c>event.origin</c>, checked against the pairings).</param>
+    [JSInvokable]
+    public async Task<IReadOnlyList<FramedSearchResult>> Search(string? query, string? hostOrigin)
+    {
+        var text = query?.Trim() ?? string.Empty;
+        if (!_signedIn || text.Length < PaletteCatalog.MinSearchLength || (query?.Length ?? 0) > DockProtocol.Limits.MaxQueryLength ||
+            Hosts.Find(hostOrigin) is not { } host || !host.Capabilities.Contains(DockProtocol.Capabilities.Search) || !TryStartSearch())
+        {
+            return [];
+        }
+
+        try
+        {
+            var console = host.AllowConsole && Ancestors.ConsoleOrigins.Contains(host.Origin, StringComparer.OrdinalIgnoreCase);
+            var items = await Palette.FindForHostAsync((await AuthenticationState).User, text, host.DirectorySearch && console, AccessTimeout, SearchBudget);
+            return FramedSearchResult.From(items.Where(item => console || !FramePaths.IsConsole(item.Href)), DockEndpoints.SearchMaxResults);
+        }
+        finally
+        {
+            lock (_searches)
+            {
+                _searching = false;
+            }
+        }
+    }
+
+    // Calls from the browser can overlap, so the limits are kept under a lock.
+    private bool TryStartSearch()
+    {
+        var now = Time.GetUtcNow();
+        lock (_searches)
+        {
+            while (_searches.TryPeek(out var at) && now - at >= SearchWindow)
+            {
+                _searches.Dequeue();
+            }
+
+            if (_searching || _searches.Count >= MaxSearchesPerSecond)
+            {
+                return false;
+            }
+
+            _searches.Enqueue(now);
+            _searching = true;
+            return true;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Navigation.LocationChanged -= OnLocationChanged;
+        if (_self is not null)
+        {
+            try
+            {
+                await Browser.InvokeVoidAsync("shipFrame.disconnect", _self);
+            }
+            catch (Exception e) when (e is JSException or JSDisconnectedException)
+            {
+                // The page is gone anyway.
+            }
+
+            _self.Dispose();
+        }
+    }
+}

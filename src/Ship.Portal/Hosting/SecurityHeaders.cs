@@ -1,3 +1,5 @@
+using Ship.Portal.Embedding;
+
 namespace Ship.Portal.Hosting;
 
 internal static class SecurityHeaders
@@ -6,9 +8,10 @@ internal static class SecurityHeaders
     /// Builds the Content-Security-Policy. Blazor Server needs inline styles (MudBlazor) and a WebSocket back to
     /// the same origin; everything else is locked to 'self'.
     /// </summary>
-    internal static string BuildContentSecurityPolicy(IEnumerable<string> frameAncestors)
+    /// <param name="framingNone">No frame at all, not even SHIP's own (pages that must only ever open top-level).</param>
+    internal static string BuildContentSecurityPolicy(IEnumerable<string> frameAncestors, bool framingNone = false)
     {
-        var ancestors = string.Join(' ', ["'self'", .. frameAncestors.Select(NormalizeOrigin)]);
+        var ancestors = framingNone ? "'none'" : string.Join(' ', ["'self'", .. frameAncestors.Select(NormalizeOrigin)]);
         return "default-src 'self'; " +
                "script-src 'self'; " +
                "style-src 'self' 'unsafe-inline'; " +
@@ -39,25 +42,75 @@ internal static class SecurityHeaders
         return uri.GetLeftPart(UriPartial.Authority);
     }
 
-    internal static IApplicationBuilder UseShipSecurityHeaders(this IApplicationBuilder app, PortalHostingOptions options)
-    {
-        var csp = BuildContentSecurityPolicy(options.FrameAncestors);
-        var allowFramingElsewhere = options.FrameAncestors.Count > 0;
+    /// <summary>
+    /// The browser features SHIP's pages may use: none but copying to the clipboard (recovery codes, the authenticator key)
+    /// and, later, passkeys, both for SHIP itself (a frame gets them only when the host's iframe <c>allow</c> grants them).
+    /// </summary>
+    internal const string PermissionsPolicy =
+        "accelerometer=(), autoplay=(), bluetooth=(), camera=(), display-capture=(), fullscreen=(), geolocation=(), gyroscope=(), " +
+        "hid=(), magnetometer=(), microphone=(), midi=(), payment=(), publickey-credentials-create=(self), publickey-credentials-get=(self), " +
+        "screen-wake-lock=(), serial=(), usb=(), xr-spatial-tracking=(), clipboard-read=(), clipboard-write=(self)";
 
-        return app.Use((context, next) =>
+    /// <summary>
+    /// What a home portal's own page may load from SHIP (Cross-Origin-Resource-Policy <c>same-site</c>): the manifest and the
+    /// icons it names. Everything else is <c>same-origin</c>.
+    /// </summary>
+    internal static bool IsSharedWithSameSite(string path) =>
+        path.Equals(Ship.Core.Dock.DockProtocol.ManifestPath, StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/dock/", StringComparison.OrdinalIgnoreCase) ||
+        path.Equals("/ship-logo.svg", StringComparison.OrdinalIgnoreCase) ||
+        path.Equals(Settings.BrandingEndpoints.LogoPath, StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/icons/", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The security headers on every answer. Who may frame SHIP is read per request (<see cref="FrameAncestors"/>), so a host
+    /// paired or unpaired in Settings applies at once.
+    /// </summary>
+    internal static IApplicationBuilder UseShipSecurityHeaders(this IApplicationBuilder app)
+    {
+        var ancestors = app.ApplicationServices.GetRequiredService<FrameAncestors>();
+        _ = ancestors.Configured;
+        return app.Use(async (context, next) =>
         {
+            var path = context.Request.Path.Value ?? "/";
+            // A page a portal frames needs the current list of paired hosts, or the browser refuses it.
+            if (string.Equals(context.Request.Headers["Sec-Fetch-Dest"].ToString(), "iframe", StringComparison.OrdinalIgnoreCase))
+            {
+                await ancestors.EnsureFreshAsync(context.RequestAborted);
+
+                // A page that takes a password is never framed (it would be refused): a frame gets the button that opens it
+                // in SHIP's own window instead.
+                if (HttpMethods.IsGet(context.Request.Method) && ancestors.AllowsFraming && FramePaths.TakesPassword(path))
+                {
+                    var page = path + context.Request.QueryString.Value;
+                    context.Response.Redirect($"{DockRoutes.LauncherPath}?{DockRoutes.LauncherPageParameter}={Uri.EscapeDataString(page)}");
+                    return;
+                }
+            }
+
             var headers = context.Response.Headers;
+            var csp = ancestors.ContentSecurityPolicyFor(path);
             headers.ContentSecurityPolicy = csp;
             headers.XContentTypeOptions = "nosniff";
             headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
-            headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
-            // X-Frame-Options can't express a list of origins, so only send it when framing is limited to SHIP itself.
-            if (!allowFramingElsewhere)
+            headers["Permissions-Policy"] = PermissionsPolicy;
+            headers["Origin-Agent-Cluster"] = "?1";
+            // Top-level pages get a browsing context group of their own (ignored inside frames). A sign-in popup opened from
+            // a frame loses window.opener because of it, so it tells the frame on a BroadcastChannel (frame.js).
+            headers["Cross-Origin-Opener-Policy"] = "same-origin";
+            headers["Cross-Origin-Resource-Policy"] = IsSharedWithSameSite(path) ? "same-site" : "same-origin";
+            // X-Frame-Options can't express a list of origins, so it's only sent when framing is limited to SHIP itself
+            // (or to nothing at all).
+            if (csp.EndsWith("frame-ancestors 'none'", StringComparison.Ordinal))
+            {
+                headers.XFrameOptions = "DENY";
+            }
+            else if (csp.EndsWith("frame-ancestors 'self'", StringComparison.Ordinal))
             {
                 headers.XFrameOptions = "SAMEORIGIN";
             }
 
-            return next(context);
+            await next(context);
         });
     }
 }

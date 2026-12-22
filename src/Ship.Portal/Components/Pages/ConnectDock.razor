@@ -1,0 +1,197 @@
+@attribute [Route(DockRoutes.PairingPath)]
+@attribute [ExcludeFromInteractiveRouting]
+@using Ship.Core.Dock
+@inject AdminClient Admin
+@inject FrameAncestors Ancestors
+@inject NavigationManager Navigation
+
+@* A home portal (a Dock host) asks to show SHIP inside it (Dock protocol §10). It opens this page top-level: it's never
+   framed (frame-ancestors 'none'). A SHIP admin with a recent sign-in sees the portal's address and each capability it
+   asks for, approves all or some of them (and whether the admin console may show there), and SHIP sends the browser back
+   to the portal with its state, the answer and the approved capabilities (DockEndpoints). Nothing is saved before the
+   admin allows it, and then only in the broker policy, through Settings. *@
+
+<ShipPageTitle Text="Connect a home portal" />
+
+<AuthShell Title="Connect a home portal" Wide="true">
+    <ChildContent>
+        @if (_request is not { } request)
+        {
+            <div class="ship-auth-alert" role="alert">This link to connect a home portal can't be used. @_problem</div>
+            <p class="ship-auth-muted">Start again from the portal's own settings.</p>
+        }
+        else if (_refusal is not null)
+        {
+            <div class="ship-auth-alert" role="alert">@_refusal</div>
+            @if (_signInAgain)
+            {
+                <a class="ship-auth-button" href="@SignInAgainUrl(request)" data-enhance-nav="false">Sign in again</a>
+            }
+        }
+        else
+        {
+            <p class="ship-connect-ask">
+                Allow <strong class="ship-connect-origin">@request.Origin</strong>@(request.Name.Length > 0 ? $" ({request.Name})" : null)
+                to show SHIP inside it?
+            </p>
+            <p class="ship-auth-muted">
+                People will use SHIP inside that page, where they can't see SHIP's address. Only allow a portal you run yourself.
+                You can unpair it any time in Settings, Docking.
+            </p>
+            @if (!_sameSite)
+            {
+                <div class="ship-auth-alert ship-auth-alert-info" role="status">
+                    This portal isn't on the same parent domain as SHIP (@_appHost). Browsers keep SHIP's sign-in apart from it, so
+                    people would have to sign in every time, or can't at all. Put both under one domain, for example
+                    home.example.com and ship.example.com.
+                </div>
+            }
+            @if (request.Origin.StartsWith("http://", StringComparison.Ordinal))
+            {
+                <div class="ship-auth-alert ship-auth-alert-info" role="status">
+                    This portal uses plain http, so anyone on your network could change what it shows around SHIP. Use https if you can.
+                </div>
+            }
+            <form method="post" action="@DockRoutes.PairingAnswerPath" class="ship-auth-form ship-connect-form">
+                <AntiforgeryToken />
+                <input type="hidden" name="@DockProtocol.Pairing.Marker" value="@DockProtocol.Pairing.MarkerValue" />
+                <input type="hidden" name="@DockProtocol.Pairing.HostOrigin" value="@request.Origin" />
+                <input type="hidden" name="@DockProtocol.Pairing.HostName" value="@request.Name" />
+                <input type="hidden" name="@DockProtocol.Pairing.ReturnUri" value="@request.Return.AbsoluteUri" />
+                <input type="hidden" name="@DockProtocol.Pairing.State" value="@request.State" />
+                <input type="hidden" name="@DockProtocol.Pairing.Capabilities" value="@string.Join(' ', request.Capabilities)" />
+
+                @if (request.Capabilities.Count > 0)
+                {
+                    <fieldset class="ship-connect-caps">
+                        <legend>What it may do</legend>
+                        @foreach (var token in request.Capabilities)
+                        {
+                            var (label, shares) = Describe(token);
+                            var id = $"ship-cap-{token}";
+                            <label class="ship-connect-cap" for="@id">
+                                <input type="checkbox" id="@id" name="@DockRoutes.ApproveField" value="@token" checked />
+                                <span>
+                                    <span class="ship-connect-cap-label">@label</span>
+                                    <span class="ship-auth-muted">@shares</span>
+                                </span>
+                            </label>
+                            @if (token == DockProtocol.Capabilities.Search)
+                            {
+                                <label class="ship-connect-cap ship-connect-sub" for="ship-cap-directory">
+                                    <input type="checkbox" id="ship-cap-directory" name="@DockRoutes.DirectoryField" />
+                                    <span>
+                                        <span class="ship-connect-cap-label">Search the directory too</span>
+                                        <span class="ship-auth-muted">Users, groups and devices, for admins searching there (with the admin console allowed below). Otherwise only SHIP's pages.</span>
+                                    </span>
+                                </label>
+                            }
+                        }
+                    </fieldset>
+                }
+                else
+                {
+                    <p class="ship-auth-muted">It doesn't ask to do anything besides showing SHIP.</p>
+                }
+
+                <label class="ship-connect-cap" for="ship-console">
+                    <input type="checkbox" id="ship-console" name="@DockRoutes.ConsoleField" checked />
+                    <span>
+                        <span class="ship-connect-cap-label">Also allow the admin console in @request.DisplayName</span>
+                        <span class="ship-auth-muted">
+                            The directory admin console and the helpdesk, for people who may use them. Resetting other people's
+                            passwords, LAPS and BitLocker keys, delegation and Settings still open in SHIP's own window.
+                            @if (Ancestors.Scope == FrameScope.SelfService)
+                            {
+                                <span> This container's FrameScope=SelfService keeps the console in SHIP's own window anyway.</span>
+                            }
+                        </span>
+                    </span>
+                </label>
+
+                <div class="ship-connect-buttons">
+                    <button type="submit" name="@DockRoutes.DecisionField" value="@DockRoutes.Allow">Allow</button>
+                    <button type="submit" name="@DockRoutes.DecisionField" value="@DockRoutes.Deny" class="ship-connect-cancel">Cancel</button>
+                </div>
+            </form>
+        }
+    </ChildContent>
+</AuthShell>
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [SupplyParameterFromQuery(Name = DockProtocol.Pairing.Marker)]
+    public string? Marker { get; set; }
+
+    [SupplyParameterFromQuery(Name = DockProtocol.Pairing.HostOrigin)]
+    public string? HostOrigin { get; set; }
+
+    [SupplyParameterFromQuery(Name = DockProtocol.Pairing.HostName)]
+    public string? HostName { get; set; }
+
+    [SupplyParameterFromQuery(Name = DockProtocol.Pairing.ReturnUri)]
+    public string? ReturnUri { get; set; }
+
+    [SupplyParameterFromQuery(Name = DockProtocol.Pairing.State)]
+    public string? State { get; set; }
+
+    [SupplyParameterFromQuery(Name = DockProtocol.Pairing.Capabilities)]
+    public string? Capabilities { get; set; }
+
+    private DockPairingRequest? _request;
+    private string? _problem;
+    private string? _refusal;
+    private bool _signInAgain;
+    private bool _sameSite = true;
+    private string _appHost = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _request = DockPairingRequest.Read(Marker, HostOrigin, HostName, ReturnUri, State, Capabilities, out _problem);
+        if (_request is not { } request)
+        {
+            return;
+        }
+
+        _appHost = new Uri(Navigation.BaseUri).Host;
+        _sameSite = DockOrigin.LooksSameSite(request.Origin, _appHost);
+        var user = (await AuthenticationState).User;
+        if (user.Identity?.IsAuthenticated != true)
+        {
+            Navigation.NavigateTo($"{ShipAuthentication.SignInPath}?returnUrl={Uri.EscapeDataString(request.PagePath)}", forceLoad: true);
+            return;
+        }
+
+        // The broker answers now (never a cached answer): an admin, signed in recently, from a network allowed for admin work.
+        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(user, CancellationToken.None);
+        if (!allowed)
+        {
+            _signInAgain = errorCode is AdminErrorCodes.ReauthenticationRequired or BrokerErrorCodes.InvalidSession;
+            _refusal = errorCode switch
+            {
+                AdminErrorCodes.ReauthenticationRequired => "For your security, connecting a home portal needs a recent sign-in. Sign in again to continue.",
+                BrokerErrorCodes.InvalidSession => "Your session has ended. Sign in again to continue.",
+                AdminErrorCodes.NotAdmin => "Only SHIP admins can connect a home portal. Ask one of them to open this link.",
+                AdminErrorCodes.OutsideAllowedNetworks => ShipText.OutsideAllowedNetworks,
+                _ => ShipText.Describe(errorCode),
+            };
+        }
+    }
+
+    // What each capability lets the portal do, and what SHIP shares with it for that.
+    private static (string Label, string Shares) Describe(string token) => token switch
+    {
+        DockProtocol.Capabilities.Theme => ("Use its light or dark mode", "SHIP follows the portal's choice on its pages. Nothing is shared."),
+        DockProtocol.Capabilities.Navigate => ("Keep its address in step, and open SHIP pages", "The portal learns which SHIP page is open (its address and title)."),
+        DockProtocol.Capabilities.Sections => ("Show SHIP's sections in its bar", "The sections the signed-in person may use, such as My profile or Admin."),
+        DockProtocol.Capabilities.Badge => ("Flag SHIP's tab", "A short note when a password expires soon or no way to reset it is set up yet."),
+        DockProtocol.Capabilities.Search => ("Include SHIP in its search", "What people type in the portal's search is sent to SHIP, which answers with names and links they may open."),
+        DockProtocol.Capabilities.Shortcuts => ("Open its search with Ctrl+K inside SHIP", "Only that the shortcut was pressed."),
+        _ => (token, string.Empty),
+    };
+
+    private static string SignInAgainUrl(DockPairingRequest request) =>
+        $"{ShipAuthentication.SignInPath}?error={AdminErrorCodes.ReauthenticationRequired}&returnUrl={Uri.EscapeDataString(request.PagePath)}";
+}

@@ -1,6 +1,6 @@
 # Integration contract
 
-Contract version 1
+Contract version 2 (version 1 plus docking; nothing was removed or renamed)
 
 What other apps (a home portal, a dashboard, an uptime monitor, a Prometheus server) may rely on when they work with SHIP.
 SHIP works fully on its own: nothing here needs another app, and SHIP never calls one. Anything not listed here (other
@@ -60,3 +60,29 @@ token, a list of networks or both. See [deployment.md](deployment.md#metrics).
 Every combination of label values is always published (starting at 0), so a dashboard never has to guess whether a
 series exists. Label values only ever come from these lists: never usernames, addresses or anything from a request.
 Counters start again at 0 when the portal restarts.
+
+## Docking (contract version 2)
+
+SHIP implements **Dock protocol 1, revision 1.0** (wire version 1) as an app: a home portal that implements the
+protocol (a Dock host, for example HomePort) can show SHIP as one of its tabs. The protocol, the manifest schema and SHIP's
+own manifest as an example are in [dock/](dock/protocol.md), unchanged from the protocol's canonical copy.
+
+| Path | What it is | Signed in? |
+|---|---|---|
+| `/.well-known/dock-app.json` | SHIP's Dock manifest: static, public and the same for everyone (`application/json`, `Access-Control-Allow-Origin: *`, `Cache-Control: max-age=300`). It matches [dock/example-dock-app.json](dock/example-dock-app.json) apart from `version` and `name` (the site name set in Settings) | No |
+| `/connect/dock` | The pairing page a host opens top-level with the §10 parameters (`dock=1`, `host_origin`, `host_name`, `return_uri`, `state`, `capabilities`). A SHIP admin with a recent sign-in approves all or some capabilities; SHIP answers with a 303 to `return_uri` carrying `state`, `result` (`allowed`, `denied` or `error`) and the approved `capabilities`. Never framed | Yes, an admin |
+
+What a host may rely on besides the protocol itself:
+- **Paired hosts** are kept in the broker policy (`Dock` section), so pairing needs a SHIP admin and is audited. The CSP
+  `frame-ancestors` is `'self'`, the origins in `Ship__Hosting__FrameAncestors` and the paired hosts. Those configured
+  origins may frame SHIP but get no Dock messages.
+- **Framed layout:** a page asked for as a frame (`Sec-Fetch-Dest: iframe`) by an allowed origin renders without SHIP's
+  top bar. Until a host welcomes it (or without one), SHIP shows a slim row of its own sections.
+- **Never in a frame:** pages that take a password (sign-in and its steps, change, forgotten and set password,
+  registration) and pairing send `frame-ancestors 'none'` and `X-Frame-Options: DENY`. A frame asking for one gets a button
+  that opens it in a popup at SHIP's own address; the popup tells the frame on a `BroadcastChannel` when it's done.
+- **Console:** the admin console and the helpdesk only for hosts allowed it at pairing, within `Ship__Hosting__FrameScope`.
+  Settings, the setup wizard, Delegate control, BitLocker key search, resetting someone else's password and revealing
+  LAPS or BitLocker secrets always open in SHIP's own window.
+- **Iframe:** the protocol's third-party sandbox set plus SHIP's `embed.sandbox` (`allow-downloads`, `allow-modals`), and
+  `allow="clipboard-write; publickey-credentials-get"`.

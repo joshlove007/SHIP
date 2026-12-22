@@ -3,6 +3,7 @@
 @inject FamilyClient Family
 @inject NavigationManager Navigation
 @inject ISnackbar Snackbar
+@inject IDialogService Dialogs
 @inject TimeProvider Time
 
 @* My family: a parent's kids (those whose account names them as a parent). Each change runs as the parent, and the broker
@@ -186,6 +187,10 @@
 </div>
 
 @code {
+    // In a home portal's frame, setting someone else's password opens in SHIP's own window (OwnWindowDialog).
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
     private enum Panel
     {
         None,
@@ -300,7 +305,7 @@
 
     private async Task SetPasswordAsync(FamilyKid kid)
     {
-        if (_busy)
+        if (_busy || await OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation))
         {
             return;
         }

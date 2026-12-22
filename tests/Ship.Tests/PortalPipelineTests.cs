@@ -24,7 +24,7 @@ public class PortalPipelineTests
         using var factory = new PortalFactory();
         using var client = factory.CreateClient();
 
-        using var response = await client.GetAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
+        using var response = await client.GetAsync(new Uri("/forgot-username", UriKind.Relative), TestContext.Current.CancellationToken);
 
         response.EnsureSuccessStatusCode();
         var csp = Assert.Single(response.Headers.GetValues("Content-Security-Policy"));
@@ -38,7 +38,7 @@ public class PortalPipelineTests
         using var factory = new PortalFactory(("Ship:Hosting:FrameAncestors:0", "https://homepage.josh-nas.com"));
         using var client = factory.CreateClient();
 
-        using var response = await client.GetAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
+        using var response = await client.GetAsync(new Uri("/forgot-username", UriKind.Relative), TestContext.Current.CancellationToken);
 
         response.EnsureSuccessStatusCode();
         var csp = Assert.Single(response.Headers.GetValues("Content-Security-Policy"));

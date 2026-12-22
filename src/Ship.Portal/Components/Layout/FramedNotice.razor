@@ -1,0 +1,28 @@
+@* In a frame, instead of a page that always opens in SHIP's own window (Settings, delegation, BitLocker key search), or a
+   console page this frame hasn't been cleared for: a short note and "Open in a new tab". For a console page, frame.js
+   reloads it at once when the host is one allowed the console (the browser then checks that again through the CSP). *@
+
+<AuthShell Title="This page opens in its own window">
+    <Subtitle>
+        @(ConsoleCheck
+            ? "This part of SHIP isn't shown inside this portal. Open it in its own tab instead."
+            : "For your security, this part of SHIP only works in its own window, where you can see its address.")
+    </Subtitle>
+    <ChildContent>
+        <a class="ship-auth-button ship-framed-open" href="@CurrentPath" target="_blank" rel="noopener">Open in a new tab</a>
+        @if (ConsoleCheck)
+        {
+            <span hidden data-ship-console-check></span>
+        }
+    </ChildContent>
+</AuthShell>
+
+@code {
+    /// <summary>This page's address (path and query).</summary>
+    [Parameter, EditorRequired]
+    public string CurrentPath { get; set; } = "/";
+
+    /// <summary>A console page: frame.js may find the host is allowed it after all.</summary>
+    [Parameter]
+    public bool ConsoleCheck { get; set; }
+}

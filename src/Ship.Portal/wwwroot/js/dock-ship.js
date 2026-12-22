@@ -1,0 +1,272 @@
+// SHIP's side of the Dock protocol, wire version 1 (docs/dock/protocol.md): the handshake, and the messages SHIP sends and
+// accepts. Names come from dock-protocol.js, the checks on who may send what and how much from dock-transport.js, and
+// what SHIP does with a message (navigation, theme, search as the signed-in user) from frame.js.
+(() => {
+  const dock = window.shipDockProtocol;
+  const transport = window.shipDockTransport;
+  const frame = window.shipFrame;
+  if (!dock || !transport || !frame || !frame.framed || window.top === window.self) {
+    return;
+  }
+
+  const T = dock.types;
+  const C = dock.capabilities;
+  const root = document.documentElement;
+  const parse = (text, fallback) => {
+    try {
+      const value = JSON.parse(text);
+      return value === null || value === undefined ? fallback : value;
+    } catch {
+      return fallback;
+    }
+  };
+
+  // The paired hosts and what SHIP approved for each; the app's id, name and version for hello.
+  const hosts = parse(root.dataset.shipDockHosts, [])
+    .filter((host) => host && typeof host.origin === 'string' && host.origin !== 'null' && Array.isArray(host.capabilities))
+    .map((host) => ({
+      origin: host.origin,
+      capabilities: host.capabilities.filter((token) => Object.values(C).includes(token)).slice(0, dock.limits.capabilities),
+    }));
+  if (hosts.length === 0) {
+    return;
+  }
+
+  const appInfo = parse(root.dataset.shipApp, {});
+  const app = { id: transport.isToken(appInfo.id) ? appInfo.id : 'app', name: transport.cleanText(appInfo.name, dock.limits.name) || 'SHIP' };
+  if (typeof appInfo.version === 'string' && /^[0-9A-Za-z.+-]{1,32}$/.test(appInfo.version)) {
+    app.version = appInfo.version;
+  }
+
+  let host = null;
+  const granted = new Set();
+  const sent = {};
+  const navigations = transport.limiter(...dock.rates.navigate);
+  const searches = transport.limiter(...dock.rates.search);
+  let searching = false;
+  const outLimits = {
+    [T.location]: transport.limiter(...dock.rates.location),
+    [T.badge]: transport.limiter(...dock.rates.badge),
+    [T.shortcut]: transport.limiter(...dock.rates.shortcut),
+  };
+  const trailing = {};
+
+  const envelope = (type, fields) => ({ [dock.field]: link.version() || dock.versions[dock.versions.length - 1], type, ...fields });
+
+  // A granted message, within its own rate. A location or badge over its rate goes out once the window allows (the latest one).
+  const send = (type, fields, retry) => {
+    if (!host || !granted.has(dock.capabilityOf[type])) {
+      return false;
+    }
+
+    const limit = outLimits[type];
+    if (limit && !limit()) {
+      if (retry) {
+        clearTimeout(trailing[type]);
+        trailing[type] = setTimeout(retry, 250);
+      }
+
+      return false;
+    }
+
+    return link.send(envelope(type, fields));
+  };
+
+  // Sends what changed (everything right after welcome): the address and title, the sections, the badge.
+  const publish = (page, force) => {
+    if (!host) {
+      return;
+    }
+
+    const changed = (key, payload) => {
+      const value = JSON.stringify(payload);
+      if (!force && sent[key] === value) {
+        return false;
+      }
+
+      sent[key] = value;
+      return true;
+    };
+    const again = () => publish(frame.page(), false);
+
+    const path = transport.checkPath(page.path);
+    if (path) {
+      const location = { path };
+      const title = transport.cleanText(page.title, dock.limits.title);
+      if (title) {
+        location.title = title;
+      }
+
+      if (changed('location', location) && !send(T.location, location, again)) {
+        sent.location = null;
+      }
+    }
+
+    // Live and rights-filtered; console sections only for a host allowed the console; none when signed out.
+    const console = frame.consoleOrigins.includes(host.origin);
+    const items = page.signedIn
+      ? page.sections
+        .filter((section) => section && transport.isToken(section.id) && transport.checkPath(section.path) && (console || section.console !== true))
+        .map((section) => ({ id: section.id, label: transport.cleanText(section.label, dock.limits.label), path: transport.checkPath(section.path) }))
+        .filter((section) => section.label)
+        .slice(0, dock.limits.sections)
+      : [];
+    const current = items.some((section) => section.id === page.current) ? page.current : null;
+    const sections = { items, current };
+    if (changed('sections', sections)) {
+      send(T.sections, sections);
+    }
+
+    const badge = page.signedIn && page.badge && dock.tones.includes(page.badge.tone) && transport.cleanText(page.badge.label, dock.limits.badgeLabel)
+      ? {
+          tone: page.badge.tone,
+          label: transport.cleanText(page.badge.label, dock.limits.badgeLabel),
+          ...(transport.isToken(page.badge.reason) ? { reason: page.badge.reason } : {}),
+        }
+      : null;
+    if ((badge !== null || sent.badge !== undefined) && changed('badge', { badge }) && !send(T.badge, { badge }, again)) {
+      sent.badge = null;
+    }
+  };
+
+  // Exactly one dock:results per accepted search, within the manifest's 500 ms (pages only if the directory is late).
+  const SEARCH_REPLY_MS = 450;
+  const search = (data) => {
+    if (!transport.isRequestId(data.requestId) || typeof data.query !== 'string' || data.query.length > dock.limits.query ||
+        searching || !searches()) {
+      return;
+    }
+
+    searching = true;
+    const requestId = data.requestId;
+    let replied = false;
+    const reply = (items) => {
+      if (replied) {
+        return;
+      }
+
+      replied = true;
+      searching = false;
+      const results = (Array.isArray(items) ? items : [])
+        .map((item) => item && ({
+          kind: transport.isToken(item.kind) && item.kind !== 'action' ? item.kind : null,
+          label: transport.cleanText(item.label, dock.limits.label),
+          detail: transport.cleanText(item.detail, dock.limits.detail),
+          path: transport.checkPath(item.path),
+        }))
+        .filter((item) => item && item.kind && item.label && item.path && !frame.refusesNavigation(item.path))
+        .slice(0, dock.limits.results)
+        .map((item) => (item.detail ? item : { kind: item.kind, label: item.label, path: item.path }));
+      send(T.results, { requestId, items: results });
+    };
+    setTimeout(() => reply([]), SEARCH_REPLY_MS);
+    frame.search(data.query, host.origin).then(reply, () => reply([]));
+  };
+
+  const receive = (data, origin) => {
+    if (data.type === T.welcome) {
+      welcome(data, origin);
+      return;
+    }
+
+    if (!host || !granted.has(dock.capabilityOf[data.type])) {
+      return;
+    }
+
+    switch (data.type) {
+      case T.theme:
+        if (dock.themes.includes(data.mode)) {
+          frame.applyTheme(data.mode);
+        }
+
+        break;
+      case T.navigate:
+        if (typeof data.path === 'string' && navigations()) {
+          frame.navigate(data.path);
+        }
+
+        break;
+      case T.search:
+        search(data);
+        break;
+      default:
+        break;
+    }
+  };
+
+  // §7: record the version and the grants (only what SHIP approved for this host), apply the theme, hide the slim row,
+  // then send the location and the sections.
+  const welcome = (data, origin) => {
+    if (host || !Number.isInteger(data.version) || !dock.versions.includes(data.version) || !Array.isArray(data.granted) ||
+        data.granted.length > dock.limits.capabilities || !data.granted.every((token) => typeof token === 'string') ||
+        (data.host !== undefined && (typeof data.host !== 'object' || data.host === null)) ||
+        (data.theme !== undefined && (typeof data.theme !== 'object' || data.theme === null))) {
+      return;
+    }
+
+    const approved = hosts.find((candidate) => candidate.origin === origin);
+    if (!approved || !link.pin(origin, data.version)) {
+      return;
+    }
+
+    host = { origin, name: transport.cleanText(data.host && data.host.name, dock.limits.name) || '' };
+    data.granted.filter((token) => approved.capabilities.includes(token)).forEach((token) => granted.add(token));
+    clearTimeout(noWelcome);
+    if (granted.has(C.theme) && data.theme && dock.themes.includes(data.theme.mode)) {
+      frame.applyTheme(data.theme.mode);
+    }
+
+    frame.setHost(origin);
+    publish(frame.page(), true);
+  };
+
+  const link = transport.open({ origins: hosts.map((candidate) => candidate.origin), parent: window.parent, receive });
+
+  // Ctrl+K (Cmd+K on Apple systems) opens the host's palette instead of SHIP's, when granted. On Apple systems plain Ctrl+K
+  // in a text field is the system's own shortcut, so it's left alone entirely.
+  const apple = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+  frame.onShortcut = (event) => {
+    if (!host || !granted.has(C.shortcuts)) {
+      return false;
+    }
+
+    const field = event.target instanceof Element && event.target.closest('input, textarea, [contenteditable=""], [contenteditable="true"]');
+    if (apple && event.ctrlKey && !event.metaKey && field) {
+      return 'leave';
+    }
+
+    send(T.shortcut, { name: dock.shortcutSearch });
+    return true;
+  };
+
+  frame.watch((page) => publish(page, false));
+
+  // §7: hello to each paired host (the browser delivers it only to the real parent), at 0, 500 and 1,000 ms until welcome.
+  const hellos = new Map();
+  const hello = () => {
+    if (host) {
+      return;
+    }
+
+    hosts.forEach((candidate) => {
+      const count = hellos.get(candidate.origin) || 0;
+      if (count < dock.rates.helloPerDocument) {
+        hellos.set(candidate.origin, count + 1);
+        link.send({
+          [dock.field]: dock.versions[dock.versions.length - 1],
+          type: T.hello,
+          supportedVersions: [...dock.versions],
+          app,
+          capabilities: candidate.capabilities,
+        }, candidate.origin);
+      }
+    });
+  };
+  dock.helloRetriesMs.forEach((delay) => setTimeout(hello, delay));
+  // No welcome: SHIP's own slim row stays (frame.js), as for a host that doesn't dock it.
+  const noWelcome = setTimeout(() => {
+    if (!host) {
+      frame.setHost(null);
+    }
+  }, dock.noWelcomeMs);
+})();

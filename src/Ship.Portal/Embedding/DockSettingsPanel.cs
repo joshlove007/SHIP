@@ -1,0 +1,61 @@
+using Ship.Channel;
+using Ship.Portal.Settings;
+
+namespace Ship.Portal.Embedding;
+
+/// <summary>
+/// Under the Docking settings: the paired portals, each with Unpair, and the origins the container's settings allow
+/// (<c>Ship__Hosting__FrameAncestors</c>), which only change there.
+/// </summary>
+internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestors, DockPairing pairing, ILogger<DockPairing> logger) : ISettingsPanel
+{
+    public string Section => DockPairing.Section;
+
+    public async Task<SettingsPanelContent?> DescribeAsync(SettingsPanelContext context, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        await hosts.RefreshNowAsync();
+        var items = new List<SettingsInfoItem>();
+        var actions = new List<SettingsPanelAction>();
+        foreach (var host in hosts.Current)
+        {
+            items.Add(new SettingsInfoItem(
+                host.Name.Length > 0 ? host.Name : host.Origin,
+                host.Origin,
+                $"Capabilities: {(host.Capabilities.Count == 0 ? "none" : string.Join(", ", host.Capabilities))}. " +
+                $"Search covers {(host.DirectorySearch ? "pages and the directory" : "pages only")}. " +
+                $"Admin console: {(host.AllowConsole && ancestors.Scope == FrameScope.All ? "allowed" : "not allowed")}.",
+                Copyable: false));
+            var origin = host.Origin;
+            actions.Add(new SettingsPanelAction(
+                $"Unpair {origin}",
+                async (run, _, token) =>
+                {
+                    var outcome = await pairing.UnpairAsync(run.User, origin, token);
+                    if (outcome.Saved)
+                    {
+                        DockEndpoints.LogUnpaired(logger, run.User.Identity?.Name ?? "someone", origin);
+                        return new SettingsActionResult(true, $"{origin} is unpaired. It can't show SHIP from its next page load. Reload this page to see the list.");
+                    }
+
+                    return new SettingsActionResult(false, outcome.Problem ?? Components.Common.ShipText.Describe(outcome.ErrorCode));
+                },
+                $"{origin} won't be able to show SHIP inside it any more. People can still open SHIP directly.",
+                NeedsSavedSettings: false,
+                Live: true));
+        }
+
+        foreach (var origin in ancestors.Configured)
+        {
+            items.Add(new SettingsInfoItem(origin, "Allowed by the container's settings",
+                "Set with Ship__Hosting__FrameAncestors, so it's changed there. It may frame SHIP but isn't paired, so it gets no Dock capabilities.",
+                Copyable: false));
+        }
+
+        return new SettingsPanelContent(
+            items.Count == 0 ? "No portals can show SHIP" : "Portals that can show SHIP",
+            "A portal is paired when an admin approves its Connect request on SHIP's own pairing page. Inside a frame people can't see SHIP's address, so keep only portals you run.",
+            items,
+            Actions: actions);
+    }
+}

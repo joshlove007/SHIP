@@ -326,6 +326,10 @@ else
 }
 
 @code {
+    // In a home portal's frame, setting someone else's password opens in SHIP's own window (OwnWindowDialog).
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
     [Parameter]
     public Guid Id { get; set; }
 
@@ -727,7 +731,7 @@ else
 
     private async Task ResetAsync()
     {
-        if (Card is not { } card || !CanReset(card))
+        if (Card is not { } card || !CanReset(card) || await OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation))
         {
             return;
         }

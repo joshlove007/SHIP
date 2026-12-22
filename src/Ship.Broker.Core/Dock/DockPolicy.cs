@@ -1,0 +1,130 @@
+using System.ComponentModel.DataAnnotations;
+using System.Globalization;
+using Ship.Core.Dock;
+
+namespace Ship.Broker.Core.Dock;
+
+/// <summary>What a Dock host's search may cover.</summary>
+public enum DockSearchScope
+{
+    /// <summary>Only SHIP's own pages the person may open.</summary>
+    Pages,
+
+    /// <summary>SHIP's pages, and users, groups and devices, found as the signed-in person with their rights.</summary>
+    PagesAndDirectory,
+}
+
+/// <summary>
+/// One home portal paired with SHIP (Dock protocol, §10): normally added by an admin approving the portal's Connect request
+/// on SHIP's own pairing page, and removed with Unpair in Settings.
+/// </summary>
+/// <example>
+/// <code>
+/// { "Origin": "https://homepage.example.com", "Name": "HomePort", "Capabilities": [ "theme", "navigate", "sections" ],
+///   "Search": "Pages", "AllowConsole": false, "PairedAt": "2026-12-21T22:00:00Z", "PairedBy": "jane.admin" }
+/// </code>
+/// </example>
+public sealed class DockHost : IValidatableObject
+{
+    /// <summary>The portal's origin, as https://host[:port] (http only to a private or loopback IP address).</summary>
+    [Display(Name = "Origin", Description = "The portal's address, for example https://homepage.example.com, with nothing after the host name.", Order = 1)]
+    [Required]
+    [MaxLength(DockOrigin.MaxLength)]
+    public string Origin { get; set; } = string.Empty;
+
+    /// <summary>What the portal calls itself. Information only.</summary>
+    [Display(Name = "Name", Order = 2)]
+    [MaxLength(DockProtocol.Limits.MaxNameLength)]
+    public string? Name { get; set; }
+
+    /// <summary>The Dock capabilities SHIP allows this portal: theme, navigate, sections, badge, search, shortcuts.</summary>
+    [Display(Name = "Capabilities", Description = "Any of theme, navigate, sections, badge, search and shortcuts. Anything not listed is ignored.", Order = 3)]
+    [MaxLength(DockProtocol.Limits.MaxCapabilities)]
+    public IReadOnlyList<string> Capabilities { get; set; } = [];
+
+    /// <summary>What its search covers, when search is allowed. Default: SHIP's pages only.</summary>
+    [Display(Name = "Search covers", Description = "SHIP's pages only, or the directory too (users, groups and devices the person may see).", Order = 4)]
+    public DockSearchScope Search { get; set; } = DockSearchScope.Pages;
+
+    /// <summary>
+    /// Lets the portal show the admin console and the helpdesk too (never beyond Ship__Hosting__FrameScope). Resetting other
+    /// people's passwords, LAPS and BitLocker keys, delegation and Settings always open in their own window. Default: off.
+    /// </summary>
+    [Display(Name = "Allow the admin console", Description = "The admin console and the helpdesk inside this portal. Password resets for others, LAPS and BitLocker keys, delegation and Settings always open in their own window.", Order = 5)]
+    public bool AllowConsole { get; set; }
+
+    /// <summary>When it was paired (ISO 8601). Information only.</summary>
+    [Display(Name = "Paired at", Order = 6)]
+    [MaxLength(40)]
+    public string? PairedAt { get; set; }
+
+    /// <summary>The admin who paired it. Information only.</summary>
+    [Display(Name = "Paired by", Order = 7)]
+    [MaxLength(256)]
+    public string? PairedBy { get; set; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (DockOrigin.Parse(Origin) != Origin)
+        {
+            yield return new ValidationResult(
+                "Use the portal's origin only, like https://homepage.example.com: https (http only to a private IP address), lowercase, nothing after the host name.",
+                [nameof(Origin)]);
+        }
+
+        if (Name is not null && Name.Any(char.IsControl))
+        {
+            yield return new ValidationResult("Use plain text, on one line.", [nameof(Name)]);
+        }
+
+        if (Capabilities.Any(token => !DockProtocol.Capabilities.All.Contains(token)) ||
+            Capabilities.Distinct(StringComparer.Ordinal).Count() != Capabilities.Count)
+        {
+            yield return new ValidationResult(
+                $"Use each of {string.Join(", ", DockProtocol.Capabilities.All)} at most once.", [nameof(Capabilities)]);
+        }
+
+        if (PairedAt is not null && !DateTimeOffset.TryParse(PairedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _))
+        {
+            yield return new ValidationResult("Use a date and time like 2026-12-21T22:00:00Z.", [nameof(PairedAt)]);
+        }
+    }
+}
+
+/// <summary>
+/// The <c>Dock</c> section of the broker policy (<c>policy.json</c> on the DC): the home portals that may show SHIP inside
+/// them, and what each may do. Kept here rather than on the portal, so a compromised portal can't add one by itself: a
+/// change goes through Settings, which needs an admin with a recent sign-in. The portal adds these origins to the CSP's
+/// <c>frame-ancestors</c> (next to <c>Ship__Hosting__FrameAncestors</c>).
+/// </summary>
+/// <example>
+/// <code>
+/// "Dock": {
+///   "Hosts": [ { "Origin": "https://homepage.example.com", "Name": "HomePort", "Capabilities": [ "theme", "sections" ] } ]
+/// }
+/// </code>
+/// </example>
+[Settings.SettingsSection("Docking", Description = "Home portals that may show SHIP inside them (Dock protocol), and what each may do. A portal is added when an admin approves its Connect request.", Order = 77)]
+public sealed class DockPolicy : IValidatableObject
+{
+    public const string SectionName = "Dock";
+
+    public const int MaxHosts = 20;
+
+    /// <summary>The paired portals. Default: none.</summary>
+    [Display(Name = "Paired portals", Description = "Each may show SHIP in a frame. Inside a frame people can't see SHIP's address, so keep only portals you run.", Order = 1)]
+    [MaxLength(MaxHosts)]
+    public IReadOnlyList<DockHost> Hosts { get; set; } = [];
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < Hosts.Count; i++)
+        {
+            if (Hosts[i] is { } host && !seen.Add(host.Origin))
+            {
+                yield return new ValidationResult("This portal is listed twice.", [$"{nameof(Hosts)}[{i}].{nameof(DockHost.Origin)}"]);
+            }
+        }
+    }
+}

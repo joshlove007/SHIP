@@ -1,0 +1,352 @@
+// SHIP inside a portal's frame, and the password popups it opens. The server already rendered the page without SHIP's top
+// bar when the browser asked for it as a frame (Sec-Fetch-Dest: iframe) and framing is allowed; this script:
+// - double-checks that in the browser;
+// - opens pages that take a password in a popup at SHIP's own address (Dock protocol §12.2), and goes on once the popup
+//   says it's done, on a BroadcastChannel (never through window.opener, which COOP cuts off; an opener message is only a
+//   fallback);
+// - clears console pages for hosts allowed the console;
+// - gives the Dock message layer (dock-ship.js) what it needs: the page's state, the host's theme, navigation and search
+//   as the signed-in user. It never runs anything a host sends.
+(() => {
+  const root = document.documentElement;
+  const AUTH_CHANNEL = 'ship-dock-auth';
+  const POPUP_FLAG = 'ship-popup';
+  const DONE = { ship: 'popup-done' };
+
+  const isDone = (data) => !!data && typeof data === 'object' && data.ship === DONE.ship;
+  const memory = () => {
+    try {
+      return window.sessionStorage;
+    } catch {
+      return null;
+    }
+  };
+  const parse = (text, fallback) => {
+    try {
+      const value = JSON.parse(text);
+      return value === null || value === undefined ? fallback : value;
+    } catch {
+      return fallback;
+    }
+  };
+
+  // Dock protocol §9: a path on SHIP itself. 1 to 2,048 characters starting with one /, nothing at or below a space, no
+  // DEL or backslash, and it must resolve to this origin (the parser drops tabs and newlines, so /\t/evil.example would
+  // otherwise become //evil.example). Returns the resolved pathname and query, or null.
+  const localPath = (path) => {
+    if (typeof path !== 'string' || path.length < 1 || path.length > 2048 || path[0] !== '/' || path[1] === '/' || path[1] === '\\' ||
+        /[\u0000-\u0020\u007f\\]/.test(path)) {
+      return null;
+    }
+
+    try {
+      const url = new URL(path, location.origin);
+      return url.origin === location.origin ? `${url.pathname}${url.search}` : null;
+    } catch {
+      return null;
+    }
+  };
+
+  // Pages a host may never send the frame to (FramePaths on the server): pages that take a password, pages that only open
+  // top-level, sign-in endpoints and sign-out, pairing, and quick actions (?do=).
+  const PASSWORD_AREAS = ['/signin', '/password', '/forgot', '/register', '/set-password'];
+  const TOP_LEVEL_AREAS = ['/settings', '/setup', '/admin/computers/bitlocker', '/connect', '/auth'];
+  const under = (path, area) => path === area || path.startsWith(`${area}/`);
+  const refusesNavigation = (path) => {
+    const resolved = localPath(path);
+    if (!resolved) {
+      return true;
+    }
+
+    const url = new URL(resolved, location.origin);
+    let bare;
+    try {
+      bare = decodeURIComponent(url.pathname).toLowerCase().replace(/\/+$/, '');
+    } catch {
+      return true;
+    }
+
+    return [...PASSWORD_AREAS, ...TOP_LEVEL_AREAS].some((area) => under(bare, area)) ||
+      (under(bare, '/admin/objects') && bare.endsWith('/delegate')) ||
+      [...url.searchParams.keys()].some((key) => key.toLowerCase() === 'do');
+  };
+
+  // Tells the frame that opened this popup that it's done: on the channel, and to the opener (SHIP's own origin only) if
+  // there still is one.
+  const signalDone = () => {
+    try {
+      const channel = new BroadcastChannel(AUTH_CHANNEL);
+      channel.postMessage(DONE);
+      channel.close();
+    } catch {
+      // No BroadcastChannel: only the opener can hear it.
+    }
+
+    try {
+      if (window.opener && window.opener !== window) {
+        window.opener.postMessage(DONE, location.origin);
+      }
+    } catch {
+      // The opener is gone (COOP); the channel carried it.
+    }
+  };
+
+  // Top level: a page opened in a popup from a frame (marked once with ?ship-popup=1, remembered for the popup's later
+  // pages) tells the frame when it reaches its success state. Sign-in's last page always does, and closes the popup.
+  const topLevel = () => {
+    const store = memory();
+    if (new URLSearchParams(location.search).get(POPUP_FLAG) === '1') {
+      store && store.setItem(POPUP_FLAG, '1');
+    }
+
+    const check = () => {
+      const marker = document.querySelector('[data-ship-popup-done]');
+      if (!marker) {
+        return false;
+      }
+
+      const signIn = marker.dataset.shipPopupDone === 'signin';
+      if (!signIn && !(store && store.getItem(POPUP_FLAG) === '1')) {
+        return false;
+      }
+
+      store && store.removeItem(POPUP_FLAG);
+      signalDone();
+      if (signIn) {
+        setTimeout(() => window.close(), 100);
+      } else {
+        const close = document.querySelector('[data-ship-popup-close]');
+        if (close) {
+          close.hidden = false;
+          close.addEventListener('click', () => window.close());
+        }
+      }
+
+      return true;
+    };
+
+    if (!check() && store && store.getItem(POPUP_FLAG) === '1' && typeof MutationObserver === 'function') {
+      // Live pages show their success state later.
+      const observer = new MutationObserver(() => {
+        if (check()) {
+          observer.disconnect();
+        }
+      });
+      observer.observe(document.documentElement, { subtree: true, childList: true });
+    }
+  };
+
+  const framed = root.dataset.shipEmbed === 'framed';
+  let bridge = null;
+  let hostOrigin = null;
+  const consoleOrigins = parse(root.dataset.shipConsoleOrigins, []);
+  const bar = () => document.querySelector('[data-ship-framed-bar]');
+  const app = parse(root.dataset.shipApp, {});
+  const siteName = typeof app.name === 'string' ? app.name : '';
+
+  // The page's title without " · SiteName".
+  const title = () => {
+    const text = typeof document.title === 'string' ? document.title.trim() : '';
+    const suffix = ` · ${siteName}`;
+    return siteName && text.endsWith(suffix) ? text.slice(0, -suffix.length) : text;
+  };
+
+  // A console page this frame wasn't cleared for: reload it when the host is one allowed the console (the browser then
+  // checks the CSP again, so this grants nothing by itself). Once per page and minute, so it never loops.
+  const checkConsole = () => {
+    const notice = document.querySelector('[data-ship-console-check]');
+    const ancestor = location.ancestorOrigins && location.ancestorOrigins.length ? location.ancestorOrigins[0] : null;
+    const origin = hostOrigin || ancestor;
+    if (!notice || !origin || !Array.isArray(consoleOrigins) || !consoleOrigins.includes(origin)) {
+      return;
+    }
+
+    const store = memory();
+    const key = `ship-console-check:${location.pathname}`;
+    const last = store ? Number(store.getItem(key)) : 0;
+    if (Date.now() - last < 60000) {
+      return;
+    }
+
+    store && store.setItem(key, String(Date.now()));
+    location.reload();
+  };
+
+  window.shipFrame = {
+    framed,
+    localPath,
+    refusesNavigation,
+    consoleOrigins: Array.isArray(consoleOrigins) ? consoleOrigins.filter((origin) => typeof origin === 'string') : [],
+
+    // The live page's .NET side (FramedBar), for search as the signed-in user. Plain-HTML pages have none.
+    connect: (owner) => {
+      bridge = owner;
+    },
+    disconnect: (owner) => {
+      if (bridge === owner) {
+        bridge = null;
+      }
+    },
+
+    // What the page shows now: whether someone is signed in, SHIP's sections and the current one, the badge, the address
+    // and the title. Read from FramedBar's data attributes, which the server keeps current.
+    page: () => {
+      const element = bar();
+      const data = element ? element.dataset : {};
+      const sections = parse(data.shipSections, []);
+      return {
+        signedIn: data.shipSignedIn === 'true',
+        sections: Array.isArray(sections) ? sections : [],
+        current: data.shipCurrent || null,
+        badge: parse(data.shipBadge, null),
+        path: `${location.pathname}${location.search}`,
+        title: title(),
+      };
+    },
+
+    // Calls back (at most every 50 ms) whenever the page changes: a navigation, a new title, the badge.
+    watch: (callback) => {
+      let pending = null;
+      const observer = new MutationObserver(() => {
+        if (pending === null) {
+          pending = setTimeout(() => {
+            pending = null;
+            checkConsole();
+            callback(window.shipFrame.page());
+          }, 50);
+        }
+      });
+      observer.observe(root, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['data-ship-sections', 'data-ship-current', 'data-ship-badge', 'data-ship-signed-in', 'data-ship-path'],
+      });
+      return { stop: () => observer.disconnect() };
+    },
+
+    // A Dock host welcomed the page: the slim row hides (the account essentials move to the footer), and a console page
+    // may be cleared for it.
+    setHost: (origin) => {
+      hostOrigin = typeof origin === 'string' ? origin : null;
+      delete root.dataset.shipDockPending;
+      if (hostOrigin) {
+        root.dataset.shipHost = '1';
+        checkConsole();
+      } else {
+        delete root.dataset.shipHost;
+      }
+    },
+
+    // The host's light or dark choice, for this page only: the palettes the server scoped to html[data-ship-host-theme]
+    // take over, and SHIP's own theme cookie isn't touched.
+    applyTheme: (mode) => {
+      if (mode !== 'light' && mode !== 'dark') {
+        return false;
+      }
+
+      root.dataset.shipHostTheme = mode;
+      root.dataset.theme = mode;
+      return true;
+    },
+
+    // Goes to a SHIP page a host asked for, unless it's one a host may never send the frame to: inside the live page when
+    // there is one (like a click on a link), otherwise a page load (which asks for the page as a frame again).
+    navigate: (path) => {
+      const resolved = localPath(path);
+      if (!resolved || refusesNavigation(resolved)) {
+        return false;
+      }
+
+      const element = bar();
+      if (element && element.dataset.shipLive === '1' && window.Blazor && typeof window.Blazor.navigateTo === 'function') {
+        window.Blazor.navigateTo(resolved);
+      } else {
+        location.assign(resolved);
+      }
+
+      return true;
+    },
+
+    // SHIP's own search as the person signed in here (FramedBar.Search), covering what SHIP approved for that host.
+    search: async (query, origin) => {
+      if (!bridge || typeof query !== 'string') {
+        return [];
+      }
+
+      const items = await bridge.invokeMethodAsync('Search', query, origin);
+      return Array.isArray(items) ? items : [];
+    },
+
+    // Set by the message layer: asked on Ctrl+K whether the host's palette takes it ('leave' to do nothing at all).
+    onShortcut: null,
+  };
+
+  if (!framed) {
+    topLevel();
+    return;
+  }
+
+  // The server only renders this for a frame; a page that is the whole window after all gets its top bar back.
+  if (window.top === window.self) {
+    location.reload();
+    return;
+  }
+
+  // A page that takes a password, replaced by a button: it opens the page in a popup (in the click handler itself, or
+  // popup blockers step in), and this frame goes on once the popup says it's done. A blocked popup leaves the link's own
+  // target=_blank: a new tab, which tells this frame the same way.
+  let popup = null;
+  const finish = () => {
+    const link = document.querySelector('a[data-ship-popup]');
+    location.assign(link && localPath(link.dataset.shipPopup) ? localPath(link.dataset.shipPopup) : '/');
+  };
+  try {
+    const channel = new BroadcastChannel(AUTH_CHANNEL);
+    channel.onmessage = (event) => {
+      if (isDone(event.data) && document.querySelector('a[data-ship-popup]')) {
+        finish();
+      }
+    };
+  } catch {
+    // The opener message (and "Finished? Reload") remain.
+  }
+
+  window.addEventListener('message', (event) => {
+    if (popup && event.source === popup && event.origin === location.origin && isDone(event.data)) {
+      finish();
+    }
+  });
+
+  document.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const reload = target && target.closest('[data-ship-popup-reload]');
+    if (reload) {
+      finish();
+      return;
+    }
+
+    const link = target && target.closest('a[data-ship-popup][href]');
+    if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+      return;
+    }
+
+    const href = localPath(link.getAttribute('href'));
+    if (!href) {
+      return;
+    }
+
+    popup = window.open(href, 'ship-popup', 'popup,width=520,height=760');
+    if (popup) {
+      event.preventDefault();
+    }
+
+    const again = document.querySelector('[data-ship-popup-reload]');
+    if (again) {
+      again.hidden = false;
+    }
+  }, true);
+
+  checkConsole();
+})();

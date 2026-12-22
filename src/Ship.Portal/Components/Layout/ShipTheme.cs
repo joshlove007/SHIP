@@ -40,6 +40,22 @@ internal static class ShipTheme
     public static MudTheme For(string? accentColor) =>
         accentColor is null ? Theme : Accented.GetOrAdd(accentColor, Create);
 
+    /// <summary>The page marker a home portal's light or dark choice sets on a framed page (see frame.js).</summary>
+    public const string HostThemeAttribute = "data-ship-host-theme";
+
+    private static readonly ConcurrentDictionary<(string? Accent, bool Dark), MudTheme> HostThemes = new();
+
+    /// <summary>
+    /// The same theme with its CSS variables scoped to <c>html[data-ship-host-theme="light"]</c> or <c>"dark"</c>, so a framed
+    /// page can switch to the home portal's choice in the browser alone (on plain-HTML pages too) without a cookie.
+    /// </summary>
+    public static MudTheme ForHost(string? accentColor, bool dark) => HostThemes.GetOrAdd((accentColor, dark), key =>
+    {
+        var theme = Create(key.Accent);
+        theme.PseudoCss = new PseudoCss { Scope = $"html[{HostThemeAttribute}=\"{(key.Dark ? "dark" : "light")}\"]" };
+        return theme;
+    });
+
     private static MudTheme Create(string? accent)
     {
         // An accent too light (or, in dark mode, too dark) to see against the page is shaded until it is; Settings refuses

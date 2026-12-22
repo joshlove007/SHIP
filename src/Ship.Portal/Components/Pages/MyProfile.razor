@@ -429,7 +429,7 @@ else
             return days switch
             {
                 <= 0 => ("Expired", Icons.Material.Outlined.ErrorOutline, Color.Error),
-                < 14 => ($"Expires in {Math.Ceiling(days)} days", Icons.Material.Outlined.Schedule, Color.Warning),
+                < FramedBadge.NoticeDays => ($"Expires in {Math.Ceiling(days)} days", Icons.Material.Outlined.Schedule, Color.Warning),
                 _ => ($"Good for {Math.Floor(days)} more days", Icons.Material.Outlined.VerifiedUser, Color.Success),
             };
         }

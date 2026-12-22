@@ -1,0 +1,39 @@
+@* The account essentials of a framed page once the home portal shows SHIP's sections in its own bar (the slim row is
+   hidden then): who's signed in, Sign out, "Open in a new tab", and the theme unless the home portal sets it. Hidden
+   until then (CSS on html[data-ship-host]), so a page never shows both. *@
+
+<footer class="ship-framed-foot" aria-label="Your SHIP account">
+    <AuthorizeView>
+        <Authorized>
+            <span class="ship-framed-foot-name">Signed in as <b>@ShipClaims.DisplayNameOf(context.User)</b></span>
+        </Authorized>
+    </AuthorizeView>
+    <a href="@CurrentPath" target="_blank" rel="noopener" class="ship-link">Open in a new tab</a>
+    @if (ShowTheme)
+    {
+        <span class="ship-framed-theme"><ThemeMenu Choice="@ThemeChoice" OnChoose="OnChooseTheme" ReturnUrl="@CurrentPath" /></span>
+    }
+    <AuthorizeView>
+        <Authorized>
+            <form method="post" action="/auth/signout" class="ship-inline-form">
+                <AntiforgeryToken />
+                <button type="submit" class="ship-framed-signout">Sign out</button>
+            </form>
+        </Authorized>
+    </AuthorizeView>
+</footer>
+
+@code {
+    /// <summary>This page's address (path and query).</summary>
+    [Parameter, EditorRequired]
+    public string CurrentPath { get; set; } = "/";
+
+    [Parameter]
+    public string ThemeChoice { get; set; } = ThemePreference.SystemTheme;
+
+    [Parameter]
+    public EventCallback<string> OnChooseTheme { get; set; }
+
+    [Parameter]
+    public bool ShowTheme { get; set; } = true;
+}

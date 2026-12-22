@@ -1,0 +1,41 @@
+@attribute [Route(DockRoutes.LauncherPath)]
+@attribute [ExcludeFromInteractiveRouting]
+@inject NavigationManager Navigation
+
+@* What a frame gets instead of a page that takes a password, which is never framed (Dock §12.2): a button that opens it in
+   SHIP's own window. Opened top-level, it goes straight to that page. *@
+
+<ShipPageTitle Text="@(_page is null ? "Not found" : "Continue in SHIP's window")" />
+
+@if (_page is { } target)
+{
+    <FramedPopupLauncher CurrentPath="@target" />
+}
+
+@code {
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
+    [SupplyParameterFromQuery(Name = DockRoutes.LauncherPageParameter)]
+    public string? Page { get; set; }
+
+    private string? _page;
+
+    protected override void OnInitialized()
+    {
+        var page = ShipAuthentication.SafeReturnUrl(Page);
+        if (!FramePaths.TakesPassword(page))
+        {
+            Navigation.NavigateTo("/", forceLoad: true);
+            return;
+        }
+
+        if (Embed?.Framed != true)
+        {
+            Navigation.NavigateTo(page, forceLoad: true);
+            return;
+        }
+
+        _page = page;
+    }
+}

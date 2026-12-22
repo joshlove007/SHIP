@@ -78,7 +78,7 @@ else
     private async Task RevealAsync(AdminBitLockerKey key)
     {
         var generation = _generation;
-        if (_revealing is not null || !await EnsureRecentSignInAsync(RecentSignInUntil) || generation != _generation)
+        if (_revealing is not null || await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(RecentSignInUntil) || generation != _generation)
         {
             return;
         }

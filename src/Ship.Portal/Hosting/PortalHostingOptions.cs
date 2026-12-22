@@ -14,6 +14,12 @@ public sealed class PortalHostingOptions
     public IList<string> FrameAncestors { get; } = [];
 
     /// <summary>
+    /// Which pages those origins (and the home portals connected in Settings) may show: <c>All</c> (the default) or
+    /// <c>SelfService</c>, which keeps the admin console, the helpdesk, Settings and the setup wizard top-level only.
+    /// </summary>
+    public Embedding.FrameScope FrameScope { get; set; } = Embedding.FrameScope.All;
+
+    /// <summary>
     /// Networks whose X-Forwarded-For / X-Forwarded-Proto headers are trusted (the reverse proxy).
     /// Defaults to loopback and the private ranges Docker and home networks use.
     /// </summary>

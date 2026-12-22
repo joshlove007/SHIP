@@ -27,9 +27,10 @@ window.ship = {
     window.ship.showTheme(mode);
   },
 
-  // Marks the page as light or dark (its background before MudBlazor's palette applies) without remembering a choice.
+  // Marks the page as light or dark (its background before MudBlazor's palette applies) without remembering a choice. A
+  // home portal's choice (frame.js, data-ship-host-theme) wins on a framed page.
   showTheme: (mode) => {
-    if (mode === 'dark' || mode === 'light') {
+    if ((mode === 'dark' || mode === 'light') && !document.documentElement.dataset.shipHostTheme) {
       document.documentElement.dataset.theme = mode;
     }
   },
@@ -274,6 +275,17 @@ window.ship.palette = {
   listen: (owner) => {
     const onKey = (event) => {
       if ((event.key === 'k' || event.key === 'K') && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+        // Docked with the shortcuts capability, the host's palette opens instead (frame.js, dock-ship.js).
+        const docked = window.shipFrame && typeof window.shipFrame.onShortcut === 'function' ? window.shipFrame.onShortcut(event) : false;
+        if (docked === 'leave') {
+          return;
+        }
+
+        if (docked) {
+          event.preventDefault();
+          return;
+        }
+
         if (window.ship.modal.current || document.querySelector('.mud-dialog-container')) {
           return;
         }

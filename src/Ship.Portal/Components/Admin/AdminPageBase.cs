@@ -28,6 +28,16 @@ public abstract partial class AdminPageBase : ComponentBase
     [Inject]
     private protected IDialogService Dialogs { get; set; } = default!;
 
+    /// <summary>Whether the page is in a home portal's frame (see <see cref="EmbedStart"/>).</summary>
+    [CascadingParameter]
+    private Layout.EmbedStart? Embed { get; set; }
+
+    /// <summary>
+    /// For actions that only work in SHIP's own window (another person's password, LAPS and BitLocker secrets): in a frame,
+    /// says so and returns true, so the caller stops.
+    /// </summary>
+    private protected Task<bool> RefuseInFrameAsync() => Common.OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation);
+
     [Inject]
     private IJSRuntime JS { get; set; } = default!;
 

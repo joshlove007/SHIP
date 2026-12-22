@@ -219,6 +219,27 @@ internal sealed partial class BrandingStore
         });
     }
 
+    /// <summary>Sets only the home portal link (a home portal an admin just connected), keeping the rest of the look.</summary>
+    /// <returns>The branding just before and just after this save.</returns>
+    public (PortalBranding Before, PortalBranding After) SaveHomePortal(string homePortalUrl, string? homePortalName)
+    {
+        if (HomePortalProblem(homePortalUrl, homePortalName) is { } problem)
+        {
+            throw new ArgumentException(problem, nameof(homePortalUrl));
+        }
+
+        if (HomePortalUri(homePortalUrl) is not { } home)
+        {
+            throw new ArgumentException("Enter the home portal's full address.", nameof(homePortalUrl));
+        }
+
+        return UpdateBoth(current => current with
+        {
+            HomePortalUrl = home.AbsoluteUri,
+            HomePortalName = string.IsNullOrWhiteSpace(homePortalName) ? null : homePortalName.Trim(),
+        });
+    }
+
     /// <summary>Stores a PNG, JPEG or WebP logo; returns why not when it isn't one.</summary>
     public string? SaveLogo(byte[] image)
     {
