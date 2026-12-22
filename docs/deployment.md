@@ -18,6 +18,8 @@ services:
     volumes:
       - ./config:/config
     environment:
+      # The time zone dates and times are shown in (UTC if unset)
+      - TZ=America/Chicago
       # Optional: allow an Organizr tab (or another site) to embed SHIP
       - Ship__Hosting__FrameAncestors__0=https://homepage.example.com
     read_only: true
@@ -45,6 +47,7 @@ through the proxy once, find the address its requests come from in `docker logs 
 
 | Setting | Default | Purpose |
 |---|---|---|
+| `TZ` | UTC | The time zone the portal shows dates and times in, as an IANA name such as `America/Chicago`. The log says which zone it uses at startup (event 3050), or warns that it doesn't know the name and uses UTC (3051) |
 | `Ship__Hosting__FrameAncestors__N` | none | Origins allowed to show SHIP in a frame |
 | `Ship__Hosting__TrustedProxyNetworks__N` | loopback and private ranges | Networks whose `X-Forwarded-*` headers are trusted. If your proxy isn't covered, every visitor appears to come from the proxy, which breaks per-visitor limits such as setup-code throttling. Set it to your reverse proxy's exact address (for example `172.17.0.1/32`) to use `Admin:AllowedNetworks`: only an explicit list lets SHIP vouch for a visitor's address. Ranges are read strictly (plain decimal, starting at the range's first address); anything else stops the portal starting. See [broker.md](broker.md#admin-the-directory-admin-console) ("Only from your network") |
 | `Ship__Hosting__PublicUrl` | none | SHIP's canonical address, such as `https://ship.example.com`, which extra host names redirect to |

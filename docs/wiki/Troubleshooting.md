@@ -68,6 +68,7 @@ Start with the logs:
 | Helpdesk refused | 7560 to 7581 | The check the action needs wasn't done, the account is protected, or AD's delegation refuses |
 | Syslog server unreachable | 8301, 8302 (dropped), 8303 (back) | Check the server, port, protocol and certificate; **Send test event** shows the error |
 | `/metrics` returns 404 | Portal 8311 | Metrics are on but not protected yet: set a token or networks ([Monitoring](Monitoring.md)) |
+| Dates are a day off in the evening, or times look like UTC | Portal 3050 (the zone in use), 3051 (`TZ` not found) | Set `TZ` on the container to your zone, such as `TZ=America/Chicago`. Older images (0.1.0-beta.12 and before) had no time zone files and always used UTC: update |
 
 ## Still stuck?
 

@@ -60,7 +60,7 @@ jobs:
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       # Run the real image before publishing anything: it must start healthy and serve the Blazor script, which
-      # earlier images silently lacked.
+      # earlier images silently lacked, and honour TZ (the chiseled base image has no time zone files of its own).
       - name: Build image for smoke test
         uses: docker/build-push-action@v7
         with:
@@ -72,7 +72,7 @@ jobs:
           cache-from: type=gha
       - name: Smoke test the image
         run: |
-          docker run -d --name ship-smoke -p 18080:8080 ship:smoke
+          docker run -d --name ship-smoke -e TZ=America/Chicago -p 18080:8080 ship:smoke
           for i in $(seq 1 30); do curl -fsS http://localhost:18080/healthz && break; sleep 1; done
           echo
           script=$(curl -fsS http://localhost:18080/signin | grep -o '_framework/blazor\.web[^"]*\.js' | head -n 1)
@@ -80,6 +80,8 @@ jobs:
           test -n "$script"
           curl -fsS -o /dev/null "http://localhost:18080/$script"
           test "$(docker inspect -f '{{.Config.User}}' ship:smoke)" != ""
+          # Event 3050 names the zone TimeZoneInfo.Local resolved to; without the zone files it's 3051 and UTC.
+          docker logs ship-smoke 2>&1 | grep -F "shown in the America/Chicago time zone"
       - name: Show smoke test logs
         if: failure()
         run: docker logs ship-smoke

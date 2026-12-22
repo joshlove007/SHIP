@@ -2892,6 +2892,8 @@ an object's history or activity doesn't name it as a target.
 | 3004 | Warning | Couldn't reach the portal; retrying |
 | 3005 | Information | The portal closed the connection; reconnecting |
 | 3006 | Error | `policy.json` couldn't be read when the service started (for example not valid JSON); every feature that reads the policy refuses until the file is fixed (saving the fixed file is enough) |
+| 3050 | Information | (Portal log) At startup: the time zone the portal shows dates and times in, from the container's `TZ` (UTC when it's not set) |
+| 3051 | Warning | (Portal log) At startup: `TZ` names a time zone the container doesn't have, so dates and times are shown in UTC |
 | 3101 | Information | `install-broker.ps1` installed the broker, with the version and who ran it |
 | 3102 | Information | `install-broker.ps1` upgraded the broker, with both versions and who ran it |
 | 3103 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose SHA-256 didn't match, with both hashes |
