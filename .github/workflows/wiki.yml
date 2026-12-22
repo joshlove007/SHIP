@@ -2,6 +2,7 @@ name: Wiki
 
 # Publishes docs/wiki to the repository's GitHub wiki whenever it changes on main. docs/wiki is the source of truth:
 # edits made in the wiki's own editor are replaced by the next publish, so change the files here instead.
+# Plain git, no third-party action: the repository only allows GitHub's own and verified actions.
 on:
   push:
     branches: [main]
@@ -26,9 +27,27 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      # Turns links like Installation.md into wiki page links, so the pages read the same here and in the wiki. Links to
-      # other files in the repository are written as full github.com URLs in the pages, since v5 leaves them as they are.
-      - uses: Andrew-Chen-Wang/github-wiki-action@v5
-        with:
-          path: docs/wiki
-          disable-empty-commits: true
+      - name: Publish docs/wiki
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" clone --quiet --depth 1 \
+            "https://github.com/$GITHUB_REPOSITORY.wiki.git" "$RUNNER_TEMP/wiki"
+          find "$RUNNER_TEMP/wiki" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -R docs/wiki/. "$RUNNER_TEMP/wiki/"
+          # Pages link to each other as Page.md so they work in the repository too; the wiki wants Page. Full URLs
+          # (links to other files in the repository) and images stay as they are.
+          find "$RUNNER_TEMP/wiki" -name '*.md' -exec sed -i -E 's/\]\(([A-Za-z0-9_-]+)\.md(#[^)]*)?\)/](\1\2)/g' {} +
+          cd "$RUNNER_TEMP/wiki"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "The wiki is already up to date."
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --quiet -m "Update the wiki from $GITHUB_SHA"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" push --quiet origin HEAD
+          echo "Published https://github.com/$GITHUB_REPOSITORY/wiki"

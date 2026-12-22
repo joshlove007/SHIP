@@ -253,14 +253,25 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       # The token may not be allowed to change the repository's description (that needs read, write and delete), and an
-      # out-of-date overview shouldn't fail a release that has already been published.
+      # out-of-date overview shouldn't fail a release that has already been published. Plain curl, no third-party action:
+      # the repository only allows GitHub's own and verified actions.
       - name: Update the Docker Hub overview
         if: steps.creds.outputs.push == 'true'
         continue-on-error: true
-        uses: peter-evans/dockerhub-description@v5
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-          repository: joshlove007/ship
-          short-description: Self-service passwords and a web console for Active Directory. No AD credentials in the container.
-          readme-filepath: docker/README.dockerhub.md
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          SHORT_DESCRIPTION: Self-service passwords and a web console for Active Directory. No AD credentials in the container.
+        run: |
+          set -euo pipefail
+          jwt=$(jq -n --arg u "$DOCKERHUB_USERNAME" --arg p "$DOCKERHUB_TOKEN" '{username: $u, password: $p}' \
+            | curl -fsS -H 'Content-Type: application/json' -d @- https://hub.docker.com/v2/users/login/ | jq -r '.token // empty') || jwt=''
+          if [ -z "$jwt" ]; then
+            echo "::warning::Docker Hub didn't accept the credentials, so the overview wasn't updated."
+            exit 1
+          fi
+          echo "::add-mask::$jwt"
+          jq -n --rawfile full docker/README.dockerhub.md --arg short "$SHORT_DESCRIPTION" '{full_description: $full, description: $short}' \
+            | curl -fsS -o /dev/null -X PATCH -H "Authorization: JWT $jwt" -H 'Content-Type: application/json' -d @- \
+              "https://hub.docker.com/v2/repositories/${IMAGE#docker.io/}/"
+          echo "Updated the Docker Hub overview."
