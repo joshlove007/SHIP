@@ -148,8 +148,8 @@ it knows the error is about *its* person, and about a status the provider actual
 | The same, but the groups now map to a lower role | Renewed with the lower role (reason `role-lowered`) |
 | The same, but the groups now map to a higher role | Renewed with the session's current role. The higher role needs an interactive sign-in (with §2.3's second factor for admin) |
 | The same, but the groups map to no role, or the list is missing, empty or cut short (§2.5) | Sign in again (reason `role-gone` or `groups-unread`). Never a definite no: the next interactive sign-in decides |
-| A code whose exchange gets an OAuth error body (`invalid_grant`, `invalid_client`, `unauthorized_client` or another `error`), or whose ID token fails §2.2 | Sign in again |
-| A code whose exchange fails in transport, times out, gets a 5xx, a 408 or 429, a 4xx without an OAuth `error` body, `server_error` or `temporarily_unavailable` | An outage, never a "no". The app's bounded grace applies |
+| A code whose exchange gets an OAuth error body other than the outage answers in the next row (`invalid_grant`, `invalid_client`, `unauthorized_client` or another `error`), or whose ID token fails §2.2 | Sign in again |
+| A code whose exchange fails in transport, times out, gets a 5xx, a 408 or 429 (whatever the body says), a 4xx without an OAuth `error` body, or an `error` of `server_error` or `temporarily_unavailable` | An outage, never a "no". The app's bounded grace applies. This row takes precedence over the one above |
 | A code whose ID token's `sub` differs from the hint's | Not renewed: end the session and ask for an interactive sign-in (reason `subject-changed`) |
 | `access_denied`, from a provider that follows rules 3 and 4 (SHIP) | **A definite no:** end every session and token of that person, and stop their access |
 | `access_denied` from any other provider | Sign in again: the error may be about someone else in this browser |
