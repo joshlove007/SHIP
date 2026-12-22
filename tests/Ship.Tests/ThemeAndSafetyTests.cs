@@ -218,6 +218,26 @@ public class ThemeAndSafetyTests
 
     private static string Hex(MudBlazor.Utilities.MudColor color) => color.ToString(MudBlazor.Utilities.MudColorOutputFormats.Hex);
 
+    // The shared design tokens (docs/branding/tokens.md) as the default theme, with no accent set.
+    [Theory]
+    [InlineData(false, "#1d4ed8", "#ffffff", "#ffffff", "#7b8794", "#15803d #166534 #ffffff", "#b45309 #92400e #ffffff", "#b91c1c #991b1b #ffffff", "#1d4ed8 #1e40af #ffffff")]
+    [InlineData(true, "#60a5fa", "#0f172a", "#111a2e", "#64748b", "#4ade80 #86efac #0f172a", "#fbbf24 #fcd34d #0f172a", "#fca5a5 #fecaca #0f172a", "#93c5fd #bfdbfe #0f172a")]
+    public void The_default_theme_uses_the_shared_design_tokens(
+        bool dark, string primary, string onPrimary, string surface, string inputBorder, string success, string warning, string danger, string info)
+    {
+        var theme = ShipTheme.For(null);
+        Palette palette = dark ? theme.PaletteDark : theme.PaletteLight;
+
+        Assert.Equal(primary, Hex(palette.Primary));
+        Assert.Equal(onPrimary, Hex(palette.PrimaryContrastText));
+        Assert.Equal(surface, Hex(palette.Surface));
+        Assert.Equal(inputBorder, Hex(palette.LinesInputs));
+        Assert.Equal(success, $"{Hex(palette.Success)} {Hex(palette.SuccessDarken)} {Hex(palette.SuccessContrastText)}");
+        Assert.Equal(warning, $"{Hex(palette.Warning)} {Hex(palette.WarningDarken)} {Hex(palette.WarningContrastText)}");
+        Assert.Equal(danger, $"{Hex(palette.Error)} {Hex(palette.ErrorDarken)} {Hex(palette.ErrorContrastText)}");
+        Assert.Equal(info, $"{Hex(palette.Info)} {Hex(palette.InfoDarken)} {Hex(palette.InfoContrastText)}");
+    }
+
     [Theory]
     [InlineData("https://home.example.test", null)]
     [InlineData("https://home.example.test/apps?tab=2#/dashboard", null)]

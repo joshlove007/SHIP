@@ -15,28 +15,28 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+            font-family: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
             background: #f6f8fb;
             color: #0f172a;
         }
         main { max-width: 26rem; padding: 2rem; text-align: center; }
         img { width: 72px; height: 72px; }
-        h1 { font-size: 1.5rem; margin: 1rem 0 0.5rem; }
+        h1 { font-size: 1.5rem; font-weight: 650; letter-spacing: -.01em; line-height: 1.25; margin: 1rem 0 0.5rem; }
         p { color: #475569; line-height: 1.5; margin: 0 0 1.5rem; }
         a {
             display: inline-block;
             padding: 0.6rem 1.4rem;
             border-radius: 8px;
-            background: #1d4ed8;
+            background: linear-gradient(135deg, #2563eb, #0f766e);
             color: #ffffff;
             text-decoration: none;
             font-weight: 600;
         }
-        a:focus-visible { outline: 3px solid #60a5fa; outline-offset: 3px; }
+        a:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
         @media (prefers-color-scheme: dark) {
             body { background: #0b1220; color: #e2e8f0; }
             p { color: #94a3b8; }
-            a { background: #60a5fa; color: #0f172a; }
+            a:focus-visible { outline-color: #60a5fa; }
         }
     </style>
 </head>
