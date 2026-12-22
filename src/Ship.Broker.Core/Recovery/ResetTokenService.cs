@@ -9,9 +9,9 @@ namespace Ship.Broker.Core.Recovery;
 
 /// <summary>
 /// Issues the short-lived tokens that allow one password reset after a recovery code was verified. Like session tickets,
-/// they are HMAC-signed with a key only the broker holds (derived from the ticket key for this one purpose) and bound to
-/// the portal session that verified the code and to the account's SID. The broker remembers spent tokens until they
-/// expire, so each works once.
+/// they are HMAC-signed with a key only the broker holds (derived from the ticket key for this one purpose, and a value that
+/// changes at every start) and bound to the portal session that verified the code and to the account's SID. The broker
+/// remembers spent tokens in memory until they expire, so each works once; a restart ends them all, since the list goes with it.
 /// </summary>
 public sealed class ResetTokenService
 {
@@ -23,6 +23,8 @@ public sealed class ResetTokenService
     internal const int MaxTracked = 100_000;
 
     private readonly ITicketKey _key;
+    // Changes at every start: which tokens were used is only remembered in memory, so a token must not outlive it.
+    private readonly byte[] _purpose = [.. "SHIP recovery reset token v1"u8, .. RandomNumberGenerator.GetBytes(32)];
     private readonly TimeProvider _timeProvider;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, (DateTimeOffset ExpiresAt, bool Spent)> _claimed = new(StringComparer.Ordinal);
@@ -151,8 +153,8 @@ public sealed class ResetTokenService
     }
 
     // A separate key per purpose, derived from the ticket key: a session ticket can never pass as a reset token, or the other way round.
-    private static byte[] Sign(ReadOnlySpan<byte> ticketKey, string body) =>
-        HMACSHA256.HashData(HMACSHA256.HashData(ticketKey, "SHIP recovery reset token v1"u8), Encoding.UTF8.GetBytes(body));
+    private byte[] Sign(ReadOnlySpan<byte> ticketKey, string body) =>
+        HMACSHA256.HashData(HMACSHA256.HashData(ticketKey, _purpose), Encoding.UTF8.GetBytes(body));
 
     private static byte[] HashSession(string portalSessionId) => SHA256.HashData(Encoding.UTF8.GetBytes(portalSessionId));
 

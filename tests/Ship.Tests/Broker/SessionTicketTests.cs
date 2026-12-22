@@ -181,6 +181,17 @@ public sealed class TicketKeyFileTests : IDisposable
     }
 
     [Fact]
+    public void Single_use_reset_tokens_and_email_proofs_still_end_at_a_restart()
+    {
+        // Which ones were used is only remembered in memory, so the key file mustn't let them outlive it.
+        var (token, _) = new Ship.Broker.Core.Recovery.ResetTokenService(NewFile(), _time).Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+        var (proof, _) = new Ship.Broker.Core.ContactVerification.RegistrationEmailProofs(NewFile(), _time).Issue(PortalSession, "ann@example.test");
+
+        Assert.Null(new Ship.Broker.Core.Recovery.ResetTokenService(NewFile(), _time).Claim(token, PortalSession));
+        Assert.Null(new Ship.Broker.Core.ContactVerification.RegistrationEmailProofs(NewFile(), _time).Claim(proof, PortalSession, "ann@example.test"));
+    }
+
+    [Fact]
     public void A_damaged_file_is_set_aside_not_overwritten_and_a_new_key_signs_everyone_out()
     {
         var (ticket, _, _) = Tickets(NewFile()).Issue(FakeDirectory.Josh, PortalSession, "password");

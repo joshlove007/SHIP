@@ -1425,8 +1425,9 @@ answer, "This link can't be used", which names nobody. The page shares the sign-
 |---|---|---|
 | `PersistentKey` | `true` | Keep the key session tickets are signed with in a file, so restarting or upgrading the broker doesn't sign anyone out. `false` keeps it in the broker's memory only (every restart signs everyone out) and removes the file. Read when the service starts, so restart it after changing this. Not shown in Settings |
 
-The broker signs every session ticket (and, with keys derived from it for each purpose, the reset tokens of Forgot
-password and registration's email proofs) with a key only it has. It's kept in `ticket-key.bin` in
+The broker signs every session ticket with a key only it has. (The reset tokens of Forgot password and registration's
+email proofs are signed with keys derived from it and a value that changes at every start: they work once, and which
+ones were used is only kept in memory, so they still end when the broker restarts.) It's kept in `ticket-key.bin` in
 `C:\ProgramData\SHIP Broker`, encrypted with DPAPI for this machine plus SHIP's own entropy and readable only by SYSTEM and
 Administrators, like `secure-link-key.bin`. In direct LDAP mode it's `ticket-key.bin` in the portal's key folder, readable
 only by the app. The file holds the **current** key, which signs new tickets, and after a rotation the **previous** one,

@@ -410,6 +410,9 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Re-enter the SMTP password on the demo broker after Settings lands (new endpoint binding)
 - [ ] Tear down the live demo on WIN25VM01 when Josh is done
 - [ ] Stop reading `t1.` session tickets in the release after S2 (SessionTicketService.PrefixV1)
+- [ ] Forgot password reset tokens and registration email proofs still end at a broker restart (their used lists are
+      in memory, so their keys mix in a per-start value); keep the used lists on disk, like `secure-links-used.json`, to
+      let them survive one
 - [ ] Offer the Renew-Certificate.ps1 fix (re-apply MailPlus package certificate assignments)
 - [ ] Install it for me: find DCs through DNS SRV records; create the KDS root key and the SHIP-SelfService gMSA in the
       same step; offer remote upgrades from the broker update notice
