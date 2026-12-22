@@ -188,13 +188,13 @@ public sealed class AdminLockoutSourcesOperation(AdminLockoutActions actions) : 
     /// How long SHIP waits for the DCs: <see cref="TimeLimit"/> and <see cref="Grace"/>, but never more than what's left of
     /// the request's <paramref name="lifetime"/> after the <paramref name="spent"/> time and <see cref="AnswerMargin"/>, so
     /// the answer still reaches the portal. Both ends of the lifetime are the portal's clock, so a broker clock that differs
-    /// (which the replay guard allows) doesn't shorten it.
+    /// (which the replay guard allows) doesn't shorten it. Zero when nothing is left: no DC is read then.
     /// </summary>
     internal static TimeSpan Waited(TimeSpan lifetime, TimeSpan spent)
     {
         var full = TimeLimit + Grace;
         var left = lifetime - spent - AnswerMargin;
-        return left >= full ? full : left > TimeSpan.FromSeconds(1) ? left : TimeSpan.FromSeconds(1);
+        return left >= full ? full : left > TimeSpan.Zero ? left : TimeSpan.Zero;
     }
 
     public void Dispose() => _slots.Dispose();

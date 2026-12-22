@@ -67,18 +67,20 @@ public class AdminLockoutTests
     }
 
     [Theory]
-    // The portal's 60 second lockout request: 30 seconds of reading, 35 of waiting.
-    [InlineData(60, 0, 35, 30)]
+    // The portal's 60 second lockout request: 35 seconds of waiting (30 of reading).
+    [InlineData(60, 0, 35)]
     // Less when the request is shorter (an older portal's 30 seconds) or the broker already spent part of it: what's left,
     // less the time the answer needs to get back.
-    [InlineData(30, 0, 25, 20)]
-    [InlineData(60, 30, 25, 20)]
-    [InlineData(3, 0, 1, 1)]
-    public void A_search_waits_about_30_seconds_but_never_past_the_requests_lifetime(int lifetime, int spent, int waited, int reading)
+    [InlineData(30, 0, 25)]
+    [InlineData(60, 30, 25)]
+    // Nothing left: no DC is read at all.
+    [InlineData(3, 0, 0)]
+    [InlineData(60, 60, 0)]
+    [InlineData(60, 90, 0)]
+    public void A_search_waits_about_30_seconds_but_never_past_the_requests_lifetime(int lifetime, int spent, int waited)
     {
-        var wait = AdminLockoutSourcesOperation.Waited(TimeSpan.FromSeconds(lifetime), TimeSpan.FromSeconds(spent));
-
-        Assert.Equal((TimeSpan.FromSeconds(waited), TimeSpan.FromSeconds(reading)), (wait, AdminLockoutSourcesOperation.ReadingTime(wait)));
+        Assert.Equal(TimeSpan.FromSeconds(waited), AdminLockoutSourcesOperation.Waited(TimeSpan.FromSeconds(lifetime), TimeSpan.FromSeconds(spent)));
+        Assert.Equal(TimeSpan.FromSeconds(30), AdminLockoutSourcesOperation.ReadingTime(TimeSpan.FromSeconds(35)));
     }
 
     [Theory]
