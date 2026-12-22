@@ -52,7 +52,8 @@ internal static class ShipTheme
     public static MudTheme ForHost(string? accentColor, bool dark) => HostThemes.GetOrAdd((accentColor, dark), key =>
     {
         var theme = Create(key.Accent);
-        theme.PseudoCss = new PseudoCss { Scope = $"html[{HostThemeAttribute}=\"{(key.Dark ? "dark" : "light")}\"]" };
+        // MudBlazor writes the scope after a colon (":root" by default), so it goes inside :is(), which keeps its specificity.
+        theme.PseudoCss = new PseudoCss { Scope = $"is(html[{HostThemeAttribute}=\"{(key.Dark ? "dark" : "light")}\"])" };
         return theme;
     });
 

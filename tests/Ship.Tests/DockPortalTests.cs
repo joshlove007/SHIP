@@ -61,6 +61,8 @@ public class DockPortalTests
         Assert.Equal(!chromeless, page.Contains("class=\"mud-appbar", StringComparison.Ordinal));
         // Inside a frame there's nowhere to install SHIP to and no home portal to go back to.
         Assert.Equal(chromeless, page.Contains("data-enhance-nav=\"false\"", StringComparison.Ordinal));
+        // The host's light or dark choice switches palettes in the browser alone, so both are on the page, scoped to it.
+        Assert.Equal(chromeless, page.Contains(":is(html[data-ship-host-theme=\"dark\"]){", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -154,6 +156,60 @@ public class DockPortalTests
 
         Assert.Equal("'self'", FrameAncestorsOf(console));
         Assert.Equal($"'self' {Host} {Console}", FrameAncestorsOf(selfService));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Every_cookie_is_secure_over_https_and_always_with_an_https_public_address_behind_the_proxy(bool publicUrl)
+    {
+        // Behind the reverse proxy the request reaches SHIP over plain http; an https PublicUrl still makes every cookie Secure.
+        await using var portal = await PortalWithBroker.StartAsync(factory: publicUrl ? new PortalFactory(("Ship:Hosting:PublicUrl", "https://ship.example.com")) : new PortalFactory());
+        using var browser = portal.Factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = false,
+            BaseAddress = new Uri(publicUrl ? "http://localhost" : "https://localhost"),
+        });
+
+        using var page = await GetAsync(browser, "/signin");
+        var html = await page.Content.ReadAsStringAsync(Ct);
+        var antiforgery = string.Join(';', page.Headers.GetValues("Set-Cookie"));
+        using var signIn = new HttpRequestMessage(HttpMethod.Post, new Uri("/auth/signin", UriKind.Relative))
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(html),
+                ["username"] = "josh.lovelace",
+                ["password"] = FakeDirectory.Password,
+            }),
+        };
+        signIn.Headers.Add("Cookie", antiforgery.Split(';')[0]);
+        using var signedIn = await browser.SendAsync(signIn, Ct);
+        using var theme = new HttpRequestMessage(HttpMethod.Post, new Uri(ThemePreference.PostPath, UriKind.Relative))
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(html),
+                ["mode"] = "dark",
+            }),
+        };
+        theme.Headers.Add("Cookie", antiforgery.Split(';')[0]);
+        using var themed = await browser.SendAsync(theme, Ct);
+
+        var cookies = new[] { page, signedIn, themed }.SelectMany(response => response.Headers.TryGetValues("Set-Cookie", out var values) ? values : []).ToList();
+        Assert.Contains(cookies, cookie => cookie.StartsWith(".AspNetCore.Antiforgery.", StringComparison.Ordinal));
+        Assert.Contains(cookies, cookie => cookie.StartsWith("ship.session=", StringComparison.Ordinal) || cookie.StartsWith("ship.signin2", StringComparison.Ordinal));
+        Assert.Contains(cookies, cookie => cookie.StartsWith("ship-theme=dark", StringComparison.Ordinal));
+        Assert.All(cookies, cookie =>
+        {
+            var attributes = cookie.Split(';', StringSplitOptions.TrimEntries).Skip(1).Select(attribute => attribute.ToLowerInvariant()).ToList();
+            Assert.Contains("secure", attributes);
+            Assert.Contains(attributes, attribute => attribute is "samesite=lax" or "samesite=strict");
+            Assert.DoesNotContain(attributes, attribute => attribute.StartsWith("domain=", StringComparison.Ordinal));
+        });
+        Assert.All(cookies.Where(cookie => !cookie.StartsWith("ship-theme", StringComparison.Ordinal)), cookie =>
+            Assert.Contains("httponly", cookie.ToLowerInvariant(), StringComparison.Ordinal));
     }
 
     [Theory]
@@ -406,6 +462,7 @@ public class DockPortalTests
             new(PaletteCatalog.GroupsGroup, "Staff", "Groups", "", $"/admin/objects/{id}"),
             new(PaletteCatalog.ComputersGroup, "PC-01", "Computers", "", $"/admin/objects/{id}"),
             new(PaletteCatalog.UsersGroup, new string('x', 60), null, "", "//evil.example/x"),
+            new(PaletteCatalog.UsersGroup, "Dot segments", null, "", "/a/..//x.example"),
         };
 
         var results = FramedSearchResult.From(items, 15);

@@ -55,8 +55,8 @@ internal sealed class FrameAncestors
     public string ContentSecurityPolicyFor(string path)
     {
         var current = Current;
-        // Pairing and every page that takes a password: never in a frame, not even SHIP's own (Dock §13.3).
-        return path.StartsWith(DockRoutes.PairingPath, StringComparison.OrdinalIgnoreCase) || FramePaths.TakesPassword(path) ? current.None
+        // Pairing, every page that takes a password and the sign-in endpoints: never in a frame, not even SHIP's own (Dock §13.3).
+        return FramePaths.NeverFramed(path) ? current.None
             : FramePaths.IsTopLevelOnly(path) ? current.SelfOnly
             : FramePaths.IsConsole(path) ? current.ConsolePolicy
             : current.Policy;

@@ -38,6 +38,15 @@ public sealed class PortalHostingOptions
     /// </summary>
     public IDictionary<string, string> HostRedirects { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Secure cookies: always when <see cref="PublicUrl"/> is https (so TLS ending at the reverse proxy can't leave them off),
+    /// otherwise whenever the request came in over https (as the proxy's X-Forwarded-Proto says, from a trusted proxy).
+    /// </summary>
+    internal Microsoft.AspNetCore.Http.CookieSecurePolicy GetCookieSecurePolicy() =>
+        Uri.TryCreate(PublicUrl, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps
+            ? Microsoft.AspNetCore.Http.CookieSecurePolicy.Always
+            : Microsoft.AspNetCore.Http.CookieSecurePolicy.SameAsRequest;
+
     /// <summary>Plain HTTP port for the website, behind the reverse proxy.</summary>
     public int HttpPort { get; set; } = 8080;
 

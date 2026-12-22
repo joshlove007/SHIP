@@ -33,7 +33,11 @@ public sealed record FramedSearchResult(string Kind, string Label, string? Detai
     /// <summary>A path on SHIP itself: starts with one slash, at most 2048 characters, no backslash, space or control characters.</summary>
     public static bool IsLocalPath(string? path) =>
         path is { Length: > 0 and <= DockProtocol.Limits.MaxPathLength } && path[0] == '/' && (path.Length == 1 || path[1] is not ('/' or '\\')) &&
-        !path.Any(c => c <= ' ' || c == '\u007f' || c == '\\');
+        !path.Any(c => c <= ' ' || c == '\u007f' || c == '\\') &&
+        // Dock §9: still a path on SHIP once dot segments collapse (/a/..//x.example would start with //).
+        Uri.TryCreate(LocalBase, path, out var resolved) && resolved.Authority == LocalBase.Authority && !resolved.AbsolutePath.StartsWith("//", StringComparison.Ordinal);
+
+    private static readonly Uri LocalBase = new("https://ship.invalid/");
 
     private static string Shorten(string text, int max) => text.Length <= max ? text : text[..(max - 1)] + "…";
 }

@@ -176,7 +176,7 @@ public class DockScriptTests
             const page = docked();
             tick(0);
             page.send(welcome(['navigate']));
-            for (const path of ['//evil.example', '/\\evil.example', '/\t/evil.example', 'https://evil.example/', 'javascript:alert(1)', '/me x',
+            for (const path of ['//evil.example', '/a/..//x.example', '/./%2e%2e//x.example', '/\\evil.example', '/\t/evil.example', 'https://evil.example/', 'javascript:alert(1)', '/me x',
                 '/signin', '/Sign%69n', '/password', '/forgot', '/register', '/set-password?token=x', '/auth/signout', '/connect/dock?dock=1',
                 '/settings', '/admin/objects/1/delegate', '/admin/users/1?do=reset', '/admin/users/1?%64o=unlock', '/x'.repeat(1100)]) {
               page.send({ dock: 1, type: 'dock:navigate', path });

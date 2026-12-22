@@ -31,6 +31,9 @@ internal static class FramePaths
 
     public static bool TakesPassword(string path) => IsUnder(path, PasswordAreas);
 
+    /// <summary>Pages no frame may show, not even SHIP's own: pairing, the pages that take a password and the sign-in endpoints.</summary>
+    public static bool NeverFramed(string path) => TakesPassword(path) || IsUnder(path, NoHostNavigation);
+
     /// <summary>Whether a host's <c>dock:navigate</c> to this path (with its query) is ignored.</summary>
     public static bool RefusesHostNavigation(string pathAndQuery) =>
         TakesPassword(pathAndQuery) || IsTopLevelOnly(pathAndQuery) || IsUnder(pathAndQuery, NoHostNavigation) || HasAction(pathAndQuery);

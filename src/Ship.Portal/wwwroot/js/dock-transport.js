@@ -42,7 +42,8 @@
 
     try {
       const url = new URL(path, location.origin);
-      return url.origin === location.origin ? `${url.pathname}${url.search}` : null;
+      // After dot segments collapse (/a/..//x.example), a path starting with // would be another host to the next parser.
+      return url.origin === location.origin && !url.pathname.startsWith('//') ? `${url.pathname}${url.search}` : null;
     } catch {
       return null;
     }
