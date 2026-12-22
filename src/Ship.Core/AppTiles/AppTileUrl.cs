@@ -29,12 +29,25 @@ public static class AppTileUrl
             !Uri.TryCreate(text, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) ||
             !text.StartsWith(uri.Scheme + "://", StringComparison.OrdinalIgnoreCase) ||
-            string.IsNullOrEmpty(uri.Host) || !string.IsNullOrEmpty(uri.UserInfo) || HasAtInAuthority(text))
+            string.IsNullOrEmpty(uri.Host) || !string.IsNullOrEmpty(uri.UserInfo) || HasAtInAuthority(text) || !HasIdnHost(uri))
         {
             return null;
         }
 
         return uri;
+    }
+
+    // Some hosts Uri accepts (a zero-width joiner, "⒈") have no IDN form, and reading it later would throw.
+    private static bool HasIdnHost(Uri uri)
+    {
+        try
+        {
+            return !string.IsNullOrEmpty(uri.IdnHost);
+        }
+        catch (UriFormatException)
+        {
+            return false;
+        }
     }
 
     /// <summary>What's wrong with a tile's link, or null when it may be used.</summary>

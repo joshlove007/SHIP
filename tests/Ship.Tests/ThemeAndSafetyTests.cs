@@ -243,6 +243,8 @@ public class ThemeAndSafetyTests
     [InlineData("JavaScript://home.example.test/%0Aalert(1)", "full address")]
     [InlineData("data:text/html,hi", "full address")]
     [InlineData("//home.example.test", "full address")]
+    [InlineData("https://home.ex\u200Dample.test/", "full address")]
+    [InlineData("https://a\u2488.example.test/", "full address")]
     [InlineData("home.example.test", "full address")]
     [InlineData("https://home.example.test/#javascript:alert(1)", "after #")]
     [InlineData("https://home.example.test/#%3Cimg%20src=x%3E", "after #")]
@@ -287,12 +289,14 @@ public class ThemeAndSafetyTests
         Assert.Null(store.Current.HomePortal);
     }
 
-    [Fact]
-    public void A_hand_edited_home_portal_link_SHIP_would_refuse_is_dropped_and_the_rest_of_the_look_stays()
+    [Theory]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("https://home.ex\u200Dample.test/")]
+    public void A_hand_edited_home_portal_link_SHIP_would_refuse_is_dropped_and_the_rest_of_the_look_stays(string url)
     {
         using var folder = new TempDirectory();
         File.WriteAllText(Path.Combine(folder.Path, "branding.json"),
-            """{"siteName":"Lovelace Family","tagline":"","homePortalUrl":"javascript:alert(1)","homePortalName":"Home"}""");
+            $$"""{"siteName":"Lovelace Family","tagline":"","homePortalUrl":{{System.Text.Json.JsonSerializer.Serialize(url)}},"homePortalName":"Home"}""");
 
         var branding = new BrandingStore(folder.Path).Current;
 

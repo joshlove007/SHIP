@@ -86,7 +86,7 @@ internal sealed partial class BrandingStore
                 };
             }
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or UriFormatException)
         {
             // A hand-edited file that can't be read: SHIP's own look until an admin saves again.
         }
