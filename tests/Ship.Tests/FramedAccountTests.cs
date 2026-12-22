@@ -425,16 +425,22 @@ public class FramedAccountTests
         var ancestors = portal.Factory.Services.GetRequiredService<FrameAncestors>();
         var hinted = new EmbedStart(true, true, true, true, Both);
 
-        Assert.Equal("Shown", MainLayout.FramedViewOf("/admin/new/user", MainLayout.Still(hinted, ancestors)).ToString());
+        Assert.Equal("Shown", MainLayout.FramedViewOf("/admin/new/user", MainLayout.Still(hinted, ancestors, null)).ToString());
 
         file.Edit(Policy.Replace("\"AllowConsole\": true, \"AccountPages\": true", "\"AllowConsole\": true", StringComparison.Ordinal));
         await WaitForAsync(async () =>
         {
             await hosts.RefreshNowAsync();
-            return MainLayout.FramedViewOf("/admin/new/user", MainLayout.Still(hinted, ancestors)).ToString() == "AccountConsoleCheck";
+            return MainLayout.FramedViewOf("/admin/new/user", MainLayout.Still(hinted, ancestors, null)).ToString() == "AccountConsoleCheck";
         });
-        Assert.Equal("Password", MainLayout.FramedViewOf("/password", MainLayout.Still(hinted, ancestors)).ToString());
-        Assert.Equal("Shown", MainLayout.FramedViewOf(UserPath, MainLayout.Still(hinted, ancestors)).ToString());
+        Assert.Equal("Password", MainLayout.FramedViewOf("/password", MainLayout.Still(hinted, ancestors, null)).ToString());
+        Assert.Equal("Shown", MainLayout.FramedViewOf(UserPath, MainLayout.Still(hinted, ancestors, null)).ToString());
+
+        // A page several hosts could show: the account pages wait until it's known which host it is; the console doesn't.
+        var shared = new EmbedStart(true, true, true, false);
+        Assert.Equal("Password", MainLayout.FramedViewOf("/password", MainLayout.Still(shared, ancestors, null)).ToString());
+        Assert.Equal("Shown", MainLayout.FramedViewOf("/password", MainLayout.Still(shared, ancestors, Account)).ToString());
+        Assert.Equal("Shown", MainLayout.FramedViewOf(UserPath, MainLayout.Still(shared, ancestors, null)).ToString());
     }
 
     private static async Task WaitForAsync(Func<Task<bool>> done)

@@ -179,25 +179,28 @@
                 return FramedPage.Shown;
             }
 
-            return FramedViewOf("/" + NavPath, Still(Embed, Ancestors));
+            return FramedViewOf("/" + NavPath, Still(Embed, Ancestors, FrameHost.Origin));
         }
     }
 
     // What the frame's CSP let in when the page loaded, as far as the pairings still allow it: a host that lost the console or
-    // the account pages since loses them in pages already open too.
-    internal static EmbedStart? Still(EmbedStart? embed, FrameAncestors ancestors)
+    // the account pages since loses them in pages already open too. That needs to know which host it is (the CSP named one,
+    // or its welcome did); until then the account pages count as not allowed, and the console as long as any host has it.
+    internal static EmbedStart? Still(EmbedStart? embed, FrameAncestors ancestors, string? knownHost)
     {
         if (embed is not { Framed: true } framed)
         {
             return embed;
         }
 
-        bool Allowed(IReadOnlyList<string> now) => framed.HostOrigin is { } origin ? now.Contains(origin, StringComparer.Ordinal) : now.Count > 0;
+        var host = framed.HostOrigin ?? knownHost;
+        bool Allowed(IReadOnlyList<string> now, bool needsHost) =>
+            host is { } origin ? now.Contains(origin, StringComparer.Ordinal) : !needsHost && now.Count > 0;
         return framed with
         {
-            ConsoleAllowed = framed.ConsoleAllowed && Allowed(ancestors.ConsoleOrigins),
-            AccountAllowed = framed.AccountAllowed && Allowed(ancestors.AccountOrigins),
-            AccountConsoleAllowed = framed.AccountConsoleAllowed && Allowed(ancestors.AccountConsoleOrigins),
+            ConsoleAllowed = framed.ConsoleAllowed && Allowed(ancestors.ConsoleOrigins, needsHost: false),
+            AccountAllowed = framed.AccountAllowed && Allowed(ancestors.AccountOrigins, needsHost: true),
+            AccountConsoleAllowed = framed.AccountConsoleAllowed && Allowed(ancestors.AccountConsoleOrigins, needsHost: true),
         };
     }
 

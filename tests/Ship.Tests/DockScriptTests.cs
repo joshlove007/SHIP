@@ -67,7 +67,7 @@ public class DockScriptTests
             Blazor: { navigateTo: (path) => window.blazor.push(path) },
           };
           window.parent = framed ? parent : window;
-          window.top = top || (framed ? {} : window);
+          window.top = top || (framed ? parent : window);
           window.self = window;
           class MutationObserver { constructor(callback) { this.callback = callback; observers.push(this); } observe() {} disconnect() {} }
           const observers = [];
@@ -524,6 +524,13 @@ public class DockScriptTests
             assert.strictEqual(unknown.location.replaced, undefined);
             assert.strictEqual(unknown.location.reloaded, 0);
 
+            // Nested under another page: the hint would shut that page out, so there is none, and the button stays.
+            const nested = accountPage({ pathname: '/in-own-window', elements: check, top: {} });
+            tick(0);
+            nested.send(welcome(['sections']));
+            assert.ok(nested.document.cookie.startsWith('ship-frame-host=; Path=/; Max-Age=0'));
+            assert.strictEqual(nested.location.replaced, undefined);
+
             // Without storage or cookies the page would come straight back to the button page: it stays there instead.
             const noStorage = accountPage({ pathname: '/in-own-window', elements: check });
             noStorage.window.sessionStorage = null;
@@ -547,7 +554,7 @@ public class DockScriptTests
         const dir = process.argv[2];
         let now = 0;
 
-        const makeGuard = ({ framed = true, v2 = true, observer = true } = {}) => {
+        const makeGuard = ({ framed = true, v2 = true, observer = true, signedIn = 'true' } = {}) => {
           const listeners = {};
           const observers = [];
           const clicked = [];
@@ -569,6 +576,7 @@ public class DockScriptTests
             focused: true,
             hasFocus() { return this.focused; },
             querySelectorAll: (selector) => selector === '[data-guard]' ? [button, proof] : [],
+            querySelector: (selector) => selector === '[data-ship-framed-bar]' ? { dataset: { shipSignedIn: signedIn } } : null,
             addEventListener: (type, handler) => { (listeners['doc:' + type] ||= []).push(handler); },
             createElement: () => new Element(false),
             body: { append: (node) => appended.push(node) },
@@ -699,6 +707,13 @@ public class DockScriptTests
               assert.strictEqual(none.click(none.proof), true);
               assert.strictEqual(none.click(), false);
               assert.strictEqual(none.stepUps.length, 1);
+
+              now = 0;
+              const signedOut = makeGuard({ v2: false, signedIn: 'false' });
+              signedOut.seen({ isIntersecting: true });
+              now = 500;
+              assert.strictEqual(signedOut.click(), true, 'nobody signed in: registration\'s email code, for example, isn\'t held');
+              assert.strictEqual(signedOut.stepUps.length, 0);
 
               now = 0;
               const chromium = makeGuard();

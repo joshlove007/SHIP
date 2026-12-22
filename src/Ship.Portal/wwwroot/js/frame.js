@@ -180,8 +180,17 @@
   // Tells the server which host this frame is in, for the pages it loads by itself (FrameAncestors.HostHintCookie): their
   // CSP then names that host alone, and they may offer what that host is allowed. Grants nothing by itself: a wrong host
   // only gets the frame refused. Forgotten when the host isn't known, so another portal's frame never steers this one.
+  // Only for a frame right under the portal's page: frame-ancestors is checked against every ancestor, so naming the
+  // parent alone would shut out a page above it that's allowed too.
   const setHint = () => {
-    const origin = knownHost();
+    let direct = false;
+    try {
+      direct = window.parent === window.top;
+    } catch {
+      direct = false;
+    }
+
+    const origin = direct ? knownHost() : null;
     const secure = location.protocol === 'https:' ? '; Secure' : '';
     try {
       document.cookie = origin && pairedOrigins().includes(origin)
@@ -504,6 +513,7 @@
   // The frame someone is using says so again, in case another portal's frame of SHIP said otherwise meanwhile.
   setHint();
   window.addEventListener('focus', setHint);
+  window.addEventListener('beforeunload', setHint);
   document.addEventListener('pointerdown', setHint, true);
 
   // A page reached inside the live page (no new load) shows its notice later.

@@ -9,7 +9,7 @@
 // which a portal could fake by covering the frame, so there (Dock 1.1 §12.2) the click also waits for the person to
 // confirm it's them: a code from their authenticator app, or their current password (the live page asks, FramedBar). A
 // button whose form already proves who's there (data-guard-proof: a current password, a recovery step, a set-password
-// link, registration) and the confirmation's own button are spared that.
+// link, registration), pages nobody is signed in to, and the confirmation's own button are spared that.
 (() => {
   const root = document.documentElement;
   if (root.dataset.shipEmbed !== 'framed' || window.top === window.self) {
@@ -130,7 +130,14 @@
       !!value && value.since !== null && tabShowing() && now() - value.since >= MIN_VISIBLE_MS;
   };
 
-  const spared = (element) => element.dataset && (element.dataset.guard === 'stepup' || element.dataset.guardProof !== undefined);
+  // Spared the confirmation: its own button, a form that proves who's there itself, and pages nobody is signed in to
+  // (registration's email code, for example), where there's no one to confirm and nothing of theirs to change. Not
+  // knowing counts as signed in.
+  const signedOut = () => {
+    const bar = document.querySelector('[data-ship-framed-bar]');
+    return !!bar && !!bar.dataset && bar.dataset.shipSignedIn === 'false';
+  };
+  const spared = (element) => (element.dataset && (element.dataset.guard === 'stepup' || element.dataset.guardProof !== undefined)) || signedOut();
 
   // The button the person just confirmed for, while its own repeat of the click is dispatched.
   let confirmedFor = null;
