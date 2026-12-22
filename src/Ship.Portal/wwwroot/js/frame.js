@@ -228,16 +228,19 @@
       return { stop: () => observer.disconnect() };
     },
 
-    // A Dock host welcomed the page: the slim row hides (the account essentials move to the footer), and a console page
-    // may be cleared for it.
-    setHost: (origin) => {
+    // A Dock host welcomed the page: a console page may be cleared for it, and when it shows SHIP's sections itself the
+    // slim row hides (the account essentials move to the footer). Without sections granted, the row stays (§7).
+    setHost: (origin, showsSections) => {
       hostOrigin = typeof origin === 'string' ? origin : null;
       delete root.dataset.shipDockPending;
-      if (hostOrigin) {
+      if (hostOrigin && showsSections) {
         root.dataset.shipHost = '1';
-        checkConsole();
       } else {
         delete root.dataset.shipHost;
+      }
+
+      if (hostOrigin) {
+        checkConsole();
       }
     },
 

@@ -160,6 +160,7 @@ public class DockScriptTests
 
             page.send(welcome(['theme', 'search', 'made-up'], { theme: { mode: 'dark' } }));
             assert.strictEqual(page.document.documentElement.dataset.shipHostTheme, 'dark', 'welcome.theme applies');
+            assert.strictEqual(page.document.documentElement.dataset.shipHost, undefined, 'without sections granted, SHIP keeps its own row');
             page.send({ dock: 1, type: 'dock:theme', mode: 'light' }, { origin: 'https://other.example.com' });
             assert.strictEqual(page.document.documentElement.dataset.shipHostTheme, 'dark', 'only the host that welcomed the page');
             page.send({ dock: 1, type: 'dock:theme', mode: 'purple' });

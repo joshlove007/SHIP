@@ -194,8 +194,8 @@
     }
   };
 
-  // §7: record the version and the grants (only what SHIP approved for this host), apply the theme, hide the slim row,
-  // then send the location and the sections.
+  // §7: record the version and the grants (only what SHIP approved for this host), apply the theme, hide the slim row when
+  // the host shows the sections, then send the location and the sections.
   const welcome = (data, origin) => {
     if (host || !Number.isInteger(data.version) || !dock.versions.includes(data.version) || !Array.isArray(data.granted) ||
         data.granted.length > dock.limits.capabilities || !data.granted.every((token) => typeof token === 'string') ||
@@ -216,7 +216,7 @@
       frame.applyTheme(data.theme.mode);
     }
 
-    frame.setHost(origin);
+    frame.setHost(origin, granted.has(C.sections));
     publish(frame.page(), true);
   };
 
