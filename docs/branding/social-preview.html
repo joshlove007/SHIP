@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!--
+  Source for social-preview.png (1280x640). Render it with any headless browser at that size, for example with
+  Playwright for Python from this folder:
+    python -c "from playwright.sync_api import sync_playwright as p; b=p().start().chromium.launch(); pg=b.new_page(viewport={'width':1280,'height':640}); pg.goto('file:///' + __import__('os').path.abspath('social-preview.html').replace('\\','/')); pg.wait_for_timeout(500); pg.screenshot(path='social-preview.png')"
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SHIP social preview</title>
+<style>
+  html, body { margin: 0; width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    color: #f8fafc;
+    background:
+      radial-gradient(700px 520px at 18% 20%, rgba(37, 99, 235, .38), transparent 70%),
+      radial-gradient(640px 520px at 92% 100%, rgba(13, 148, 136, .35), transparent 70%),
+      #0b1222;
+    position: relative;
+  }
+  .text { position: absolute; left: 72px; top: 92px; width: 470px; }
+  .logo { width: 400px; display: block; }
+  h1 { font-size: 38px; line-height: 1.22; font-weight: 700; margin: 44px 0 18px; letter-spacing: -.01em; }
+  p { font-size: 22px; line-height: 1.45; color: #94a3b8; margin: 0; }
+  .pills { margin-top: 30px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .pill { font-size: 16px; font-weight: 600; padding: 7px 14px; border-radius: 999px; background: rgba(148, 163, 184, .14);
+          color: #cbd5e1; border: 1px solid rgba(148, 163, 184, .25); }
+  .shot { position: absolute; left: 600px; top: 70px; width: 820px; border-radius: 14px; overflow: hidden;
+          box-shadow: 0 30px 80px rgba(0, 0, 0, .55), 0 0 0 1px rgba(148, 163, 184, .25);
+          transform: perspective(1600px) rotateY(-9deg) rotateX(3deg); transform-origin: left center; }
+  .shot img { display: block; width: 100%; }
+</style>
+</head>
+<body>
+  <div class="text">
+    <img class="logo" src="ship-logo-dark.svg" alt="SHIP: Self-Hosted Identity Portal">
+    <h1>Self-service passwords and a web console for Active Directory</h1>
+    <p>No directory credentials in the container. A broker on the domain controller does the work, as you.</p>
+    <div class="pills"><span class="pill">Self-hosted</span><span class="pill">Docker</span><span class="pill">Open source</span></div>
+  </div>
+  <div class="shot"><img src="../screenshots/admin-user-lockout.png" alt=""></div>
+</body>
+</html>

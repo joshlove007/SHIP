@@ -1,0 +1,41 @@
+name: Feature request
+description: Suggest something SHIP should do
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas are welcome. Before you write one up, have a look at [TODO.md](https://github.com/joshlove007/SHIP/blob/main/TODO.md)
+        and [docs/ideas.md](https://github.com/joshlove007/SHIP/blob/main/docs/ideas.md): it may already be planned.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The job you want to get done, and what gets in the way today (in SHIP, ADUC, PWM, LAM or elsewhere).
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: How you picture it working. Screens, settings, who may use it.
+    validations:
+      required: true
+  - type: textarea
+    id: security
+    attributes:
+      label: Security and permissions
+      description: |
+        SHIP keeps directory credentials out of the portal and does directory work through the broker, as the signed-in
+        person where it can. Who should be allowed to do this, and should it run as them?
+  - type: dropdown
+    id: users
+    attributes:
+      label: Who is it for?
+      multiple: true
+      options:
+        - Everyone (self-service)
+        - Parents and families
+        - Helpdesk
+        - Admins
+        - Whoever runs SHIP (setup, operations)
