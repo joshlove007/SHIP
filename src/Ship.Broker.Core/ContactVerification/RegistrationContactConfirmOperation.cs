@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.ContactVerification;
@@ -14,6 +15,7 @@ public sealed partial class RegistrationContactConfirmOperation(
     RegistrationEmailGate gate,
     OneTimeCodeService codes,
     RegistrationEmailProofs proofs,
+    ITicketKey ticketKey,
     ILogger<RegistrationContactConfirmOperation> logger) : IBrokerOperation
 {
     public const string InvalidCodeMessage = "That code didn't work. Check the latest email we sent, or ask for a new code.";
@@ -27,6 +29,10 @@ public sealed partial class RegistrationContactConfirmOperation(
         {
             return BrokerRequests.InvalidRequest(request);
         }
+
+        // A ticket key that can't be read (event 5233) fails the request here, before a code is used up, rather than when the
+        // token it earns is signed.
+        _ = ticketKey.Keys;
 
         if (gate.RefuseIfUnavailable(request, out _) is { } unavailable)
         {
