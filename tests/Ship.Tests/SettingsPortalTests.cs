@@ -473,11 +473,22 @@ public class SettingsPortalTests
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
         using var browser = await SignInAsync(portal);
 
-        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/settings/EntraSignIn", UriKind.Relative), TestContext.Current.CancellationToken));
+        var certificate = portal.Factory.Services.GetRequiredService<EntraClientCertificate>();
 
-        Assert.Contains("http://localhost/auth/entra/callback", page, StringComparison.Ordinal);
-        Assert.Contains("Certificate thumbprint", page, StringComparison.Ordinal);
-        Assert.Contains("/admin/settings/entra/certificate", page, StringComparison.Ordinal);
+        var before = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/settings/EntraSignIn", UriKind.Relative), TestContext.Current.CancellationToken));
+
+        Assert.Contains("http://localhost/auth/entra/callback", before, StringComparison.Ordinal);
+        // Showing the page makes nothing: an admin creates the certificate with the button.
+        Assert.Contains("Create certificate", before, StringComparison.Ordinal);
+        Assert.DoesNotContain("/admin/settings/entra/certificate", before, StringComparison.Ordinal);
+        Assert.Null(certificate.Current);
+
+        certificate.Create();
+        var after = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/settings/EntraSignIn", UriKind.Relative), TestContext.Current.CancellationToken));
+
+        Assert.Contains("Certificate thumbprint", after, StringComparison.Ordinal);
+        Assert.Contains("/admin/settings/entra/certificate", after, StringComparison.Ordinal);
+        Assert.DoesNotContain("Create certificate", after, StringComparison.Ordinal);
     }
 
     [Fact]

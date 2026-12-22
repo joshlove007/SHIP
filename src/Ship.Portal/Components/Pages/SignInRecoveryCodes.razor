@@ -20,11 +20,16 @@
         </div>
     }
 
-    <a class="ship-auth-button" href="@ReturnUrl">I've saved them, continue</a>
+    @* A post: only "I've saved them" lets go of the codes, never loading this page (a GET changes nothing). *@
+    <form method="post" action="@SecondFactorSignIn.RecoveryCodesSavedPath">
+        <AntiforgeryToken />
+        <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+        <button type="submit" class="ship-auth-button">I've saved them, continue</button>
+    </form>
 </AuthShell>
 @code {
     private static readonly RenderFragment Explanation =
-        @<span>Your authenticator app is set up. If you ever lose your phone, each of these codes signs you in once instead of a code from the app. They're shown only now.</span>;
+        @<span>Your authenticator app is set up. If you ever lose your phone, each of these codes signs you in once instead of a code from the app. They're shown only until you continue.</span>;
 
     private IReadOnlyList<string>? _codes;
 
@@ -43,6 +48,6 @@
     {
         HttpContext.Response.Headers.CacheControl = "no-store";
         var user = (await AuthenticationState).User;
-        _codes = Handoff.Take(user.FindFirst(ShipClaims.PortalSession)?.Value);
+        _codes = Handoff.Peek(user.FindFirst(ShipClaims.PortalSession)?.Value);
     }
 }

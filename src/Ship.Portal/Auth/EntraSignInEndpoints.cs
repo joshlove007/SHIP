@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Ship.Channel;
 using Ship.Portal.Broker;
@@ -25,9 +26,9 @@ internal static class EntraPortalErrors
 }
 
 /// <summary>
-/// The browser side of "Sign in with Microsoft": an OpenID Connect authorization code flow with PKCE. <c>/auth/entra/start</c>
-/// sends the browser to Microsoft with a state, a nonce derived from the portal session it will become, and a code
-/// challenge, all remembered in a short-lived encrypted cookie; <c>/auth/entra/callback</c> checks the state, redeems the
+/// The browser side of "Sign in with Microsoft": an OpenID Connect authorization code flow with PKCE. A form post to
+/// <c>/auth/entra/start</c> sends the browser to Microsoft with a state, a nonce derived from the portal session it will
+/// become, and a code challenge, all remembered in a short-lived encrypted cookie; <c>/auth/entra/callback</c> checks the state, redeems the
 /// code and hands the ID token to the broker, which decides whether and as whom the person is signed in.
 /// </summary>
 internal static partial class EntraSignInEndpoints
@@ -59,7 +60,10 @@ internal static partial class EntraSignInEndpoints
 
     public static void MapShipEntraSignIn(this WebApplication app)
     {
-        app.MapGet(StartPath, StartAsync);
+        // A form post with antiforgery (Dock §12.3: a GET never changes anything, and starting writes the flow cookie, which
+        // would end a sign-in under way in another window). The address alone just shows the sign-in page.
+        app.MapPost(StartPath, StartAsync);
+        app.MapGet(StartPath, (string? returnUrl) => Results.LocalRedirect(SignInPageFor(ShipAuthentication.SafeReturnUrl(returnUrl))));
         app.MapGet(CallbackPath, CallbackAsync);
         app.MapGet(CertificatePath, DownloadCertificateAsync).RequireAuthorization();
     }
@@ -72,8 +76,31 @@ internal static partial class EntraSignInEndpoints
         return (options.GetPublicBaseUrl() ?? $"{request.Scheme}://{request.Host}{request.PathBase}") + CallbackPath;
     }
 
+    private static string SignInPageFor(string returnUrl) =>
+        returnUrl == "/" ? ShipAuthentication.SignInPath : $"{ShipAuthentication.SignInPath}?returnUrl={Uri.EscapeDataString(returnUrl)}";
+
+    /// <summary>
+    /// Lets the sign-in page's "Sign in with Microsoft" form end at Microsoft: browsers hold the redirect that follows a form
+    /// post to the page's form-action too, which is otherwise SHIP alone.
+    /// </summary>
+    public static void AllowFormToMicrosoft(HttpResponse response)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+        const string self = "form-action 'self';";
+        var csp = response.Headers.ContentSecurityPolicy.ToString();
+        if (csp.Contains(self, StringComparison.Ordinal))
+        {
+            response.Headers.ContentSecurityPolicy = csp.Replace(self, $"form-action 'self' {EntraSignIn.Authority};", StringComparison.Ordinal);
+        }
+    }
+
     private static async Task<IResult> StartAsync(
-        HttpContext context, string? returnUrl, string? reauth, EntraSignInClient entra, IDataProtectionProvider protection, IOptions<EntraSignInOptions> options)
+        HttpContext context,
+        [FromForm] string? returnUrl,
+        [FromForm] string? reauth,
+        EntraSignInClient entra,
+        IDataProtectionProvider protection,
+        IOptions<EntraSignInOptions> options)
     {
         var target = ShipAuthentication.SafeReturnUrl(returnUrl);
         var settings = await entra.GetSettingsAsync(context.RequestAborted);
@@ -174,8 +201,11 @@ internal static partial class EntraSignInEndpoints
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
+        // Never made here: a GET changes nothing. An admin creates it in Settings › Sign in with Microsoft.
         context.Response.Headers.CacheControl = "no-store";
-        return Results.File(certificate.ExportPublicCertificate(), "application/pkix-cert", CertificateFileName);
+        return certificate.ExportPublicCertificate() is { } bytes
+            ? Results.File(bytes, "application/pkix-cert", CertificateFileName)
+            : Results.NotFound();
     }
 
     private static Flow? ReadFlow(HttpContext context, IDataProtectionProvider protection)
@@ -201,7 +231,8 @@ internal static partial class EntraSignInEndpoints
     private static ITimeLimitedDataProtector Protector(IDataProtectionProvider protection) =>
         protection.CreateProtector(ProtectorPurpose).ToTimeLimitedDataProtector();
 
-    // Lax: Microsoft sends the browser back with a top-level GET, which Lax cookies come along with.
+    // Lax: Microsoft sends the browser back with a top-level GET, which Lax cookies come along with. Over https the cookie is
+    // __Host-ship.entra, and the prefix needs Path=/ (HostCookies sets that).
     private static CookieOptions FlowCookieOptions(HttpContext context) => new()
     {
         Path = FlowCookiePath,

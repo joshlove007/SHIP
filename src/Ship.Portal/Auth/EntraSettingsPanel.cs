@@ -1,14 +1,16 @@
 using System.Security.Cryptography;
 using Microsoft.Extensions.Options;
+using Ship.Channel;
 using Ship.Portal.Settings;
 
 namespace Ship.Portal.Auth;
 
 /// <summary>
 /// What the app registration needs from the portal, shown under the "Sign in with Microsoft" settings: the redirect URI to
-/// register and the certificate to upload (its thumbprint and a download link), or a note that a client secret is used.
+/// register and the certificate to upload (its thumbprint and a download link, or a button that creates it), or a note that a
+/// client secret is used.
 /// </summary>
-internal sealed class EntraSettingsPanel(IOptions<EntraSignInOptions> options, EntraClientCertificate certificate) : ISettingsPanel
+internal sealed partial class EntraSettingsPanel(IOptions<EntraSignInOptions> options, EntraClientCertificate certificate, ILogger<EntraSettingsPanel> logger) : ISettingsPanel
 {
     public string Section => "EntraSignIn";
 
@@ -17,6 +19,7 @@ internal sealed class EntraSettingsPanel(IOptions<EntraSignInOptions> options, E
         ArgumentNullException.ThrowIfNull(context);
         var items = new List<SettingsInfoItem>();
         var links = new List<SettingsLink>();
+        var actions = new List<SettingsPanelAction>();
         try
         {
             var baseUrl = options.Value.GetPublicBaseUrl() ?? context.BaseUri.GetLeftPart(UriPartial.Path).TrimEnd('/');
@@ -36,13 +39,23 @@ internal sealed class EntraSettingsPanel(IOptions<EntraSignInOptions> options, E
         {
             try
             {
-                items.Add(new SettingsInfoItem("Certificate thumbprint", certificate.Thumbprint,
-                    "Upload the certificate under Certificates & secrets; Entra should show this thumbprint."));
-                links.Add(new SettingsLink("Download certificate", EntraSignInEndpoints.CertificatePath, Download: true));
+                if (certificate.Thumbprint is { } thumbprint)
+                {
+                    items.Add(new SettingsInfoItem("Certificate thumbprint", thumbprint,
+                        "Upload the certificate under Certificates & secrets; Entra should show this thumbprint."));
+                    links.Add(new SettingsLink("Download certificate", EntraSignInEndpoints.CertificatePath, Download: true));
+                }
+                else
+                {
+                    // Made only when an admin asks, never by showing this page.
+                    items.Add(new SettingsInfoItem("Certificate", "None yet. Create it, then download it and upload it to the app registration.", Copyable: false));
+                    actions.Add(new SettingsPanelAction("Create certificate", CreateCertificateAsync,
+                        "Makes the certificate SHIP signs in to Microsoft with. Its private key stays in /config/keys.", NeedsSavedSettings: false));
+                }
             }
             catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException)
             {
-                items.Add(new SettingsInfoItem("Certificate", "SHIP couldn't create or read its certificate in /config/keys. Check the container log.", Copyable: false));
+                items.Add(new SettingsInfoItem("Certificate", "SHIP couldn't read its certificate in /config/keys. Check the container log.", Copyable: false));
             }
         }
 
@@ -50,6 +63,24 @@ internal sealed class EntraSettingsPanel(IOptions<EntraSignInOptions> options, E
             "App registration",
             "What to enter in the Entra admin center for SHIP's app registration. docs/entra.md walks through it.",
             items,
-            links));
+            links,
+            actions));
     }
+
+    private Task<SettingsActionResult> CreateCertificateAsync(SettingsPanelContext context, string? input, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var thumbprint = certificate.Create().Thumbprint;
+            return Task.FromResult(new SettingsActionResult(true, $"SHIP created its certificate (thumbprint {thumbprint}). Reload this page to download it, then upload it to the app registration."));
+        }
+        catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException)
+        {
+            LogCertificateNotCreated(logger, ex);
+            return Task.FromResult(new SettingsActionResult(false, "SHIP couldn't create its certificate in /config/keys. Check the container log."));
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "SHIP couldn't create its certificate for Sign in with Microsoft in the private keys directory.")]
+    private static partial void LogCertificateNotCreated(ILogger logger, Exception exception);
 }

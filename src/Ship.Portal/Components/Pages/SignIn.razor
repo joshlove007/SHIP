@@ -36,16 +36,25 @@
 
         @if (_entraEnabled)
         {
-            @* A full page load: Blazor's enhanced navigation would fetch() this and the redirect to Microsoft would fail. *@
-            <a class="ship-auth-microsoft" href="@EntraStartUrl" data-enhance-nav="false">
-                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 21 21" aria-hidden="true">
-                    <rect x="1" y="1" width="9" height="9" fill="#f25022" />
-                    <rect x="11" y="1" width="9" height="9" fill="#7fba00" />
-                    <rect x="1" y="11" width="9" height="9" fill="#00a4ef" />
-                    <rect x="11" y="11" width="9" height="9" fill="#ffb900" />
-                </svg>
-                Sign in with Microsoft
-            </a>
+            @* A plain form post with antiforgery (starting a sign-in is never a GET), not enhanced, so the redirect to Microsoft is
+               a full page load. *@
+            <form method="post" action="@EntraSignInEndpoints.StartPath" class="ship-auth-microsoft-form">
+                <AntiforgeryToken />
+                <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+                @if (Reauthenticate)
+                {
+                    <input type="hidden" name="reauth" value="1" />
+                }
+                <button type="submit" class="ship-auth-microsoft">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 21 21" aria-hidden="true">
+                        <rect x="1" y="1" width="9" height="9" fill="#f25022" />
+                        <rect x="11" y="1" width="9" height="9" fill="#7fba00" />
+                        <rect x="1" y="11" width="9" height="9" fill="#00a4ef" />
+                        <rect x="11" y="11" width="9" height="9" fill="#ffb900" />
+                    </svg>
+                    Sign in with Microsoft
+                </button>
+            </form>
             <div class="ship-auth-divider"><span>or use your username and password</span></div>
         }
 
@@ -103,6 +112,10 @@
         {
             _registrationOpen = (await Registration.GetSettingsAsync(CancellationToken.None)).Value?.Enabled == true;
             _entraEnabled = (await Entra.GetSettingsAsync(CancellationToken.None)).Value?.Enabled == true;
+            if (_entraEnabled)
+            {
+                EntraSignInEndpoints.AllowFormToMicrosoft(HttpContext.Response);
+            }
         }
 
         // A check is part of the form once this address has had recent failures, or after a refused sign-in said the next
@@ -120,6 +133,9 @@
         }
     }
 
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
     [SupplyParameterFromQuery(Name = "check")]
     public string? Check { get; set; }
 
@@ -136,9 +152,8 @@
 
     // A re-sign-in for something that needs a recent sign-in (a protected admin action, changing security answers) makes
     // Microsoft ask again too, so the sign-in time is fresh.
-    private string EntraStartUrl =>
-        $"{EntraSignInEndpoints.StartPath}?returnUrl={Uri.EscapeDataString(ReturnUrl)}" +
-        (Error is AdminErrorCodes.ReauthenticationRequired or QuestionsErrorCodes.ReauthenticationRequired or AuthenticatorErrorCodes.ReauthenticationRequired or PushChannelErrorCodes.ReauthenticationRequired ? "&reauth=1" : string.Empty);
+    private bool Reauthenticate =>
+        Error is AdminErrorCodes.ReauthenticationRequired or QuestionsErrorCodes.ReauthenticationRequired or AuthenticatorErrorCodes.ReauthenticationRequired or PushChannelErrorCodes.ReauthenticationRequired;
 
     private const string UnavailableText = "Sign-in is temporarily unavailable. Try again shortly.";
 

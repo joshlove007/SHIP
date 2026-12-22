@@ -198,6 +198,89 @@ public partial class SignInTests
         Assert.Equal(HttpStatusCode.Redirect, profile.StatusCode);
     }
 
+    [Theory]
+    [InlineData("https://localhost", "__Host-")]
+    [InlineData("http://localhost", "")]
+    public async Task Over_https_the_session_cookie_is_a_Host_cookie_and_the_plain_name_is_ignored(string address, string prefix)
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        using var browser = portal.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false, BaseAddress = new Uri(address) });
+        var ct = TestContext.Current.CancellationToken;
+        using var signInPage = await browser.GetAsync(new Uri("/signin", UriKind.Relative), ct);
+        var antiforgery = CookiePair(signInPage, prefix + "ship.antiforgery");
+        using var signInForm = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(await signInPage.Content.ReadAsStringAsync(ct)),
+            ["username"] = "josh.lovelace",
+            ["password"] = FakeDirectory.Password,
+        });
+
+        using var signedIn = await SendAsync(browser, HttpMethod.Post, "/auth/signin", antiforgery, signInForm);
+
+        Assert.Equal("/", signedIn.Headers.Location?.OriginalString);
+        var cookie = Assert.Single(SetCookies(signedIn), cookie => cookie.StartsWith(prefix + "ship.session=", StringComparison.Ordinal));
+        var attributes = cookie.Split(';', StringSplitOptions.TrimEntries).Skip(1).Select(attribute => attribute.ToLowerInvariant()).ToList();
+        Assert.Contains("path=/", attributes);
+        Assert.Contains("httponly", attributes);
+        Assert.Equal(prefix.Length > 0, attributes.Contains("secure"));
+        Assert.DoesNotContain(attributes, attribute => attribute.StartsWith("domain=", StringComparison.Ordinal));
+        var session = cookie.Split(';')[0];
+        var value = session[(session.IndexOf('=', StringComparison.Ordinal) + 1)..];
+
+        using var profile = await SendAsync(browser, HttpMethod.Get, "/me", session);
+        Assert.Equal(HttpStatusCode.OK, profile.StatusCode);
+        if (prefix.Length > 0)
+        {
+            // Under its plain name (an old cookie, or one another site on the domain planted) it's ignored, and a planted
+            // plain one next to the real one doesn't get in its way.
+            using var plain = await SendAsync(browser, HttpMethod.Get, "/me", "ship.session=" + value);
+            using var planted = await SendAsync(browser, HttpMethod.Get, "/me", $"ship.session=planted; {session}");
+            Assert.Equal(HttpStatusCode.Redirect, plain.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, planted.StatusCode);
+        }
+
+        // Signing out deletes the same cookie.
+        using var home = await SendAsync(browser, HttpMethod.Get, "/", $"{session}; {antiforgery}");
+        using var signOutForm = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(await home.Content.ReadAsStringAsync(ct)),
+        });
+        using var signedOut = await SendAsync(browser, HttpMethod.Post, "/auth/signout", $"{session}; {antiforgery}", signOutForm);
+        using var afterwards = await SendAsync(browser, HttpMethod.Get, "/me", session);
+
+        Assert.Equal("/signin", signedOut.Headers.Location?.OriginalString);
+        Assert.Contains(SetCookies(signedOut), deleted => deleted.StartsWith(prefix + "ship.session=;", StringComparison.Ordinal) &&
+            deleted.Contains("path=/", StringComparison.OrdinalIgnoreCase) && deleted.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(HttpStatusCode.Redirect, afterwards.StatusCode);
+    }
+
+    [Fact]
+    public void Only_the_exact_Host_prefix_counts_and_protected_cookies_under_plain_names_are_dropped()
+    {
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        context.Request.Headers.Cookie = "ship.session=planted; __Host-ship.session=real; __Host-ship.sessionC1=chunk; __host-ship.antiforgery=planted; ship-theme=dark";
+
+        var cookies = Ship.Portal.Hosting.HostCookies.ForSecureRequest(context.Request.Cookies)!;
+
+        Assert.Equal("real", cookies["ship.session"]);
+        Assert.Equal("chunk", cookies["ship.sessionC1"]);
+        // Browsers enforce the prefix's rules only for that exact spelling, so another one could have been planted.
+        Assert.Null(cookies["ship.antiforgery"]);
+        Assert.Equal("dark", cookies["ship-theme"]);
+    }
+    private static IEnumerable<string> SetCookies(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("Set-Cookie", out var values) ? values : [];
+
+    /// <summary>The <c>name=value</c> part of the cookie <paramref name="name"/> that <paramref name="response"/> set.</summary>
+    private static string CookiePair(HttpResponseMessage response, string name) =>
+        SetCookies(response).Single(cookie => cookie.StartsWith(name + "=", StringComparison.Ordinal)).Split(';')[0];
+
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient browser, HttpMethod method, string path, string cookies, HttpContent? content = null)
+    {
+        using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative)) { Content = content };
+        request.Headers.Add("Cookie", cookies);
+        return await browser.SendAsync(request, TestContext.Current.CancellationToken);
+    }
     [Fact]
     public async Task An_idle_session_is_signed_out_but_an_active_one_stays_signed_in()
     {

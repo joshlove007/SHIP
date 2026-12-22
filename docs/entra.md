@@ -10,9 +10,12 @@ ID or in Microsoft Graph: the app registration only lets SHIP ask Microsoft who 
 ## How it works
 
 1. The sign-in page shows the button when the broker's `EntraSignIn` policy is on.
-2. The portal sends the browser to Microsoft with an OpenID Connect authorization code request (PKCE, a random `state`,
-   and a `nonce` derived from the browser session it's about to create). Those values wait in a short-lived, encrypted
-   cookie.
+2. The button posts a form (with antiforgery) to `/auth/entra/start`; a plain visit to that address only shows the sign-in
+   page, so another page can't start or replace a sign-in. The portal sends the browser to Microsoft with an OpenID Connect
+   authorization code request (PKCE, a random `state`, and a `nonce` derived from the browser session it's about to
+   create). Those values wait in a short-lived, encrypted cookie (`__Host-ship.entra` over https). The sign-in page's CSP
+   lets that one form end at `https://login.microsoftonline.com` (`form-action`), since browsers check the redirect that
+   follows a form post too.
 3. Microsoft signs the person in and sends the browser back to `/auth/entra/callback` with a code. The portal checks the
    `state`, redeems the code at Microsoft's token endpoint (proving it's the registered app with a certificate, see below)
    and receives an ID token.
@@ -85,17 +88,21 @@ Optional, in **Enterprise applications › SHIP**:
 
 ### The certificate (no client secret needed)
 
-The portal proves to Microsoft that it's the registered app with a certificate instead of a client secret. It creates the
-certificate (RSA 2048, valid 3 years) the first time it's needed and keeps the private key in `/config/keys/entra-client.pfx`,
-readable only by the container's user. The private key never leaves that folder.
+The portal proves to Microsoft that it's the registered app with a certificate instead of a client secret. An admin creates
+the certificate (RSA 2048, valid 3 years) with **Create certificate** in Settings › Sign in with Microsoft; the portal keeps
+the private key in `/config/keys/entra-client.pfx`, readable only by the container's user. The private key never leaves
+that folder. Nothing else creates it: not opening Settings, not the download, not a sign-in (which fails, and says so in
+`docker logs ship`, until there is a certificate).
 
-To get the public certificate, sign in to SHIP as a member of the broker's admin group and open
-`https://passwords.example.com/admin/settings/entra/certificate` (Settings › Sign in with Microsoft links to it, and also
-shows the redirect URI and the certificate's thumbprint). It downloads `ship-entra-sign-in.cer`; upload that file in step 5
-above. The first download also creates the certificate.
+To get the public certificate, sign in to SHIP as a member of the broker's admin group, open Settings › Sign in with
+Microsoft (it shows the redirect URI, and the certificate's thumbprint once it exists), press **Create certificate** if
+there's none yet and reload the page, then **Download certificate**
+(`https://passwords.example.com/admin/settings/entra/certificate`). It downloads `ship-entra-sign-in.cer`; upload that file
+in step 5 above.
 
-To replace it (for example before it expires): stop the container, delete `/config/keys/entra-client.pfx`, start it, download
-the new certificate, upload it in Entra, then delete the old one there. Entra sign-in fails between the restart and the upload.
+To replace it (for example before it expires): stop the container, delete `/config/keys/entra-client.pfx`, start it, create
+and download the new certificate in Settings, upload it in Entra, then delete the old one there. Entra sign-in fails between
+the restart and the upload.
 
 **Client secret instead:** if you'd rather use a secret, create one under *Certificates & secrets › Client secrets* and give
 it to the container as a Docker secret:

@@ -1094,6 +1094,19 @@ span.ship-appbar-wide {
   border-color: var(--mud-palette-primary);
 }
 
+/* "Sign in with Microsoft" is a form's button (starting a sign-in is a post), drawn like the link it used to be. */
+.ship-auth-microsoft-form {
+  margin: 0;
+}
+
+button.ship-auth-microsoft {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .ship-auth-divider {
   display: flex;
   align-items: center;
