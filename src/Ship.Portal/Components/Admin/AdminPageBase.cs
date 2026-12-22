@@ -53,6 +53,12 @@ public abstract partial class AdminPageBase : ComponentBase
     private protected Task<bool> RefuseInFrameAsync(bool passwordForOthers = false) =>
         Common.OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation, FrameHost, passwordForOthers);
 
+    /// <summary>
+    /// Right before a password for someone else is sent (after any code was typed): whether this frame's host may still set
+    /// one (Dock 1.1 §12.2). When it may not, says so the usual way and returns false. Always true outside a frame.
+    /// </summary>
+    private protected async Task<bool> StillSetsPasswordsHereAsync() => !await RefuseInFrameAsync(passwordForOthers: true);
+
     /// <summary>Records a sensitive change made inside a home portal's frame, with the host (event 8028); nothing outside one.</summary>
     private protected async Task RecordFramedAsync(string action) => FramedAudit.Record(Embed, await GetUserAsync(), action);
 

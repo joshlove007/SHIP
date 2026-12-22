@@ -530,7 +530,7 @@ else
 
         _tried = true;
         _formError = null;
-        if (FormProblems(draft).Length > 0 || !await EnsureRecentSignInAsync(required: true))
+        if (FormProblems(draft).Length > 0 || !await EnsureRecentSignInAsync(required: true) || !await StillSetsPasswordsHereAsync())
         {
             return;
         }

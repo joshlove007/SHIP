@@ -1078,7 +1078,8 @@ else
     private async Task CreateAsync(AdminNewObjectKind kind)
     {
         // Only into the destination the page shows: options still loading for another one have no container yet.
-        if (Options?.Parent is not { } parent || !OptionsAreCurrent(OptionsKey, kind, In) || !await EnsureRecentSignInAsync(kind == AdminNewObjectKind.User))
+        if (Options?.Parent is not { } parent || !OptionsAreCurrent(OptionsKey, kind, In) || !await EnsureRecentSignInAsync(kind == AdminNewObjectKind.User) ||
+            (kind == AdminNewObjectKind.User && !await StillSetsPasswordsHereAsync()))
         {
             return;
         }

@@ -449,7 +449,7 @@
         }
 
         // Like every new user, a copy gets a password, which needs a recent sign-in.
-        if (!await EnsureRecentSignInAsync(required: true))
+        if (!await EnsureRecentSignInAsync(required: true) || !await StillSetsPasswordsHereAsync())
         {
             return;
         }
