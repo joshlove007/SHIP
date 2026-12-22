@@ -451,7 +451,7 @@ public class DockPortalTests
         Assert.Empty(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray());
     }
 
-    private static async Task<System.Security.Claims.ClaimsPrincipal> SignedInUserAsync(PortalWithBroker portal, IServiceScope scope)
+    internal static async Task<System.Security.Claims.ClaimsPrincipal> SignedInUserAsync(PortalWithBroker portal, IServiceScope scope)
     {
         var signIn = (await scope.ServiceProvider.GetRequiredService<Ship.Portal.Broker.BrokerClient>()
             .SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, Ct)).Value!;

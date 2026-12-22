@@ -37,7 +37,17 @@ internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestor
                     var outcome = await pairing.UnpairAsync(run.User, origin, token);
                     if (outcome.Saved)
                     {
+                        if (!outcome.Removed)
+                        {
+                            return new SettingsActionResult(true, $"{origin} isn't paired any more. Reload this page to see the list.");
+                        }
+
                         DockEndpoints.LogUnpaired(logger, run.User.Identity?.Name ?? "someone", origin);
+                        // Unpairing also ends the account and password pages there, which is recorded on its own (as from the editor).
+                        if (outcome.RemovedAccountPages)
+                        {
+                            DockEndpoints.LogAccountPagesStopped(logger, run.User.Identity?.Name ?? "someone", origin);
+                        }
                         return new SettingsActionResult(true, stillConfigured
                             ? $"{origin} is unpaired and loses its Dock capabilities. It can still show SHIP because Ship__Hosting__FrameAncestors allows it: remove it there too. Reload this page to see the list."
                             : $"{origin} is unpaired. It can't show SHIP from its next page load. Reload this page to see the list.");

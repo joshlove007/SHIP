@@ -439,6 +439,24 @@ public class FramedAccountTests
     }
 
     [Fact]
+    public async Task Unpairing_says_what_it_removed_so_the_audit_follows_the_real_change()
+    {
+        var file = new InMemoryPolicyFile(Policy);
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        using var scope = portal.Factory.Services.CreateScope();
+        var user = await DockPortalTests.SignedInUserAsync(portal, scope);
+        var pairing = scope.ServiceProvider.GetRequiredService<DockPairing>();
+
+        var withPages = await pairing.UnpairAsync(user, Account, Ct);
+        var again = await pairing.UnpairAsync(user, Account, Ct);
+        var withoutPages = await pairing.UnpairAsync(user, Console, Ct);
+
+        Assert.Equal((true, true, true), (withPages.Saved, withPages.Removed, withPages.RemovedAccountPages));
+        Assert.Equal((true, false, false), (again.Saved, again.Removed, again.RemovedAccountPages));
+        Assert.Equal((true, true, false), (withoutPages.Saved, withoutPages.Removed, withoutPages.RemovedAccountPages));
+    }
+
+    [Fact]
     public void A_change_to_the_account_pages_in_Settings_is_found_per_host()
     {
         static SettingsSection Section(string hosts) => new(

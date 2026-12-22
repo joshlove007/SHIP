@@ -19,7 +19,9 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
     private const int Attempts = 3;
 
     /// <summary>The outcome: saved, or the broker's error code, or what Settings said was wrong.</summary>
-    public sealed record Outcome(bool Saved, string? ErrorCode = null, string? Problem = null);
+    /// <param name="Removed">For an unpairing: the host was there and is gone now (false when it wasn't paired any more).</param>
+    /// <param name="RemovedAccountPages">For an unpairing: what was removed had the account and password pages.</param>
+    public sealed record Outcome(bool Saved, string? ErrorCode = null, string? Problem = null, bool Removed = false, bool RemovedAccountPages = false);
 
     /// <summary>Adds the host (or replaces its earlier pairing) with exactly what the admin approved.</summary>
     public Task<Outcome> PairAsync(
@@ -79,9 +81,24 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
         return (true, new Approval(capabilities, search, IsTrue(Field(entry, "AllowConsole")), IsTrue(Field(entry, "AccountPages"))));
     }
 
-    /// <summary>Removes the host; saved (with nothing to do) when it wasn't paired.</summary>
-    public Task<Outcome> UnpairAsync(ClaimsPrincipal user, string origin, CancellationToken cancellationToken) =>
-        ChangeAsync(user, list => list.RemoveAll(host => IsOrigin(host, origin)) > 0, cancellationToken);
+    /// <summary>
+    /// Removes the host; saved (with nothing to do) when it wasn't paired. Says what the saved attempt removed (a retry after
+    /// a conflict looks again), so the audit trail follows what really changed.
+    /// </summary>
+    public async Task<Outcome> UnpairAsync(ClaimsPrincipal user, string origin, CancellationToken cancellationToken)
+    {
+        var removed = false;
+        var accountPages = false;
+        var outcome = await ChangeAsync(user, list =>
+        {
+            var gone = list.Where(host => IsOrigin(host, origin)).ToList();
+            removed = gone.Count > 0;
+            accountPages = gone.Any(host => Field(host, "AccountPages") is JsonValue flag && flag.GetValueKind() == JsonValueKind.True);
+            list.RemoveAll(host => IsOrigin(host, origin));
+            return removed;
+        }, cancellationToken);
+        return outcome.Saved ? outcome with { Removed = removed, RemovedAccountPages = removed && accountPages } : outcome;
+    }
 
     private async Task<Outcome> ChangeAsync(ClaimsPrincipal user, Func<List<JsonObject>, bool> change, CancellationToken cancellationToken)
     {
