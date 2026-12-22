@@ -1,0 +1,63 @@
+name: Docker Hub overview
+
+# Pushes docker/README.dockerhub.md to the Docker Hub repository page without building or pushing an image. Runs when the
+# overview text changes on main, or by hand. Releases also update it (release.yml), so this is for edits in between.
+on:
+  push:
+    branches: [main]
+    paths:
+      - docker/README.dockerhub.md
+      - .github/workflows/dockerhub-overview.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dockerhub-overview
+  cancel-in-progress: true
+
+env:
+  IMAGE: docker.io/joshlove007/ship
+
+jobs:
+  overview:
+    name: Update the Docker Hub overview
+    # Only reviewed text on main is published, even when started by hand from another branch's dropdown.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for Docker Hub credentials
+        id: creds
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo "::warning::DOCKERHUB_TOKEN isn't set, so the overview isn't updated."
+            echo "push=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "push=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.creds.outputs.push == 'true'
+        with:
+          persist-credentials: false
+      - name: Update the Docker Hub overview
+        if: steps.creds.outputs.push == 'true'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          SHORT_DESCRIPTION: Self-service passwords and a web console for Active Directory. No AD credentials in the container.
+        run: |
+          set -euo pipefail
+          jwt=$(jq -n --arg u "$DOCKERHUB_USERNAME" --arg p "$DOCKERHUB_TOKEN" '{username: $u, password: $p}' \
+            | curl -fsS -H 'Content-Type: application/json' -d @- https://hub.docker.com/v2/users/login/ | jq -r '.token // empty') || jwt=''
+          if [ -z "$jwt" ]; then
+            echo "::error::Docker Hub didn't accept the credentials, so the overview wasn't updated."
+            exit 1
+          fi
+          echo "::add-mask::$jwt"
+          jq -n --rawfile full docker/README.dockerhub.md --arg short "$SHORT_DESCRIPTION" '{full_description: $full, description: $short}' \
+            | curl -fsS -o /dev/null -X PATCH -H "Authorization: JWT $jwt" -H 'Content-Type: application/json' -d @- \
+              "https://hub.docker.com/v2/repositories/${IMAGE#docker.io/}/"
+          echo "Updated the Docker Hub overview."
