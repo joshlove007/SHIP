@@ -29,7 +29,18 @@ public static class AuthenticatorOperations
     /// authenticator up before it can finish.
     /// </summary>
     public const string SignInSetup = "authenticator.signIn.setup";
+
+    /// <summary>
+    /// <see cref="AuthenticatorConfirmRequest"/> → <see cref="AuthenticatorStepUpResult"/>: a current code from the signed-in
+    /// user's own app (not a recovery code), asked for again before a sensitive change made inside a home portal's frame.
+    /// Wrong codes count towards the same pause as signing in.
+    /// </summary>
+    public const string StepUp = "authenticator.stepUp";
 }
+
+/// <summary>A code checked for <see cref="AuthenticatorOperations.StepUp"/>.</summary>
+/// <param name="CheckedAt">When the broker accepted it.</param>
+public sealed record AuthenticatorStepUpResult(DateTimeOffset CheckedAt);
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to authenticator apps. Generic ones come from <see cref="BrokerErrorCodes"/>.</summary>
 public static class AuthenticatorErrorCodes

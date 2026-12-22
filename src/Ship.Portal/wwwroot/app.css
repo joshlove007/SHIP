@@ -5118,6 +5118,72 @@ html[data-ship-host-theme] .ship-framed-theme {
   display: none;
 }
 
+/* Docked in a portal allowed the account and password pages (frame.js sets data-ship-docked after its welcome): SHIP is part
+   of the portal, so its own ways out ("Open in a new tab", its app tiles) go, and Sign out moves onto My profile. */
+html[data-ship-docked] [data-ship-docked-hide] {
+  display: none !important;
+}
+
+.ship-docked-only {
+  display: none !important;
+}
+
+html[data-ship-docked] .ship-docked-only {
+  display: block !important;
+}
+
+/* A page that offers SHIP's own window instead, while frame.js finds out whether this frame may load the page itself
+   (data-ship-frame-deciding, at most 2.5 s), or when the portal is known to be allowed it and the page is loading again
+   (.ship-frame-wait, shown after 2.5 s only if that didn't happen). */
+html[data-ship-frame-deciding] .ship-frame-decide,
+.ship-frame-decide.ship-frame-wait {
+  visibility: hidden;
+}
+
+.ship-frame-decide.ship-frame-wait {
+  animation: ship-frame-reveal 0s linear 2.5s forwards;
+}
+
+@keyframes ship-frame-reveal {
+  to {
+    visibility: visible;
+  }
+}
+
+/* "Click again to confirm" next to a guarded button whose click was held back inside a frame (click-guard.js). */
+.ship-guard-note {
+  position: fixed;
+  z-index: 2000;
+  max-width: calc(100vw - 16px);
+  padding: .375rem .75rem;
+  border-radius: var(--mud-default-borderradius, 4px);
+  background: var(--mud-palette-warning);
+  color: var(--mud-palette-warning-text);
+  box-shadow: var(--mud-elevation-4);
+  font-family: var(--mud-typography-body2-family, inherit);
+  font-size: .875rem;
+  font-weight: 500;
+  line-height: 1.43;
+  pointer-events: none;
+}
+
+.ship-guard-note[hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ship-guard-note:not([hidden]) {
+    animation: ship-guard-in .12s ease-out;
+  }
+}
+
+@keyframes ship-guard-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
 /* The approval a Dock host asks for (ConnectDock): the capabilities, then Allow, and Cancel as the quieter choice. */
 .ship-connect-origin {
   overflow-wrap: anywhere;

@@ -13,6 +13,7 @@
 @inject NavigationManager Navigation
 @inject TimeProvider Time
 @inject IJSRuntime Browser
+@inject FrameHost FrameHost
 
 @* SHIP's one slim row inside a portal's frame, instead of the top bar: SHIP's sections, search, "Open in a new tab", the
    theme and the account menu. Once a Dock host welcomes the page, frame.js hides it (CSS on html[data-ship-host]) and the
@@ -36,10 +37,12 @@
         {
             <CommandPalette />
         }
-        <MudTooltip Text="Open in a new tab" Placement="Placement.Bottom">
-            <MudIconButton Href="@CurrentPath" Target="_blank" Rel="noopener" Icon="@Icons.Material.Outlined.OpenInNew" Color="Color.Inherit" Size="Size.Small"
-                           aria-label="Open in a new tab" />
-        </MudTooltip>
+        <span data-ship-docked-hide>
+            <MudTooltip Text="Open in a new tab" Placement="Placement.Bottom">
+                <MudIconButton Href="@CurrentPath" Target="_blank" Rel="noopener" Icon="@Icons.Material.Outlined.OpenInNew" Color="Color.Inherit" Size="Size.Small"
+                               aria-label="Open in a new tab" />
+            </MudTooltip>
+        </span>
         @if (ShowTheme)
         {
             <span class="ship-framed-theme"><ThemeMenu Choice="@ThemeChoice" OnChoose="OnChooseTheme" ReturnUrl="@CurrentPath" /></span>
@@ -191,7 +194,8 @@
         {
             var console = host.AllowConsole && Ancestors.ConsoleOrigins.Contains(host.Origin, StringComparer.OrdinalIgnoreCase);
             var items = await Palette.FindForHostAsync((await AuthenticationState).User, text, host.DirectorySearch && console, AccessTimeout, SearchBudget);
-            return FramedSearchResult.From(items.Where(item => console || !FramePaths.IsConsole(item.Href)), DockEndpoints.SearchMaxResults);
+            var account = host.AccountPages && Ancestors.AccountOrigins.Contains(host.Origin, StringComparer.OrdinalIgnoreCase);
+            return FramedSearchResult.From(items.Where(item => console || !FramePaths.IsConsole(item.Href)), DockEndpoints.SearchMaxResults, account);
         }
         finally
         {
@@ -201,6 +205,13 @@
             }
         }
     }
+
+    /// <summary>
+    /// A paired host welcomed this page (frame.js passes the welcome's <c>event.origin</c>, which the browser sets). Only a
+    /// paired host is taken; it names the host in the audit trail and lets pages it may show load here (the CSP still checks).
+    /// </summary>
+    [JSInvokable]
+    public void HostWelcomed(string? hostOrigin) => FrameHost.Welcomed(hostOrigin);
 
     // Calls from the browser can overlap, so the limits are kept under a lock.
     private bool TryStartSearch()

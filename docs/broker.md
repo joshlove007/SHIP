@@ -652,7 +652,7 @@ Here is a complete example with every section. Copy the parts you need:
   "Dock": {
     "Hosts": [
       { "Origin": "https://homepage.example.com", "Name": "HomePort", "Capabilities": [ "theme", "navigate", "sections", "badge" ],
-        "Search": "Pages", "AllowConsole": false, "PairedAt": "2026-12-21T22:00:00Z", "PairedBy": "jane.admin" }
+        "Search": "Pages", "AllowConsole": false, "AccountPages": false, "PairedAt": "2026-12-21T22:00:00Z", "PairedBy": "jane.admin" }
     ]
   },
   "EntraSignIn": {
@@ -2665,12 +2665,29 @@ Each host:
 | `Capabilities` | `[]` | What it may do: any of `theme`, `navigate`, `sections`, `badge`, `search`, `shortcuts`. Anything else is refused; anything not listed is ignored at runtime |
 | `Search` | `Pages` | What its search covers: `Pages` (SHIP's pages the person may open) or `PagesAndDirectory` (also users, groups and devices, as the signed-in person, for hosts allowed the console) |
 | `AllowConsole` | `false` | The admin console and the helpdesk may show there too (never beyond `Ship__Hosting__FrameScope=SelfService`). The pairing page starts with it ticked |
+| `AccountPages` | `false` | "Account and password pages": the pages that take a password (sign-in and its steps, change, forgotten and set password, registration) may show there too, and with `AllowConsole` also password resets for others, creating and copying users, kids' accounts and the Settings that don't change trust (below). Missing means `false`, so pairings made before it existed keep sending those pages to SHIP's own window. The pairing page starts with it ticked only for an https host on SHIP's own site (same parent domain), and unticked for anything else |
 | `PairedAt`, `PairedBy` | none | When and by whom. Information only |
 
-Whatever a host may do, these always open in SHIP's own window: every page that takes a password (sign-in and its steps,
-change, forgotten and set password, registration), resetting someone else's password, showing LAPS passwords and BitLocker
-keys, Delegate control, creating, copying or importing users, kids' accounts, Settings and the setup wizard. A section that breaks its rules (a hand edit) pairs nothing: framing
-only ever gets narrower.
+Without `AccountPages`, these always open in SHIP's own window: every page that takes a password, resetting someone
+else's password, creating or copying users, kids' accounts and Settings. With it, they show inside that host (and only
+that host: each page's CSP lists only the hosts allowed it), with these on top of SHIP's usual checks:
+
+- Sensitive buttons (password changes and resets, new and copied users, family passwords, authenticator and recovery
+  changes, unlock, enable and disable, Settings saves) only take a click a person made, with the frame focused and the
+  button in plain sight for at least half a second; otherwise they ask to click again.
+- Inside a frame, a change that needs a recent sign-in (resets for others, changes to protected accounts and the like),
+  removing an authenticator app and making new recovery codes also take a current code from the person's authenticator
+  app, when they have one (events 1225 and 1226). Wrong codes count towards the sign-in pause.
+- The portal's log records each such change with the host it was made in (event 8028).
+
+Whatever a host may do, these never show inside it: pairing (`/connect`), the setup wizard, "Wasn't me" links, Delegate
+control, importing users, BitLocker key search, the Microsoft sign-in endpoints (`/auth`, Microsoft refuses frames anyway)
+and the Settings that change trust: `Dock`, `Admin` (the admin group and `AllowedNetworks`), `EntraSignIn`,
+`Authenticator`, `AuditForwarding`, General (the site and its home portal address), `Notifications` (the portal address
+emails link to), the broker or Direct LDAP connection, and Import from PWM. LAPS passwords and BitLocker keys are only
+shown in SHIP's own window. Changing `AccountPages` in Settings, Docking is recorded with events 8026 and 8027 (besides
+8001). A section that breaks its rules (a hand edit, or `AccountPages` that isn't `true` or `false`) pairs nothing:
+framing only ever gets narrower.
 ### EntraSignIn: sign in with Microsoft
 
 Adds **Sign in with Microsoft** to the sign-in page, for users synced to Entra ID with Entra Connect. It needs an app
@@ -2918,6 +2935,8 @@ an object's history or activity doesn't name it as a target.
 | 1222 | Warning | Authenticator apps are on but the authenticator key didn't exist when the broker started: expected before anyone set one up, otherwise everyone's authenticators were lost with it (also shown in Settings) |
 | 1223 | Error | Portal: `authenticators.json` (the accounts it saw with an authenticator) can't be read, so it was set aside and nothing is remembered |
 | 1224 | Warning | Portal: `authenticators.json` couldn't be saved; the change is kept in memory and saved with the next one |
+| 1225 | Information | Someone confirmed a sensitive change made inside a home portal's frame with a code from their authenticator app |
+| 1226 | Warning | A code to confirm a change made inside a home portal's frame was refused, with the reason (wrong, already used, paused, none set up or can't be read) |
 | **1300s** | | **Password rules** (SHIP's own rules for new passwords, 1300 to 1349) |
 | 1300 | Information | A new password breaks the [password rules](#passwordrules-rules-for-new-passwords), naming the account, where (password change, recovery, registration, admin reset, new user or copy, by whom) and which rules (`banned_word`, `breached`, ...), never the password. The feature's own refusal event follows (1006, 6007, 4002, 7002, 7251) |
 | 1301 | Error | A new password was refused because the `PasswordRules` settings can't be used, naming the account and where |
@@ -3294,11 +3313,14 @@ an object's history or activity doesn't name it as a target.
 | 8007 | Error | At startup, settings in `policy.json` can't be read or break their rules; requests that need them may fail |
 | 8008 | Warning | The SMTP password wasn't sent because the Mail settings now name a different server or username than it was saved for. Enter it again |
 | 8020 | Information | (Portal) An admin changed the site's look in Settings › General: which of the site name, tagline, accent color and home portal link changed, and the home portal link's origin now (never its path or query, which can hold a share token) |
-| 8021 | Information | (Portal) An admin paired a Dock host on SHIP's pairing page: its origin and name, the approved capabilities, what its search covers and whether the console is allowed |
+| 8021 | Information | (Portal) An admin paired a Dock host on SHIP's pairing page: its origin and name, the approved capabilities, what its search covers, whether the console is allowed and whether the account and password pages are |
 | 8022 | Information | (Portal) An admin unpaired a Dock host in Settings, Docking |
 | 8023 | Information | (Portal) Someone declined a Dock host's pairing request |
 | 8024 | Warning | (Portal) Pairing a Dock host was refused (not an admin, sign-in too old, Settings refused it), with the reason |
 | 8025 | Warning | (Portal) The paired Dock hosts couldn't be read from the broker; the last list read stays in use for at most five minutes |
+| 8026 | Information | (Portal) An admin allowed a Dock host the account and password pages in Settings, Docking |
+| 8027 | Information | (Portal) An admin stopped a Dock host showing the account and password pages in Settings, Docking (or unpaired it there while it had them) |
+| 8028 | Information | (Portal) A sensitive change was made inside a home portal's frame: what, by whom, and the host's origin when known |
 | **8100s** | | **Importing settings from PWM** |
 | 8101 | Information | An admin uploaded a PWM configuration in Settings (Import from PWM): how many SHIP settings it can set and how many PWM settings it can't import. Nothing is saved until the admin imports (event 8001) |
 | 8102 | Warning | A PWM import was refused, with the reason (not a PWM configuration, a DTD, sign-in too old) |

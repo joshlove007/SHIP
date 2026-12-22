@@ -28,12 +28,21 @@ public abstract partial class AdminPageBase
         return await Dialogs.ShowMessageBoxAsync(title, message, yesText: yes, cancelText: "Cancel") == true;
     }
 
-    private protected Task<BrokerResult<AdminUserDetails>> RunUserCommandAsync(ClaimsPrincipal principal, Guid id, AdminUserCommand command) => command switch
+    private protected async Task<BrokerResult<AdminUserDetails>> RunUserCommandAsync(ClaimsPrincipal principal, Guid id, AdminUserCommand command)
     {
-        AdminUserCommand.Unlock => Admin.UnlockAsync(principal, id, CancellationToken.None),
-        AdminUserCommand.Enable => Admin.SetEnabledAsync(principal, id, true, CancellationToken.None),
-        _ => Admin.SetEnabledAsync(principal, id, false, CancellationToken.None),
-    };
+        var result = await (command switch
+        {
+            AdminUserCommand.Unlock => Admin.UnlockAsync(principal, id, CancellationToken.None),
+            AdminUserCommand.Enable => Admin.SetEnabledAsync(principal, id, true, CancellationToken.None),
+            _ => Admin.SetEnabledAsync(principal, id, false, CancellationToken.None),
+        });
+        if (result.Value is { } user)
+        {
+            await RecordFramedAsync($"{command switch { AdminUserCommand.Unlock => "unlocked", AdminUserCommand.Enable => "enabled", _ => "disabled" }} the account {user.Summary.SamAccountName}");
+        }
+
+        return result;
+    }
 
     private static (string Title, string Message, string Yes) UserCommandPrompt(string name, AdminUserCommand command) => command switch
     {
@@ -55,7 +64,7 @@ public abstract partial class AdminPageBase
     /// </summary>
     private protected async Task<ResetPasswordDialog.Outcome?> ShowResetPasswordAsync(AdminUserDetails user, PasswordPolicy? policy = null)
     {
-        if (await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(required: true))
+        if (await RefuseInFrameAsync(passwordForOthers: true) || !await EnsureRecentSignInAsync(required: true))
         {
             return null;
         }
@@ -70,6 +79,12 @@ public abstract partial class AdminPageBase
                 { x => x.Principal, principal },
             },
             new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
-        return await dialog.Result is { Canceled: false, Data: ResetPasswordDialog.Outcome outcome } ? outcome : null;
+        if (await dialog.Result is not { Canceled: false, Data: ResetPasswordDialog.Outcome outcome })
+        {
+            return null;
+        }
+
+        await RecordFramedAsync($"reset the password of {user.Summary.SamAccountName}");
+        return outcome;
     }
 }

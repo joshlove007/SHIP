@@ -22,7 +22,7 @@
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => MudDialog.Cancel()">Keep editing</MudButton>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => MudDialog.Close(DialogResult.Ok(true))">Save changes</MudButton>
+        <MudButton data-guard="settings" Variant="Variant.Filled" Color="Color.Primary" OnClick="() => MudDialog.Close(DialogResult.Ok(true))">Save changes</MudButton>
     </DialogActions>
 </MudDialog>
 

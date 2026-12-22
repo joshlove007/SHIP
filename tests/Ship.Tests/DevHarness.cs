@@ -188,6 +188,7 @@ public class DevHarness
 
             policy["Dock:Hosts:0:Search"] = "PagesAndDirectory";
             policy["Dock:Hosts:0:AllowConsole"] = "true";
+            policy["Dock:Hosts:0:AccountPages"] = "true";
         }
 
         using var push = new FakePush

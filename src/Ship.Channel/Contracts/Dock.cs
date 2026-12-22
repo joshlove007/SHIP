@@ -15,4 +15,8 @@ public sealed record DockHostsResult(IReadOnlyList<DockHostGrant> Hosts);
 /// <param name="Capabilities">The Dock capabilities SHIP approved for it.</param>
 /// <param name="DirectorySearch">Whether its search may cover the directory (users, groups, devices), not only SHIP's pages.</param>
 /// <param name="AllowConsole">Whether it may show the admin console (and the helpdesk), within <c>Ship__Hosting__FrameScope</c>.</param>
-public sealed record DockHostGrant(string Origin, string Name, IReadOnlyList<string> Capabilities, bool DirectorySearch, bool AllowConsole);
+/// <param name="AccountPages">
+/// Whether it may show the pages that take a password (sign-in, change, forgot, register, set) and, with
+/// <paramref name="AllowConsole"/>, the admin pages that set someone else's password and most of Settings. Missing means false.
+/// </param>
+public sealed record DockHostGrant(string Origin, string Name, IReadOnlyList<string> Capabilities, bool DirectorySearch, bool AllowConsole, bool AccountPages = false);

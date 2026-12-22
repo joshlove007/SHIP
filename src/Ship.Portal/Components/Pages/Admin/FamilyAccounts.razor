@@ -102,7 +102,7 @@ else
                     <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3">@_formError</MudAlert>
                 }
                 <MudStack Row="true" Spacing="2" Class="mt-4" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
-                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Creating…" : "Create the account")</MudButton>
+                    <MudButton data-guard="create" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Creating…" : "Create the account")</MudButton>
                     <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="CloseEditors">Cancel</MudButton>
                     @if (_tried && FormProblems(draft) is { Length: > 0 } missing)
                     {
@@ -155,7 +155,7 @@ else
                     <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3">@_formError</MudAlert>
                 }
                 <MudStack Row="true" Spacing="2" Class="mt-4">
-                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Saving…" : "Save hours")</MudButton>
+                    <MudButton data-guard="family" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Saving…" : "Save hours")</MudButton>
                     <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="CloseEditors">Cancel</MudButton>
                 </MudStack>
             </form>

@@ -19,10 +19,13 @@ public sealed record FramedSearchResult(string Kind, string Label, string? Detai
         [PaletteCatalog.ComputersGroup] = DockProtocol.ResultKinds.Device,
     };
 
-    /// <summary>The palette's results as search results, in order, at most <paramref name="max"/>: pages first, then the directory.</summary>
-    public static IReadOnlyList<FramedSearchResult> From(IEnumerable<PaletteItem> items, int max) =>
+    /// <summary>
+    /// The palette's results as search results, in order, at most <paramref name="max"/>: pages first, then the directory. Only
+    /// what the host may navigate to (<paramref name="accountPages"/>: it's allowed the account and password pages).
+    /// </summary>
+    public static IReadOnlyList<FramedSearchResult> From(IEnumerable<PaletteItem> items, int max, bool accountPages = false) =>
         [.. items
-            .Where(item => Kinds.ContainsKey(item.Group) && IsLocalPath(item.Href) && !FramePaths.RefusesHostNavigation(item.Href))
+            .Where(item => Kinds.ContainsKey(item.Group) && IsLocalPath(item.Href) && !FramePaths.RefusesHostNavigation(item.Href, accountPages))
             .Select(item => new FramedSearchResult(
                 Kinds[item.Group],
                 Shorten(item.Label, DockProtocol.Limits.MaxLabelLength),

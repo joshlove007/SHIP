@@ -274,6 +274,50 @@ public class AuthenticatorTests
     }
 
     [Fact]
+    public async Task A_step_up_in_a_frame_takes_one_current_code_from_the_own_app_and_never_a_recovery_code()
+    {
+        var session = await Broker.SignInAsync(_time);
+        Assert.Equal(AuthenticatorErrorCodes.Unavailable,
+            (await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorConfirmRequest(session, "123456"))).ErrorCode);
+        var (secret, codes) = await SetUpAsync(session);
+        var code = CodeFor(secret);
+
+        var right = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorConfirmRequest(session, code));
+        var again = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorConfirmRequest(session, code));
+        var recovery = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorConfirmRequest(session, codes[0]));
+        var wrong = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorConfirmRequest(session, "000000"));
+        var stranger = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorConfirmRequest(new SessionRequest("not-a-ticket", PortalSession), CodeFor(secret, 1)));
+
+        Assert.True(right.Success, right.ErrorMessage);
+        Assert.Equal(_time.GetUtcNow(), right.PayloadAs<AuthenticatorStepUpResult>()!.CheckedAt);
+        Assert.Equal(AuthenticatorErrorCodes.InvalidCode, again.ErrorCode);
+        Assert.Equal(AuthenticatorErrorCodes.InvalidCode, recovery.ErrorCode);
+        Assert.Equal(AuthenticatorErrorCodes.InvalidCode, wrong.ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidSession, stranger.ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1225);
+        // None set up yet, then used again, a recovery code, and a wrong one.
+        Assert.Equal(4, _logs.GetSnapshot().Count(record => record.Id.Id == 1226));
+        Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(code, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Wrong_step_up_codes_count_towards_the_sign_in_pause()
+    {
+        _policy["Authenticator:MaxWrongCodes"] = "3";
+        var session = await Broker.SignInAsync(_time);
+        var (secret, _) = await SetUpAsync(session);
+        for (var i = 0; i < 3; i++)
+        {
+            await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorConfirmRequest(session, "000000"));
+        }
+
+        var paused = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorConfirmRequest(session, CodeFor(secret)));
+
+        Assert.Equal(AuthenticatorErrorCodes.InvalidCode, paused.ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1207);
+    }
+
+    [Fact]
     public async Task Once_set_up_signing_in_asks_for_a_code_and_each_code_works_once()
     {
         var (secret, _) = await EnrollJoshAsync();

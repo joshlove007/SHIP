@@ -167,7 +167,7 @@
                     <p class="ship-form-summary mt-6" role="alert">@FormProblems.Summary([.. fix.Select(field => field.Label)])</p>
                 }
 
-                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-4" Disabled="Locked">
+                <MudButton data-guard="password" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-4" Disabled="Locked">
                     @if (_busy)
                     {
                         <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />

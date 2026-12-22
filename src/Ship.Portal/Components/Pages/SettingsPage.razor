@@ -15,6 +15,9 @@
 @inject IEnumerable<ISettingsPanel> Panels
 @inject Ship.Portal.DirectLdap.LdapModeStore LdapMode
 @inject ClientAddress Address
+@inject DockHosts DockHosts
+@inject ILogger<DockPairing> DockLogger
+@inject FramedAuditor FramedAudit
 
 <ShipPageTitle Text="@(CurrentTitle is { } title ? $"{title} · Settings" : "Settings")" />
 
@@ -163,7 +166,7 @@
                                 So they can't be changed here, and nothing in policy.json is touched. Fix policy.json on the domain
                                 controller by hand (the fix applies as soon as the file is saved), or reset this section to its defaults.
                             </MudText>
-                            <MudButton Variant="Variant.Outlined" Color="Color.Error" Class="mt-3" StartIcon="@Icons.Material.Outlined.RestartAlt"
+                            <MudButton data-guard="settings" Variant="Variant.Outlined" Color="Color.Error" Class="mt-3" StartIcon="@Icons.Material.Outlined.RestartAlt"
                                        OnClick="ResetAsync" Disabled="@(_saving || View.Problem is not null)">
                                 @(_saving ? "Resetting…" : "Reset this section to defaults")
                             </MudButton>
@@ -217,7 +220,7 @@
                                     <MudText>You have unsaved changes.</MudText>
                                     <div class="ship-form-actions mt-0">
                                         <MudButton Variant="Variant.Text" OnClick="Discard" Disabled="_saving">Discard</MudButton>
-                                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving">
+                                        <MudButton data-guard="settings" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving">
                                             @(_saving ? "Saving…" : "Save changes")
                                         </MudButton>
                                     </div>
@@ -295,6 +298,9 @@
 
     [CascadingParameter]
     private HttpContext? HttpContext { get; set; }
+
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
 
     // Read once while prerendering and handed to the interactive session, so the broker is asked once per visit.
     [PersistentState]
@@ -745,6 +751,12 @@
                 case { Saved: true, Section: { } saved }:
                     View = View! with { Details = saved, Problem = null };
                     _draftFor = null;
+                    FramedAudit.Record(Embed, _user, $"saved the {details.Title} settings");
+                    if (string.Equals(details.Key, DockPairing.Section, StringComparison.Ordinal))
+                    {
+                        await RecordDockChangesAsync(details, saved);
+                    }
+
                     await PrepareSectionAsync();
                     Snackbar.Add("Saved. The changes apply right away.", Severity.Success);
                     break;
@@ -785,6 +797,26 @@
             _saving = false;
             _state.Disabled = EditorsLocked;
         }
+    }
+
+    // Which paired portals may show the account and password pages is recorded on its own (besides event 8001), and the
+    // framing follows at once rather than with the next read of the list.
+    private async Task RecordDockChangesAsync(SettingsSection before, SettingsSection after)
+    {
+        var admin = _user.Identity?.Name ?? "someone";
+        foreach (var (origin, allowed) in DockPairing.AccountPagesChanges(before, after))
+        {
+            if (allowed)
+            {
+                DockEndpoints.LogAccountPagesAllowed(DockLogger, admin, origin);
+            }
+            else
+            {
+                DockEndpoints.LogAccountPagesStopped(DockLogger, admin, origin);
+            }
+        }
+
+        await DockHosts.RefreshNowAsync();
     }
 
     /// <summary>Removes the open section from policy.json, the way out when what's written there can't be read.</summary>

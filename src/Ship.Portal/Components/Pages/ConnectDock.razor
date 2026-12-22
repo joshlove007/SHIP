@@ -99,11 +99,28 @@
                     <span>
                         <span class="ship-connect-cap-label">Also allow the admin console in @request.DisplayName</span>
                         <span class="ship-auth-muted">
-                            The directory admin console and the helpdesk, for people who may use them. Resetting other people's
-                            passwords, LAPS and BitLocker keys, delegation and Settings still open in SHIP's own window.
+                            The directory admin console and the helpdesk, for people who may use them. LAPS and BitLocker keys,
+                            delegation, imports and the Settings that decide who may do what still open in SHIP's own window.
                             @if (Ancestors.Scope == FrameScope.SelfService)
                             {
                                 <span> This container's FrameScope=SelfService keeps the console in SHIP's own window anyway.</span>
+                            }
+                        </span>
+                    </span>
+                </label>
+
+                <label class="ship-connect-cap" for="ship-account">
+                    <input type="checkbox" id="ship-account" name="@DockRoutes.AccountField" checked="@_accountPagesByDefault" />
+                    <span>
+                        <span class="ship-connect-cap-label">Also allow account and password pages in @request.DisplayName</span>
+                        <span class="ship-auth-muted">
+                            Signing in, changing a password and the other pages that take a password, inside the portal. With the
+                            admin console too: password resets for others, new and copied users, family accounts and most Settings.
+                            SHIP guards their buttons against hidden clicks and asks for an authenticator code before the most
+                            sensitive changes there. Pairing, first-run setup and "Wasn't me" links never show inside a portal.
+                            @if (!_accountPagesByDefault)
+                            {
+                                <span> It starts off because this portal isn't on SHIP's own site over https.</span>
                             }
                         </span>
                     </span>
@@ -145,6 +162,7 @@
     private string? _refusal;
     private bool _signInAgain;
     private bool _sameSite = true;
+    private bool _accountPagesByDefault;
     private string _appHost = string.Empty;
 
     protected override async Task OnInitializedAsync()
@@ -157,6 +175,7 @@
 
         _appHost = new Uri(Navigation.BaseUri).Host;
         _sameSite = DockOrigin.LooksSameSite(request.Origin, _appHost);
+        _accountPagesByDefault = AccountPagesByDefault(request.Origin, _appHost);
         var user = (await AuthenticationState).User;
         if (user.Identity?.IsAuthenticated != true)
         {
@@ -194,4 +213,13 @@
 
     private static string SignInAgainUrl(DockPairingRequest request) =>
         $"{ShipAuthentication.SignInPath}?error={AdminErrorCodes.ReauthenticationRequired}&returnUrl={Uri.EscapeDataString(request.PagePath)}";
+
+    /// <summary>
+    /// Whether "Account and password pages" starts ticked: only for an https host name on the same site as SHIP (a shared
+    /// parent domain). Plain http, an IP address or another site start unticked; the admin may still tick it.
+    /// </summary>
+    internal static bool AccountPagesByDefault(string hostOrigin, string appHost) =>
+        Uri.TryCreate(hostOrigin, UriKind.Absolute, out var host) && host.Scheme == Uri.UriSchemeHttps && host.HostNameType == UriHostNameType.Dns &&
+        Uri.CheckHostName(appHost) == UriHostNameType.Dns && host.IdnHost.Contains('.', StringComparison.Ordinal) &&
+        DockOrigin.LooksSameSite(hostOrigin, appHost);
 }

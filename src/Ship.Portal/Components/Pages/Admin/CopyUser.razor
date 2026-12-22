@@ -187,7 +187,7 @@
                 }
             </MudPaper>
 
-            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(!CanSubmit)">
+            <MudButton data-guard="copy" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(!CanSubmit)">
                 @if (_busy)
                 {
                     <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
@@ -489,6 +489,7 @@
             var result = await Admin.CopyUserAsync(principal, request, CancellationToken.None);
             if (result.Value is { } created)
             {
+                await RecordFramedAsync("copied a user into a new account");
                 _password = null;
                 _refusal = null;
                 DirectoryChanges.Notify();

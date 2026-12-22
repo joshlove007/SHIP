@@ -93,15 +93,15 @@
                     <MudMenuItem OnClick="() => ResetAsync(row)" Icon="@Icons.Material.Outlined.LockReset" Disabled="@(!CanChange(row))">Reset password…</MudMenuItem>
                     @if (row.LockedOut)
                     {
-                        <MudMenuItem OnClick="() => CommandAsync(row, AdminUserCommand.Unlock)" Icon="@Icons.Material.Outlined.LockOpen" Disabled="@(!CanChange(row))">Unlock…</MudMenuItem>
+                        <MudMenuItem data-guard="account" OnClick="() => CommandAsync(row, AdminUserCommand.Unlock)" Icon="@Icons.Material.Outlined.LockOpen" Disabled="@(!CanChange(row))">Unlock…</MudMenuItem>
                     }
                     @if (row.Enabled)
                     {
-                        <MudMenuItem OnClick="() => CommandAsync(row, AdminUserCommand.Disable)" Icon="@Icons.Material.Outlined.Block" Disabled="@(!CanChange(row))">Disable…</MudMenuItem>
+                        <MudMenuItem data-guard="account" OnClick="() => CommandAsync(row, AdminUserCommand.Disable)" Icon="@Icons.Material.Outlined.Block" Disabled="@(!CanChange(row))">Disable…</MudMenuItem>
                     }
                     else
                     {
-                        <MudMenuItem OnClick="() => CommandAsync(row, AdminUserCommand.Enable)" Icon="@Icons.Material.Outlined.CheckCircle" Disabled="@(!CanChange(row))">Enable…</MudMenuItem>
+                        <MudMenuItem data-guard="account" OnClick="() => CommandAsync(row, AdminUserCommand.Enable)" Icon="@Icons.Material.Outlined.CheckCircle" Disabled="@(!CanChange(row))">Enable…</MudMenuItem>
                     }
                     <MudMenuItem Href="@($"{UserHref(row)}?tab=groups")" Icon="@Icons.Material.Outlined.Groups">Groups</MudMenuItem>
                 </MudMenu>

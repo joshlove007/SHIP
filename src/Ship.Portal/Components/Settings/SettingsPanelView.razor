@@ -44,7 +44,7 @@
             }
             @foreach (var action in Content.Actions ?? [])
             {
-                <MudButton Variant="Variant.Outlined" Color="@(action.Live ? Color.Warning : Color.Primary)"
+                <MudButton data-guard="settings" Variant="Variant.Outlined" Color="@(action.Live ? Color.Warning : Color.Primary)"
                            StartIcon="@(action.Live ? Icons.Material.Outlined.Send : Icons.Material.Outlined.FactCheck)"
                            Disabled="@(_running is not null || _asking || NeedsSignIn || (action.NeedsSavedSettings && HasUnsavedChanges))" OnClick="() => RunAsync(action)">
                     @(_running == action ? "Working…" : action.Label)

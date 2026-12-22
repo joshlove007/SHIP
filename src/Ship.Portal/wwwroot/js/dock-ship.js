@@ -154,7 +154,7 @@
           detail: transport.cleanText(item.detail, dock.limits.detail),
           path: transport.checkPath(item.path),
         }))
-        .filter((item) => item && item.kind && item.label && item.path && !frame.refusesNavigation(item.path))
+        .filter((item) => item && item.kind && item.label && item.path && !frame.refusesNavigation(item.path, host && host.origin))
         .slice(0, dock.limits.results)
         .map((item) => (item.detail ? item : { kind: item.kind, label: item.label, path: item.path }));
       send(T.results, { requestId, items: results });
@@ -182,7 +182,7 @@
         break;
       case T.navigate:
         if (typeof data.path === 'string' && navigations()) {
-          frame.navigate(data.path);
+          frame.navigate(data.path, host.origin);
         }
 
         break;

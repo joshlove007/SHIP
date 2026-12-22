@@ -49,11 +49,16 @@
   };
 
   // Pages a host may never send the frame to (FramePaths on the server): pages that take a password, pages that only open
-  // top-level, sign-in endpoints and sign-out, pairing, and quick actions (?do=).
+  // top-level or set someone else's password, sign-in endpoints and sign-out, pairing, and quick actions (?do=). A host
+  // allowed the account and password pages may open the change password page (never sign-in, sign-up or a set-password link).
   const PASSWORD_AREAS = ['/signin', '/password', '/forgot', '/register', '/set-password'];
+  const HOST_PASSWORD_AREAS = ['/password'];
   const TOP_LEVEL_AREAS = ['/settings', '/setup', '/secure-account', '/admin/computers/bitlocker', '/connect', '/auth', '/admin/new', '/admin/import', '/admin/family'];
   const under = (path, area) => path === area || path.startsWith(`${area}/`);
-  const refusesNavigation = (path) => {
+  const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []);
+  const accountOrigins = strings(parse(root.dataset.shipAccountOrigins, []));
+  const accountConsoleOrigins = strings(parse(root.dataset.shipAccountConsoleOrigins, []));
+  const refusesNavigation = (path, origin) => {
     const resolved = localPath(path);
     if (!resolved) {
       return true;
@@ -67,7 +72,9 @@
       return true;
     }
 
-    return [...PASSWORD_AREAS, ...TOP_LEVEL_AREAS].some((area) => under(bare, area)) ||
+    const accountPages = typeof origin === 'string' && accountOrigins.includes(origin);
+    const password = PASSWORD_AREAS.some((area) => under(bare, area)) && !(accountPages && HOST_PASSWORD_AREAS.some((area) => under(bare, area)));
+    return password || TOP_LEVEL_AREAS.some((area) => under(bare, area)) ||
       (under(bare, '/admin/objects') && bare.endsWith('/delegate')) ||
       (under(bare, '/admin/users') && bare.endsWith('/copy')) ||
       [...url.searchParams.keys()].some((key) => key.toLowerCase() === 'do');
@@ -154,26 +161,78 @@
     return siteName && text.endsWith(suffix) ? text.slice(0, -suffix.length) : text;
   };
 
-  // A console page this frame wasn't cleared for: reload it when the host is one allowed the console (the browser then
-  // checks the CSP again, so this grants nothing by itself). Firefox doesn't tell a frame who its parent is, so with no
-  // Dock host to say so either, it tries too. Once per page and minute, so it never loops.
-  const checkConsole = () => {
-    const notice = document.querySelector('[data-ship-console-check]');
+  // The host this frame is in, as the browser says it (location.ancestorOrigins) or as a Dock host's welcome proved it
+  // (event.origin); null when neither has (Firefox before the welcome).
+  const knownHost = () => {
     const ancestor = location.ancestorOrigins && location.ancestorOrigins.length ? location.ancestorOrigins[0] : null;
-    const origin = hostOrigin || ancestor;
-    if (!notice || !Array.isArray(consoleOrigins) || consoleOrigins.length === 0 || (origin && !consoleOrigins.includes(origin))) {
-      return;
+    return hostOrigin || (typeof ancestor === 'string' ? ancestor : null);
+  };
+  const HINT = 'ship-frame-host';
+
+  // The live page's .NET side learns the host a Dock welcome proved, for the audit trail of what's done in this frame.
+  const tellHost = () => {
+    if (bridge && hostOrigin) {
+      Promise.resolve(bridge.invokeMethodAsync('HostWelcomed', hostOrigin)).catch(() => {});
+    }
+  };
+  const pairedOrigins = () => [...strings(parse(root.dataset.shipDockHosts, []).map((host) => host && host.origin)), ...strings(consoleOrigins), ...accountOrigins];
+
+  // Tells the server which host this frame is in, for the pages it loads by itself (FrameAncestors.HostHintCookie): their
+  // CSP then names that host alone, and they may offer what that host is allowed. Grants nothing by itself: a wrong host
+  // only gets the frame refused. Forgotten when the host isn't known, so another portal's frame never steers this one.
+  const setHint = () => {
+    const origin = knownHost();
+    const secure = location.protocol === 'https:' ? '; Secure' : '';
+    try {
+      document.cookie = origin && pairedOrigins().includes(origin)
+        ? `${HINT}=${encodeURIComponent(origin)}; Path=/; SameSite=Strict${secure}`
+        : `${HINT}=; Path=/; Max-Age=0; SameSite=Strict${secure}`;
+    } catch {
+      // No cookies: pages that need the host checked open in SHIP's own window, as before.
+    }
+  };
+
+  // What the host must be allowed for each kind of check, and what this page already may show without one.
+  const checkLists = { console: () => strings(consoleOrigins), account: () => accountOrigins, 'account-console': () => accountConsoleOrigins };
+  const grants = (root.dataset.shipFrameGrants || '').split(' ').filter(Boolean);
+
+  // Loads the page again (or, from the button page, the page itself) when the host is allowed it, so the browser checks
+  // the host against that page's CSP: this grants nothing by itself. Once per page and minute, so it never loops. For the
+  // console, Firefox doesn't tell a frame who its parent is, so with no Dock host to say so either, it tries too; pages
+  // that take a password or set someone else's only ever load for a host known to be allowed them.
+  const reloadFor = (kind, page) => {
+    const list = checkLists[kind] ? checkLists[kind]() : [];
+    const origin = knownHost();
+    if (list.length === 0 || (origin && !list.includes(origin)) || (!origin && kind !== 'console')) {
+      return false;
     }
 
     const store = memory();
-    const key = `ship-console-check:${location.pathname}`;
-    const last = store ? Number(store.getItem(key)) : 0;
-    if (last && Date.now() - last < 60000) {
-      return;
+    const key = `ship-frame-check:${kind}:${page}`;
+    const last = store ? store.getItem(key) : null;
+    if (last !== null && Date.now() - Number(last) < 60000) {
+      return false;
     }
 
     store && store.setItem(key, String(Date.now()));
-    location.reload();
+    setHint();
+    if (page === `${location.pathname}${location.search}`) {
+      location.reload();
+    } else {
+      location.replace(page);
+    }
+
+    return true;
+  };
+
+  // A page offering SHIP's own window stays hidden (dock-hint.js) only until it's clear this frame won't load the page
+  // itself: no such offer, a reload under way, or a host known and not allowed it.
+  const checkFrame = () => {
+    const notice = document.querySelector('[data-ship-frame-check]');
+    const reloading = !!notice && reloadFor(notice.dataset.shipFrameCheck, localPath(notice.dataset.shipFramePage) || `${location.pathname}${location.search}`);
+    if (!reloading && (!notice || knownHost())) {
+      delete root.dataset.shipFrameDeciding;
+    }
   };
 
   window.shipFrame = {
@@ -185,6 +244,7 @@
     // The live page's .NET side (FramedBar), for search as the signed-in user. Plain-HTML pages have none.
     connect: (owner) => {
       bridge = owner;
+      tellHost();
     },
     disconnect: (owner) => {
       if (bridge === owner) {
@@ -240,10 +300,25 @@
         delete root.dataset.shipHost;
       }
 
+      // Docked in a portal allowed the account and password pages, SHIP is part of the portal: no "Open in a new tab", no
+      // apps of its own (the portal is the launcher), and Sign out on My profile (CSS on html[data-ship-docked]).
+      if (hostOrigin && accountOrigins.includes(hostOrigin)) {
+        root.dataset.shipDocked = '1';
+      } else {
+        delete root.dataset.shipDocked;
+      }
+
       if (hostOrigin) {
-        checkConsole();
+        setHint();
+        tellHost();
+        checkFrame();
       }
     },
+
+    // For an action this page can't do in a frame yet (a password reset for someone else on a console page): loads the
+    // page again when the host is allowed it (the CSP then names that host), so the action works here after the reload.
+    // False when the host isn't known to be allowed it, or the page was just loaded again for it.
+    upgrade: (kind) => typeof kind === 'string' && !grants.includes(kind) && reloadFor(kind, `${location.pathname}${location.search}`),
 
     // The host's light or dark choice, for this page only: the palettes the server scoped to html[data-ship-host-theme]
     // take over, and SHIP's own theme cookie isn't touched.
@@ -259,9 +334,9 @@
 
     // Goes to a SHIP page a host asked for, unless it's one a host may never send the frame to: inside the live page when
     // there is one (like a click on a link), otherwise a page load (which asks for the page as a frame again).
-    navigate: (path) => {
+    navigate: (path, origin) => {
       const resolved = localPath(path);
-      if (!resolved || refusesNavigation(resolved)) {
+      if (!resolved || refusesNavigation(resolved, origin)) {
         return false;
       }
 
@@ -407,7 +482,13 @@
     }
   }, true);
 
-  // A console page reached inside the live page (no new load) shows its notice later.
-  checkConsole();
-  window.shipFrame.watch(checkConsole);
+  // Every page this frame loads from here says which host it's in (or that it isn't known).
+  // The frame someone is using says so again, in case another portal's frame of SHIP said otherwise meanwhile.
+  setHint();
+  window.addEventListener('focus', setHint);
+  document.addEventListener('pointerdown', setHint, true);
+
+  // A page reached inside the live page (no new load) shows its notice later.
+  checkFrame();
+  window.shipFrame.watch(checkFrame);
 })();

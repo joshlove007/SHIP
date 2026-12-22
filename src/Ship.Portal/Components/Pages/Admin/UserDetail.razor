@@ -32,16 +32,16 @@ else
         </Sub>
         <Badges><UserStatusChips Summary="user.Summary" Details="user" AuthenticatorLost="@AuthenticatorLost(user)" /></Badges>
         <Actions>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockReset"
+            <MudButton data-guard="reset" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockReset"
                        Disabled="@(!CanAct || _busy)" OnClick="ResetPasswordAsync">Reset password</MudButton>
             @if (user.Summary.Enabled)
             {
-                <MudButton Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Block"
+                <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Block"
                            Disabled="@(!CanAct || _busy)" OnClick="() => SetEnabledAsync(false)">Disable</MudButton>
             }
             else
             {
-                <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.CheckCircle"
+                <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.CheckCircle"
                            Disabled="@(!CanAct || _busy)" OnClick="() => SetEnabledAsync(true)">Enable</MudButton>
             }
             @if (user.SecurityQuestionsSet == true)
@@ -86,9 +86,9 @@ else
                         </dd>
                     </dl>
                     <div class="ship-lockout-actions mt-2">
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockOpen"
+                        <MudButton data-guard="account" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockOpen"
                                    Disabled="@(!CanAct || _busy)" OnClick="UnlockAsync">Unlock</MudButton>
-                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockReset"
+                        <MudButton data-guard="reset" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockReset"
                                    Disabled="@(!CanAct || _busy)" OnClick="ResetPasswordAsync">Reset and unlock…</MudButton>
                         @if (ObjectsOffered)
                         {

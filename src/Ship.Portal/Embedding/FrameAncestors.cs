@@ -13,13 +13,37 @@ public enum FrameScope
 }
 
 /// <summary>
-/// Who may show SHIP in a frame, and the Content-Security-Policy that says so for each page: the origins in
-/// <c>Ship__Hosting__FrameAncestors</c> plus the paired Dock hosts (<see cref="DockHosts"/>). The admin console only for
-/// hosts allowed it (and only with FrameScope=All); Settings, the setup wizard, delegation and BitLocker key search only in
-/// SHIP's own window; pairing and the pages that take a password never in any frame.
+/// What one page request gets: its Content-Security-Policy, and what the browser then guarantees about the host showing it
+/// (the CSP lets in only hosts allowed that much, so a frame that loads at all is in one of them).
 /// </summary>
+/// <param name="ConsoleAllowed">Only hosts allowed the console can show this page.</param>
+/// <param name="AccountAllowed">Only hosts allowed the account and password pages can show it.</param>
+/// <param name="AccountConsoleAllowed">Only hosts allowed both can show it.</param>
+/// <param name="HostOrigin">The one host that can show it, when there's only one (for the audit trail); otherwise null.</param>
+/// <param name="Hinted">The policy names only the host the frame said it's in (<see cref="FrameAncestors.HostHintCookie"/>).</param>
+internal sealed record FrameDecision(
+    string ContentSecurityPolicy, bool ConsoleAllowed = false, bool AccountAllowed = false, bool AccountConsoleAllowed = false, string? HostOrigin = null,
+    bool Hinted = false);
+
+/// <summary>
+/// Who may show SHIP in a frame, and the Content-Security-Policy that says so for each page: the origins in
+/// <c>Ship__Hosting__FrameAncestors</c> plus the paired Dock hosts (<see cref="DockHosts"/>). The admin console only for hosts
+/// allowed it (and only with FrameScope=All); the pages that take a password only for paired hosts allowed the account and
+/// password pages; the pages that set someone else's password and most of Settings only for hosts allowed both; the setup
+/// wizard, delegation, BitLocker key search, imports and the Settings that change trust only in SHIP's own window; pairing
+/// and the sign-in endpoints never in any frame. Each page's CSP lists only the hosts allowed that page.
+/// </summary>
+/// <remarks>
+/// A page a frame loads by itself (a link, a redirect after signing in, frame.js) carries the host the frame found it's in
+/// (<see cref="HostHintCookie"/>, from <c>location.ancestorOrigins</c> or the Dock welcome). Its CSP then names that host
+/// alone, so the browser refuses the page anywhere else and the page may offer everything that host is allowed. The hint
+/// grants nothing by itself: a wrong one only gets the frame refused.
+/// </remarks>
 internal sealed class FrameAncestors
 {
+    /// <summary>The host a frame found it's in, set by frame.js; read only on a frame's own navigations (Sec-Fetch-Site: same-origin).</summary>
+    public const string HostHintCookie = "ship-frame-host";
+
     private readonly IReadOnlyList<string> _configured;
     private readonly DockHosts _hosts;
     private readonly Lock _gate = new();
@@ -45,21 +69,102 @@ internal sealed class FrameAncestors
     /// <summary>The origins that may frame the admin console and the helpdesk too (none with FrameScope=SelfService).</summary>
     public IReadOnlyList<string> ConsoleOrigins => Current.Console;
 
+    /// <summary>The paired hosts that may frame the pages that take a password (never one only configured on the container).</summary>
+    public IReadOnlyList<string> AccountOrigins => Current.Account;
+
+    /// <summary>The paired hosts that may frame the pages that set someone else's password and most of Settings: allowed both.</summary>
+    public IReadOnlyList<string> AccountConsoleOrigins => Current.AccountConsole;
+
     /// <summary>Whether anything besides SHIP itself may frame it.</summary>
     public bool AllowsFraming => Origins.Count > 0;
 
     /// <summary>Waits briefly for a current list of paired hosts, for a page about to be framed.</summary>
     public Task EnsureFreshAsync(CancellationToken cancellationToken) => _hosts.EnsureFreshAsync(TimeSpan.FromSeconds(2), cancellationToken);
 
-    /// <summary>The policy for the page at <paramref name="path"/>.</summary>
-    public string ContentSecurityPolicyFor(string path)
+    /// <summary>The policy for the page at <paramref name="path"/> when nothing says which host shows it.</summary>
+    public string ContentSecurityPolicyFor(string path) => Decide(path, null).ContentSecurityPolicy;
+
+    /// <summary>
+    /// What this request gets. Only a nested request the frame made itself (Sec-Fetch-Site: same-origin) is read for the host
+    /// hint: a host's own load of its frame never is, so a hint left by another portal's frame can't get in its way.
+    /// </summary>
+    public FrameDecision DecideFor(Microsoft.AspNetCore.Http.HttpRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var hint = FramePaths.IsNested(request) &&
+                   string.Equals(request.Headers["Sec-Fetch-Site"].ToString(), "same-origin", StringComparison.OrdinalIgnoreCase)
+            ? HintOf(request.Cookies[HostHintCookie])
+            : null;
+        return Decide(request.Path.Value ?? "/", hint);
+    }
+
+    /// <summary>The decision for the page at <paramref name="path"/>, shown by <paramref name="hint"/> when that's a host allowed it.</summary>
+    internal FrameDecision Decide(string path, string? hint)
     {
         var current = Current;
-        // Pairing, every page that takes a password and the sign-in endpoints: never in a frame, not even SHIP's own (Dock §13.3).
-        return FramePaths.NeverFramed(path) ? current.None
-            : FramePaths.IsTopLevelOnly(path) ? current.SelfOnly
-            : FramePaths.IsConsole(path) ? current.ConsolePolicy
-            : current.Policy;
+        var page = FramePaths.ClassOf(path);
+        switch (page)
+        {
+            // Pairing and the sign-in endpoints: never in a frame, not even SHIP's own (Dock §13.3).
+            case FrameClass.Never:
+                return new FrameDecision(current.None);
+            case FrameClass.TopLevel:
+                return new FrameDecision(current.SelfOnly);
+        }
+
+        if (hint is not null && current.All.Contains(hint, StringComparer.Ordinal))
+        {
+            var console = current.Console.Contains(hint, StringComparer.Ordinal);
+            var account = current.Account.Contains(hint, StringComparer.Ordinal);
+            var both = current.AccountConsole.Contains(hint, StringComparer.Ordinal);
+            if (page switch
+                {
+                    FrameClass.Console => console,
+                    FrameClass.Account => account,
+                    FrameClass.AccountConsole => both,
+                    _ => true,
+                })
+            {
+                return new FrameDecision(current.OnlyFor(hint), console, account, both, hint, Hinted: true);
+            }
+        }
+
+        static string? Single(IReadOnlyList<string> origins) => origins.Count == 1 ? origins[0] : null;
+        return page switch
+        {
+            FrameClass.Console => new FrameDecision(current.ConsolePolicy, current.Console.Count > 0, HostOrigin: Single(current.Console)),
+            FrameClass.Account => current.Account.Count > 0
+                ? new FrameDecision(current.AccountPolicy, AccountAllowed: true, HostOrigin: Single(current.Account))
+                : new FrameDecision(current.None),
+            FrameClass.AccountConsole => current.AccountConsole.Count > 0
+                ? new FrameDecision(current.AccountConsolePolicy, true, true, true, Single(current.AccountConsole))
+                : new FrameDecision(current.SelfOnly),
+            _ => new FrameDecision(current.Policy, HostOrigin: Single(current.All)),
+        };
+    }
+
+    // An origin exactly as browsers write it, or nothing.
+    private static string? HintOf(string? value)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length > Ship.Core.Dock.DockOrigin.MaxLength * 3)
+        {
+            return null;
+        }
+
+        string text;
+        try
+        {
+            text = Uri.UnescapeDataString(value);
+        }
+        catch (UriFormatException)
+        {
+            return null;
+        }
+
+        return Uri.TryCreate(text, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) &&
+               uri.GetLeftPart(UriPartial.Authority) == text
+            ? text
+            : null;
     }
 
     private Policies Current
@@ -79,11 +184,18 @@ internal sealed class FrameAncestors
                 IReadOnlyList<string> console = Scope == FrameScope.SelfService
                     ? []
                     : [.. _configured.Concat(hosts.Where(host => host.AllowConsole).Select(host => host.Origin)).Distinct(StringComparer.OrdinalIgnoreCase)];
+                // Only a paired host an admin allowed them: an origin configured on the container never gets the password pages.
+                IReadOnlyList<string> account = [.. hosts.Where(host => host.AccountPages).Select(host => host.Origin).Distinct(StringComparer.OrdinalIgnoreCase)];
+                IReadOnlyList<string> both = [.. account.Where(origin => console.Contains(origin, StringComparer.OrdinalIgnoreCase))];
                 var value = new Policies(
                     all,
                     console,
+                    account,
+                    both,
                     SecurityHeaders.BuildContentSecurityPolicy(all),
                     SecurityHeaders.BuildContentSecurityPolicy(console),
+                    SecurityHeaders.BuildContentSecurityPolicy(account),
+                    SecurityHeaders.BuildContentSecurityPolicy(both),
                     SecurityHeaders.BuildContentSecurityPolicy([]),
                     SecurityHeaders.BuildContentSecurityPolicy([], framingNone: true));
                 _cache = (hosts, value);
@@ -93,5 +205,20 @@ internal sealed class FrameAncestors
     }
 
     private sealed record Policies(
-        IReadOnlyList<string> All, IReadOnlyList<string> Console, string Policy, string ConsolePolicy, string SelfOnly, string None);
+        IReadOnlyList<string> All,
+        IReadOnlyList<string> Console,
+        IReadOnlyList<string> Account,
+        IReadOnlyList<string> AccountConsole,
+        string Policy,
+        string ConsolePolicy,
+        string AccountPolicy,
+        string AccountConsolePolicy,
+        string SelfOnly,
+        string None)
+    {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _single = new(StringComparer.Ordinal);
+
+        // One per known origin at most, so this stays as small as the list of hosts.
+        public string OnlyFor(string origin) => _single.GetOrAdd(origin, value => SecurityHeaders.BuildContentSecurityPolicy([value]));
+    }
 }

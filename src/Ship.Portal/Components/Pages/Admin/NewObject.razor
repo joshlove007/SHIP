@@ -121,7 +121,7 @@ else
                         {
                             <span></span>
                         }
-                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || !CanContinue)"
+                        <MudButton data-guard="create" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || !CanContinue)"
                                    EndIcon="@(CurrentStep == Step.Review ? null : Icons.Material.Outlined.ArrowForward)">
                             @if (_busy)
                             {
@@ -1124,6 +1124,7 @@ else
 
             if (result.Value is { } created)
             {
+                await RecordFramedAsync($"created {created.Created.Name}");
                 _password = null;
                 _passwordRefusal = null;
                 _created = created;

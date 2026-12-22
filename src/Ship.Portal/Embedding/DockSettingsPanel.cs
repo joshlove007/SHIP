@@ -24,7 +24,8 @@ internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestor
                 host.Origin,
                 $"Capabilities: {(host.Capabilities.Count == 0 ? "none" : string.Join(", ", host.Capabilities))}. " +
                 $"Search covers {(host.DirectorySearch ? "pages and the directory" : "pages only")}. " +
-                $"Admin console: {(host.AllowConsole && ancestors.Scope == FrameScope.All ? "allowed" : "not allowed")}.",
+                $"Admin console: {(host.AllowConsole && ancestors.Scope == FrameScope.All ? "allowed" : "not allowed")}. " +
+                $"Account and password pages: {(host.AccountPages ? "allowed" : "not allowed, they open in SHIP's own window")}.",
                 Copyable: false));
             var origin = host.Origin;
             // The container's settings may allow the same origin to frame SHIP: unpairing then removes only its Dock grants.
@@ -60,7 +61,7 @@ internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestor
 
         return new SettingsPanelContent(
             items.Count == 0 ? "No portals can show SHIP" : "Portals that can show SHIP",
-            "A portal is paired when an admin approves its Connect request on SHIP's own pairing page. Inside a frame people can't see SHIP's address, so keep only portals you run.",
+            "A portal is paired when an admin approves its Connect request on SHIP's own pairing page. Inside a frame people can't see SHIP's address, so keep only portals you run. Change what each may show under Paired portals above (Allow the admin console, Account and password pages).",
             items,
             Actions: actions);
     }

@@ -365,19 +365,19 @@ public class DockPortalTests
         Assert.Equal($"{DockRoutes.LauncherPath}?{DockRoutes.LauncherPageParameter}=%2Fsignin", landing);
         Assert.Equal($"'self' {Host} {Console}", FrameAncestorsOf(page));
     }
-    private static string PairingQuery(string origin = Host, string returnUri = Host + "/admin/tabs/dock-return", string state = "s7ate_value-123",
+    internal static string PairingQuery(string origin = Host, string returnUri = Host + "/admin/tabs/dock-return", string state = "s7ate_value-123",
         string capabilities = "theme navigate sections badge search shortcuts") =>
         $"{DockRoutes.PairingPath}?dock=1&host_origin={Uri.EscapeDataString(origin)}&host_name=HomePort&return_uri={Uri.EscapeDataString(returnUri)}" +
         $"&state={Uri.EscapeDataString(state)}&capabilities={Uri.EscapeDataString(capabilities)}";
 
-    private static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
+    internal static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
     {
         var browser = portal.CreateBrowser();
         (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
         return browser;
     }
 
-    private static async Task<HttpResponseMessage> AnswerAsync(HttpClient browser, string page, string decision, params string[] approve)
+    internal static async Task<HttpResponseMessage> AnswerAsync(HttpClient browser, string page, string decision, params string[] approve)
     {
         var html = await browser.GetStringAsync(new Uri(page, UriKind.Relative), Ct);
         string Hidden(string name) => WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Match(html, $"name=\"{name}\" value=\"([^\"]*)\"").Groups[1].Value);

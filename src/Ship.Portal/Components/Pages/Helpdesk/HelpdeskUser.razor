@@ -10,6 +10,9 @@
 @inject IJSRuntime JS
 @inject ClientAddress Client
 @inject PasswordAttemptLimiter Limiter
+@inject FrameHost FrameHost
+@inject FramedStepUp StepUp
+@inject FramedAuditor FramedAudit
 
 <ShipPageTitle Text="@(Card?.Summary.DisplayName ?? "Helpdesk")" />
 
@@ -192,7 +195,7 @@ else
                     }
                     else if (_resetting && card.Reset is { } reset && Action(card, HelpdeskAction.ResetPassword) is { Allowed: true } resetState)
                     {
-                        @if (Embed?.Framed == true)
+                        @if (!OwnWindowDialog.SetsPasswordsHere(Embed, FrameHost))
                         {
                             <OwnWindowNote />
                         }
@@ -250,7 +253,7 @@ else
                             <VerificationHint State="resetState" Usable="usable" Unlock="@(_mode != HelpdeskResetMode.Link && _unlock && WantsUnlock(card) ? Action(card, HelpdeskAction.Unlock) : null)" />
                             <MudStack Row="true" Spacing="2" Class="mt-3">
                                 <MudButton Disabled="_busy" OnClick="CancelReset">Cancel</MudButton>
-                                <MudButton @ref="_resetButton" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!CanReset(card))">
+                                <MudButton data-guard="reset" @ref="_resetButton" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!CanReset(card))">
                                     @if (_busy)
                                     {
                                         <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
@@ -333,7 +336,8 @@ else
 }
 
 @code {
-    // In a home portal's frame, setting someone else's password opens in SHIP's own window (OwnWindowDialog).
+    // In a home portal's frame, setting someone else's password opens in SHIP's own window (OwnWindowDialog), unless the
+    // host is allowed both the console and the account and password pages.
     [CascadingParameter]
     private EmbedStart? Embed { get; set; }
 
@@ -738,7 +742,8 @@ else
 
     private async Task ResetAsync()
     {
-        if (Card is not { } card || !CanReset(card) || await OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation))
+        if (Card is not { } card || !CanReset(card) || await OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation, FrameHost, passwordForOthers: true) ||
+            !await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs))
         {
             return;
         }
@@ -761,6 +766,7 @@ else
 
         if (result.Value is { } done)
         {
+            FramedAudit.Record(Embed, (await AuthenticationState).User, $"reset the password of {card.Summary.SamAccountName} at the helpdesk");
             _resetting = false;
             _typed = null;
             _refusal = null;

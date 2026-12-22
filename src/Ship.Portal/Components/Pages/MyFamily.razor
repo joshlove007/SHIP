@@ -5,6 +5,9 @@
 @inject ISnackbar Snackbar
 @inject IDialogService Dialogs
 @inject TimeProvider Time
+@inject FrameHost FrameHost
+@inject FramedStepUp StepUp
+@inject FramedAuditor FramedAudit
 
 @* My family: a parent's kids (those whose account names them as a parent). Each change runs as the parent, and the broker
    checks again that it's their kid. One kid's form is open at a time, and nothing can be pressed while a change is going. *@
@@ -125,7 +128,7 @@
                             <MudLink Href="@AdminText.SignInAgainUrl(Navigation)">Sign in again</MudLink> and come back here.
                         </MudAlert>
                     }
-                    else if (Embed?.Framed == true)
+                    else if (!OwnWindowDialog.SetsPasswordsHere(Embed, FrameHost))
                     {
                         <OwnWindowNote />
                     }
@@ -151,7 +154,7 @@
                                     <MudAlert Severity="Severity.Error" Dense="true">@_formError</MudAlert>
                                 }
                                 <MudStack Row="true" Spacing="2">
-                                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Saving…" : "Set password")</MudButton>
+                                    <MudButton data-guard="password" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Saving…" : "Set password")</MudButton>
                                     <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="Close">Cancel</MudButton>
                                 </MudStack>
                             </MudStack>
@@ -191,7 +194,8 @@
 </div>
 
 @code {
-    // In a home portal's frame, setting someone else's password opens in SHIP's own window (OwnWindowDialog).
+    // In a home portal's frame, setting someone else's password opens in SHIP's own window (OwnWindowDialog), unless the
+    // host is allowed both the console and the account and password pages.
     [CascadingParameter]
     private EmbedStart? Embed { get; set; }
 
@@ -309,7 +313,7 @@
 
     private async Task SetPasswordAsync(FamilyKid kid)
     {
-        if (_busy || await OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation))
+        if (_busy || await OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation, FrameHost, passwordForOthers: true))
         {
             return;
         }
@@ -320,8 +324,22 @@
             return;
         }
 
+        if (!await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs))
+        {
+            return;
+        }
+
         var typed = _password;
-        await RunAsync(kid, (user, ct) => Family.ResetPasswordAsync(user, kid.Id, typed, asAdmin: false, ct), $"{kid.DisplayName}'s password is set. Tell them in person.", result =>
+        await RunAsync(kid, async (user, ct) =>
+        {
+            var result = await Family.ResetPasswordAsync(user, kid.Id, typed, asAdmin: false, ct);
+            if (result.Value is not null)
+            {
+                FramedAudit.Record(Embed, user, $"set the password of their kid {kid.DisplayName}");
+            }
+
+            return result;
+        }, $"{kid.DisplayName}'s password is set. Tell them in person.", result =>
         {
             if (result.ErrorCode is PasswordQualityErrorCodes.NotAllowed or PasswordQualityErrorCodes.Warning && result.PasswordProblems is { Count: > 0 } problems)
             {

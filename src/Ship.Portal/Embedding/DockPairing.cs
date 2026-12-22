@@ -23,7 +23,8 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
 
     /// <summary>Adds the host (or replaces its earlier pairing) with exactly what the admin approved.</summary>
     public Task<Outcome> PairAsync(
-        ClaimsPrincipal user, DockPairingRequest request, IReadOnlyList<string> approved, bool directorySearch, bool allowConsole, CancellationToken cancellationToken)
+        ClaimsPrincipal user, DockPairingRequest request, IReadOnlyList<string> approved, bool directorySearch, bool allowConsole, bool accountPages,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(request);
@@ -34,6 +35,7 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
             ["Capabilities"] = new JsonArray([.. approved.Select(token => (JsonNode)JsonValue.Create(token))]),
             ["Search"] = directorySearch ? "PagesAndDirectory" : "Pages",
             ["AllowConsole"] = allowConsole,
+            ["AccountPages"] = accountPages,
             ["PairedAt"] = time.GetUtcNow().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
             ["PairedBy"] = user.Identity?.Name,
         };
@@ -100,6 +102,34 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
         section.Fields.FirstOrDefault(field => string.Equals(field.Key, HostsKey, StringComparison.OrdinalIgnoreCase))?.Value is { ValueKind: JsonValueKind.Array } value
             ? [.. value.EnumerateArray().Select(item => JsonNode.Parse(item.GetRawText()) as JsonObject).OfType<JsonObject>()]
             : [];
+
+    /// <summary>
+    /// The hosts whose "Account and password pages" changed between two copies of the section (an edit saved in Settings): each
+    /// origin with whether they're allowed now. A host added with them, or removed while it had them, counts too. Anything but
+    /// a JSON true is off.
+    /// </summary>
+    internal static IReadOnlyList<(string Origin, bool Allowed)> AccountPagesChanges(SettingsSection? before, SettingsSection after)
+    {
+        ArgumentNullException.ThrowIfNull(after);
+        static Dictionary<string, bool> Read(SettingsSection? section) =>
+            (section is null ? [] : Current(section))
+                .Select(host => (Origin: Field(host, "Origin") is JsonValue origin && origin.TryGetValue<string>(out var text) ? text : null,
+                                 Allowed: Field(host, "AccountPages") is JsonValue flag && flag.GetValueKind() == JsonValueKind.True))
+                .Where(host => host.Origin is not null)
+                .DistinctBy(host => host.Origin, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(host => host.Origin!, host => host.Allowed, StringComparer.OrdinalIgnoreCase);
+
+        var old = Read(before);
+        var now = Read(after);
+        return
+        [
+            .. now.Where(host => host.Value != old.GetValueOrDefault(host.Key)).Select(host => (host.Key, host.Value)),
+            .. old.Where(host => host.Value && !now.ContainsKey(host.Key)).Select(host => (host.Key, false)),
+        ];
+    }
+
+    private static JsonNode? Field(JsonObject host, string name) =>
+        host.FirstOrDefault(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
 
     private static bool IsOrigin(JsonObject host, string origin) =>
         host.FirstOrDefault(pair => string.Equals(pair.Key, "Origin", StringComparison.OrdinalIgnoreCase)).Value is JsonValue value &&
