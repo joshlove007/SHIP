@@ -70,7 +70,7 @@ own manifest as an example are in [dock/](dock/protocol.md), unchanged from the 
 | Path | What it is | Signed in? |
 |---|---|---|
 | `/.well-known/dock-app.json` | SHIP's Dock manifest: static, public and the same for everyone (`application/json`, `Access-Control-Allow-Origin: *`, `Cache-Control: max-age=300`). It matches [dock/example-dock-app.json](dock/example-dock-app.json) apart from `version` and `name` (the site name set in Settings) | No |
-| `/connect/dock` | The pairing page a host opens top-level with the §10 parameters (`dock=1`, `host_origin`, `host_name`, `return_uri`, `state`, `capabilities`). A SHIP admin with a recent sign-in approves all or some capabilities; SHIP answers with a 303 to `return_uri` carrying `state`, `result` (`allowed`, `denied` or `error`) and the approved `capabilities`. Never framed | Yes, an admin |
+| `/connect/dock` | The pairing page a host opens top-level with the §10 parameters (`dock=1`, `host_origin`, `host_name`, `return_uri`, `state`, `capabilities`). A SHIP admin with a recent sign-in approves all or some capabilities; SHIP answers with a 303 to `return_uri` carrying `state`, `result` (`allowed`, `denied` or `error`) and the approved `capabilities`. For a host already paired the page starts from its current approval (§10.9): capabilities, directory search, the console and the account and password pages as stored, and anything newly asked for unticked; `denied` or `error` leave the pairing as it was. An optional `permissions` parameter (Dock 1.1) is shown to the admin as the features the frame will be allowed, and never sent back. Never framed | Yes, an admin |
 
 What a host may rely on besides the protocol itself:
 - **Paired hosts** are kept in the broker policy (`Dock` section), so pairing needs a SHIP admin and is audited. The CSP
@@ -111,6 +111,4 @@ What a host may rely on besides the protocol itself:
 - **Docked chrome:** once a host allowed the account and password pages welcomes a page, SHIP drops its own ways out of
   the dock ("Open in a new tab", its app tiles) and puts Sign out on My profile.
 - **Iframe:** the protocol's third-party sandbox set plus SHIP's `embed.sandbox` (`allow-downloads`, `allow-modals`), and
-  `allow="clipboard-write"`. SHIP's manifest asks for `clipboard-write` only (the copy buttons): it doesn't use passkeys yet.
-  The example manifest in [dock/](dock/example-dock-app.json) still lists `publickey-credentials-get` until Dock 1.1 updates
-  that copy.
+  `allow="clipboard-write; publickey-credentials-get"`.

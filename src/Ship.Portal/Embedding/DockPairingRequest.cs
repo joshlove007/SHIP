@@ -17,6 +17,24 @@ internal sealed record DockPairingRequest(string Origin, string Name, Uri Return
     public const int MaxReturnLength = 2048;
     public const int MaxStateLength = 512;
     public const int MaxCapabilitiesLength = 512;
+    public const int MaxPermissionsLength = 512;
+    public const int MaxPermissions = 16;
+
+    /// <summary>
+    /// The browser features the host says it will let SHIP's frame use (its iframe <c>allow</c>), from the optional
+    /// <c>permissions</c> parameter (Dock 1.1 §10): shown to the admin, never sent back. Only well-formed tokens are kept,
+    /// known or not.
+    /// </summary>
+    public IReadOnlyList<string> Permissions { get; init; } = [];
+
+    /// <summary>The tokens of a <c>permissions</c> parameter: lowercase letters, digits and hyphens, at most 64 each; empty when there's none or it's too long.</summary>
+    public static IReadOnlyList<string> ReadPermissions(string? permissions) =>
+        permissions is null || permissions.Length > MaxPermissionsLength
+            ? []
+            : [.. permissions.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Where(token => token.Length <= 64 && token[0] is >= 'a' and <= 'z' && token.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-'))
+                .Distinct(StringComparer.Ordinal)
+                .Take(MaxPermissions)];
 
     /// <summary>The request, or null with what's wrong in <paramref name="problem"/>.</summary>
     public static DockPairingRequest? Read(
@@ -77,7 +95,8 @@ internal sealed record DockPairingRequest(string Origin, string Name, Uri Return
         $"&{DockProtocol.Pairing.HostOrigin}={Uri.EscapeDataString(Origin)}" +
         (Name.Length > 0 ? $"&{DockProtocol.Pairing.HostName}={Uri.EscapeDataString(Name)}" : string.Empty) +
         $"&{DockProtocol.Pairing.ReturnUri}={Uri.EscapeDataString(Return.AbsoluteUri)}&{DockProtocol.Pairing.State}={Uri.EscapeDataString(State)}" +
-        $"&{DockProtocol.Pairing.Capabilities}={Uri.EscapeDataString(string.Join(' ', Capabilities))}";
+        $"&{DockProtocol.Pairing.Capabilities}={Uri.EscapeDataString(string.Join(' ', Capabilities))}" +
+        (Permissions.Count > 0 ? $"&{DockRoutes.PermissionsParameter}={Uri.EscapeDataString(string.Join(' ', Permissions))}" : string.Empty);
 
     /// <summary>The name to show: the one given, else the host name.</summary>
     public string DisplayName => Name.Length > 0 ? Name : new Uri(Origin).Host;

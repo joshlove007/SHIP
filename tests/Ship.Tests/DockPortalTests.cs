@@ -164,9 +164,6 @@ public class DockPortalTests
             node["name"] = "SHIP";
         }
 
-        // SHIP asks only for what it uses; the example (HomePort's copy of the spec) drops passkeys with Dock 1.1.
-        Assert.Equal(new JsonArray("clipboard-write").ToJsonString(), manifest["embed"]!["permissions"]!.ToJsonString());
-        example["embed"]!["permissions"] = new JsonArray("clipboard-write");
         Assert.True(JsonNode.DeepEquals(example, manifest), manifest.ToJsonString());
         Assert.Equal(new JsonArray("allow-downloads", "allow-modals").ToJsonString(), manifest["embed"]!["sandbox"]!.ToJsonString());
 

@@ -4,6 +4,7 @@
 @inject AdminClient Admin
 @inject FrameAncestors Ancestors
 @inject NavigationManager Navigation
+@inject DockPairing Pairing
 
 @* A home portal (a Dock host) asks to show SHIP inside it (Dock protocol §10). It opens this page top-level: it's never
    framed (frame-ancestors 'none'). A SHIP admin with a recent sign-in sees the portal's address and each capability it
@@ -38,6 +39,19 @@
                 People will use SHIP inside that page, where they can't see SHIP's address. Only allow a portal you run yourself.
                 You can unpair it any time in Settings, Docking.
             </p>
+            @if (_current is not null)
+            {
+                <div class="ship-auth-alert ship-auth-alert-info" role="status">
+                    This portal is already paired. The choices below start from what it may do now; anything it newly asks for
+                    starts unticked.
+                </div>
+            }
+            @if (request.Permissions.Count > 0)
+            {
+                <p class="ship-auth-muted ship-connect-permissions">
+                    This portal will also let SHIP's frame use: @string.Join(", ", request.Permissions.Select(PermissionLabel)).
+                </p>
+            }
             @if (!_sameSite)
             {
                 <div class="ship-auth-alert ship-auth-alert-info" role="status">
@@ -70,7 +84,7 @@
                             var (label, shares) = Describe(token);
                             var id = $"ship-cap-{token}";
                             <label class="ship-connect-cap" for="@id">
-                                <input type="checkbox" id="@id" name="@DockRoutes.ApproveField" value="@token" checked />
+                                <input type="checkbox" id="@id" name="@DockRoutes.ApproveField" value="@token" checked="@(_current is not { } stored || stored.Capabilities.Contains(token))" />
                                 <span>
                                     <span class="ship-connect-cap-label">@label</span>
                                     <span class="ship-auth-muted">@shares</span>
@@ -79,7 +93,7 @@
                             @if (token == DockProtocol.Capabilities.Search)
                             {
                                 <label class="ship-connect-cap ship-connect-sub" for="ship-cap-directory">
-                                    <input type="checkbox" id="ship-cap-directory" name="@DockRoutes.DirectoryField" />
+                                    <input type="checkbox" id="ship-cap-directory" name="@DockRoutes.DirectoryField" checked="@(_current?.DirectorySearch == true)" />
                                     <span>
                                         <span class="ship-connect-cap-label">Search the directory too</span>
                                         <span class="ship-auth-muted">Users, groups and devices, for admins searching there (with the admin console allowed below). Otherwise only SHIP's pages.</span>
@@ -95,7 +109,7 @@
                 }
 
                 <label class="ship-connect-cap" for="ship-console">
-                    <input type="checkbox" id="ship-console" name="@DockRoutes.ConsoleField" checked />
+                    <input type="checkbox" id="ship-console" name="@DockRoutes.ConsoleField" checked="@(_current?.AllowConsole ?? true)" />
                     <span>
                         <span class="ship-connect-cap-label">Also allow the admin console in @request.DisplayName</span>
                         <span class="ship-auth-muted">
@@ -110,7 +124,7 @@
                 </label>
 
                 <label class="ship-connect-cap" for="ship-account">
-                    <input type="checkbox" id="ship-account" name="@DockRoutes.AccountField" checked="@_accountPagesByDefault" />
+                    <input type="checkbox" id="ship-account" name="@DockRoutes.AccountField" checked="@(_current is { } now ? now.AccountPages : _accountPagesByDefault)" />
                     <span>
                         <span class="ship-connect-cap-label">Also allow account and password pages in @request.DisplayName</span>
                         <span class="ship-auth-muted">
@@ -118,7 +132,7 @@
                             admin console too: password resets for others, new and copied users, family accounts and most Settings.
                             SHIP guards their buttons against hidden clicks and asks for an authenticator code before the most
                             sensitive changes there. Pairing, first-run setup and "Wasn't me" links never show inside a portal.
-                            @if (!_accountPagesByDefault)
+                            @if (_current is null && !_accountPagesByDefault)
                             {
                                 <span> It starts off because this portal isn't on SHIP's own site over https.</span>
                             }
@@ -157,17 +171,25 @@
     [SupplyParameterFromQuery(Name = DockProtocol.Pairing.Capabilities)]
     public string? Capabilities { get; set; }
 
+    [SupplyParameterFromQuery(Name = DockRoutes.PermissionsParameter)]
+    public string? Permissions { get; set; }
+
     private DockPairingRequest? _request;
     private string? _problem;
     private string? _refusal;
     private bool _signInAgain;
     private bool _sameSite = true;
     private bool _accountPagesByDefault;
+
+    // A host already paired: what it may do now, which the form starts from (Dock §10.9). Null for a first pairing.
+    private DockPairing.Approval? _current;
     private string _appHost = string.Empty;
 
     protected override async Task OnInitializedAsync()
     {
-        _request = DockPairingRequest.Read(Marker, HostOrigin, HostName, ReturnUri, State, Capabilities, out _problem);
+        _request = DockPairingRequest.Read(Marker, HostOrigin, HostName, ReturnUri, State, Capabilities, out _problem) is { } read
+            ? read with { Permissions = DockPairingRequest.ReadPermissions(Permissions) }
+            : null;
         if (_request is not { } request)
         {
             return;
@@ -196,8 +218,28 @@
                 AdminErrorCodes.OutsideAllowedNetworks => ShipText.OutsideAllowedNetworks,
                 _ => ShipText.Describe(errorCode),
             };
+            return;
         }
+
+        // Re-approval starts from the host's current approval, never from the defaults, so Allow can't quietly widen it.
+        // Not knowing whether it's paired is never "it isn't".
+        var (known, current) = await Pairing.CurrentAsync(user, request.Origin, CancellationToken.None);
+        if (!known)
+        {
+            _refusal = "SHIP couldn't read which portals are paired now, so it can't show this safely. Try again in a moment, or check Settings, Docking.";
+            return;
+        }
+
+        _current = current;
     }
+
+    // A feature the host will delegate to the frame, in words; one SHIP doesn't know is shown as it came (as text).
+    private static string PermissionLabel(string token) => token switch
+    {
+        DockProtocol.Permissions.ClipboardWrite => "Copy to clipboard",
+        "publickey-credentials-get" => "Passkeys",
+        _ => token,
+    };
 
     // What each capability lets the portal do, and what SHIP shares with it for that.
     private static (string Label, string Shares) Describe(string token) => token switch

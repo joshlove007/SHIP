@@ -309,6 +309,72 @@ public class FramedAccountTests
         Assert.Equal("'none'", AncestorsOf(ancestors.ContentSecurityPolicyFor("/password")));
     }
 
+    [Fact]
+    public async Task Re_approving_a_paired_host_starts_from_what_it_may_do_now_and_a_denial_keeps_it()
+    {
+        const string paired = """
+            { "Admin": { "Group": "SHIP Admins" },
+              "Dock": { "Hosts": [ { "Origin": "https://homepage.example.com", "Name": "HomePort", "Capabilities": [ "theme", "sections" ],
+                "Search": "Pages", "AllowConsole": false, "AccountPages": true } ] } }
+            """;
+        var file = new InMemoryPolicyFile(paired);
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        using var browser = await DockPortalTests.SignInAsync(portal);
+        var query = DockPortalTests.PairingQuery(capabilities: "theme sections search") + "&permissions=clipboard-write%20made-up-1%20Bad%3Cb%3E";
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
+        using var denied = await DockPortalTests.AnswerAsync(browser, query, DockRoutes.Deny, "theme", "search", "+console");
+        var afterDenial = file.Read();
+        using var narrowed = await DockPortalTests.AnswerAsync(browser, query, DockRoutes.Allow, "theme");
+
+        Assert.Contains("already paired", page, StringComparison.Ordinal);
+        Assert.Contains("id=\"ship-cap-theme\" name=\"approve\" value=\"theme\" checked", page, StringComparison.Ordinal);
+        Assert.Contains("id=\"ship-cap-sections\" name=\"approve\" value=\"sections\" checked", page, StringComparison.Ordinal);
+        // Newly asked for: not decided before, so it starts unticked.
+        Assert.DoesNotContain("value=\"search\" checked", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"ship-cap-directory\" name=\"directory\" checked", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"ship-console\" name=\"console\" checked", page, StringComparison.Ordinal);
+        Assert.Contains("id=\"ship-account\" name=\"account\" checked", page, StringComparison.Ordinal);
+        // The features the portal will delegate are shown, never sent back; malformed tokens are dropped.
+        Assert.Contains("This portal will also let SHIP's frame use: Copy to clipboard, made-up-1.", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("Bad<b>", page, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.SeeOther, denied.StatusCode);
+        Assert.Equal(paired, afterDenial);
+        Assert.Equal(HttpStatusCode.SeeOther, narrowed.StatusCode);
+        Assert.DoesNotContain("permissions", narrowed.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        var host = Assert.Single(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray())!;
+        Assert.Equal("""["theme"]""", host["Capabilities"]!.ToJsonString());
+        Assert.False((bool)host["AllowConsole"]!);
+        Assert.False((bool)host["AccountPages"]!);
+    }
+
+    [Fact]
+    public async Task A_page_that_doesnt_say_its_for_a_frame_never_lets_a_host_frame_the_password_or_admin_password_pages()
+    {
+        await using var portal = await StartAsync();
+        using var client = portal.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        var ancestors = portal.Factory.Services.GetRequiredService<FrameAncestors>();
+
+        using var forgot = await client.GetAsync(new Uri("/forgot", UriKind.Relative), Ct);
+        using var family = await client.GetAsync(new Uri("/admin/family", UriKind.Relative), Ct);
+
+        Assert.Equal("'none'", AncestorsOf(Assert.Single(forgot.Headers.GetValues("Content-Security-Policy"))));
+        Assert.Equal("'self'", AncestorsOf(Assert.Single(family.Headers.GetValues("Content-Security-Policy"))));
+        Assert.Equal("'self'", AncestorsOf(ancestors.Decide("/settings/Mail", Both, nested: false).ContentSecurityPolicy));
+        // Everything else is as before.
+        Assert.Equal($"'self' {Account} {Both} {Console} {Plain}", AncestorsOf(ancestors.Decide("/me", null, nested: false).ContentSecurityPolicy));
+        Assert.Equal($"'self' {Both} {Console}", AncestorsOf(ancestors.Decide(UserPath, null, nested: false).ContentSecurityPolicy));
+    }
+
+    [Theory]
+    [InlineData("clipboard-write", new[] { "clipboard-write" })]
+    [InlineData("clipboard-write  clipboard-write publickey-credentials-get", new[] { "clipboard-write", "publickey-credentials-get" })]
+    [InlineData("Clipboard-Write -x x_y 9abc ok-1", new[] { "ok-1" })]
+    [InlineData("", new string[0])]
+    [InlineData(null, new string[0])]
+    public void Pairing_permissions_keep_only_well_formed_tokens(string? permissions, string[] expected) =>
+        Assert.Equal(expected, DockPairingRequest.ReadPermissions(permissions));
+
     [Theory]
     [InlineData("https://home.example.com", "ship.example.com", true)]
     [InlineData("https://homepage.josh-nas.com", "ship.josh-nas.com", true)]

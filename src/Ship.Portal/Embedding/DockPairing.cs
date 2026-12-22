@@ -48,6 +48,37 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
         }, cancellationToken);
     }
 
+    /// <summary>What a paired host may do now, as stored in the policy.</summary>
+    public sealed record Approval(IReadOnlyList<string> Capabilities, bool DirectorySearch, bool AllowConsole, bool AccountPages);
+
+    /// <summary>
+    /// The host's current approval, read now (as the admin) for re-approval in place (Dock §10.9): Read is false when the
+    /// section can't be read, so the caller can't tell whether the host is paired; Approval is null when it isn't. Anything
+    /// but a JSON true is off, and only capabilities written as text count.
+    /// </summary>
+    public async Task<(bool Read, Approval? Approval)> CurrentAsync(ClaimsPrincipal user, string origin, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        var read = await settings.GetAsync(user, Section, cancellationToken);
+        if (read.Value?.Details.FirstOrDefault(section => section.Key == Section) is not { CanSave: true } section)
+        {
+            return (false, null);
+        }
+
+        if (Current(section).FirstOrDefault(host => IsOrigin(host, origin)) is not { } entry)
+        {
+            return (true, null);
+        }
+
+        static bool IsTrue(JsonNode? node) => node is JsonValue value && value.GetValueKind() == JsonValueKind.True;
+        IReadOnlyList<string> capabilities = Field(entry, "Capabilities") is JsonArray list
+            ? [.. list.OfType<JsonValue>().Where(value => value.GetValueKind() == JsonValueKind.String).Select(value => value.GetValue<string>())]
+            : [];
+        var search = Field(entry, "Search") is JsonValue scope && scope.TryGetValue<string>(out var text) &&
+                     string.Equals(text, "PagesAndDirectory", StringComparison.OrdinalIgnoreCase);
+        return (true, new Approval(capabilities, search, IsTrue(Field(entry, "AllowConsole")), IsTrue(Field(entry, "AccountPages"))));
+    }
+
     /// <summary>Removes the host; saved (with nothing to do) when it wasn't paired.</summary>
     public Task<Outcome> UnpairAsync(ClaimsPrincipal user, string origin, CancellationToken cancellationToken) =>
         ChangeAsync(user, list => list.RemoveAll(host => IsOrigin(host, origin)) > 0, cancellationToken);

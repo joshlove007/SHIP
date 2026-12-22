@@ -5118,6 +5118,21 @@ html[data-ship-host-theme] .ship-framed-theme {
   display: none;
 }
 
+/* Docked (a Dock host welcomed the page and shows SHIP's sections, Dock 1.1 §2.8): SHIP sits on the host's own surface, so
+   the page itself is transparent while cards, dialogs and menus keep their own backgrounds for contrast, and the spacing
+   is compact, using the frame's width rather than SHIP's own page width. */
+html[data-ship-host],
+html[data-ship-host] body,
+html[data-ship-host] .mud-layout,
+html[data-ship-host] .ship-framed .mud-main-content {
+  background: transparent !important;
+}
+
+html[data-ship-host] .ship-main-container {
+  max-width: 1600px;
+  padding: .75rem 1rem 1rem !important;
+}
+
 /* Docked in a portal allowed the account and password pages (frame.js sets data-ship-docked after its welcome): SHIP is part
    of the portal, so its own ways out ("Open in a new tab", its app tiles) go, and Sign out moves onto My profile. */
 html[data-ship-docked] [data-ship-docked-hide] {

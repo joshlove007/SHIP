@@ -47,6 +47,11 @@ It's off until you pair a portal.
    8021 in the portal's log), and sends you back to HomePort, which checks that SHIP really lets it frame SHIP before it
    creates the tab.
 
+If HomePort asks to connect again (for example after an update that asks for more), SHIP's page starts from what HomePort
+may do now: what it already had stays ticked, anything new starts unticked, and **Cancel** leaves the pairing as it was.
+HomePort may also list the browser features it lets SHIP's frame use (such as copying to the clipboard); SHIP shows them
+for information.
+
 You can change both choices later per portal in **Settings, Docking** (under Paired portals: **Allow the admin console**
 and **Account and password pages**). Turning the account and password pages on or off is recorded (events 8026 and 8027
 in the portal's log). Portals paired before this choice existed start with it off.
@@ -89,8 +94,8 @@ Directory admin (the admin group and allowed networks), Sign in with Microsoft, 
 General (the site and its home portal link), Notifications (the address emails link to), the broker or Direct LDAP
 connection, and Import from PWM.
 
-Passkeys (planned) would make sign-in phishing-resistant on top of this. SHIP doesn't use them yet, so it doesn't ask
-the portal for `publickey-credentials-get` either.
+Passkeys (planned) make sign-in phishing-resistant on top of this; the iframe's `allow` already lists
+`publickey-credentials-get` for that.
 
 ## The iframe
 
@@ -99,7 +104,7 @@ HomePort sets this up itself. For another portal, frame SHIP like this:
 ```html
 <iframe src="https://ship.example.com/" name="dock-v1" referrerpolicy="no-referrer"
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"
-        allow="clipboard-write"></iframe>
+        allow="clipboard-write; publickey-credentials-get"></iframe>
 ```
 
 - `allow-popups` and `allow-popups-to-escape-sandbox` are needed for the sign-in and password windows.

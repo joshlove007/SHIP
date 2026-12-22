@@ -81,7 +81,7 @@ internal sealed class FrameAncestors
     /// <summary>Waits briefly for a current list of paired hosts, for a page about to be framed.</summary>
     public Task EnsureFreshAsync(CancellationToken cancellationToken) => _hosts.EnsureFreshAsync(TimeSpan.FromSeconds(2), cancellationToken);
 
-    /// <summary>The policy for the page at <paramref name="path"/> when nothing says which host shows it.</summary>
+    /// <summary>The policy a frame gets for the page at <paramref name="path"/> when nothing says which host shows it.</summary>
     public string ContentSecurityPolicyFor(string path) => Decide(path, null).ContentSecurityPolicy;
 
     /// <summary>
@@ -91,18 +91,33 @@ internal sealed class FrameAncestors
     public FrameDecision DecideFor(Microsoft.AspNetCore.Http.HttpRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var hint = FramePaths.IsNested(request) &&
-                   string.Equals(request.Headers["Sec-Fetch-Site"].ToString(), "same-origin", StringComparison.OrdinalIgnoreCase)
+        var nested = FramePaths.IsNested(request);
+        var hint = nested && string.Equals(request.Headers["Sec-Fetch-Site"].ToString(), "same-origin", StringComparison.OrdinalIgnoreCase)
             ? HintOf(request.Cookies[HostHintCookie])
             : null;
-        return Decide(request.Path.Value ?? "/", hint);
+        return Decide(request.Path.Value ?? "/", hint, nested);
     }
 
-    /// <summary>The decision for the page at <paramref name="path"/>, shown by <paramref name="hint"/> when that's a host allowed it.</summary>
-    internal FrameDecision Decide(string path, string? hint)
+    /// <summary>
+    /// The decision for the page at <paramref name="path"/>, shown by <paramref name="hint"/> when that's a host allowed it.
+    /// A request that doesn't say it's for a frame (<paramref name="nested"/> false: a top-level load, or a browser that sends
+    /// no Sec-Fetch-Dest) never lets a host frame the pages that take a password or set someone else's: without the header
+    /// the page wouldn't know it's framed, so it would show without the click guard and step-up.
+    /// </summary>
+    internal FrameDecision Decide(string path, string? hint, bool nested = true)
     {
         var current = Current;
         var page = FramePaths.ClassOf(path);
+        if (!nested && page is FrameClass.Account)
+        {
+            return new FrameDecision(current.None);
+        }
+
+        if (!nested && page is FrameClass.AccountConsole)
+        {
+            return new FrameDecision(current.SelfOnly);
+        }
+
         switch (page)
         {
             // Pairing and the sign-in endpoints: never in a frame, not even SHIP's own (Dock §13.3).

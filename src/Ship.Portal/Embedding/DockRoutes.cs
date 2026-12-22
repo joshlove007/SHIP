@@ -21,6 +21,9 @@ internal static class DockRoutes
 
     /// <summary>One checkbox per capability the admin approves (its value is the token).</summary>
     public const string ApproveField = "approve";
+
+    /// <summary>The pairing URL's optional list of browser features the host will delegate to the frame (Dock 1.1 §10).</summary>
+    public const string PermissionsParameter = "permissions";
     public const string DirectoryField = "directory";
 
     /// <summary>
