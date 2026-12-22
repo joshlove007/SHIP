@@ -2,6 +2,7 @@ using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using Ship.Broker.Core;
+using Sessions = Ship.Broker.Core.Sessions;
 
 namespace Ship.Broker;
 
@@ -20,12 +21,25 @@ internal static class ProtectedFile
     /// saves of the same file at once never share one). The folder must already exist.
     /// </summary>
     public static void Save(string path, byte[] plain, byte[] entropy) =>
-        StagedFile.Write(
-            path,
-            ProtectedData.Protect(plain, entropy, DataProtectionScope.LocalMachine),
-            // Created with its final permissions, so it is never readable by others, even briefly.
-            staging => new FileInfo(staging).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, CreateSecurity()),
-            saved => new FileInfo(saved).SetAccessControl(CreateSecurity()));
+        StagedFile.Write(path, ProtectedData.Protect(plain, entropy, DataProtectionScope.LocalMachine), CreateNew, Secure);
+
+    /// <summary>
+    /// How <see cref="Sessions.TicketKeyFile"/> keeps a file the same way: encrypted with DPAPI for this machine and
+    /// <paramref name="entropy"/>, created with SYSTEM and Administrators only.
+    /// </summary>
+    public static Sessions.TicketKeyFileStorage Storage(string path, byte[] entropy) => new(path)
+    {
+        Protect = plain => ProtectedData.Protect(plain, entropy, DataProtectionScope.LocalMachine),
+        Unprotect = stored => ProtectedData.Unprotect(stored, entropy, DataProtectionScope.LocalMachine),
+        CreateFile = CreateNew,
+        Secure = Secure,
+    };
+
+    // Created with its final permissions, so it is never readable by others, even briefly.
+    private static FileStream CreateNew(string path) =>
+        new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, CreateSecurity());
+
+    private static void Secure(string path) => new FileInfo(path).SetAccessControl(CreateSecurity());
 
     private static FileSecurity CreateSecurity()
     {

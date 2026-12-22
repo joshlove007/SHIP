@@ -109,8 +109,9 @@ There is no shared secret. Each side has its own key pair and pins the other sid
 2. **Normal operation.** The broker opens the connection *outbound* (WebSocket over mutual TLS) to a LAN-only port on the
    portal and keeps it open. The DC needs no new inbound firewall rule. Both sides check the pinned fingerprints.
 3. **Requests.** Every request has an id, an issued-at time and an expiry; the broker rejects replays and stale requests.
-   Requests carry the user's proof, which the broker verifies itself. Session tickets are signed by the broker's key, bound
-   to the user's SID and to the portal session, and short-lived.
+   Requests carry the user's proof, which the broker verifies itself. Session tickets are signed by the broker's key (kept in
+   `ticket-key.bin` on the DC, DPAPI and SYSTEM and Administrators only, so restarts don't sign anyone out), bound to the
+   user's SID and to the portal session, and short-lived.
 
 What the portal's own channel key is worth to a thief: the ability to impersonate the portal *to the broker*, which only
 lets them ask, and asking still needs proof. Broker software updates are never pushed by the portal.

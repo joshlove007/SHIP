@@ -188,6 +188,12 @@ Beyond:
       and a "Finish setting up SHIP" card on Home. Setup needs no code from the home network (`Ship__Setup__RequireCode`,
       3410), offers Install it for me first, and finds the domain controller by DNS SRV and a /24 scan (3411, 3412).
       Still to come: the other C46 household extras (kid accounts are C47)
+- [~] S3 Sessions survive broker restarts and upgrades: the ticket key is kept in `ticket-key.bin` (DPAPI, SYSTEM and
+      Administrators only; direct LDAP: the portal's key folder) with a current and a previous key,
+      `ship-broker sessions rotate-key` (twice signs everyone out), `Sessions:PersistentKey=false` for memory only, a damaged
+      file set aside as `.bad-<time>`, events 5230 to 5234. The upgrade that brings it signs everyone out once
+- [~] S2 Ticket v2 (`t2.`): records `amr` (`pwd`, `otp`, `mfa`), the objectGUID and when a second factor was proven, and the
+      portal keeps them as session claims for step-up and the OIDC provider (still to build); `t1.` is read for one release
 
 ## Known issues (from review)
 
@@ -298,6 +304,9 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Recovery email confirmation: code mail arrives at the new address, otherMailbox written as the user (and with
       BrokerWritableAttributes), old-address notice, registration with a confirmed address
 - [ ] PWM import with the real PwmConfiguration.xml: preview, import, then recovery with imported questions and pwmResponseSet answers; `import-pwm --dry-run` on the DC
+- [ ] Session ticket key: `ticket-key.bin` created by the service with SYSTEM and Administrators only, sessions surviving a
+      service restart and an upgrade, `sessions rotate-key` from an elevated window picked up within 5 seconds (5231),
+      twice signing everyone out, no `ticket-key.bin.lock` left behind, the data folder still trusted at the next start
 - [ ] Authenticator apps: broker write of pwmOtpSecret and admin reset as the admin, allowedAttributesEffective check as the
       user (SELF write on pwmOtpSecret refuses sign-in), DPAPI key and files under ProgramData, PWM-written pwmOtpSecret
       values (JSON with recovery codes) signing in, Entra amr=mfa skip, forced set-up after the deadline
@@ -400,6 +409,7 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Issue #12: retire PWM (confidential flag on pwm* attributes, remove pwm account and container, rotate noreply)
 - [ ] Re-enter the SMTP password on the demo broker after Settings lands (new endpoint binding)
 - [ ] Tear down the live demo on WIN25VM01 when Josh is done
+- [ ] Stop reading `t1.` session tickets in the release after S2 (SessionTicketService.PrefixV1)
 - [ ] Offer the Renew-Certificate.ps1 fix (re-apply MailPlus package certificate assignments)
 - [ ] Install it for me: find DCs through DNS SRV records; create the KDS root key and the SHIP-SelfService gMSA in the
       same step; offer remote upgrades from the broker update notice

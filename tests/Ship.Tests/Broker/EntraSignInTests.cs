@@ -437,6 +437,12 @@ public class EntraSignInTests
 
         Assert.Equal(challenged, result.SecondFactor is not null);
         Assert.Equal(challenged, result.Ticket.Length == 0);
+        if (!challenged)
+        {
+            // Microsoft's MFA is the second factor the ticket records, proven when Entra says the user signed in.
+            Assert.Equal(["pwd", "mfa"], result.Amr);
+            Assert.Equal(_time.GetUtcNow().AddMinutes(-1), result.MfaAt);
+        }
     }
 
     [Theory]

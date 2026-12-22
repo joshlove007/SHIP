@@ -301,6 +301,22 @@ public class AuthenticatorTests
     }
 
     [Fact]
+    public async Task The_ticket_records_the_code_as_a_second_factor_and_when_it_was_given()
+    {
+        var passwordOnly = (await PasswordSignInAsync()).PayloadAs<SignInResult>()!;
+        Assert.Equal(["pwd"], passwordOnly.Amr);
+        Assert.Null(passwordOnly.MfaAt);
+        var (secret, _) = await EnrollJoshAsync();
+
+        var challenge = (await PasswordSignInAsync()).PayloadAs<SignInResult>()!.SecondFactor!.Token;
+        _time.Advance(TimeSpan.FromSeconds(20));
+        var finished = (await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(challenge, PortalSession, CodeFor(secret)))).PayloadAs<SignInResult>()!;
+
+        Assert.Equal(["pwd", "otp", "mfa"], finished.Amr);
+        Assert.Equal(_time.GetUtcNow(), finished.MfaAt);
+    }
+
+    [Fact]
     public async Task A_recovery_code_finishes_a_sign_in_once()
     {
         var (_, codes) = await EnrollJoshAsync();

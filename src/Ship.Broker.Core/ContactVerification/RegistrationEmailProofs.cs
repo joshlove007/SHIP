@@ -19,15 +19,14 @@ public sealed class RegistrationEmailProofs
     private const int MaxProofLength = 256;
     internal const int MaxTracked = 100_000;
 
-    private readonly byte[] _key;
+    private readonly ITicketKey _key;
     private readonly TimeProvider _timeProvider;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, (DateTimeOffset ExpiresAt, bool Spent)> _claimed = new(StringComparer.Ordinal);
 
     public RegistrationEmailProofs(ITicketKey key, TimeProvider timeProvider)
     {
-        ArgumentNullException.ThrowIfNull(key);
-        _key = HMACSHA256.HashData(key.Value.Span, "SHIP registration email proof v1"u8);
+        _key = key ?? throw new ArgumentNullException(nameof(key));
         _timeProvider = timeProvider;
     }
 
@@ -38,7 +37,7 @@ public sealed class RegistrationEmailProofs
         var id = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16));
         var seconds = (_timeProvider.GetUtcNow() + Lifetime).ToUnixTimeSeconds();
         var body = $"{Prefix}.{id}.{seconds.ToString(CultureInfo.InvariantCulture)}";
-        return ($"{body}.{Base64Url.EncodeToString(Sign(body, portalSessionId, email))}", DateTimeOffset.FromUnixTimeSeconds(seconds));
+        return ($"{body}.{Base64Url.EncodeToString(Sign(_key.Keys.Current.Span, body, portalSessionId, email))}", DateTimeOffset.FromUnixTimeSeconds(seconds));
     }
 
     /// <summary>
@@ -61,7 +60,8 @@ public sealed class RegistrationEmailProofs
 
         try
         {
-            if (!CryptographicOperations.FixedTimeEquals(Base64Url.DecodeFromChars(signature), Sign($"{Prefix}.{id}.{exp}", portalSessionId, email)))
+            var given = Base64Url.DecodeFromChars(signature);
+            if (!_key.Keys.Verifying.Any(key => CryptographicOperations.FixedTimeEquals(given, Sign(key.Span, $"{Prefix}.{id}.{exp}", portalSessionId, email))))
             {
                 return null;
             }
@@ -111,12 +111,13 @@ public sealed class RegistrationEmailProofs
         }
     }
 
-    // The session and the address are hashed into the signature, so the proof itself names neither.
-    private byte[] Sign(string body, string portalSessionId, string email)
+    // The session and the address are hashed into the signature, so the proof itself names neither. A separate key per
+    // purpose, derived from the ticket key.
+    private static byte[] Sign(ReadOnlySpan<byte> ticketKey, string body, string portalSessionId, string email)
     {
         var session = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(portalSessionId)));
         var address = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(email)));
-        return HMACSHA256.HashData(_key, Encoding.UTF8.GetBytes($"{body}\n{session}\n{address}"));
+        return HMACSHA256.HashData(HMACSHA256.HashData(ticketKey, "SHIP registration email proof v1"u8), Encoding.UTF8.GetBytes($"{body}\n{session}\n{address}"));
     }
 
     /// <returns>True if room was made.</returns>
