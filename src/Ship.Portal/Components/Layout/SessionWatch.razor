@@ -1,10 +1,12 @@
 @implements IDisposable
 @inject AuthenticationStateProvider Authentication
 @inject NavigationManager Navigation
+@inject SignInRedirect Redirect
 
 @code {
     // Sends an open page to sign-in as soon as its session ends: signed out elsewhere, after a password change, by an admin,
-    // or when the session timed out. Pages that need a signed-in user would only notice on the next click otherwise.
+    // or when the session timed out. Pages that need a signed-in user would only notice on the next click otherwise. A page
+    // signed out with its own Sign out button is already on its way to the sign-in page (see SignInRedirect).
     private bool _signedIn;
 
     protected override async Task OnInitializedAsync()
@@ -23,7 +25,7 @@
         if (wasSignedIn && !signedIn && RendererInfo.IsInteractive)
         {
             var here = ShipAuthentication.SafeReturnUrl("/" + Navigation.ToBaseRelativePath(Navigation.Uri));
-            Navigation.NavigateTo(ShipAuthentication.SignInPage(BrokerErrorCodes.InvalidSession, here), forceLoad: true);
+            Redirect.Go(ShipAuthentication.SignInPage(BrokerErrorCodes.InvalidSession, here));
         }
     });
 }

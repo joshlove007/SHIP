@@ -71,13 +71,17 @@ public static partial class LockoutQuery
     }
 
     /// <summary>
-    /// The XPath: the four event IDs since <paramref name="from"/>, whose TargetUserName is one of <paramref name="names"/> or
-    /// whose TargetSid (4740 and 4771) or TargetUserSid (4625) is <paramref name="sid"/>. A SID that isn't a domain account's
-    /// is left out.
+    /// The XPath: the four event IDs of the last <paramref name="lookBack"/>, whose TargetUserName is one of
+    /// <paramref name="names"/> or whose TargetSid (4740 and 4771) or TargetUserSid (4625) is <paramref name="sid"/>. A SID
+    /// that isn't a domain account's is left out. Every condition is in the XPath, so the event log service filters and only
+    /// matching events come back. The time is relative (<c>timediff</c>, against the DC's own clock), with
+    /// <see cref="ClockSlack"/> more so a DC whose clock is ahead doesn't miss the oldest events; the caller drops events
+    /// older than the search's start.
     /// </summary>
-    public static string XPath(IReadOnlyList<string> names, string? sid, DateTimeOffset from)
+    public static string XPath(IReadOnlyList<string> names, string? sid, TimeSpan lookBack)
     {
         ArgumentNullException.ThrowIfNull(names);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(lookBack, TimeSpan.Zero);
         var terms = names.Select(Literal).OfType<string>().Select(literal => $"Data[@Name='TargetUserName']={literal}").ToList();
         if (sid is not null && DomainSid().IsMatch(sid))
         {
@@ -92,9 +96,12 @@ public static partial class LockoutQuery
         }
 
         var ids = string.Join(" or ", EventIds.Select(id => string.Create(CultureInfo.InvariantCulture, $"EventID={id}")));
-        var since = from.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
-        return $"*[System[({ids}) and TimeCreated[@SystemTime>='{since}']]] and *[EventData[{string.Join(" or ", terms)}]]";
+        var window = (long)Math.Ceiling((lookBack + ClockSlack).TotalMilliseconds);
+        return string.Create(CultureInfo.InvariantCulture, $"*[System[({ids}) and TimeCreated[timediff(@SystemTime) <= {window}]]] and *[EventData[{string.Join(" or ", terms)}]]");
     }
+
+    /// <summary>How far a DC's clock may be ahead of the broker's (Kerberos allows five minutes).</summary>
+    public static readonly TimeSpan ClockSlack = TimeSpan.FromMinutes(5);
 
     /// <summary>The structured query the event log takes: the XPath on the Security log, escaped for XML.</summary>
     public static string Structured(string xpath)

@@ -221,9 +221,9 @@
                 await _module.DisposeAsync();
             }
         }
-        catch (JSDisconnectedException)
+        catch (Exception e) when (e is JSDisconnectedException or OperationCanceledException)
         {
-            // The browser is gone; nothing to clean up there.
+            // The browser is gone, or going and never answers; nothing to clean up there.
         }
 
         _self?.Dispose();

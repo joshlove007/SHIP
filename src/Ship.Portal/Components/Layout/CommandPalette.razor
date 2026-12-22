@@ -401,9 +401,9 @@
                 await Browser.InvokeVoidAsync("ship.modal.close", false);
             }
         }
-        catch (Exception e) when (e is JSDisconnectedException or JSException)
+        catch (Exception e) when (e is JSDisconnectedException or JSException or OperationCanceledException)
         {
-            // The page is gone anyway.
+            // The page is gone, or on its way and the call times out (signing out ends the page while it leaves).
         }
 
         _self?.Dispose();
