@@ -36,8 +36,11 @@
 
         @if (_entraEnabled)
         {
-            @* A full page load: Blazor's enhanced navigation would fetch() this and the redirect to Microsoft would fail. *@
-            <a class="ship-auth-microsoft" href="@EntraStartUrl" data-enhance-nav="false">
+            @* A full page load: Blazor's enhanced navigation would fetch() this and the redirect to Microsoft would fail. Inside a
+               home portal's frame it opens in a small window instead (Microsoft refuses frames), and the frame carries on to
+               where sign-in leads once that window says it's done (frame.js). *@
+            <a class="ship-auth-microsoft" href="@(Framed ? FramedEntraStartUrl : EntraStartUrl)" data-enhance-nav="false"
+               target="@(Framed ? "_blank" : null)" data-ship-popup="@(Framed ? ReturnUrl : null)" data-ship-popup-kind="@(Framed ? "signin" : null)">
                 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 21 21" aria-hidden="true">
                     <rect x="1" y="1" width="9" height="9" fill="#f25022" />
                     <rect x="11" y="1" width="9" height="9" fill="#7fba00" />
@@ -139,6 +142,16 @@
     private string EntraStartUrl =>
         $"{EntraSignInEndpoints.StartPath}?returnUrl={Uri.EscapeDataString(ReturnUrl)}" +
         (Error is AdminErrorCodes.ReauthenticationRequired or QuestionsErrorCodes.ReauthenticationRequired or AuthenticatorErrorCodes.ReauthenticationRequired or PushChannelErrorCodes.ReauthenticationRequired ? "&reauth=1" : string.Empty);
+
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
+    private bool Framed => Embed?.Framed == true;
+
+    // In a frame the sign-in runs in a popup that ends on the page telling this frame it's done.
+    private string FramedEntraStartUrl =>
+        $"{EntraSignInEndpoints.StartPath}?returnUrl={Uri.EscapeDataString(Ship.Portal.Embedding.DockRoutes.PopupDonePath)}" +
+        (EntraStartUrl.EndsWith("&reauth=1", StringComparison.Ordinal) ? "&reauth=1" : string.Empty);
 
     private const string UnavailableText = "Sign-in is temporarily unavailable. Try again shortly.";
 

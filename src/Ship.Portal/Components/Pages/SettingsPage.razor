@@ -859,6 +859,15 @@
         try
         {
             var result = await SettingsApi.ResetAsync(_user, details.Key, details.Version, CancellationToken.None);
+            if (result.Value is { Saved: true, Section: { } reset })
+            {
+                FramedAudit.Record(Embed, _user, $"reset the {details.Title} settings to their defaults");
+                if (string.Equals(details.Key, DockPairing.Section, StringComparison.Ordinal))
+                {
+                    await RecordDockChangesAsync(details, reset);
+                }
+            }
+
             if (IsStale(generation, details.Key))
             {
                 return;

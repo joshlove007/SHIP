@@ -285,7 +285,7 @@ else
                             @foreach (var state in offered)
                             {
                                 <div>
-                                    <MudButton @ref="_actionButtons[state.Action]" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@ActionIcon(state.Action)" Disabled="@(_busy || !state.Verified)"
+                                    <MudButton @ref="_actionButtons[state.Action]" data-guard="helpdesk" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@ActionIcon(state.Action)" Disabled="@(_busy || !state.Verified)"
                                                OnClick="() => StartAsync(state)">@ActionName(state.Action)</MudButton>
                                     @if (sharedHint is null)
                                     {
@@ -631,7 +631,9 @@ else
         var shown = card.Summary.Id;
         var version = _loadVersion;
         bool StillShown() => version == _loadVersion && Id == shown && Card?.Summary.Id == shown;
-        if ((state.NeedsRecentSignIn && !await EnsureRecentSignInAsync()) || !StillShown())
+        // Inside a home portal's frame, what needs a recent sign-in also needs a code from the operator's authenticator app.
+        if ((state.NeedsRecentSignIn && (!await EnsureRecentSignInAsync() || !await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs))) ||
+            !StillShown())
         {
             return;
         }
@@ -669,6 +671,7 @@ else
         var action = state.Action;
         if (await RunAsync((user, id) => Helpdesk.RunAsync(user, id, action, CancellationToken.None), updated => updated) is { Value: not null })
         {
+            FramedAudit.Record(Embed, (await AuthenticationState).User, $"{ActionName(action).ToLowerInvariant()} for {card.Summary.SamAccountName} at the helpdesk");
             Snackbar.Add(action switch
             {
                 HelpdeskAction.Unlock => "Unlocked. They can sign in again now.",
@@ -742,8 +745,15 @@ else
 
     private async Task ResetAsync()
     {
-        if (Card is not { } card || !CanReset(card) || await OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation, FrameHost, passwordForOthers: true) ||
-            !await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs))
+        if (Card is not { } card || !CanReset(card) || await OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation, FrameHost, passwordForOthers: true))
+        {
+            return;
+        }
+
+        // The code is asked for the user shown now; if the page moved on while it was typed, nothing is sent.
+        var shown = card.Summary.Id;
+        var version = _loadVersion;
+        if (!await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs) || version != _loadVersion || Id != shown || Card?.Summary.Id != shown)
         {
             return;
         }

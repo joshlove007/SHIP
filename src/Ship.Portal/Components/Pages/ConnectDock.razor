@@ -257,11 +257,43 @@
         $"{ShipAuthentication.SignInPath}?error={AdminErrorCodes.ReauthenticationRequired}&returnUrl={Uri.EscapeDataString(request.PagePath)}";
 
     /// <summary>
-    /// Whether "Account and password pages" starts ticked: only for an https host name on the same site as SHIP (a shared
-    /// parent domain). Plain http, an IP address or another site start unticked; the admin may still tick it.
+    /// Whether "Account and password pages" starts ticked: only for an https host name on the same site as SHIP (the same
+    /// registrable domain). Plain http, an IP address, another site, or a site that can't be told apart from a shared
+    /// public suffix start unticked; the admin may still tick it.
     /// </summary>
     internal static bool AccountPagesByDefault(string hostOrigin, string appHost) =>
         Uri.TryCreate(hostOrigin, UriKind.Absolute, out var host) && host.Scheme == Uri.UriSchemeHttps && host.HostNameType == UriHostNameType.Dns &&
-        Uri.CheckHostName(appHost) == UriHostNameType.Dns && host.IdnHost.Contains('.', StringComparison.Ordinal) &&
-        DockOrigin.LooksSameSite(hostOrigin, appHost);
+        Uri.CheckHostName(appHost) == UriHostNameType.Dns &&
+        RegistrableDomain(host.IdnHost) is { } site && site == RegistrableDomain(new Uri($"https://{appHost}/").IdnHost);
+
+    // Suffixes under which unrelated people get names (not the Public Suffix List, but the ones a home lab meets): a name
+    // there needs one more label in common to count as the same site.
+    private static readonly HashSet<string> SharedSuffixes = new(StringComparer.Ordinal)
+    {
+        "github.io", "duckdns.org", "ddns.net", "no-ip.org", "dynv6.net", "freeddns.org", "synology.me", "myds.me", "ts.net",
+        "azurewebsites.net", "herokuapp.com", "netlify.app", "vercel.app", "pages.dev", "workers.dev", "ngrok.io", "ngrok-free.app",
+    };
+
+    // Second-level labels country domains hand out to everyone (example.co.uk, example.com.au).
+    private static readonly HashSet<string> CountrySecondLevels = new(StringComparer.Ordinal)
+    {
+        "co", "com", "net", "org", "gov", "edu", "ac", "ltd", "plc", "sch", "nhs", "mil", "nom", "or", "ne", "go", "gob", "gv",
+        "lg", "nic", "web", "info", "biz", "gen", "int",
+    };
+
+    /// <summary>The name's registrable domain as far as these rules tell (example.com, example.co.uk), or null when it has none.</summary>
+    internal static string? RegistrableDomain(string host)
+    {
+        var labels = host.TrimEnd('.').ToLowerInvariant().Split('.');
+        if (labels.Length < 2 || labels.Any(label => label.Length == 0) || System.Net.IPAddress.TryParse(host, out _))
+        {
+            return null;
+        }
+
+        var suffix = SharedSuffixes.Contains(string.Join('.', labels[^2..])) ||
+                     (labels[^1].Length == 2 && CountrySecondLevels.Contains(labels[^2]))
+            ? 2
+            : 1;
+        return labels.Length > suffix ? string.Join('.', labels[^(suffix + 1)..]) : null;
+    }
 }

@@ -1110,6 +1110,12 @@ else
         {
             var user = await GetUserAsync();
             var result = await Admin.CreateAsync(user, request, CancellationToken.None);
+            // Recorded once it's created, whether or not this form still shows it.
+            if (result.Value is { } made)
+            {
+                await RecordFramedAsync($"created {made.Created.Name}");
+            }
+
             if (formVersion != _formVersion)
             {
                 // The admin moved on to another form; say what happened without touching the one in front of them.
@@ -1124,7 +1130,6 @@ else
 
             if (result.Value is { } created)
             {
-                await RecordFramedAsync($"created {created.Created.Name}");
                 _password = null;
                 _passwordRefusal = null;
                 _created = created;

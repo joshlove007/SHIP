@@ -156,7 +156,8 @@
 
     private async Task BeginSetupAsync()
     {
-        if (!EnsureRecentSignIn())
+        // Setting up a new phone replaces the current app and its recovery codes: in a frame that takes a fresh code from it.
+        if (!EnsureRecentSignIn() || (Status.IsSet && !await StepUp.ConfirmAsync(User, Embed, Dialogs, fresh: true)))
         {
             return;
         }

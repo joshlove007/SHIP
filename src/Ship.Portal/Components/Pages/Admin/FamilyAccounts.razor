@@ -570,6 +570,7 @@ else
             }
 
             DirectoryChanges.Notify();
+            await RecordFramedAsync($"created the kid's account {created.Created.Name}");
             // The account exists from here on: what follows can only add to it, and says so when it doesn't.
             var notes = new List<string>();
             if (draft.Parents.Count > 0)

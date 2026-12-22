@@ -8,6 +8,8 @@
 @inject ISnackbar Snackbar
 @inject TimeProvider Time
 @inject FramedAuditor FramedAudit
+@inject FramedStepUp StepUp
+@inject IDialogService Dialogs
 
 <MudPaper Class="pa-6 ship-card" Outlined="true" id="questions">
     <div class="ship-card-header">
@@ -247,6 +249,12 @@
                 await focus();
             }
 
+            return;
+        }
+
+        // Inside a home portal's frame, a code from the authenticator app too (saving needs a recent sign-in).
+        if (!await StepUp.ConfirmAsync(User, Embed, Dialogs))
+        {
             return;
         }
 

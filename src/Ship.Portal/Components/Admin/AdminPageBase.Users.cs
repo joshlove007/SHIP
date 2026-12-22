@@ -77,6 +77,7 @@ public abstract partial class AdminPageBase
                 { x => x.User, user },
                 { x => x.Policy, policy },
                 { x => x.Principal, principal },
+                { x => x.StillAllowed, Frame?.Framed == true ? () => Common.OwnWindowDialog.SetsPasswordsHere(Frame, FrameHost) : null },
             },
             new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
         if (await dialog.Result is not { Canceled: false, Data: ResetPasswordDialog.Outcome outcome })
@@ -84,7 +85,12 @@ public abstract partial class AdminPageBase
             return null;
         }
 
-        await RecordFramedAsync($"reset the password of {user.Summary.SamAccountName}");
+        // Only a password that changed is recorded: the dialog also closes on a refusal the page has to handle.
+        if (outcome.Receipt)
+        {
+            await RecordFramedAsync($"reset the password of {user.Summary.SamAccountName}");
+        }
+
         return outcome;
     }
 }

@@ -518,6 +518,13 @@ public class DockScriptTests
             assert.strictEqual(other.document.documentElement.dataset.shipDocked, undefined);
             assert.strictEqual(other.document.cookie, 'ship-frame-host=https%3A%2F%2Fother.example.com; Path=/; SameSite=Strict');
 
+            // A set-password link's token is in the fragment, and goes along.
+            const linked = accountPage({ pathname: '/in-own-window', search: '?page=%2Fset-password', hash: '#t=abc',
+              elements: { '[data-ship-frame-check]': { dataset: { shipFrameCheck: 'account', shipFramePage: '/set-password' } } } });
+            tick(0);
+            linked.send(welcome(['sections']));
+            assert.strictEqual(linked.location.replaced, '/set-password#t=abc');
+
             // Firefox without a welcome: the host isn't known, so a password page never loads on a guess.
             const unknown = accountPage({ pathname: '/in-own-window', elements: check });
             tick(5000);

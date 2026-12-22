@@ -244,7 +244,8 @@
     if (page === `${location.pathname}${location.search}`) {
       location.reload();
     } else {
-      location.replace(page);
+      // The fragment goes along: a set-password link carries its token there.
+      location.replace(`${page}${location.hash || ''}`);
     }
 
     return true;
