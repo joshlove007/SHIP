@@ -331,16 +331,7 @@
         }
 
         var typed = _password;
-        await RunAsync(kid, async (user, ct) =>
-        {
-            var result = await Family.ResetPasswordAsync(user, kid.Id, typed, asAdmin: false, ct);
-            if (result.Value is not null)
-            {
-                FramedAudit.Record(Embed, user, $"set the password of their kid {kid.DisplayName}");
-            }
-
-            return result;
-        }, $"{kid.DisplayName}'s password is set. Tell them in person.", result =>
+        await RunAsync(kid, (user, ct) => Family.ResetPasswordAsync(user, kid.Id, typed, asAdmin: false, ct), $"{kid.DisplayName}'s password is set. Tell them in person.", result =>
         {
             if (result.ErrorCode is PasswordQualityErrorCodes.NotAllowed or PasswordQualityErrorCodes.Warning && result.PasswordProblems is { Count: > 0 } problems)
             {
@@ -391,6 +382,12 @@
         {
             var user = (await AuthenticationState).User;
             var result = await change(user, CancellationToken.None);
+            // Recorded once it's done, even if the list was loaded again meanwhile.
+            if (result.Value is not null)
+            {
+                FramedAudit.Record(Embed, user, $"My family: {success}");
+            }
+
             if (generation != _generation || View is not { } view)
             {
                 return;

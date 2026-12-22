@@ -27,6 +27,12 @@ internal sealed class FrameHost(DockHosts hosts, FrameAncestors ancestors)
     /// <summary>The welcoming host is allowed the admin console now.</summary>
     public bool Console => _welcomed is { } origin && ancestors.ConsoleOrigins.Contains(origin, StringComparer.Ordinal);
 
+    /// <summary>
+    /// Whether the host may still show the admin console now: the known host (the CSP's, else the welcome's) is still allowed
+    /// it, or, while no host is known (a portal that sends no welcome), some host still is, as the page's CSP required.
+    /// </summary>
+    public bool StillConsole => Origin is { } origin ? ancestors.ConsoleOrigins.Contains(origin, StringComparer.Ordinal) : ancestors.ConsoleOrigins.Count > 0;
+
     /// <summary>The welcoming host is allowed the account and password pages now.</summary>
     public bool AccountPages => _welcomed is { } origin && ancestors.AccountOrigins.Contains(origin, StringComparer.Ordinal);
 

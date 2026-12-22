@@ -416,12 +416,12 @@ else
                 string.Equals(user.Summary.Sid, _ownSid, StringComparison.OrdinalIgnoreCase)
                     ? "You'll be signed out of SHIP on every device, this one too, and will need to sign in again. Your password doesn't change."
                     : $"{user.Summary.DisplayName} will be signed out of SHIP on every device and will need to sign in again. Their password doesn't change.",
-                yesText: "Sign out all sessions", cancelText: "Cancel") != true)
+                yesText: "Sign out all sessions", cancelText: "Cancel") != true || !await ConfirmAgainAsync(stepUp: user.Summary.IsProtected))
         {
             return;
         }
 
-        await RunAsync(user.Summary.Id, principal => Admin.SignOutSessionsAsync(principal, user.Summary.Id, CancellationToken.None),
+        await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.SignOutSessionsAsync(principal, user.Summary.Id, CancellationToken.None), $"signed {user.Summary.SamAccountName} out of SHIP everywhere"),
             $"{user.Summary.DisplayName} is signed out of SHIP everywhere.");
     }
 
@@ -584,12 +584,12 @@ else
             await Dialogs.ShowMessageBoxAsync(
                 "Clear security questions?",
                 $"{user.Summary.DisplayName}'s security answers will be deleted. They won't be able to reset a forgotten password with security questions until they set them up again in My profile.",
-                yesText: "Clear", cancelText: "Cancel") != true)
+                yesText: "Clear", cancelText: "Cancel") != true || !await ConfirmAgainAsync(stepUp: true))
         {
             return;
         }
 
-        await RunAsync(user.Summary.Id, principal => Admin.ClearQuestionsAsync(principal, user.Summary.Id, CancellationToken.None),
+        await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.ClearQuestionsAsync(principal, user.Summary.Id, CancellationToken.None), $"cleared the security questions of {user.Summary.SamAccountName}"),
             $"{user.Summary.DisplayName}'s security questions were cleared.");
     }
 
@@ -601,12 +601,12 @@ else
             await Dialogs.ShowMessageBoxAsync(
                 "Reset authenticator app?",
                 $"{user.Summary.DisplayName}'s authenticator app and recovery codes will be removed, for example after a lost phone. They set up a new one in My profile, or while signing in if your organization requires one.",
-                yesText: "Reset", cancelText: "Cancel") != true)
+                yesText: "Reset", cancelText: "Cancel") != true || !await ConfirmAgainAsync(stepUp: true))
         {
             return;
         }
 
-        await RunAsync(user.Summary.Id, principal => Admin.ResetAuthenticatorAsync(principal, user.Summary.Id, CancellationToken.None),
+        await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.ResetAuthenticatorAsync(principal, user.Summary.Id, CancellationToken.None), $"reset the authenticator app of {user.Summary.SamAccountName}"),
             $"{user.Summary.DisplayName}'s authenticator app was reset.");
     }
 

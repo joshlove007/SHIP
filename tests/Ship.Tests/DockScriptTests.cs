@@ -653,7 +653,7 @@ public class DockScriptTests
         RunInNode(GuardPage + """
             now = 0;
             const page = makeGuard();
-            assert.strictEqual(JSON.stringify(page.observers[0].options), JSON.stringify({ trackVisibility: true, delay: 100, threshold: [0, 1] }));
+            assert.strictEqual(JSON.stringify(page.observers[0].options), JSON.stringify({ trackVisibility: true, delay: 100, threshold: [0, 0.99, 1] }));
             assert.ok(page.observers[0].targets.length === 2 && page.observers[0].targets[0] === page.button);
             assert.ok(page.listeners.click[0].capture, 'before Blazor, in the capturing phase');
 
@@ -665,7 +665,7 @@ public class DockScriptTests
             assert.strictEqual(note.className, 'ship-guard-note');
             assert.strictEqual(note.hidden, false);
 
-            page.seen({ isVisible: true, isIntersecting: true });
+            page.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
             now = 400;
             assert.strictEqual(page.click(), false, 'shown for less than half a second');
             now = 500;
@@ -677,11 +677,24 @@ public class DockScriptTests
             page.document.focused = true;
             assert.strictEqual(page.click(page.other), true, 'buttons without data-guard are left alone');
 
+            // Clipped by the portal to part of the button: blocked however long it stays that way, even when nothing covers it.
+            page.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 0.01 });
+            now = 3000;
+            assert.strictEqual(page.click(), false, 'a sliver of the button');
+            page.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 0.98 });
+            now = 4000;
+            assert.strictEqual(page.click(), false, 'most of it is still not all of it');
+            page.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 0.995 });
+            now = 4499;
+            assert.strictEqual(page.click(), false, 'and the half second starts when it\'s whole');
+            now = 4500;
+            assert.strictEqual(page.click(), true, 'sub-pixel rounding still counts as whole');
+
             // Covered by the portal (or faded, or transformed): blocked however long it stays that way.
-            page.seen({ isVisible: false, isIntersecting: true });
+            page.seen({ isVisible: false, isIntersecting: true, intersectionRatio: 1 });
             now = 5000;
             assert.strictEqual(page.click(), false);
-            page.seen({ isVisible: true, isIntersecting: true });
+            page.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
             now = 5499;
             assert.strictEqual(page.click(), false);
             now = 5500;
@@ -706,7 +719,7 @@ public class DockScriptTests
             (async () => {
               now = 0;
               const v1 = makeGuard({ v2: false });
-              v1.seen({ isIntersecting: true });
+              v1.seen({ isIntersecting: true, intersectionRatio: 1 });
               now = 499;
               assert.strictEqual(v1.click(), false);
               assert.strictEqual(v1.stepUps.length, 0, 'not even asked before it was on screen long enough');
@@ -727,7 +740,10 @@ public class DockScriptTests
               assert.strictEqual(v1.note().textContent, 'Click again to confirm');
 
               assert.strictEqual(v1.click(v1.proof), true, 'a form that proves who\'s there itself isn\'t asked again');
-              v1.seen({ isIntersecting: false });
+              v1.seen({ isIntersecting: true, intersectionRatio: 0.5 });
+              now = 1500;
+              assert.strictEqual(v1.click(), false, 'half the button clipped away');
+              v1.seen({ isIntersecting: false, intersectionRatio: 0 });
               now = 2000;
               assert.strictEqual(v1.click(), false, 'scrolled out of sight');
 
@@ -742,14 +758,14 @@ public class DockScriptTests
 
               now = 0;
               const signedOut = makeGuard({ v2: false, signedIn: 'false' });
-              signedOut.seen({ isIntersecting: true });
+              signedOut.seen({ isIntersecting: true, intersectionRatio: 1 });
               now = 500;
               assert.strictEqual(signedOut.click(), true, 'nobody signed in: registration\'s email code, for example, isn\'t held');
               assert.strictEqual(signedOut.stepUps.length, 0);
 
               now = 0;
               const chromium = makeGuard();
-              chromium.seen({ isVisible: true, isIntersecting: true });
+              chromium.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
               now = 500;
               assert.strictEqual(chromium.click(), true, 'IntersectionObserver v2 keeps the normal rules');
               assert.strictEqual(chromium.stepUps.length, 0);

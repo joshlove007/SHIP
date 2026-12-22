@@ -59,8 +59,48 @@ public abstract partial class AdminPageBase : ComponentBase
     /// </summary>
     private protected async Task<bool> StillSetsPasswordsHereAsync() => !await RefuseInFrameAsync(passwordForOthers: true);
 
+    /// <summary>
+    /// Right before a change is sent, after its confirmation (which may have stayed open a while): inside a home portal's
+    /// frame, the step-up again when <paramref name="stepUp"/> (it passes at once within its window), and the host may still
+    /// show the console. False, after saying why, when the change mustn't go ahead. Always true outside a frame.
+    /// </summary>
+    private protected async Task<bool> ConfirmAgainAsync(bool stepUp)
+    {
+        if (Embed?.Framed != true)
+        {
+            return true;
+        }
+
+        if (stepUp && !await ConfirmStepUpAsync(await GetUserAsync()))
+        {
+            return false;
+        }
+
+        if (!FrameHost.StillConsole)
+        {
+            Snackbar.Add("This portal can't use SHIP's admin console any more. Open SHIP in its own window to do this.", Severity.Warning);
+            return false;
+        }
+
+        return true;
+    }
+
     /// <summary>Inside a home portal's frame, a code from the admin's authenticator app when the last one is too old (FramedStepUp).</summary>
     private protected Task<bool> ConfirmStepUpAsync(ClaimsPrincipal user) => StepUp.ConfirmAsync(user, Embed, Dialogs);
+
+    /// <summary>The broker call, with event 8028 recorded as soon as it succeeds inside a home portal's frame (even if the page moved on).</summary>
+    private protected async Task<BrokerResult<T>> RecordedAsync<T>(Task<BrokerResult<T>> call, string action)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(call);
+        var result = await call;
+        if (result.Value is not null)
+        {
+            await RecordFramedAsync(action);
+        }
+
+        return result;
+    }
 
     /// <summary>Records a sensitive change made inside a home portal's frame, with the host (event 8028); nothing outside one.</summary>
     private protected async Task RecordFramedAsync(string action) => FramedAudit.Record(Embed, await GetUserAsync(), action);

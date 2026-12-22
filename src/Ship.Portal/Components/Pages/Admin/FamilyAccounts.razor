@@ -662,7 +662,7 @@ else
 
         var picked = await PickAsync($"Parents of {kid.DisplayName}", "Save", [AdminObjectFilter.User], multiple: overview.ParentAttribute != "manager", new HashSet<Guid> { kid.Id });
         // Parents may set the kid's password from My family: inside a frame, changing who they are takes the step-up too.
-        if (picked.Count > 0 && !_busy && await ConfirmStepUpAsync(await GetUserAsync()))
+        if (picked.Count > 0 && !_busy && await ConfirmStepUpAsync(await GetUserAsync()) && await StillSetsPasswordsHereAsync() && !_busy)
         {
             await ChangeAsync(kid, (user, ct) => Family.SetParentsAsync(user, kid.Id, [.. picked.Select(parent => parent.Id)], ct), $"{kid.DisplayName}'s parents are saved.");
         }
@@ -673,7 +673,7 @@ else
     {
         if (_busy || await Dialogs.ShowMessageBoxAsync($"Remove {kid.DisplayName}'s parents?",
                 $"{string.Join(", ", kid.Parents)} won't be linked to {kid.DisplayName} anymore, so they can't manage this account from My family. The account isn't changed otherwise.",
-                yesText: "Remove", cancelText: "Cancel") != true || _busy || !await ConfirmStepUpAsync(await GetUserAsync()) || _busy)
+                yesText: "Remove", cancelText: "Cancel") != true || _busy || !await ConfirmStepUpAsync(await GetUserAsync()) || !await StillSetsPasswordsHereAsync() || _busy)
         {
             return;
         }
@@ -697,6 +697,12 @@ else
         {
             var user = await GetUserAsync();
             var result = await change(user, CancellationToken.None);
+            // Recorded once it's done, even if the list was loaded again meanwhile.
+            if (result.Value is not null)
+            {
+                await RecordFramedAsync($"Family accounts: {success}");
+            }
+
             if (generation != _generation || Overview is not { } overview)
             {
                 return;

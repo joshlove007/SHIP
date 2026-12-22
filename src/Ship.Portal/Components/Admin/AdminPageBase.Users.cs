@@ -25,7 +25,8 @@ public abstract partial class AdminPageBase
         }
 
         var (title, message, yes) = UserCommandPrompt(user.DisplayName, command);
-        return await Dialogs.ShowMessageBoxAsync(title, message, yesText: yes, cancelText: "Cancel") == true;
+        return await Dialogs.ShowMessageBoxAsync(title, message, yesText: yes, cancelText: "Cancel") == true &&
+               await ConfirmAgainAsync(stepUp: user.IsProtected);
     }
 
     private protected async Task<BrokerResult<AdminUserDetails>> RunUserCommandAsync(ClaimsPrincipal principal, Guid id, AdminUserCommand command)

@@ -4,8 +4,9 @@
 // focus, and the button has been visible for at least half a second. Otherwise the click is stopped before Blazor sees it,
 // and "Click again to confirm" appears next to the button. Top-level pages load none of this.
 //
-// Visible means, with IntersectionObserver v2 (trackVisibility, Chromium): not covered, faded or transformed by anything,
-// the portal's page included. Where the browser doesn't have it (Firefox, Safari), only on screen with the tab showing,
+// Visible means the whole button in view (a portal can't clip it to a sliver) and, with IntersectionObserver v2
+// (trackVisibility, Chromium), not covered, faded or transformed by anything, the portal's page included. Where the browser
+// doesn't have v2 (Firefox, Safari), only on screen with the tab showing,
 // which a portal could fake by covering the frame, so there (Dock 1.1 §12.2) the click also waits for the person to
 // confirm it's them: a code from their authenticator app, or their current password (the live page asks, FramedBar). A
 // button whose form already proves who's there (data-guard-proof: a current password, a recovery step, a set-password
@@ -17,6 +18,9 @@
   }
 
   const MIN_VISIBLE_MS = 500;
+  // Fully in view, allowing for sub-pixel rounding; observed as the button crosses into and out of that.
+  const FULL_RATIO = 0.99;
+  const THRESHOLDS = [0, FULL_RATIO, 1];
   const NOTE_MS = 6000;
   const NOTE_TEXT = 'Click again to confirm';
   const STEP_UP_TEXT = 'Confirm it\'s you to go on';
@@ -55,15 +59,17 @@
     const seen = (entries) => {
       for (const entry of entries) {
         const value = state(entry.target);
-        // v2 says whether anything covers, fades or transforms it; v1 only whether it's on screen.
-        value.shown = tracksVisibility && typeof entry.isVisible === 'boolean' ? entry.isVisible : entry.isIntersecting;
+        // v2 says whether anything covers, fades or transforms it; v1 only whether it's on screen. Either way the whole button
+        // must be in view (a sliver of it clipped out by the portal shows no label), with room for sub-pixel rounding.
+        const whole = entry.isIntersecting === true && typeof entry.intersectionRatio === 'number' && entry.intersectionRatio >= FULL_RATIO;
+        value.shown = whole && (tracksVisibility && typeof entry.isVisible === 'boolean' ? entry.isVisible : true);
         settle(value);
       }
     };
     try {
-      observer = new IntersectionObserver(seen, { trackVisibility: true, delay: 100, threshold: [0, 1] });
+      observer = new IntersectionObserver(seen, { trackVisibility: true, delay: 100, threshold: THRESHOLDS });
     } catch {
-      observer = new IntersectionObserver(seen, { threshold: [0, 1] });
+      observer = new IntersectionObserver(seen, { threshold: THRESHOLDS });
     }
   }
 
