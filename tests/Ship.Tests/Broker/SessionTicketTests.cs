@@ -192,6 +192,20 @@ public sealed class TicketKeyFileTests : IDisposable
     }
 
     [Fact]
+    public void A_clock_moved_back_doesnt_hold_off_picking_up_a_rotation()
+    {
+        var clock = new WallAndTicksClock(_time.GetUtcNow());
+        var running = new TicketKeyFile(Storage, clock, new FakeLogger<TicketKeyFile>(_logs));
+        var before = running.Keys.Current.ToArray();
+        NewFile().Rotate();
+
+        clock.Now -= TimeSpan.FromMinutes(5);
+        clock.Ticks += TicketKeyFile.RecheckInterval.Ticks;
+
+        Assert.Equal(before, running.Keys.Previous!.Value.ToArray());
+    }
+
+    [Fact]
     public void A_damaged_file_is_set_aside_not_overwritten_and_a_new_key_signs_everyone_out()
     {
         var (ticket, _, _) = Tickets(NewFile()).Issue(FakeDirectory.Josh, PortalSession, "password");
@@ -271,6 +285,20 @@ public sealed class TicketKeyFileTests : IDisposable
 
         Assert.Equal(persistent, key is TicketKeyFile);
         Assert.Equal(persistent, File.Exists(KeyPath));
+    }
+
+    /// <summary>A clock whose wall time and monotonic timestamp the test moves separately, as when the system clock is set back.</summary>
+    private sealed class WallAndTicksClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+
+        public long Ticks { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => Now;
+
+        public override long GetTimestamp() => Ticks;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
     }
 }
 public class DirectoryTextTests

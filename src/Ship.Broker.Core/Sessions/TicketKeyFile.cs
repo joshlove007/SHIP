@@ -56,7 +56,8 @@ public sealed partial class TicketKeyFile : ITicketKey
     private readonly Lock _gate = new();
     private TicketKeys? _keys;
     private byte[]? _stored;
-    private DateTimeOffset _checkedAt;
+    // A monotonic timestamp, so moving the clock back can't hold off the next look at the file.
+    private long _checkedAt;
     private bool _unreadableLogged;
 
     public TicketKeyFile(TicketKeyFileStorage storage, TimeProvider time, ILogger<TicketKeyFile> logger)
@@ -76,8 +77,8 @@ public sealed partial class TicketKeyFile : ITicketKey
         {
             lock (_gate)
             {
-                var now = _time.GetUtcNow();
-                if (_keys is null || now - _checkedAt >= RecheckInterval)
+                var now = _time.GetTimestamp();
+                if (_keys is null || _time.GetElapsedTime(_checkedAt, now) >= RecheckInterval)
                 {
                     Refresh(now);
                 }
@@ -103,7 +104,7 @@ public sealed partial class TicketKeyFile : ITicketKey
                 var stored = ReadStored();
                 if (stored is null)
                 {
-                    Install(CreateNew(), _time.GetUtcNow());
+                    Install(CreateNew(), _time.GetTimestamp());
                     return false;
                 }
 
@@ -114,13 +115,13 @@ public sealed partial class TicketKeyFile : ITicketKey
 
                 var rotated = Serialize(new TicketKeys(RandomNumberGenerator.GetBytes(TicketKeys.KeyLength), keys.Current));
                 StagedFile.Write(Path, rotated, _storage.CreateFile, _storage.Secure);
-                Install(ReadBack(), _time.GetUtcNow());
+                Install(ReadBack(), _time.GetTimestamp());
                 return true;
             }
         }
     }
 
-    private void Refresh(DateTimeOffset now)
+    private void Refresh(long now)
     {
         try
         {
@@ -230,7 +231,7 @@ public sealed partial class TicketKeyFile : ITicketKey
             : throw new InvalidOperationException($"{Path} can't be read back right after it was written.");
     }
 
-    private void Install((TicketKeys Keys, byte[] Stored) read, DateTimeOffset now)
+    private void Install((TicketKeys Keys, byte[] Stored) read, long now)
     {
         _keys = read.Keys;
         _stored = read.Stored;
