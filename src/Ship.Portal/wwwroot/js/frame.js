@@ -323,8 +323,9 @@
   // target=_blank: a new tab, which tells this frame the same way.
   let popup = null;
   const FINISHED = 'ship-popup-finished';
-  // signedIn: a sign-in popup said it's done, for this frame's sign-in launcher. Only then can being asked to sign in
-  // again mean the browser kept SHIP's session out of the frame.
+  // signedIn: a sign-in popup said it's done, or the person pressed "Finished? Reload" on the sign-in launcher (on a portal
+  // on another site the popup's message can't reach this frame at all). Only then can being asked to sign in again mean
+  // the browser kept SHIP's session out of the frame.
   const finish = (signedIn) => {
     const link = document.querySelector('a[data-ship-popup]');
     const store = memory();
@@ -372,7 +373,7 @@
     const target = event.target instanceof Element ? event.target : null;
     const reload = target && target.closest('[data-ship-popup-reload]');
     if (reload) {
-      finish(false);
+      finish(true);
       return;
     }
 

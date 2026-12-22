@@ -345,6 +345,14 @@ public class DockScriptTests
               elements: { 'a[data-ship-popup][href]': link, '[data-ship-popup-cross-site]': crossSite } });
             assert.strictEqual(crossSite.hidden, false);
 
+            // On a portal on another site no message arrives; "Finished? Reload" on the sign-in launcher counts.
+            const reloadButton = { hidden: false };
+            const cross = docked({ pathname: '/in-own-window', elements: { 'a[data-ship-popup]': link, '[data-ship-popup-reload]': reloadButton } });
+            const reloadTarget = Object.assign(new cross.context.Element(), { closest: (selector) => selector === '[data-ship-popup-reload]' ? reloadButton : null });
+            cross.docListeners.click.forEach((handler) => handler({ button: 0, target: reloadTarget, preventDefault: () => {} }));
+            assert.strictEqual(cross.location.assigned, '/me');
+            assert.notStrictEqual(cross.store.getItem('ship-popup-finished'), null);
+
             // Not after a page that only takes a password (it signs nobody in).
             const quiet = { hidden: true };
             docked({ pathname: '/in-own-window', session: { 'ship-popup-finished': String(now - 5000) },
