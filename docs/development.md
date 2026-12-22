@@ -281,7 +281,7 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   its post reloads the page.
 - **Home portal link:** an optional link back to the home page people came from (Settings › General, `PortalBranding.HomePortal`):
   a home button in the app bar, an item in the account menu and `HomePortalBackButton` on success states. It's a plain
-  same-tab link with `rel="noopener noreferrer"`; SHIP never calls it, and the CSP doesn't change. Keep the wording
+  same-tab link (`target="_top"`, so it leaves a frame too) with `rel="noopener noreferrer"`; SHIP never calls it, and the CSP doesn't change. Keep the wording
   generic ("home portal"), never another product's name. An admin's accent
   must reach 3:1 against the light page (`ShipTheme.IsVisibleAccent`); the theme shades an older saved one until it does,
   and picks white, navy or black for text on it, whichever reaches 4.5:1.

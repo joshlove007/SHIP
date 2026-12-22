@@ -44,10 +44,14 @@ internal sealed record PortalBranding(
             : null;
 }
 
-/// <summary>A plain link back to the home portal: same tab, no referrer, and SHIP never calls it.</summary>
+/// <summary>
+/// A plain link back to the home portal: same tab, no referrer, and SHIP never calls it. When the home portal shows SHIP in
+/// a frame, the link leaves the frame (<see cref="Target"/>) rather than opening the portal inside itself.
+/// </summary>
 public sealed record HomePortalLink(string Url, string Name)
 {
     public const string Rel = "noopener noreferrer";
+    public const string Target = "_top";
 
     public string BackText => $"Back to {Name}";
 }

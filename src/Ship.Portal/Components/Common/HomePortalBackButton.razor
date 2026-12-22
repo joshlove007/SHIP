@@ -1,9 +1,10 @@
 @* "Back to …": the way back to the home portal an admin set in Settings (General), for a page's success state. A plain link
-   in the same tab that sends no referrer; nothing at all when no home portal is set. *@
+   in the same tab (out of the frame, when the home portal shows SHIP in one) that sends no referrer; nothing at all when
+   no home portal is set. *@
 @inject BrandingStore Branding
 
 @if (Branding.Current.HomePortal is { } home)
 {
-    <MudButton Href="@home.Url" Rel="@HomePortalLink.Rel" Variant="Variant.Outlined" Color="Color.Primary" FullWidth="true" Class="mt-3"
+    <MudButton Href="@home.Url" Target="@HomePortalLink.Target" Rel="@HomePortalLink.Rel" Variant="Variant.Outlined" Color="Color.Primary" FullWidth="true" Class="mt-3"
                StartIcon="@Icons.Material.Outlined.Home">@home.BackText</MudButton>
 }

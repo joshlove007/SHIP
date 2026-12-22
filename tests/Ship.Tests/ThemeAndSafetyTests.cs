@@ -323,7 +323,8 @@ public class ThemeAndSafetyTests
         var link = Assert.Single(HomeLinks(with));
         Assert.Contains("rel=\"noopener noreferrer\"", link, StringComparison.Ordinal);
         Assert.Contains("aria-label=\"Lovelace Home\"", link, StringComparison.Ordinal);
-        Assert.DoesNotContain("target=", link, StringComparison.Ordinal);
+        // The same tab, or the whole tab when SHIP is shown in a frame.
+        Assert.Contains("target=\"_top\"", link, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -343,9 +344,10 @@ public class ThemeAndSafetyTests
         var links = HomeLinks(with, "http://192.168.1.10:8080/");
         Assert.Equal(2, links.Count);
         Assert.All(links, link => Assert.Contains("rel=\"noopener noreferrer\"", link, StringComparison.Ordinal));
+        Assert.All(links, link => Assert.Contains("target=\"_top\"", link, StringComparison.Ordinal));
         Assert.Contains(links, link => link.Contains("ship-account-static-item", StringComparison.Ordinal));
         Assert.Matches(new System.Text.RegularExpressions.Regex(
-            "<a href=\"http://192\\.168\\.1\\.10:8080/\" rel=\"noopener noreferrer\" class=\"ship-account-static-item\">.*?Home</a>",
+            "<a href=\"http://192\\.168\\.1\\.10:8080/\" target=\"_top\" rel=\"noopener noreferrer\" class=\"ship-account-static-item\">.*?Home</a>",
             System.Text.RegularExpressions.RegexOptions.Singleline), with);
     }
 
@@ -363,7 +365,7 @@ public class ThemeAndSafetyTests
 
         Assert.Equal(string.Empty, without.Trim());
         Assert.Matches("<a[^>]*href=\"https://home.example.test/\"[^>]*rel=\"noopener noreferrer\"", with);
-        Assert.DoesNotContain("target=", with, StringComparison.Ordinal);
+        Assert.Contains("target=\"_top\"", with, StringComparison.Ordinal);
         Assert.Contains("Back to Lovelace Home", with, StringComparison.Ordinal);
     }
 

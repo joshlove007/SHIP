@@ -334,9 +334,10 @@ feel like one place. All of them are off until you set them, and SHIP never cont
 
 - **A way back.** In **Settings › General**, set **Home portal address** (and, if you like, **Home portal name**, which
   defaults to "Home"). SHIP then shows a home button in the top bar (in the account menu on phones) and a **Back to
-  Home** button after someone changes or resets their password. It's a plain link that opens in the same tab and sends
-  no referrer. Use an https address, or plain http only to a private IP address such as `http://192.168.1.10:8080`;
-  addresses with a username or password in them are refused. Leave it empty for no link.
+  Home** button after someone changes or resets their password. It's a plain link that opens in the same tab (the whole
+  tab, if SHIP is shown in a frame) and sends no referrer. Use an https address, or plain http only to a private IP
+  address such as `http://192.168.1.10:8080`; addresses with a username or password in them are refused. Leave it empty
+  for no link.
 - **Links into SHIP.** Point the home portal's "Forgot your password?", "Change your password" and "Create an account"
   links at `/forgot`, `/password` and `/register` on SHIP's address, and a profile link at `/me`. These paths, the health
   endpoints and the metric names are a published contract: see

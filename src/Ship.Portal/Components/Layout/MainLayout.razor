@@ -216,7 +216,7 @@
         if (_branding.HomePortal is { } home)
         {
             <MudTooltip Text="@home.Name" Placement="Placement.Bottom">
-                <MudIconButton Href="@home.Url" Rel="@HomePortalLink.Rel" Icon="@Icons.Material.Outlined.Home" Color="Color.Inherit" aria-label="@home.Name"
+                <MudIconButton Href="@home.Url" Target="@HomePortalLink.Target" Rel="@HomePortalLink.Rel" Icon="@Icons.Material.Outlined.Home" Color="Color.Inherit" aria-label="@home.Name"
                                Class="ship-home-portal" />
             </MudTooltip>
         }

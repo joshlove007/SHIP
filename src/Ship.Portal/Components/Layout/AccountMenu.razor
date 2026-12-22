@@ -30,7 +30,7 @@
             </a>
             @if (HomePortal is { } home)
             {
-                <a href="@home.Url" rel="@HomePortalLink.Rel" class="ship-account-static-item">
+                <a href="@home.Url" target="@HomePortalLink.Target" rel="@HomePortalLink.Rel" class="ship-account-static-item">
                     <MudIcon Icon="@Icons.Material.Outlined.Home" Size="Size.Small" aria-hidden="true" /> @home.Name
                 </a>
             }
@@ -90,7 +90,7 @@ else
             }
             @if (HomePortal is { } home)
             {
-                <MudMenuItem Href="@home.Url" Icon="@Icons.Material.Outlined.Home" rel="@HomePortalLink.Rel">@home.Name</MudMenuItem>
+                <MudMenuItem Href="@home.Url" Target="@HomePortalLink.Target" Icon="@Icons.Material.Outlined.Home" rel="@HomePortalLink.Rel">@home.Name</MudMenuItem>
             }
             @if (ShowTheme)
             {
