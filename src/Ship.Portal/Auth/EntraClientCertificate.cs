@@ -8,9 +8,9 @@ namespace Ship.Portal.Auth;
 
 /// <summary>
 /// The certificate the portal proves itself with when it redeems an authorization code at Microsoft (a signed client
-/// assertion, <c>private_key_jwt</c>), so no client secret has to exist anywhere. Created on first use in the private
-/// keys directory; the private key never leaves it. An admin downloads the public certificate from Settings and uploads it
-/// to the app registration.
+/// assertion, <c>private_key_jwt</c>), so no client secret has to exist anywhere. An admin creates it in Settings (never a
+/// page load or download: a GET changes nothing) in the private keys directory, which the private key never leaves, then
+/// downloads the public certificate and uploads it to the app registration.
 /// </summary>
 internal sealed class EntraClientCertificate
 {
@@ -33,23 +33,33 @@ internal sealed class EntraClientCertificate
         _timeProvider = timeProvider;
     }
 
-    public X509Certificate2 Certificate
+    /// <summary>The certificate, or null while there is none yet.</summary>
+    public X509Certificate2? Current
     {
         get
         {
             lock (_gate)
             {
                 // Not cached on failure, so a problem with /config can be fixed without a restart.
-                return _certificate ??= LoadOrCreate();
+                return _certificate ??= File.Exists(_path) ? Load() : null;
             }
         }
     }
 
-    /// <summary>The public certificate (DER), to upload to the app registration.</summary>
-    public byte[] ExportPublicCertificate() => Certificate.Export(X509ContentType.Cert);
+    /// <summary>The certificate, created first when there's none yet (Settings' "Create certificate").</summary>
+    public X509Certificate2 Create()
+    {
+        lock (_gate)
+        {
+            return _certificate ??= File.Exists(_path) ? Load() : CreateNew();
+        }
+    }
 
-    /// <summary>The SHA-1 thumbprint, as the Entra admin center shows it under Certificates and secrets.</summary>
-    public string Thumbprint => Certificate.Thumbprint;
+    /// <summary>The public certificate (DER), to upload to the app registration, or null while there is none.</summary>
+    public byte[]? ExportPublicCertificate() => Current?.Export(X509ContentType.Cert);
+
+    /// <summary>The SHA-1 thumbprint, as the Entra admin center shows it under Certificates and secrets, or null while there is none.</summary>
+    public string? Thumbprint => Current?.Thumbprint;
 
     /// <summary>
     /// A client assertion for the token endpoint <paramref name="audience"/>: PS256, identified by the certificate's
@@ -57,7 +67,8 @@ internal sealed class EntraClientCertificate
     /// </summary>
     public string CreateClientAssertion(string clientId, string audience)
     {
-        var certificate = Certificate;
+        var certificate = Current ?? throw new FileNotFoundException(
+            "SHIP has no certificate for Sign in with Microsoft yet. Create it in Settings, Sign in with Microsoft, and upload it to the app registration.");
         var now = _timeProvider.GetUtcNow();
         var header = new Dictionary<string, string>
         {
@@ -81,13 +92,10 @@ internal sealed class EntraClientCertificate
         return body + "." + Base64Url.EncodeToString(signature);
     }
 
-    private X509Certificate2 LoadOrCreate()
-    {
-        if (File.Exists(_path))
-        {
-            return X509CertificateLoader.LoadPkcs12FromFile(_path, password: null, KeyFlags);
-        }
+    private X509Certificate2 Load() => X509CertificateLoader.LoadPkcs12FromFile(_path, password: null, KeyFlags);
 
+    private X509Certificate2 CreateNew()
+    {
         using var key = RSA.Create(2048);
         var request = new CertificateRequest("CN=SHIP portal (sign in with Microsoft)", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));

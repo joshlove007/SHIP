@@ -57,17 +57,45 @@ through the proxy once, find the address its requests come from in `docker logs 
 | `Ship__Hosting__FrameAncestors__N` | none | Origins allowed to show SHIP in a frame, besides the home portals paired in Settings, Docking (see [Show SHIP inside HomePort](wiki/Show-SHIP-inside-HomePort.md)). They get the framed layout but no Dock messages |
 | `Ship__Hosting__FrameScope` | `All` | `SelfService` keeps the admin console and the helpdesk out of every frame, whatever a pairing allows. Settings, the setup wizard, Delegate control, BitLocker key search, creating, copying or importing users, kids' accounts, password pages and pairing are never framed either way |
 | `Ship__Hosting__TrustedProxyNetworks__N` | loopback and private ranges | Networks whose `X-Forwarded-*` headers are trusted. If your proxy isn't covered, every visitor appears to come from the proxy, which breaks per-visitor limits such as setup-code throttling. Set it to your reverse proxy's exact address (for example `172.17.0.1/32`) to use `Admin:AllowedNetworks`: only an explicit list lets SHIP vouch for a visitor's address. Ranges are read strictly (plain decimal, starting at the range's first address); anything else stops the portal starting. See [broker.md](broker.md#admin-the-directory-admin-console) ("Only from your network") |
-| `Ship__Hosting__PublicUrl` | none | SHIP's canonical address, such as `https://ship.example.com`, which extra host names redirect to |
+| `Ship__Hosting__PublicUrl` | none | SHIP's canonical address, such as `https://ship.example.com`, which extra host names redirect to. When it's https, cookies for its host are Secure and use the `__Host-` prefix even if the proxy doesn't say the request came in over https (see [Cookies](#cookies)) |
 | `Ship__Hosting__HostRedirects__<host>` | none | An extra host name and the path on `PublicUrl` it redirects to, for example `Ship__Hosting__HostRedirects__ad.example.com=/admin`. See [Extra host names](#extra-host-names) |
 | `Ship__Hosting__ListenAddress` | all interfaces in Docker, `127.0.0.1` elsewhere | Address the website and broker channel listen on |
 | `Ship__Hosting__DataPath` | `/config` | Where keys and settings are stored |
 | `Ship__Broker__ChannelPort` | `8443` | TLS port the broker connects to (`0` turns it off) |
 | `Ship__Broker__AdvertisedUrl` | none | Broker channel address as seen from the DC; pre-fills the setup page |
 | `Ship__EntraSignIn__PublicBaseUrl` | taken from each request | SHIP's public address (`https://passwords.example.com`), for the Entra redirect URI. See [entra.md](entra.md) |
-| `Ship__EntraSignIn__ClientSecretFile` | none | A file (Docker secret) with an Entra client secret, if you don't use the certificate SHIP creates |
+| `Ship__EntraSignIn__ClientSecretFile` | none | A file (Docker secret) with an Entra client secret, if you don't use the certificate SHIP creates (Settings › Sign in with Microsoft) |
 | `Ship__Metrics__Enabled` | `false` | Serve Prometheus metrics at `/metrics`. See [Metrics](#metrics) |
 | `Ship__Metrics__TokenFile` | `/run/secrets/ship_metrics_token` if it exists | A file with the bearer token Prometheus must send |
 | `Ship__Metrics__AllowedNetworks__N` | none | Address ranges that may read `/metrics` directly (never through the reverse proxy) |
+
+## Cookies
+
+Every cookie SHIP sets is host-only (no `Domain`) and at least `SameSite=Lax`. Over https they're also `Secure`: when the
+request came in over https (as a trusted proxy's `X-Forwarded-Proto` says), or it's for `PublicUrl`'s host when that's
+https. Then the ones that hold a session or a sign-in step also get the **`__Host-` prefix**. A browser only accepts a
+`__Host-` cookie from SHIP's own host, `Secure`, with `Path=/` and no `Domain`, so another app on a sibling host (HomePort
+at `homeport.example.com` next to `ship.example.com`, say) can't plant one for SHIP ("cookie tossing"). Browsers refuse the
+prefix over plain http (the LAN address while the proxy is down, local development), so there they keep their plain names.
+
+| Over https | Over plain http | What it holds |
+|---|---|---|
+| `__Host-ship.session` | `ship.session` | The session: the broker's ticket, encrypted and HttpOnly, for up to 8 hours |
+| `__Host-ship.signin2` | `ship.signin2` | A sign-in waiting for its authenticator code, up to 10 minutes |
+| `__Host-ship.entra` | `ship.entra` (path `/auth/entra`) | A Sign in with Microsoft under way, up to 10 minutes |
+| `__Host-ship.antiforgery` | `ship.antiforgery` | The antiforgery token for SHIP's forms |
+| `ship.browser` | the same | Which accounts signed in with this browser (hashes, encrypted), for new-sign-in notices; 400 days |
+| `ship-theme`, `ship-theme-system` | the same | Light or dark, chosen or the device's (the page's script sets them too) |
+| `ship_setup_hidden` | the same | "Hide this" on Home's setup card |
+
+Over https SHIP ignores the first four under their plain names: such a cookie is an old one or a planted one. The last
+ones keep their names: renaming `ship.browser` would make every browser look new once and send everyone a new-sign-in
+notice, and a planted one can't be forged (it's encrypted) and only decides whether a notice goes out; the theme and
+setup-card cookies are preferences, trusted for nothing.
+
+**Upgrading to the version with `__Host-` cookies signs everyone out once** (over https): their session cookie has the old
+name, which SHIP no longer reads there. People just sign in again. A sign-in page or form left open across the upgrade
+needs a reload, as its antiforgery cookie changed name too.
 
 ## Health checks
 

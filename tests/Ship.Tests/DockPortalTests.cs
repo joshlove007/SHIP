@@ -268,8 +268,10 @@ public class DockPortalTests
         using var themed = await browser.SendAsync(theme, Ct);
 
         var cookies = new[] { page, signedIn, themed }.SelectMany(response => response.Headers.TryGetValues("Set-Cookie", out var values) ? values : []).ToList();
-        Assert.Contains(cookies, cookie => cookie.StartsWith(".AspNetCore.Antiforgery.", StringComparison.Ordinal));
-        Assert.Contains(cookies, cookie => cookie.StartsWith("ship.session=", StringComparison.Ordinal) || cookie.StartsWith("ship.signin2", StringComparison.Ordinal));
+        // Secure ones that hold the session or a sign-in step also get the __Host- prefix (see SignInTests).
+        var prefix = secure ? "__Host-" : string.Empty;
+        Assert.Contains(cookies, cookie => cookie.StartsWith(prefix + "ship.antiforgery=", StringComparison.Ordinal));
+        Assert.Contains(cookies, cookie => cookie.StartsWith(prefix + "ship.session=", StringComparison.Ordinal) || cookie.StartsWith(prefix + "ship.signin2", StringComparison.Ordinal));
         Assert.Contains(cookies, cookie => cookie.StartsWith("ship-theme=dark", StringComparison.Ordinal));
         Assert.All(cookies, cookie =>
         {

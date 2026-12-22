@@ -194,6 +194,10 @@ Beyond:
       file set aside as `.bad-<time>`, events 5230 to 5234. The upgrade that brings it signs everyone out once
 - [~] S2 Ticket v2 (`t2.`): records `amr` (`pwd`, `otp`, `mfa`), the objectGUID and when a second factor was proven, and the
       portal keeps them as session claims for step-up and the OIDC provider (still to build); `t1.` is read for one release
+- [~] Web hardening (#335): no GET changes anything. Starting Sign in with Microsoft and "I've saved them" after new
+      recovery codes are form posts with antiforgery (loading the codes page only looks, so a framed load can't use them
+      up), and the Entra certificate is made only by Settings' Create certificate. Over https the session, second-step,
+      Microsoft flow and antiforgery cookies are `__Host-` cookies, so sibling hosts can't toss them (one sign-out on upgrade)
 
 ## Known issues (from review)
 
@@ -293,7 +297,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Profile writes as the user (S4U) with broker fallback; photo upload
 - [ ] Admin console: reset rejections (0000052D), must-change on a never-expires account, atomic enable/disable
 - [ ] Settings: policy.json write keeps its ACL, file watcher, pickers, SMTP password file with endpoint binding
-- [ ] People search as the user; Entra sign-in end to end with the real tenant
+- [ ] People search as the user; Entra sign-in end to end with the real tenant (the form post's page going on to
+      Microsoft, from a framed sign-in's popup too, and `__Host-` cookies behind the proxy)
 - [ ] One-paste installer, upgrade, uninstall from a real release
 - [ ] Install it for me: HTTPS listener with an enterprise CA certificate, with a self-signed one (confirm the thumbprint),
       HTTP with encryption, a wrong password, NTLM blocked; from the Linux container (managed NTLM)
