@@ -93,7 +93,7 @@ internal static partial class DockEndpoints
         {
             ["url"] = "/",
             ["sameSiteRequired"] = true,
-            ["permissions"] = Strings([DockProtocol.Permissions.ClipboardWrite, DockProtocol.Permissions.PublicKeyCredentialsGet]),
+            ["permissions"] = Strings([DockProtocol.Permissions.ClipboardWrite]),
             ["sandbox"] = Strings([DockProtocol.Sandbox.AllowDownloads, DockProtocol.Sandbox.AllowModals]),
         };
         manifest["capabilities"] = Strings(DockProtocol.Capabilities.All);
@@ -106,7 +106,8 @@ internal static partial class DockEndpoints
             Section("settings", "Settings", "/settings", DockProtocol.Requires.Admin));
         manifest["links"] = new JsonArray(
             new JsonObject { ["rel"] = DockProtocol.LinkRelations.Account, ["path"] = "/me", ["label"] = "My profile" },
-            new JsonObject { ["rel"] = DockProtocol.LinkRelations.Password, ["path"] = "/password", ["label"] = "Change password" });
+            new JsonObject { ["rel"] = DockProtocol.LinkRelations.Password, ["path"] = "/password", ["label"] = "Change password" },
+            new JsonObject { ["rel"] = DockProtocol.LinkRelations.SignIn, ["path"] = Auth.ShipAuthentication.SignInPath, ["label"] = "Sign in" });
         manifest["search"] = new JsonObject
         {
             ["maxResults"] = SearchMaxResults,

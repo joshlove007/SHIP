@@ -182,6 +182,8 @@
   // only gets the frame refused. Forgotten when the host isn't known, so another portal's frame never steers this one.
   // Only for a frame right under the portal's page: frame-ancestors is checked against every ancestor, so naming the
   // parent alone would shut out a page above it that's allowed too.
+  // Over https the name carries the __Host- prefix, so no other site under the same domain can plant one (HostCookies).
+  const hintName = () => (location.protocol === 'https:' ? `__Host-${HINT}` : HINT);
   const setHint = () => {
     let direct = false;
     try {
@@ -194,8 +196,8 @@
     const secure = location.protocol === 'https:' ? '; Secure' : '';
     try {
       document.cookie = origin && pairedOrigins().includes(origin)
-        ? `${HINT}=${encodeURIComponent(origin)}; Path=/; SameSite=Strict${secure}`
-        : `${HINT}=; Path=/; Max-Age=0; SameSite=Strict${secure}`;
+        ? `${hintName()}=${encodeURIComponent(origin)}; Path=/; SameSite=Strict${secure}`
+        : `${hintName()}=; Path=/; Max-Age=0; SameSite=Strict${secure}`;
     } catch {
       // No cookies: pages that need the host checked open in SHIP's own window, as before.
     }
@@ -203,7 +205,7 @@
 
   const hintKept = (origin) => {
     try {
-      return typeof document.cookie === 'string' && document.cookie.split(';').some((part) => part.trim() === `${HINT}=${encodeURIComponent(origin)}`);
+      return typeof document.cookie === 'string' && document.cookie.split(';').some((part) => part.trim() === `${hintName()}=${encodeURIComponent(origin)}`);
     } catch {
       return false;
     }
@@ -437,7 +439,7 @@
   // on another site the popup's message can't reach this frame at all). Only then can being asked to sign in again mean
   // the browser kept SHIP's session out of the frame.
   const finish = (signedIn) => {
-    const link = document.querySelector('a[data-ship-popup]');
+    const link = document.querySelector('a[data-ship-popup]') || document.querySelector('form[data-ship-popup]');
     const store = memory();
     if (signedIn && link && link.dataset.shipPopupKind === 'signin') {
       store && store.setItem(FINISHED, String(Date.now()));
@@ -465,7 +467,7 @@
   try {
     const channel = new BroadcastChannel(AUTH_CHANNEL);
     channel.onmessage = (event) => {
-      if (isDone(event.data) && document.querySelector('a[data-ship-popup]')) {
+      if (isDone(event.data) && (document.querySelector('a[data-ship-popup]') || document.querySelector('form[data-ship-popup]'))) {
         finish(event.data.kind === 'signin');
       }
     };
@@ -508,6 +510,18 @@
     if (again) {
       again.hidden = false;
     }
+  }, true);
+
+  // A form that starts a sign-in elsewhere (Sign in with Microsoft is a POST, never a link) posts into the same small
+  // window, opened here first so it's a popup rather than a tab; with popups blocked, the form's own target opens a tab.
+  document.addEventListener('submit', (event) => {
+    const form = event.target instanceof Element ? event.target.closest('form[data-ship-popup]') : null;
+    if (!form) {
+      return;
+    }
+
+    popup = window.open('', 'ship-popup', 'popup,width=520,height=760') || popup;
+    form.setAttribute('target', 'ship-popup');
   }, true);
 
   // Every page this frame loads from here says which host it's in (or that it isn't known).

@@ -155,9 +155,18 @@ public class DockPortalTests
         var manifest = JsonNode.Parse(text)!.AsObject();
         Assert.Empty(DockSchema.Validate(manifest));
 
-        // The example in docs/dock is SHIP's own manifest; only the release version and the site's name may differ.
+        // The example in docs/dock is SHIP's manifest, illustrative since 1.1: it also lists what SHIP plans to serve. Drop
+        // those planned parts (remove each from this list as it ships); then only the version and the site's name may differ.
         var example = JsonNode.Parse(File.ReadAllText(DockSchema.DocPath("example-dock-app.json")))!.AsObject();
         Assert.Empty(DockSchema.Validate(example));
+        string[] planned = ["surfaces", "status", "agent"];
+        foreach (var name in planned)
+        {
+            Assert.Null(manifest[name]);
+            example.Remove(name);
+        }
+
+        example["capabilities"] = new JsonArray([.. example["capabilities"]!.AsArray().Select(c => c!.GetValue<string>()).Where(c => !planned.Contains(c)).Select(c => (JsonNode?)c)]);
         foreach (var node in new[] { manifest, example })
         {
             node.Remove("version");
@@ -259,8 +268,10 @@ public class DockPortalTests
         using var themed = await browser.SendAsync(theme, Ct);
 
         var cookies = new[] { page, signedIn, themed }.SelectMany(response => response.Headers.TryGetValues("Set-Cookie", out var values) ? values : []).ToList();
-        Assert.Contains(cookies, cookie => cookie.StartsWith(".AspNetCore.Antiforgery.", StringComparison.Ordinal));
-        Assert.Contains(cookies, cookie => cookie.StartsWith("ship.session=", StringComparison.Ordinal) || cookie.StartsWith("ship.signin2", StringComparison.Ordinal));
+        // Secure ones that hold the session or a sign-in step also get the __Host- prefix (see SignInTests).
+        var prefix = secure ? "__Host-" : string.Empty;
+        Assert.Contains(cookies, cookie => cookie.StartsWith(prefix + "ship.antiforgery=", StringComparison.Ordinal));
+        Assert.Contains(cookies, cookie => cookie.StartsWith(prefix + "ship.session=", StringComparison.Ordinal) || cookie.StartsWith(prefix + "ship.signin2", StringComparison.Ordinal));
         Assert.Contains(cookies, cookie => cookie.StartsWith("ship-theme=dark", StringComparison.Ordinal));
         Assert.All(cookies, cookie =>
         {

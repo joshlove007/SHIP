@@ -41,7 +41,10 @@ internal sealed record FrameDecision(
 /// </remarks>
 internal sealed class FrameAncestors
 {
-    /// <summary>The host a frame found it's in, set by frame.js; read only on a frame's own navigations (Sec-Fetch-Site: same-origin).</summary>
+    /// <summary>
+    /// The host a frame found it's in, set by frame.js; read only on a frame's own navigations (Sec-Fetch-Site: same-origin).
+    /// Over https it's <c>__Host-</c> prefixed like SHIP's own sign-in cookies (<see cref="Hosting.HostCookies"/>).
+    /// </summary>
     public const string HostHintCookie = "ship-frame-host";
 
     private readonly IReadOnlyList<string> _configured;

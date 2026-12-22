@@ -1,16 +1,22 @@
 using System.Buffers.Text;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Entra;
 using Ship.Channel;
 using Ship.Portal.Auth;
+using Ship.Portal.Settings;
 using Ship.Tests.Broker;
 
 namespace Ship.Tests.Hosting;
@@ -24,7 +30,10 @@ public sealed class EntraSignInPortalTests : IDisposable
 
     public void Dispose() => _server.Dispose();
 
-    private async Task<PortalWithBroker> StartAsync(Dictionary<string, string?>? policy = null, params (string Key, string Value)[] settings)
+    private Task<PortalWithBroker> StartAsync(Dictionary<string, string?>? policy = null, params (string Key, string Value)[] settings) =>
+        StartAsync(policy, withCertificate: true, settings);
+
+    private async Task<PortalWithBroker> StartAsync(Dictionary<string, string?>? policy, bool withCertificate, params (string Key, string Value)[] settings)
     {
         var factory = new PortalFactory(settings)
         {
@@ -34,15 +43,53 @@ public sealed class EntraSignInPortalTests : IDisposable
             policy: policy ?? FakeEntra.Policy(),
             brokerServices: services => services.AddSingleton<IEntraMetadata>(new EntraMetadata(_entra, TimeProvider.System, NullLogger<EntraMetadata>.Instance)),
             factory: factory);
-        _server.Certificate = portal.Factory.Services.GetRequiredService<EntraClientCertificate>().Certificate;
+        if (withCertificate)
+        {
+            _server.Certificate = portal.Factory.Services.GetRequiredService<EntraClientCertificate>().Create();
+        }
+
         return portal;
     }
 
-    private static async Task<Uri> StartSignInAsync(HttpClient browser, string query = "?returnUrl=%2Fme")
+    /// <summary>Presses "Sign in with Microsoft" on the sign-in page (a form post with the page's antiforgery token) and returns where it goes on to.</summary>
+    private static async Task<Uri> StartSignInAsync(HttpClient browser, string returnUrl = "/me", bool reauth = false)
     {
-        using var start = await browser.GetAsync(new Uri(EntraSignInEndpoints.StartPath + query, UriKind.Relative), TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
-        return start.Headers.Location!;
+        using var start = await PostStartAsync(browser, returnUrl, reauth);
+        return await AuthorizeUrlAsync(start);
+    }
+
+    /// <summary>
+    /// The Microsoft address the answer to the form post goes on to: a page with a refresh and a link, not a redirect, so the
+    /// sign-in page's form-action stays SHIP alone.
+    /// </summary>
+    private static async Task<Uri> AuthorizeUrlAsync(HttpResponseMessage start)
+    {
+        Assert.Equal(HttpStatusCode.OK, start.StatusCode);
+        Assert.True(start.Headers.CacheControl?.NoStore);
+        var page = await start.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var refresh = WebUtility.HtmlDecode(Regex.Match(page, "<meta http-equiv=\"refresh\" content=\"0;url=([^\"]+)\"").Groups[1].Value);
+        Assert.Contains($"href=\"{WebUtility.HtmlEncode(refresh)}\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("<script", page, StringComparison.Ordinal);
+        return new Uri(refresh);
+    }
+
+    private static async Task<HttpResponseMessage> PostStartAsync(HttpClient browser, string returnUrl = "/me", bool reauth = false, bool withToken = true)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var page = await browser.GetStringAsync(new Uri("/signin", UriKind.Relative), ct);
+        var form = new Dictionary<string, string> { ["returnUrl"] = returnUrl };
+        if (withToken)
+        {
+            form["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(page);
+        }
+
+        if (reauth)
+        {
+            form["reauth"] = "1";
+        }
+
+        using var content = new FormUrlEncodedContent(form);
+        return await browser.PostAsync(new Uri(EntraSignInEndpoints.StartPath, UriKind.Relative), content, ct);
     }
 
     private static Dictionary<string, string> Query(Uri uri) =>
@@ -58,9 +105,13 @@ public sealed class EntraSignInPortalTests : IDisposable
         using var browser = portal.CreateBrowser();
         var ct = TestContext.Current.CancellationToken;
 
-        var page = await browser.GetStringAsync(new Uri("/signin", UriKind.Relative), ct);
+        using var signInPage = await browser.GetAsync(new Uri("/signin", UriKind.Relative), ct);
+        var page = await signInPage.Content.ReadAsStringAsync(ct);
         Assert.Contains("Sign in with Microsoft", page, StringComparison.Ordinal);
-        Assert.Contains("href=\"/auth/entra/start?returnUrl=%2F\" data-enhance-nav=\"false\"", page, StringComparison.Ordinal);
+        Assert.Contains("<form method=\"post\" action=\"/auth/entra/start\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"reauth\"", page, StringComparison.Ordinal);
+        // The form's answer goes on to Microsoft by itself, so form-action stays SHIP alone.
+        Assert.Contains("form-action 'self';", signInPage.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
 
         var authorize = await StartSignInAsync(browser);
         var request = Query(authorize);
@@ -83,6 +134,54 @@ public sealed class EntraSignInPortalTests : IDisposable
     }
 
     [Fact]
+    public async Task Starting_takes_a_form_post_with_antiforgery_and_the_address_alone_changes_nothing()
+    {
+        await using var portal = await StartAsync();
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+        var authorize = await StartSignInAsync(browser);
+
+        // What another page could do while that sign-in is under way in the popup: point a frame or an image at the address,
+        // or post the form without SHIP's page.
+        using var loaded = await browser.GetAsync(new Uri(EntraSignInEndpoints.StartPath + "?returnUrl=%2Fadmin&reauth=1", UriKind.Relative), ct);
+        using var forged = await PostStartAsync(browser, "/admin", withToken: false);
+        using var callback = await CallbackAsync(browser, $"?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}");
+
+        Assert.Equal("/signin?returnUrl=%2Fadmin", loaded.Headers.Location?.OriginalString);
+        Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
+        // The sign-in under way kept its flow cookie, so it still finishes.
+        Assert.Equal("/me", callback.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
+    public async Task Over_https_the_flow_and_session_cookies_are_Host_cookies_and_the_round_trip_works()
+    {
+        await using var portal = await StartAsync();
+        using var browser = portal.Factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = true,
+            BaseAddress = new Uri("https://localhost"),
+        });
+        var ct = TestContext.Current.CancellationToken;
+
+        using var start = await PostStartAsync(browser);
+        var flow = Assert.Single(start.Headers.GetValues("Set-Cookie"), cookie => cookie.Contains("ship.entra=", StringComparison.Ordinal));
+        var authorize = await AuthorizeUrlAsync(start);
+        using var callback = await CallbackAsync(browser, $"?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}");
+
+        // The prefix needs Path=/, so the flow cookie isn't limited to /auth/entra over https.
+        Assert.StartsWith("__Host-ship.entra=", flow, StringComparison.Ordinal);
+        Assert.Contains("path=/;", flow, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("secure", flow, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("https://localhost/auth/entra/callback", Query(authorize)["redirect_uri"]);
+        Assert.Equal("/me", callback.Headers.Location?.OriginalString);
+        var set = callback.Headers.GetValues("Set-Cookie").ToList();
+        Assert.Contains(set, cookie => cookie.StartsWith("__Host-ship.entra=;", StringComparison.Ordinal) && cookie.Contains("path=/;", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(set, cookie => cookie.StartsWith("__Host-ship.session=", StringComparison.Ordinal));
+        Assert.Contains("Josh Lovelace", await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct), StringComparison.Ordinal);
+    }
+    [Fact]
     public async Task A_client_secret_replaces_the_certificate_when_one_is_configured()
     {
         await using var portal = await StartAsync(null, ("Ship:EntraSignIn:ClientSecret", FakeEntraServer.ClientSecret));
@@ -104,15 +203,17 @@ public sealed class EntraSignInPortalTests : IDisposable
         using var browser = portal.CreateBrowser();
         var ct = TestContext.Current.CancellationToken;
 
-        var page = await browser.GetStringAsync(new Uri("/signin", UriKind.Relative), ct);
-        using var start = await browser.GetAsync(new Uri(EntraSignInEndpoints.StartPath, UriKind.Relative), ct);
+        using var signInPage = await browser.GetAsync(new Uri("/signin", UriKind.Relative), ct);
+        var page = await signInPage.Content.ReadAsStringAsync(ct);
+        using var start = await PostStartAsync(browser, "/");
 
         Assert.DoesNotContain("Sign in with Microsoft", page, StringComparison.Ordinal);
+        Assert.Contains("form-action 'self';", signInPage.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
         Assert.Equal("/signin?error=entra_disabled", start.Headers.Location?.OriginalString);
     }
 
     [Fact]
-    public async Task A_callback_with_the_wrong_state_or_from_another_browser_is_refused_before_the_code_is_used()
+    public async Task A_callback_with_the_wrong_state_or_from_another_browser_is_refused_and_changes_nothing()
     {
         await using var portal = await StartAsync();
         using var browser = portal.CreateBrowser();
@@ -123,13 +224,21 @@ public sealed class EntraSignInPortalTests : IDisposable
 
         using var elsewhere = await CallbackAsync(otherBrowser, $"?code={code}&state={state}");
         using var wrongState = await CallbackAsync(browser, $"?code={code}&state=forged");
-        using var replayed = await CallbackAsync(browser, $"?code={code}&state={state}");
+        // What another page pointing an image or a frame at the address does.
+        using var bare = await CallbackAsync(browser, string.Empty);
 
         Assert.Equal("/signin?error=entra_expired", elsewhere.Headers.Location?.OriginalString);
         Assert.Equal("/signin?error=entra_expired&returnUrl=%2Fme", wrongState.Headers.Location?.OriginalString);
-        // A callback ends the browser's pending sign-in whatever happens, so the right state can't be tried after a wrong one.
-        Assert.Equal("/signin?error=entra_expired", replayed.Headers.Location?.OriginalString);
+        Assert.Equal("/signin?error=entra_expired&returnUrl=%2Fme", bare.Headers.Location?.OriginalString);
         Assert.Empty(_server.TokenRequests);
+
+        // The sign-in under way still finishes, once; its flow is used up then.
+        using var finished = await CallbackAsync(browser, $"?code={code}&state={state}");
+        using var replayed = await CallbackAsync(browser, $"?code={code}&state={state}");
+
+        Assert.Equal("/me", finished.Headers.Location?.OriginalString);
+        Assert.Equal("/signin?error=entra_expired", replayed.Headers.Location?.OriginalString);
+        Assert.Single(_server.TokenRequests);
     }
 
     [Fact]
@@ -173,10 +282,11 @@ public sealed class EntraSignInPortalTests : IDisposable
         using var browser = portal.CreateBrowser();
 
         var page = await browser.GetStringAsync(new Uri($"/signin?error={error}&returnUrl=%2Fadmin", UriKind.Relative), TestContext.Current.CancellationToken);
-        var authorize = await StartSignInAsync(browser, "?returnUrl=%2Fadmin&reauth=1");
+        var authorize = await StartSignInAsync(browser, "/admin", reauth: true);
         var request = Query(authorize);
 
-        Assert.Contains("href=\"/auth/entra/start?returnUrl=%2Fadmin&amp;reauth=1\" data-enhance-nav=\"false\"", page, StringComparison.Ordinal);
+        Assert.Contains("<input type=\"hidden\" name=\"returnUrl\" value=\"/admin\" />", page, StringComparison.Ordinal);
+        Assert.Contains("name=\"reauth\" value=\"1\"", page, StringComparison.Ordinal);
         Assert.Equal("login", request["prompt"]);
         Assert.Equal("0", request["max_age"]);
     }
@@ -207,6 +317,78 @@ public sealed class EntraSignInPortalTests : IDisposable
         using var certificate = X509CertificateLoader.LoadCertificate(await asAdmin.Content.ReadAsByteArrayAsync(ct));
         Assert.False(certificate.HasPrivateKey);
         Assert.Equal(_server.Certificate!.Thumbprint, certificate.Thumbprint);
+    }
+
+    [Fact]
+    public async Task The_certificate_is_only_made_when_an_admin_asks_for_it_in_Settings()
+    {
+        var policy = FakeEntra.Policy();
+        policy["Admin:Group"] = FakeDirectory.AdminGroup;
+        await using var portal = await StartAsync(policy, withCertificate: false);
+        var ct = TestContext.Current.CancellationToken;
+        var certificates = portal.Factory.Services.GetRequiredService<EntraClientCertificate>();
+        using var scope = portal.Factory.Services.CreateScope();
+        var panel = scope.ServiceProvider.GetServices<ISettingsPanel>().Single(panel => panel.Section == "EntraSignIn");
+        var context = new SettingsPanelContext(await SignedInUserAsync(portal), new Uri("http://localhost/"));
+        using var admin = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(admin, "josh.lovelace", FakeDirectory.Password)).Dispose();
+
+        using var before = await admin.GetAsync(new Uri(EntraSignInEndpoints.CertificatePath, UriKind.Relative), ct);
+        var offered = await panel.DescribeAsync(context, ct);
+        // Nor does a sign-in: without a certificate uploaded to Entra it can't work anyway.
+        using var signingIn = portal.CreateBrowser();
+        var authorize = await StartSignInAsync(signingIn);
+        using var callback = await CallbackAsync(signingIn, $"?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}");
+
+        Assert.Equal("/signin?error=entra_failed&returnUrl=%2Fme", callback.Headers.Location?.OriginalString);
+        Assert.Empty(_server.TokenRequests);
+        Assert.Equal(HttpStatusCode.NotFound, before.StatusCode);
+        Assert.Null(certificates.Current);
+        Assert.Empty(offered!.Links!);
+        var create = Assert.Single(offered.Actions!);
+        Assert.Equal("Create certificate", create.Label);
+
+        // The button asks the broker again: a page left open after the admin lost the right can't create it.
+        var admins = portal.Directory.GroupMembers[FakeDirectory.AdminGroup];
+        var members = admins.ToList();
+        admins.Clear();
+        var refused = await create.RunAsync(context, null, ct);
+        Assert.False(refused.Succeeded);
+        Assert.Null(certificates.Current);
+        foreach (var member in members)
+        {
+            admins.Add(member);
+        }
+
+        var created = await create.RunAsync(context, null, ct);
+        using var after = await admin.GetAsync(new Uri(EntraSignInEndpoints.CertificatePath, UriKind.Relative), ct);
+        var shown = await panel.DescribeAsync(context, ct);
+
+        Assert.True(created.Succeeded, created.Message);
+        Assert.Equal(HttpStatusCode.OK, after.StatusCode);
+        Assert.Contains(shown!.Items!, item => item.Value == certificates.Current!.Thumbprint);
+        Assert.Single(shown.Links!);
+        Assert.Empty(shown.Actions!);
+    }
+
+    /// <summary>Signs josh.lovelace in and returns the user the portal sees for that session.</summary>
+    private static async Task<ClaimsPrincipal> SignedInUserAsync(PortalWithBroker portal)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var browser = portal.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        using var page = await browser.GetAsync(new Uri("/signin", UriKind.Relative), ct);
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(await page.Content.ReadAsStringAsync(ct)),
+            ["username"] = "josh.lovelace",
+            ["password"] = FakeDirectory.Password,
+        });
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/auth/signin", UriKind.Relative)) { Content = form };
+        request.Headers.Add("Cookie", page.Headers.GetValues("Set-Cookie").Single(cookie => cookie.StartsWith("ship.antiforgery=", StringComparison.Ordinal)).Split(';')[0]);
+        using var signedIn = await browser.SendAsync(request, ct);
+        var session = signedIn.Headers.GetValues("Set-Cookie").Single(cookie => cookie.StartsWith("ship.session=", StringComparison.Ordinal)).Split(';')[0];
+        var options = portal.Factory.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(CookieAuthenticationDefaults.AuthenticationScheme);
+        return options.TicketDataFormat.Unprotect(session["ship.session=".Length..])!.Principal;
     }
 
     /// <summary>

@@ -452,6 +452,25 @@ public class DockScriptTests
             """);
     }
 
+    [Fact]
+    public void Sign_in_with_Microsoft_in_a_frame_posts_into_a_small_window_and_the_frame_carries_on_when_it_says_so()
+    {
+        RunInNode(Page + """
+            const elements = {};
+            const page = docked({ pathname: '/signin', elements });
+            const form = Object.assign(new page.context.Element(), {
+              dataset: { shipPopup: '/me', shipPopupKind: 'signin' }, attributes: {},
+              closest(selector) { return selector === 'form[data-ship-popup]' ? this : null; },
+              setAttribute(name, value) { this.attributes[name] = value; } });
+            elements['form[data-ship-popup]'] = form;
+            page.docListeners.submit.forEach((handler) => handler({ target: form }));
+            assert.deepStrictEqual(JSON.parse(JSON.stringify(page.window.opened)), [{ url: '', name: 'ship-popup', features: 'popup,width=520,height=760' }]);
+            assert.strictEqual(form.attributes.target, 'ship-popup');
+            new BroadcastChannel('ship-dock-auth').postMessage({ ship: 'popup-done', kind: 'signin' });
+            assert.strictEqual(page.location.assigned, '/me', 'where sign-in was meant to lead');
+            """);
+    }
+
     // A host allowed the account and password pages (homepage), and one that isn't (other).
     private const string AccountHosts = """
         const accountPage = (extra = {}) => makePage(Object.assign({}, extra, { dataset: Object.assign({
@@ -506,6 +525,12 @@ public class DockScriptTests
             tick(0);
             page.send(welcome(['sections']));
             assert.strictEqual(page.document.cookie, 'ship-frame-host=https%3A%2F%2Fhomepage.example.com; Path=/; SameSite=Strict');
+            const secure = accountPage({ pathname: '/in-own-window', elements: check });
+            secure.location.protocol = 'https:';
+            tick(0);
+            secure.send(welcome(['sections']));
+            assert.strictEqual(secure.document.cookie, '__Host-ship-frame-host=https%3A%2F%2Fhomepage.example.com; Path=/; SameSite=Strict; Secure', 'over https only this exact host can set it');
+            assert.strictEqual(secure.location.replaced, '/password');
             assert.strictEqual(page.location.replaced, '/password', 'the page itself, in place of the button page');
             assert.strictEqual(root.shipFrameDeciding, '1');
             assert.strictEqual(root.shipDocked, '1', 'part of the portal: its own ways out go');

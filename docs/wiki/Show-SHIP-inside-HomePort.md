@@ -94,8 +94,8 @@ Directory admin (the admin group and allowed networks), Sign in with Microsoft, 
 General (the site and its home portal link), Notifications (the address emails link to), the broker or Direct LDAP
 connection, and Import from PWM.
 
-Passkeys (planned) make sign-in phishing-resistant on top of this; the iframe's `allow` already lists
-`publickey-credentials-get` for that.
+Passkeys (planned) would make sign-in phishing-resistant on top of this. Dock 1.1 keeps passkeys at the top level until a
+later revision covers them inside frames, so the iframe doesn't delegate them.
 
 ## The iframe
 
@@ -104,7 +104,7 @@ HomePort sets this up itself. For another portal, frame SHIP like this:
 ```html
 <iframe src="https://ship.example.com/" name="dock-v1" referrerpolicy="no-referrer"
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"
-        allow="clipboard-write; publickey-credentials-get"></iframe>
+        allow="clipboard-write"></iframe>
 ```
 
 - `allow-popups` and `allow-popups-to-escape-sandbox` are needed for the sign-in and password windows.

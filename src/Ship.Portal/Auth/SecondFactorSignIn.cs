@@ -20,6 +20,9 @@ internal static class SecondFactorSignIn
     public const string RecoveryCodesPath = "/signin/recovery-codes";
     public const string PostPath = "/auth/signin/code";
 
+    /// <summary>"I've saved them" on <see cref="RecoveryCodesPath"/>: lets go of the codes and goes on.</summary>
+    public const string RecoveryCodesSavedPath = "/auth/signin/recovery-codes";
+
     internal const string PendingCookie = "ship.signin2";
     private const string ProtectorPurpose = "Ship.Portal.SecondFactor.v1";
     private static readonly TimeSpan MaxLifetime = TimeSpan.FromMinutes(10);
@@ -38,7 +41,15 @@ internal static class SecondFactorSignIn
         public override string ToString() => $"{nameof(Pending)} {{ ReturnUrl = {ReturnUrl}, Setup = {Setup} }}";
     }
 
-    public static void MapShipSecondFactor(this WebApplication app) => app.MapPost(PostPath, VerifyAsync);
+    public static void MapShipSecondFactor(this WebApplication app)
+    {
+        app.MapPost(PostPath, VerifyAsync);
+        app.MapPost(RecoveryCodesSavedPath, ([FromForm] string? returnUrl, HttpContext context, RecoveryCodeHandoff handoff) =>
+        {
+            handoff.Release(context.User.FindFirst(ShipClaims.PortalSession)?.Value);
+            return Results.LocalRedirect(ShipAuthentication.SafeReturnUrl(returnUrl));
+        }).RequireAuthorization();
+    }
 
     /// <summary>
     /// Ends a sign-in the broker answered: a finished one creates the session (and shows new recovery codes once), one that

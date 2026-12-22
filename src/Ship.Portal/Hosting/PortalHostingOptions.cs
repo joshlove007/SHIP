@@ -42,21 +42,24 @@ public sealed class PortalHostingOptions
     /// Every cookie SHIP sets is Secure when the request came in over https (as a trusted proxy's X-Forwarded-Proto says),
     /// and also whenever it's for <see cref="PublicUrl"/>'s host when that's https, so TLS ending at the reverse proxy can't
     /// leave them off. Plain http to another address (the LAN IP while the proxy is down) keeps working. At least SameSite=Lax.
+    /// Secure ones that hold the session or a sign-in step also get the <c>__Host-</c> prefix (<see cref="HostCookies"/>).
     /// </summary>
-    internal Microsoft.AspNetCore.Builder.CookiePolicyOptions GetCookiePolicy()
+    internal Microsoft.AspNetCore.Builder.CookiePolicyOptions GetCookiePolicy() => new()
     {
-        var publicHost = Uri.TryCreate(PublicUrl, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps ? url.Host : null;
-        return new Microsoft.AspNetCore.Builder.CookiePolicyOptions
-        {
-            Secure = Microsoft.AspNetCore.Http.CookieSecurePolicy.SameAsRequest,
-            MinimumSameSitePolicy = Microsoft.AspNetCore.Http.SameSiteMode.Lax,
-            OnAppendCookie = cookie => cookie.CookieOptions.Secure |= IsPublicHost(cookie.Context, publicHost),
-            OnDeleteCookie = cookie => cookie.CookieOptions.Secure |= IsPublicHost(cookie.Context, publicHost),
-        };
-    }
+        Secure = Microsoft.AspNetCore.Http.CookieSecurePolicy.SameAsRequest,
+        MinimumSameSitePolicy = Microsoft.AspNetCore.Http.SameSiteMode.Lax,
+        OnAppendCookie = cookie => cookie.CookieName = HostCookies.Apply(cookie.CookieName, cookie.CookieOptions, UsesSecureCookies(cookie.Context)),
+        OnDeleteCookie = cookie => cookie.CookieName = HostCookies.Apply(cookie.CookieName, cookie.CookieOptions, UsesSecureCookies(cookie.Context)),
+    };
 
-    private static bool IsPublicHost(Microsoft.AspNetCore.Http.HttpContext context, string? publicHost) =>
-        publicHost is not null && string.Equals(context.Request.Host.Host, publicHost, StringComparison.OrdinalIgnoreCase);
+    /// <summary>Whether this request's cookies are Secure: it came in over https, or it's for an https PublicUrl's host.</summary>
+    internal bool UsesSecureCookies(Microsoft.AspNetCore.Http.HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.Request.IsHttps ||
+            (Uri.TryCreate(PublicUrl, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps &&
+             string.Equals(context.Request.Host.Host, url.Host, StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>Plain HTTP port for the website, behind the reverse proxy.</summary>
     public int HttpPort { get; set; } = 8080;
