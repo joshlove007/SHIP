@@ -8,6 +8,7 @@ using Ship.Portal.Broker;
 using Ship.Portal.Components;
 using Ship.Portal.Components.Layout;
 using Ship.Portal.DirectLdap;
+using Ship.Portal.Embedding;
 using Ship.Portal.History;
 using Ship.Portal.Metrics;
 using Ship.Portal.Hosting;
@@ -72,10 +73,12 @@ builder.Services.AddSingleton(services => new Ship.Portal.Favorites.AdminPins(
 builder.Services.AddScoped<AdminClient>();
 builder.Services.AddSingleton<HelpdeskCapabilitiesCache>();
 builder.Services.AddScoped<HelpdeskClient>();
+builder.Services.AddScoped<PaletteSearch>();
 builder.Services.AddScoped<FamilyClient>();
 builder.Services.AddScoped<Ship.Portal.Components.Admin.DirectoryChanges>();
 builder.Services.AddScoped<Ship.Portal.Components.Admin.AdminShell>();
 builder.AddShipSettings(hosting.GetDataPath(builder.Environment.ContentRootPath));
+builder.AddShipDock(hosting);
 builder.AddShipPeople();
 builder.AddShipAppTiles(hosting.GetDataPath(builder.Environment.ContentRootPath));
 builder.AddShipQueries();
@@ -95,6 +98,8 @@ ContainerTimeZone.Report(app.Services.GetRequiredService<ILoggerFactory>().Creat
 app.UseShipChannelPortIsolation(channel);
 proxyTrust.UsePeerCapture(app, app.Services.GetRequiredService<ILoggerFactory>().CreateLogger<ProxyTrust>());
 app.UseForwardedHeaders();
+// Every cookie SHIP sets is Secure over https (behind the proxy too, from X-Forwarded-Proto or an https PublicUrl's host) and at least SameSite=Lax.
+app.UseCookiePolicy(hosting.GetCookiePolicy());
 app.UseShipHostRedirects(hosting);
 if (!app.Environment.IsDevelopment())
 {
@@ -102,7 +107,7 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
-app.UseShipSecurityHeaders(hosting);
+app.UseShipSecurityHeaders();
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseAuthentication();
 app.UseAuthorization();
@@ -118,6 +123,7 @@ app.MapShipEntraSignIn();
 app.MapShipProfilePhoto();
 app.MapShipProfileEditing();
 app.MapShipBranding();
+app.MapShipDock();
 app.MapShipPwmImport();
 app.MapShipPeople();
 app.MapShipAppTiles();

@@ -140,7 +140,8 @@ else
     private async Task RevealAsync()
     {
         var generation = _generation;
-        if (Status is not { } status || _revealing || _expiring || !await EnsureRecentSignInAsync(status.RecentSignInUntil) || generation != _generation)
+        if (Status is not { } status || _revealing || _expiring || await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(status.RecentSignInUntil) ||
+            generation != _generation)
         {
             return;
         }

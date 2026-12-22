@@ -649,6 +649,12 @@ Here is a complete example with every section. Copy the parts you need:
       { "Name": "Vaultwarden", "Url": "https://vault.example.com", "Groups": [ "Family" ] }
     ]
   },
+  "Dock": {
+    "Hosts": [
+      { "Origin": "https://homepage.example.com", "Name": "HomePort", "Capabilities": [ "theme", "navigate", "sections", "badge" ],
+        "Search": "Pages", "AllowConsole": false, "PairedAt": "2026-12-21T22:00:00Z", "PairedBy": "jane.admin" }
+    ]
+  },
   "EntraSignIn": {
     "Enabled": true,
     "TenantId": "00000000-0000-0000-0000-000000000000",
@@ -2638,6 +2644,33 @@ Who sees what, and what can't go wrong:
 - Icons uploaded or fetched but never saved in a tile stay in the data folder until removed by hand (the 500 limit bounds
   them).
 
+### Dock: showing SHIP inside a home portal
+
+The home portals (Dock hosts, for example HomePort) that may show SHIP in one of their tabs, and what each may do there
+(the [Dock protocol](dock/protocol.md)). A host is normally added when its admin presses Connect and a SHIP admin approves
+it on SHIP's pairing page (`/connect/dock`); Settings, Docking lists them with **Unpair**. It lives here, not on the portal,
+so a change needs a SHIP admin with a recent sign-in and is recorded (event 8001), and a compromised portal can't add one by
+itself. The portal adds these origins to its CSP `frame-ancestors`, next to `Ship__Hosting__FrameAncestors`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Hosts` | `[]` | The paired portals (at most 20), each written as below |
+
+Each host:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Origin` | (required) | The portal's origin only, lowercase, like `https://homepage.example.com`: https, or plain http only to a private or loopback IPv4 address; nothing after the host name. Never an IPv6 literal (a CSP can't name one) |
+| `Name` | none | What the portal calls itself. Information only |
+| `Capabilities` | `[]` | What it may do: any of `theme`, `navigate`, `sections`, `badge`, `search`, `shortcuts`. Anything else is refused; anything not listed is ignored at runtime |
+| `Search` | `Pages` | What its search covers: `Pages` (SHIP's pages the person may open) or `PagesAndDirectory` (also users, groups and devices, as the signed-in person, for hosts allowed the console) |
+| `AllowConsole` | `false` | The admin console and the helpdesk may show there too (never beyond `Ship__Hosting__FrameScope=SelfService`). The pairing page starts with it ticked |
+| `PairedAt`, `PairedBy` | none | When and by whom. Information only |
+
+Whatever a host may do, these always open in SHIP's own window: every page that takes a password (sign-in and its steps,
+change, forgotten and set password, registration), resetting someone else's password, showing LAPS passwords and BitLocker
+keys, Delegate control, creating, copying or importing users, kids' accounts, Settings and the setup wizard. A section that breaks its rules (a hand edit) pairs nothing: framing
+only ever gets narrower.
 ### EntraSignIn: sign in with Microsoft
 
 Adds **Sign in with Microsoft** to the sign-in page, for users synced to Entra ID with Entra Connect. It needs an app
@@ -3261,6 +3294,11 @@ an object's history or activity doesn't name it as a target.
 | 8007 | Error | At startup, settings in `policy.json` can't be read or break their rules; requests that need them may fail |
 | 8008 | Warning | The SMTP password wasn't sent because the Mail settings now name a different server or username than it was saved for. Enter it again |
 | 8020 | Information | (Portal) An admin changed the site's look in Settings › General: which of the site name, tagline, accent color and home portal link changed, and the home portal link's origin now (never its path or query, which can hold a share token) |
+| 8021 | Information | (Portal) An admin paired a Dock host on SHIP's pairing page: its origin and name, the approved capabilities, what its search covers and whether the console is allowed |
+| 8022 | Information | (Portal) An admin unpaired a Dock host in Settings, Docking |
+| 8023 | Information | (Portal) Someone declined a Dock host's pairing request |
+| 8024 | Warning | (Portal) Pairing a Dock host was refused (not an admin, sign-in too old, Settings refused it), with the reason |
+| 8025 | Warning | (Portal) The paired Dock hosts couldn't be read from the broker; the last list read stays in use for at most five minutes |
 | **8100s** | | **Importing settings from PWM** |
 | 8101 | Information | An admin uploaded a PWM configuration in Settings (Import from PWM): how many SHIP settings it can set and how many PWM settings it can't import. Nothing is saved until the admin imports (event 8001) |
 | 8102 | Warning | A PWM import was refused, with the reason (not a PWM configuration, a DTD, sign-in too old) |

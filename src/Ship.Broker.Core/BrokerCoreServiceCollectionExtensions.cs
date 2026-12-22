@@ -9,6 +9,7 @@ using Ship.Broker.Core.AdminLockout;
 using Ship.Broker.Core.AppTiles;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.ContactVerification;
+using Ship.Broker.Core.Dock;
 using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Family;
 using Ship.Broker.Core.Helpdesk;
@@ -105,6 +106,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddAuthenticator(policy);
         services.AddRecovery(policy);
         services.AddProofOfWork(policy);
+        services.AddDock(policy);
         services.AddProfile(policy);
         services.AddContactVerification();
         services.AddSecureAccount(policy);

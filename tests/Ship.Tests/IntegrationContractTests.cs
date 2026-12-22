@@ -7,7 +7,7 @@ using Ship.Tests.Broker;
 namespace Ship.Tests.Hosting;
 
 /// <summary>
-/// What other apps may rely on (docs/integration-contract.md, contract version 1): the public paths, the health endpoints
+/// What other apps may rely on (docs/integration-contract.md, contract version 2): the public paths, the health endpoints
 /// and the metric names and labels. Every value is written out here, not read from SHIP's code, so a rename fails a test
 /// instead of quietly breaking a home portal, a monitor or a dashboard. Changes are additive; a rename keeps the old name
 /// for one release.
@@ -25,6 +25,7 @@ public partial class IntegrationContractTests : IDisposable
     [
         "`/forgot`", "`/forgot-username`", "`/password`", "`/register`", "`/me`", "`/signin`", "`/healthz`", "`/healthz/ready`",
         "`ship_broker_connected`", "`ship_active_sessions`", "`ship_sign_ins_total`", "`ship_recoveries_total`", "`ship_recovery_resets_total`",
+        "`/.well-known/dock-app.json`", "`/connect/dock`", "Dock protocol 1, revision 1.0",
     ];
 
     private readonly TempDirectory _folder = new();
@@ -136,7 +137,7 @@ public partial class IntegrationContractTests : IDisposable
 
         var contract = File.ReadAllText(Path.Combine(directory.FullName, "docs", "integration-contract.md"));
 
-        Assert.Contains("Contract version 1", contract, StringComparison.Ordinal);
+        Assert.Contains("Contract version 2", contract, StringComparison.Ordinal);
         foreach (var item in DocumentedNames)
         {
             Assert.Contains(item, contract, StringComparison.Ordinal);

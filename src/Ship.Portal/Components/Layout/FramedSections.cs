@@ -1,0 +1,55 @@
+using MudBlazor;
+using Ship.Portal.Embedding;
+
+namespace Ship.Portal.Components.Layout;
+
+/// <summary>One of SHIP's sections in a frame's slim row, and in a Dock host's bar (<c>dock:sections</c>).</summary>
+/// <param name="Id">Stable and short, as in the manifest: <c>home</c>, <c>me</c>, <c>people</c>, <c>helpdesk</c>, <c>admin</c>.</param>
+/// <param name="Svg">MudBlazor's icon, for SHIP's own row only (Dock sections carry no icons).</param>
+/// <param name="Path">A SHIP-local path.</param>
+/// <param name="Console">Part of the admin console or the helpdesk: only for hosts allowed the console.</param>
+internal sealed record FramedSection(string Id, string Label, string Svg, string Path, bool Console);
+
+/// <summary>Which sections a framed page offers: what the signed-in person may use, and only pages a frame may show.</summary>
+internal static class FramedSections
+{
+    /// <summary>
+    /// The sections for this person (none when signed out: a Dock host then shows none). Settings isn't one: it always opens
+    /// in its own window.
+    /// </summary>
+    /// <param name="consoleInFrames">Whether any host may show the console at all (FrameScope and the pairings).</param>
+    public static IReadOnlyList<FramedSection> Build(bool signedIn, bool isAdmin, bool isHelpdesk, bool peopleEnabled, bool consoleInFrames)
+    {
+        if (!signedIn)
+        {
+            return [];
+        }
+
+        var sections = new List<FramedSection>
+        {
+            new("home", "Home", Icons.Material.Outlined.Home, "/", false),
+            new("me", "My profile", Icons.Material.Outlined.AccountCircle, "/me", false),
+        };
+        if (peopleEnabled)
+        {
+            sections.Add(new("people", "People", Icons.Material.Outlined.Groups, "/people", false));
+        }
+
+        if (isHelpdesk && consoleInFrames)
+        {
+            sections.Add(new("helpdesk", "Helpdesk", Icons.Material.Outlined.SupportAgent, "/helpdesk", true));
+        }
+
+        if (isAdmin && consoleInFrames)
+        {
+            sections.Add(new("admin", "Admin", Icons.Material.Outlined.AdminPanelSettings, "/admin", true));
+        }
+
+        return sections;
+    }
+
+    /// <summary>The section the address is in, or null (the address relative to the site, without query: <see cref="AppNav.PathOf"/>).</summary>
+    public static string? CurrentOf(IReadOnlyList<FramedSection> sections, string path) =>
+        sections.Where(section => section.Path == "/" ? path.Length == 0 : AppNav.IsCurrent(path, section.Path.TrimStart('/')))
+            .Select(section => section.Id).FirstOrDefault();
+}

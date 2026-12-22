@@ -1,0 +1,47 @@
+@attribute [Route(DockRoutes.LauncherPath)]
+@attribute [ExcludeFromInteractiveRouting]
+@inject NavigationManager Navigation
+
+@* What a frame gets instead of a page that takes a password, which is never framed (Dock §12.2): a button that opens it in
+   SHIP's own window. Opened top-level, it goes straight to that page. *@
+
+<ShipPageTitle Text="@(_page is null ? "Not found" : "Continue in SHIP's window")" />
+
+@if (_page is { } target)
+{
+    <FramedPopupLauncher CurrentPath="@target" />
+}
+
+@code {
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    [SupplyParameterFromQuery(Name = DockRoutes.LauncherPageParameter)]
+    public string? Page { get; set; }
+
+    private string? _page;
+
+    protected override void OnInitialized()
+    {
+        var page = ShipAuthentication.SafeReturnUrl(Page);
+        if (!FramePaths.TakesPassword(page))
+        {
+            Navigation.NavigateTo("/", forceLoad: true);
+            return;
+        }
+
+        // A browser that says it's loading the whole window goes straight to the page. A request that says nothing (a
+        // portal's credential-free check of "/", which lands here) gets the button page, frameable, and frame.js sends a
+        // top-level browser on to the page anyway.
+        if (Embed?.Framed != true && HttpContext?.Request.Headers.ContainsKey("Sec-Fetch-Dest") != false)
+        {
+            Navigation.NavigateTo(page, forceLoad: true);
+            return;
+        }
+
+        _page = page;
+    }
+}

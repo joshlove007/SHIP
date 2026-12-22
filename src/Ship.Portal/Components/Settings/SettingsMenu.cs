@@ -33,6 +33,7 @@ public static class SettingsMenu
     {
         [General] = ("Site", Icons.Material.Outlined.Palette, "branding logo site name tagline accent color colour look theme appearance"),
         ["AppTiles"] = ("Site", Icons.Material.Outlined.Apps, "app tiles apps shortcuts links launcher home page icons favicon jellyfin immich vaultwarden"),
+        ["Dock"] = ("Site", Icons.Material.Outlined.Dock, "docking dock home portal homeport frame iframe embed pair unpair connect tab"),
 
         ["EntraSignIn"] = ("Sign-in & security", Icons.Material.Outlined.Login, "entra azure microsoft sso single sign-on oidc openid app registration"),
         ["Authenticator"] = ("Sign-in & security", Icons.Material.Outlined.PhonelinkLock, "mfa 2fa two-factor second factor totp otp authenticator app"),

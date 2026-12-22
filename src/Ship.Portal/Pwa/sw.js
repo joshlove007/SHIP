@@ -47,9 +47,11 @@ const isShellAsset = (url) => {
   return SHELL_FOLDERS.some((folder) => path.startsWith(folder)) || /^\/[^/]+$/.test(path);
 };
 
-// Whether a failed page load may get the offline page.
+// Whether a failed page load may get the offline page. Not a page loading in a frame (a home portal's tab): the browser
+// loads that itself, so the server still sees it asked for as a frame (Sec-Fetch-Dest: iframe), which a fetch from here
+// wouldn't say, and renders it without SHIP's top bar.
 const isOfflinePage = (request) => {
-  if (!request || request.mode !== 'navigate' || request.method !== 'GET') {
+  if (!request || request.mode !== 'navigate' || request.method !== 'GET' || request.destination !== 'document') {
     return false;
   }
 

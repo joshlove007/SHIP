@@ -192,6 +192,12 @@ else
                     }
                     else if (_resetting && card.Reset is { } reset && Action(card, HelpdeskAction.ResetPassword) is { Allowed: true } resetState)
                     {
+                        @if (Embed?.Framed == true)
+                        {
+                            <OwnWindowNote />
+                        }
+                        else
+                        {
                         <form @onsubmit="ResetAsync">
                             <MudText Typo="Typo.subtitle2" HtmlTag="h3" Class="mb-1">Reset password</MudText>
                             <MudRadioGroup T="HelpdeskResetMode" Value="_mode" ValueChanged="OnModeChanged" Disabled="_busy">
@@ -257,6 +263,7 @@ else
                                 </MudButton>
                             </MudStack>
                         </form>
+                        }
                     }
                     else
                     {
@@ -326,6 +333,10 @@ else
 }
 
 @code {
+    // In a home portal's frame, setting someone else's password opens in SHIP's own window (OwnWindowDialog).
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
     [Parameter]
     public Guid Id { get; set; }
 
@@ -727,7 +738,7 @@ else
 
     private async Task ResetAsync()
     {
-        if (Card is not { } card || !CanReset(card))
+        if (Card is not { } card || !CanReset(card) || await OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation))
         {
             return;
         }

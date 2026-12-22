@@ -1,0 +1,12 @@
+@* Instead of a form that takes a password for someone else, inside a home portal's frame (Dock §12.2): passwords are only
+   typed in SHIP's own window, where its address shows. *@
+@inject NavigationManager Navigation
+
+<MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+    For your security, setting a password only works in SHIP's own window.
+    <MudLink Href="@Href" Target="_blank" rel="noopener" Class="ship-link ml-1">Open this page in a new tab</MudLink>
+</MudAlert>
+
+@code {
+    private string Href => "/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('#')[0];
+}

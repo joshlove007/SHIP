@@ -532,6 +532,7 @@ public class ShipScriptTests
 
               // No network: a page shows the offline page; nothing else is made up.
               offline = true;
+              assert.strictEqual((await dispatch(request('/me', { mode: 'navigate', destination: 'iframe' }))).touched, false, 'a page in a frame is left to the browser');
               const away = await dispatch(request('/me', { mode: 'navigate', destination: 'document' }));
               assert.deepStrictEqual(away.result, { offline: '/offline.html' });
               assert.deepStrictEqual(puts, ['/app.k3j4.css']);

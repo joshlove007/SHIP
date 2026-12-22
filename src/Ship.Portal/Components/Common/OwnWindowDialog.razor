@@ -1,0 +1,41 @@
+@* Shown instead of an action that only works in SHIP's own window (resetting someone else's password, showing a LAPS
+   password or a BitLocker key), when the page is inside a home portal's frame: a portal could cover the frame with
+   misleading content and steer the click. *@
+
+<MudDialog>
+    <DialogContent>
+        <MudText>For your security, this only works in SHIP's own window, where you can see its address. Open this page in a new tab and do it there.</MudText>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Close</MudButton>
+        <MudButton Href="@Href" Target="_blank" Rel="noopener" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.OpenInNew"
+                   OnClick="() => Dialog.Close()">Open in a new tab</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    /// <summary>This page's address (path and query).</summary>
+    [Parameter]
+    public string Href { get; set; } = "/";
+
+    /// <summary>
+    /// When the page is in a home portal's frame: says the action opens in SHIP's own window, and returns true (the caller
+    /// stops). Otherwise false, at once.
+    /// </summary>
+    internal static async Task<bool> RefuseInFrameAsync(EmbedStart? embed, IDialogService dialogs, NavigationManager navigation)
+    {
+        if (embed?.Framed != true)
+        {
+            return false;
+        }
+
+        var href = "/" + navigation.ToBaseRelativePath(navigation.Uri).Split('#')[0];
+        var dialog = await dialogs.ShowAsync<OwnWindowDialog>("This opens in its own window",
+            new DialogParameters<OwnWindowDialog> { { x => x.Href, href } }, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall });
+        await dialog.Result;
+        return true;
+    }
+}

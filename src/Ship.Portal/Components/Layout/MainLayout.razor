@@ -12,6 +12,12 @@
 {
     <style>@ShipTheme.AccentActionCss</style>
 }
+@if (Framed)
+{
+    @* A home portal's light or dark choice applies in the browser alone (frame.js marks the page), on plain-HTML pages too. *@
+    <MudThemeProvider Theme="ShipTheme.ForHost(_branding.AccentColor, dark: false)" IsDarkMode="false" ObserveSystemDarkModeChange="false" DefaultScrollbar="true" />
+    <MudThemeProvider Theme="ShipTheme.ForHost(_branding.AccentColor, dark: true)" IsDarkMode="true" ObserveSystemDarkModeChange="false" DefaultScrollbar="true" />
+}
 <MudPopoverProvider />
 <MudDialogProvider />
 <MudSnackbarProvider />
@@ -20,62 +26,87 @@
 @* The page's own address with #main: a bare #main would resolve against <base href="/"> and leave the page. *@
 <a href="@MainHref" class="ship-skip" data-ship-modal-outside>Skip to main content</a>
 
-<MudLayout>
-    <MudAppBar Elevation="0">
-        <a href="/" class="ship-brand" aria-label="@($"{_branding.SiteName} home")">
-            <img src="@_branding.LogoUrl" alt="" width="30" height="30" />
-            <span class="ship-brand-name">@_branding.SiteName</span>
-            @if (_branding.Tagline.Length > 0)
-            {
-                <span class="ship-brand-tag">@_branding.Tagline</span>
-            }
-        </a>
-        <MudSpacer />
-        <AuthorizeView>
-            <Authorized>
-                <CommandPalette />
-                <span class="ship-appbar-wide">@HomePortalButton</span>
-                @* From 600 px: the home portal, the links, the name, Sign out and the theme side by side. On phones: one account menu. *@
-                <nav class="ship-appnav ship-appbar-wide" aria-label="Main">
-                    <PeopleNavButton Path="@NavPath" />
-                    <HelpdeskNavButton Path="@NavPath" />
-                    <AdminNavButton Path="@NavPath" />
-                    <MudButton Href="/me" Color="Color.Inherit" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AccountCircle"
-                               Class="ship-user-button" aria-current="@(AppNav.IsCurrent(NavPath, "me") ? "page" : null)">
-                        <span class="ship-user-name">@ShipClaims.DisplayNameOf(context.User)</span>
-                    </MudButton>
-                </nav>
-                <InstallButton Class="ship-appbar-wide" />
-                <form method="post" action="/auth/signout" class="ship-inline-form ship-appbar-wide">
-                    <AntiforgeryToken />
-                    <input type="hidden" name="@SignInRedirect.FormField" value="@Redirect.PageId" />
-                    <MudTooltip Text="Sign out" Placement="Placement.Bottom">
-                        <MudIconButton ButtonType="ButtonType.Submit" Icon="@Icons.Material.Outlined.Logout" Color="Color.Inherit" aria-label="Sign out" />
-                    </MudTooltip>
-                </form>
-                @if (!KeepsPage)
+<MudLayout Class="@(Framed ? "ship-framed" : null)">
+    @if (Framed)
+    {
+        <FramedBar CurrentPath="@CurrentPath" ThemeChoice="@ThemeChoice" OnChooseTheme="ChooseThemeAsync" ShowTheme="!KeepsPage" />
+    }
+    else
+    {
+        <MudAppBar Elevation="0">
+            <a href="/" class="ship-brand" aria-label="@($"{_branding.SiteName} home")">
+                <img src="@_branding.LogoUrl" alt="" width="30" height="30" />
+                <span class="ship-brand-name">@_branding.SiteName</span>
+                @if (_branding.Tagline.Length > 0)
                 {
-                    <span class="ship-appbar-wide"><ThemeMenu Choice="@ThemeChoice" OnChoose="ChooseThemeAsync" ReturnUrl="@CurrentPath" /></span>
+                    <span class="ship-brand-tag">@_branding.Tagline</span>
                 }
-                <AccountMenu Class="ship-appbar-narrow" Name="@ShipClaims.DisplayNameOf(context.User)" ThemeChoice="@ThemeChoice" OnChooseTheme="ChooseThemeAsync"
-                             ShowTheme="!KeepsPage" ReturnUrl="@CurrentPath" HomePortal="_branding.HomePortal" />
-            </Authorized>
-            <NotAuthorized>
-                @HomePortalButton
-                @if (!OnAuthPage)
-                {
-                    <MudButton Href="/signin" Variant="Variant.Outlined" Color="Color.Inherit" Size="Size.Small" Class="mr-2">Sign in</MudButton>
-                }
-                <ThemeMenu Choice="@ThemeChoice" OnChoose="ChooseThemeAsync" ReturnUrl="@CurrentPath" />
-            </NotAuthorized>
-        </AuthorizeView>
-    </MudAppBar>
+            </a>
+            <MudSpacer />
+            <AuthorizeView>
+                <Authorized>
+                    <CommandPalette />
+                    <span class="ship-appbar-wide">@HomePortalButton</span>
+                    @* From 600 px: the home portal, the links, the name, Sign out and the theme side by side. On phones: one account menu. *@
+                    <nav class="ship-appnav ship-appbar-wide" aria-label="Main">
+                        <PeopleNavButton Path="@NavPath" />
+                        <HelpdeskNavButton Path="@NavPath" />
+                        <AdminNavButton Path="@NavPath" />
+                        <MudButton Href="/me" Color="Color.Inherit" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AccountCircle"
+                                   Class="ship-user-button" aria-current="@(AppNav.IsCurrent(NavPath, "me") ? "page" : null)">
+                            <span class="ship-user-name">@ShipClaims.DisplayNameOf(context.User)</span>
+                        </MudButton>
+                    </nav>
+                    <InstallButton Class="ship-appbar-wide" />
+                    <form method="post" action="/auth/signout" class="ship-inline-form ship-appbar-wide">
+                        <AntiforgeryToken />
+                        <input type="hidden" name="@SignInRedirect.FormField" value="@Redirect.PageId" />
+                        <MudTooltip Text="Sign out" Placement="Placement.Bottom">
+                            <MudIconButton ButtonType="ButtonType.Submit" Icon="@Icons.Material.Outlined.Logout" Color="Color.Inherit" aria-label="Sign out" />
+                        </MudTooltip>
+                    </form>
+                    @if (!KeepsPage)
+                    {
+                        <span class="ship-appbar-wide"><ThemeMenu Choice="@ThemeChoice" OnChoose="ChooseThemeAsync" ReturnUrl="@CurrentPath" /></span>
+                    }
+                    <AccountMenu Class="ship-appbar-narrow" Name="@ShipClaims.DisplayNameOf(context.User)" ThemeChoice="@ThemeChoice" OnChooseTheme="ChooseThemeAsync"
+                                 ShowTheme="!KeepsPage" ReturnUrl="@CurrentPath" HomePortal="_branding.HomePortal" />
+                </Authorized>
+                <NotAuthorized>
+                    @HomePortalButton
+                    @if (!OnAuthPage)
+                    {
+                        <MudButton Href="/signin" Variant="Variant.Outlined" Color="Color.Inherit" Size="Size.Small" Class="mr-2">Sign in</MudButton>
+                    }
+                    <ThemeMenu Choice="@ThemeChoice" OnChoose="ChooseThemeAsync" ReturnUrl="@CurrentPath" />
+                </NotAuthorized>
+            </AuthorizeView>
+        </MudAppBar>
+    }
     <MudMainContent>
         <main id="main" tabindex="-1">
             <MudContainer MaxWidth="MaxWidth.Large" Class="py-8">
-                @Body
+                @switch (FramedView)
+                {
+                    case FramedPage.TopLevelOnly:
+                        <FramedNotice CurrentPath="@CurrentPath" />
+                        break;
+                    case FramedPage.ConsoleCheck:
+                        <FramedNotice CurrentPath="@CurrentPath" ConsoleCheck="true" />
+                        break;
+                    case FramedPage.Password:
+                        <FramedPopupLauncher CurrentPath="@CurrentPath" />
+                        break;
+                    default:
+                        @Body
+                        break;
+                }
             </MudContainer>
         </main>
+        @if (Framed)
+        {
+            <FramedFooter CurrentPath="@CurrentPath" ThemeChoice="@ThemeChoice" OnChooseTheme="ChooseThemeAsync" ShowTheme="!KeepsPage" />
+        }
     </MudMainContent>
 </MudLayout>
 
@@ -114,6 +145,39 @@
     /// <summary>The theme the browser remembered when the page was requested (see <see cref="ThemePreference"/>).</summary>
     [CascadingParameter]
     private ThemeStart? Theme { get; set; }
+
+    /// <summary>Whether a home portal asked for this page in a frame: then there's no top bar, just a slim row (FramedBar).</summary>
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
+    private bool Framed => Embed?.Framed == true;
+
+    private enum FramedPage
+    {
+        Shown,
+        TopLevelOnly,
+        ConsoleCheck,
+        Password,
+    }
+
+    // In a frame: pages that always open in SHIP's own window (Settings, delegation...), console pages this frame hasn't been
+    // cleared for (the browser checks who the host is: FramedNotice), and pages that take a password (they open in a popup).
+    private FramedPage FramedView
+    {
+        get
+        {
+            if (!Framed)
+            {
+                return FramedPage.Shown;
+            }
+
+            var path = "/" + NavPath;
+            return FramePaths.IsTopLevelOnly(path) ? FramedPage.TopLevelOnly
+                : FramePaths.IsConsole(path) && Embed?.ConsoleAllowed != true ? FramedPage.ConsoleCheck
+                : FramePaths.TakesPassword(path) ? FramedPage.Password
+                : FramedPage.Shown;
+        }
+    }
 
     private string CurrentPath => "/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('#')[0];
 

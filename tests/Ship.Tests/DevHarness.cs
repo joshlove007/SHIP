@@ -175,6 +175,21 @@ public class DevHarness
             ["AdminTemplates:Templates:2:Groups:0"] = "Kids",
             ["AdminTemplates:Templates:2:MustChangePassword"] = "false",
         };
+        // SHIP_DEV_DOCK_HOST=http://127.0.0.1:5862 pairs a local test host page (a static page that frames the harness and
+        // speaks the Dock protocol) with every capability and the console.
+        if (Environment.GetEnvironmentVariable("SHIP_DEV_DOCK_HOST") is { Length: > 0 } dockHost)
+        {
+            policy["Dock:Hosts:0:Origin"] = dockHost;
+            policy["Dock:Hosts:0:Name"] = "Test host";
+            foreach (var (token, i) in Ship.Core.Dock.DockProtocol.Capabilities.All.Select((token, i) => (token, i)))
+            {
+                policy[$"Dock:Hosts:0:Capabilities:{i}"] = token;
+            }
+
+            policy["Dock:Hosts:0:Search"] = "PagesAndDirectory";
+            policy["Dock:Hosts:0:AllowConsole"] = "true";
+        }
+
         using var push = new FakePush
         {
             OnCall = call => File.AppendAllText(

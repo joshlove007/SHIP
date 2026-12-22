@@ -1,0 +1,651 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core.Settings;
+using Ship.Core.Dock;
+using Ship.Portal.Components.Layout;
+using Ship.Portal.Embedding;
+using Ship.Tests.Broker;
+
+namespace Ship.Tests.Hosting;
+
+/// <summary>SHIP docked in a home portal (the Dock protocol): framing, the manifest, pairing, search and badges.</summary>
+public class DockPortalTests
+{
+    private const string Host = "https://homepage.example.com";
+    private const string Console = "https://console.example.com";
+    private const string Configured = "https://organizr.example.com";
+
+    private static readonly CancellationToken Ct = TestContext.Current.CancellationToken;
+
+    private static string PolicyWithHosts(bool consoleHost = true) => $$"""
+        { "Admin": { "Group": "SHIP Admins" },
+          "Dock": { "Hosts": [
+            { "Origin": "{{Host}}", "Name": "HomePort", "Capabilities": [ "theme", "search" ], "AllowConsole": false },
+            { "Origin": "{{Console}}", "Capabilities": [ "sections" ], "AllowConsole": {{(consoleHost ? "true" : "false")}} } ] } }
+        """;
+
+    private static async Task<HttpResponseMessage> GetAsync(HttpClient client, string path, bool framed = false, string? destination = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(path, UriKind.Relative));
+        if ((framed ? "iframe" : destination) is { } dest)
+        {
+            request.Headers.Add("Sec-Fetch-Dest", dest);
+        }
+
+        return await client.SendAsync(request, Ct);
+    }
+
+    private static string Csp(HttpResponseMessage response) => Assert.Single(response.Headers.GetValues("Content-Security-Policy"));
+
+    private static string FrameAncestorsOf(HttpResponseMessage response) => Csp(response)[(Csp(response).IndexOf("frame-ancestors", StringComparison.Ordinal) + 16)..];
+
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, false)]
+    public async Task Pages_lose_the_top_bar_only_when_framed_and_framing_is_allowed(bool allowed, bool framed, bool chromeless)
+    {
+        using var factory = allowed ? new PortalFactory(("Ship:Hosting:FrameAncestors:0", Configured)) : new PortalFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        using var response = await GetAsync(client, "/forgot-username", framed);
+        var page = await response.Content.ReadAsStringAsync(Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(chromeless, page.Contains("data-ship-framed-bar", StringComparison.Ordinal));
+        Assert.Equal(chromeless, page.Contains("data-ship-embed=\"framed\"", StringComparison.Ordinal));
+        Assert.Equal(!chromeless, page.Contains("class=\"mud-appbar", StringComparison.Ordinal));
+        // Inside a frame there's nowhere to install SHIP to and no home portal to go back to.
+        Assert.Equal(chromeless, page.Contains("data-enhance-nav=\"false\"", StringComparison.Ordinal));
+        // The host's light or dark choice switches palettes in the browser alone, so both are on the page, scoped to it.
+        Assert.Equal(chromeless, page.Contains(":is(html[data-ship-host-theme=\"dark\"]){", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("object")]
+    [InlineData("embed")]
+    [InlineData("frame")]
+    public async Task Every_way_of_nesting_a_page_counts_as_framed(string destination)
+    {
+        using var factory = new PortalFactory(("Ship:Hosting:FrameAncestors:0", Configured));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/forgot-username", UriKind.Relative));
+        request.Headers.Add("Sec-Fetch-Dest", destination);
+        using var signIn = new HttpRequestMessage(HttpMethod.Get, new Uri("/signin", UriKind.Relative));
+        signIn.Headers.Add("Sec-Fetch-Dest", destination);
+
+        using var response = await client.SendAsync(request, Ct);
+        using var password = await client.SendAsync(signIn, Ct);
+
+        Assert.Contains("data-ship-framed-bar", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.StartsWith(DockRoutes.LauncherPath, password.Headers.Location?.OriginalString, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_quick_action_never_opens_by_itself_in_a_frame_a_host_pointed_at_it()
+    {
+        using var factory = new PortalFactory(("Ship:Hosting:FrameAncestors:0", Configured));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        const string user = "/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11";
+
+        using var framed = await GetAsync(client, user + "?tab=account&DO=unlock", framed: true);
+        using var top = await GetAsync(client, user + "?do=unlock");
+
+        Assert.Equal(HttpStatusCode.Redirect, framed.StatusCode);
+        Assert.Equal(user + "?tab=account", framed.Headers.Location?.OriginalString);
+        Assert.NotEqual(user + "?tab=account", top.Headers.Location?.OriginalString);
+
+        // Never a way off SHIP.
+        using var offSiteRequest = new HttpRequestMessage(HttpMethod.Get, new Uri("http://localhost//evil.example/x?do=1"));
+        offSiteRequest.Headers.Add("Sec-Fetch-Dest", "iframe");
+        using var offSite = await client.SendAsync(offSiteRequest, Ct);
+        Assert.Equal("//evil.example/x", offSiteRequest.RequestUri!.AbsolutePath);
+        Assert.Equal("/", offSite.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
+    public async Task The_pairing_page_lets_its_form_answer_only_to_the_host_that_asked()
+    {
+        using var factory = new PortalFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        using var asked = await GetAsync(client, PairingQuery());
+        using var forged = await GetAsync(client, PairingQuery(origin: "https://x.example; script-src *"));
+
+        Assert.Contains($"form-action 'self' {Host};", Csp(asked), StringComparison.Ordinal);
+        Assert.Contains("form-action 'self';", Csp(forged), StringComparison.Ordinal);
+        Assert.Equal("'none'", FrameAncestorsOf(asked));
+    }
+
+    [Fact]
+    public async Task Every_answer_sends_the_isolation_headers_and_only_the_manifest_and_its_icons_are_shared_with_the_site()
+    {
+        using var factory = new PortalFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        foreach (var (path, policy) in new[] { ("/forgot-username", "same-origin"), (DockProtocol.ManifestPath, "same-site"), ("/dock/icon.svg", "same-site"), ("/dock/icon-192.png", "same-site"), ("/js/ship.js", "same-origin") })
+        {
+            using var response = await GetAsync(client, path);
+            Assert.True(response.IsSuccessStatusCode, path);
+            Assert.Equal("?1", Assert.Single(response.Headers.GetValues("Origin-Agent-Cluster")));
+            Assert.Equal("same-origin", Assert.Single(response.Headers.GetValues("Cross-Origin-Opener-Policy")));
+            Assert.Equal(policy, Assert.Single(response.Headers.GetValues("Cross-Origin-Resource-Policy")));
+            var permissions = Assert.Single(response.Headers.GetValues("Permissions-Policy"));
+            Assert.Contains("clipboard-write=(self)", permissions, StringComparison.Ordinal);
+            Assert.Contains("camera=()", permissions, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task The_manifest_is_public_valid_against_the_schema_and_matches_the_example()
+    {
+        using var factory = new PortalFactory();
+        using var client = factory.CreateClient();
+
+        using var response = await GetAsync(client, DockProtocol.ManifestPath);
+        var text = await response.Content.ReadAsStringAsync(Ct);
+
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("*", Assert.Single(response.Headers.GetValues("Access-Control-Allow-Origin")));
+        Assert.Equal("max-age=300", Assert.Single(response.Headers.GetValues("Cache-Control")));
+        var manifest = JsonNode.Parse(text)!.AsObject();
+        Assert.Empty(DockSchema.Validate(manifest));
+
+        // The example in docs/dock is SHIP's own manifest; only the release version and the site's name may differ.
+        var example = JsonNode.Parse(File.ReadAllText(DockSchema.DocPath("example-dock-app.json")))!.AsObject();
+        Assert.Empty(DockSchema.Validate(example));
+        foreach (var node in new[] { manifest, example })
+        {
+            node.Remove("version");
+            node["name"] = "SHIP";
+        }
+
+        Assert.True(JsonNode.DeepEquals(example, manifest), manifest.ToJsonString());
+        Assert.Equal(new JsonArray("allow-downloads", "allow-modals").ToJsonString(), manifest["embed"]!["sandbox"]!.ToJsonString());
+
+        // The schema still means something: a path off SHIP is refused, and sandbox tokens a host doesn't know are only ignored.
+        var offSite = manifest.DeepClone();
+        offSite["pairing"]!["url"] = "//evil.example/connect";
+        Assert.NotEmpty(DockSchema.Validate(offSite));
+        var newToken = manifest.DeepClone();
+        newToken["embed"]!["sandbox"] = new JsonArray("allow-downloads", "allow-something-new");
+        Assert.Empty(DockSchema.Validate(newToken));
+    }
+
+    [Fact]
+    public async Task Frame_ancestors_join_the_configured_origins_and_the_paired_hosts_and_the_console_only_lets_in_hosts_allowed_it()
+    {
+        var file = new InMemoryPolicyFile(PolicyWithHosts());
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file, factory: new PortalFactory(("Ship:Hosting:FrameAncestors:0", Configured)));
+        using var client = portal.CreateBrowser();
+
+        using var selfService = await GetAsync(client, "/forgot-username", framed: true);
+        using var console = await GetAsync(client, "/admin/users", framed: true);
+        using var settings = await GetAsync(client, "/settings");
+        using var wasntMe = await GetAsync(client, "/secure-account?t=abc", framed: true);
+        using var pairing = await GetAsync(client, DockRoutes.PairingPath);
+
+        Assert.Equal($"'self' {Configured} {Host} {Console}", FrameAncestorsOf(selfService));
+        Assert.False(selfService.Headers.Contains("X-Frame-Options"));
+        Assert.Equal($"'self' {Configured} {Console}", FrameAncestorsOf(console));
+        Assert.Equal("'self'", FrameAncestorsOf(settings));
+        // The "Wasn't me" link's token ends every session for the account: never shown to a host (dock:location).
+        Assert.Equal("'self'", FrameAncestorsOf(wasntMe));
+        Assert.Equal("'none'", FrameAncestorsOf(pairing));
+        Assert.Equal("DENY", Assert.Single(pairing.Headers.GetValues("X-Frame-Options")));
+        // The page carries the paired hosts (with what SHIP approved for each) for the handshake.
+        var page = await selfService.Content.ReadAsStringAsync(Ct);
+        Assert.Contains("data-ship-dock-hosts=", page, StringComparison.Ordinal);
+        Assert.Contains(WebUtility.HtmlEncode("\"origin\":\"https://homepage.example.com\",\"capabilities\":[\"theme\",\"search\"]"), page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task FrameScope_SelfService_keeps_the_console_out_of_every_frame()
+    {
+        var file = new InMemoryPolicyFile(PolicyWithHosts());
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file, factory: new PortalFactory(("Ship:Hosting:FrameScope", "SelfService")));
+        using var client = portal.CreateBrowser();
+
+        using var console = await GetAsync(client, "/helpdesk", framed: true);
+        using var selfService = await GetAsync(client, "/forgot-username", framed: true);
+
+        Assert.Equal("'self'", FrameAncestorsOf(console));
+        Assert.Equal($"'self' {Host} {Console}", FrameAncestorsOf(selfService));
+    }
+
+    [Theory]
+    [InlineData(false, "https://localhost", true)]
+    [InlineData(true, "http://ship.example.com", true)]
+    [InlineData(true, "http://192.168.1.10", false)]
+    public async Task Every_cookie_is_secure_over_https_and_for_an_https_public_address_behind_the_proxy(bool publicUrl, string address, bool secure)
+    {
+        // Behind the reverse proxy the request reaches SHIP over plain http; for an https PublicUrl's host every cookie is
+        // still Secure. Plain http to the LAN address (the proxy is down) keeps working.
+        await using var portal = await PortalWithBroker.StartAsync(factory: publicUrl ? new PortalFactory(("Ship:Hosting:PublicUrl", "https://ship.example.com")) : new PortalFactory());
+        using var browser = portal.Factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = false,
+            BaseAddress = new Uri(address),
+        });
+
+        using var page = await GetAsync(browser, "/signin");
+        var html = await page.Content.ReadAsStringAsync(Ct);
+        var antiforgery = string.Join(';', page.Headers.GetValues("Set-Cookie"));
+        using var signIn = new HttpRequestMessage(HttpMethod.Post, new Uri("/auth/signin", UriKind.Relative))
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(html),
+                ["username"] = "josh.lovelace",
+                ["password"] = FakeDirectory.Password,
+            }),
+        };
+        signIn.Headers.Add("Cookie", antiforgery.Split(';')[0]);
+        using var signedIn = await browser.SendAsync(signIn, Ct);
+        using var theme = new HttpRequestMessage(HttpMethod.Post, new Uri(ThemePreference.PostPath, UriKind.Relative))
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(html),
+                ["mode"] = "dark",
+            }),
+        };
+        theme.Headers.Add("Cookie", antiforgery.Split(';')[0]);
+        using var themed = await browser.SendAsync(theme, Ct);
+
+        var cookies = new[] { page, signedIn, themed }.SelectMany(response => response.Headers.TryGetValues("Set-Cookie", out var values) ? values : []).ToList();
+        Assert.Contains(cookies, cookie => cookie.StartsWith(".AspNetCore.Antiforgery.", StringComparison.Ordinal));
+        Assert.Contains(cookies, cookie => cookie.StartsWith("ship.session=", StringComparison.Ordinal) || cookie.StartsWith("ship.signin2", StringComparison.Ordinal));
+        Assert.Contains(cookies, cookie => cookie.StartsWith("ship-theme=dark", StringComparison.Ordinal));
+        Assert.All(cookies, cookie =>
+        {
+            var attributes = cookie.Split(';', StringSplitOptions.TrimEntries).Skip(1).Select(attribute => attribute.ToLowerInvariant()).ToList();
+            Assert.Equal(secure, attributes.Contains("secure"));
+            Assert.Contains(attributes, attribute => attribute is "samesite=lax" or "samesite=strict");
+            Assert.DoesNotContain(attributes, attribute => attribute.StartsWith("domain=", StringComparison.Ordinal));
+        });
+        Assert.All(cookies.Where(cookie => !cookie.StartsWith("ship-theme", StringComparison.Ordinal)), cookie =>
+            Assert.Contains("httponly", cookie.ToLowerInvariant(), StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("/signin?returnUrl=%2Fme")]
+    [InlineData("/password")]
+    [InlineData("/forgot")]
+    [InlineData("/register")]
+    [InlineData("/set-password?token=abc")]
+    [InlineData("/signin/code")]
+    [InlineData("/signin?error=admin_reauth_required&returnUrl=%2Fme")]
+    public async Task Pages_that_take_a_password_are_never_framed_and_a_frame_gets_a_button_that_opens_them_in_a_popup(string path)
+    {
+        using var factory = new PortalFactory(("Ship:Hosting:FrameAncestors:0", Configured));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        using var top = await GetAsync(client, path);
+        using var framed = await GetAsync(client, path, framed: true);
+
+        Assert.Equal("'none'", FrameAncestorsOf(top));
+        Assert.Equal("DENY", Assert.Single(top.Headers.GetValues("X-Frame-Options")));
+        Assert.Equal(HttpStatusCode.Redirect, framed.StatusCode);
+        var launcher = framed.Headers.Location!.OriginalString;
+        Assert.Equal($"{DockRoutes.LauncherPath}?{DockRoutes.LauncherPageParameter}={Uri.EscapeDataString(path)}", launcher);
+
+        using var page = await GetAsync(client, launcher, framed: true);
+        var html = WebUtility.HtmlDecode(await page.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.DoesNotContain("type=\"password\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-ship-popup=", html, StringComparison.Ordinal);
+        Assert.Contains("data-ship-popup-reload", html, StringComparison.Ordinal);
+        if (path.StartsWith("/signin", StringComparison.Ordinal))
+        {
+            // Sign-in in the popup ends on the page that tells the frame; the frame then goes where sign-in was meant to lead.
+            // Its own parameters come along (a sign-in asked for again still makes Microsoft ask again).
+            var error = path.Contains("error=", StringComparison.Ordinal) ? "error=admin_reauth_required&" : string.Empty;
+            Assert.Contains($"href=\"/signin?{error}returnUrl={Uri.EscapeDataString(DockRoutes.PopupDonePath)}&ship-popup=1\"", html, StringComparison.Ordinal);
+            Assert.Contains(path == "/signin/code" ? "data-ship-popup=\"/\"" : "data-ship-popup=\"/me\"", html, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task The_popups_last_page_tells_the_frame_on_its_own_and_the_launcher_opened_top_level_goes_straight_to_the_page()
+    {
+        using var factory = new PortalFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        var done = await (await GetAsync(client, DockRoutes.PopupDonePath)).Content.ReadAsStringAsync(Ct);
+        using var top = await GetAsync(client, $"{DockRoutes.LauncherPath}?page=%2Fpassword", destination: "document");
+        using var elsewhere = await GetAsync(client, $"{DockRoutes.LauncherPath}?page=%2F%2Fevil.example");
+
+        Assert.Contains("data-ship-popup-done=\"signin\"", done, StringComparison.Ordinal);
+        Assert.Contains("<script src=\"/js/frame.js\"></script>", done, StringComparison.Ordinal);
+        Assert.Equal("/password", top.Headers.Location?.PathAndQuery);
+        Assert.Equal("/", elsewhere.Headers.Location?.PathAndQuery);
+    }
+
+    [Fact]
+    public async Task A_portals_credential_free_check_of_the_embed_address_ends_on_a_frameable_page_while_browsers_still_sign_in()
+    {
+        using var factory = new PortalFactory(("Ship:Hosting:FrameAncestors:0", Configured));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        // Dock §10: the host follows redirects on SHIP's origin and reads the last answer's frame-ancestors.
+        using var check = await GetAsync(client, "/");
+        var landing = check.Headers.Location!.OriginalString;
+        using var page = await GetAsync(client, landing);
+        var html = WebUtility.HtmlDecode(await page.Content.ReadAsStringAsync(Ct));
+        using var browser = await GetAsync(client, "/", destination: "document");
+        using var unframeable = new PortalFactory();
+        using var plain = await GetAsync(unframeable.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }), "/");
+
+        Assert.Equal($"{DockRoutes.LauncherPath}?{DockRoutes.LauncherPageParameter}=%2Fsignin", landing);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains(Configured, FrameAncestorsOf(page), StringComparison.Ordinal);
+        Assert.Contains("data-ship-popup-page=\"/signin\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("type=\"password\"", html, StringComparison.Ordinal);
+        Assert.Equal("/signin", browser.Headers.Location?.OriginalString);
+        Assert.Equal("/signin", plain.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
+    public async Task The_hosts_check_waits_for_the_paired_hosts_when_only_the_policy_allows_framing()
+    {
+        var file = new InMemoryPolicyFile(PolicyWithHosts());
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        using var client = portal.CreateBrowser();
+
+        using var check = await GetAsync(client, "/");
+        var landing = check.Headers.Location!.OriginalString;
+        using var page = await GetAsync(client, landing);
+
+        Assert.Equal($"{DockRoutes.LauncherPath}?{DockRoutes.LauncherPageParameter}=%2Fsignin", landing);
+        Assert.Equal($"'self' {Host} {Console}", FrameAncestorsOf(page));
+    }
+    private static string PairingQuery(string origin = Host, string returnUri = Host + "/admin/tabs/dock-return", string state = "s7ate_value-123",
+        string capabilities = "theme navigate sections badge search shortcuts") =>
+        $"{DockRoutes.PairingPath}?dock=1&host_origin={Uri.EscapeDataString(origin)}&host_name=HomePort&return_uri={Uri.EscapeDataString(returnUri)}" +
+        $"&state={Uri.EscapeDataString(state)}&capabilities={Uri.EscapeDataString(capabilities)}";
+
+    private static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
+    {
+        var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        return browser;
+    }
+
+    private static async Task<HttpResponseMessage> AnswerAsync(HttpClient browser, string page, string decision, params string[] approve)
+    {
+        var html = await browser.GetStringAsync(new Uri(page, UriKind.Relative), Ct);
+        string Hidden(string name) => WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Match(html, $"name=\"{name}\" value=\"([^\"]*)\"").Groups[1].Value);
+        var form = new List<KeyValuePair<string, string>>
+        {
+            new("__RequestVerificationToken", PortalWithBroker.AntiforgeryToken(html)),
+            new("dock", Hidden("dock")),
+            new("host_origin", Hidden("host_origin")),
+            new("host_name", Hidden("host_name")),
+            new("return_uri", Hidden("return_uri")),
+            new("state", Hidden("state")),
+            new("capabilities", Hidden("capabilities")),
+            new(DockRoutes.DecisionField, decision),
+        };
+        form.AddRange(approve.Select(token => token.StartsWith('+') ? new KeyValuePair<string, string>(token[1..], "on") : new(DockRoutes.ApproveField, token)));
+        using var content = new FormUrlEncodedContent(form);
+        return await browser.PostAsync(new Uri(DockRoutes.PairingAnswerPath, UriKind.Relative), content, Ct);
+    }
+
+    [Fact]
+    public async Task An_admin_approves_a_subset_and_the_host_is_paired_in_policy_framed_and_sent_back_with_its_state()
+    {
+        var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        using var anonymous = portal.CreateBrowser();
+        using var signedOut = await GetAsync(anonymous, PairingQuery());
+        using var browser = await SignInAsync(portal);
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(PairingQuery(), UriKind.Relative), Ct));
+        using var answer = await AnswerAsync(browser, PairingQuery(), DockRoutes.Allow, "theme", "search", "badge", "+directory", "+console", "evil");
+
+        Assert.Equal(HttpStatusCode.Redirect, signedOut.StatusCode);
+        Assert.StartsWith("/signin?returnUrl=%2Fconnect%2Fdock%3Fdock%3D1", signedOut.Headers.Location?.PathAndQuery, StringComparison.Ordinal);
+        Assert.Contains(Host, page, StringComparison.Ordinal);
+        Assert.Contains("Include SHIP in its search", page, StringComparison.Ordinal);
+        Assert.Matches("id=\"ship-console\" name=\"console\" checked", page);
+        Assert.Equal(HttpStatusCode.SeeOther, answer.StatusCode);
+        Assert.Equal($"{Host}/admin/tabs/dock-return?state=s7ate_value-123&result=allowed&capabilities=theme%20badge%20search",
+            answer.Headers.Location?.OriginalString);
+        var hosts = JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray();
+        var host = Assert.Single(hosts)!;
+        Assert.Equal(Host, (string?)host["Origin"]);
+        Assert.Equal("HomePort", (string?)host["Name"]);
+        Assert.Equal("""["theme","badge","search"]""", host["Capabilities"]!.ToJsonString());
+        Assert.Equal("PagesAndDirectory", (string?)host["Search"]);
+        Assert.True((bool)host["AllowConsole"]!);
+        Assert.Equal("josh.lovelace", (string?)host["PairedBy"]);
+        using var framed = await GetAsync(browser, "/me", framed: true);
+        Assert.Contains(Host, FrameAncestorsOf(framed), StringComparison.Ordinal);
+
+        // Unpaired from Settings: the next page can't be framed by it.
+        using (var scope = portal.Factory.Services.CreateScope())
+        {
+            var user = await SignedInUserAsync(portal, scope);
+            Assert.True((await scope.ServiceProvider.GetRequiredService<DockPairing>().UnpairAsync(user, Host, Ct)).Saved);
+        }
+
+        using var after = await GetAsync(browser, "/me", framed: true);
+        Assert.DoesNotContain(Host, FrameAncestorsOf(after), StringComparison.Ordinal);
+        Assert.Empty(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray());
+    }
+
+    private static async Task<System.Security.Claims.ClaimsPrincipal> SignedInUserAsync(PortalWithBroker portal, IServiceScope scope)
+    {
+        var signIn = (await scope.ServiceProvider.GetRequiredService<Ship.Portal.Broker.BrokerClient>()
+            .SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, Ct)).Value!;
+        _ = portal;
+        return new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+        [
+            new System.Security.Claims.Claim(Ship.Portal.Auth.ShipClaims.Ticket, signIn.Ticket),
+            new System.Security.Claims.Claim(Ship.Portal.Auth.ShipClaims.PortalSession, TestBroker.PortalSession),
+            new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, "josh.lovelace"),
+        ], "test"));
+    }
+
+    [Fact]
+    public async Task A_host_the_back_link_cannot_use_still_pairs_and_is_sent_back()
+    {
+        var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        using var browser = await SignInAsync(portal);
+        const string local = "http://127.0.0.1:5862";
+
+        using var answer = await AnswerAsync(browser, PairingQuery(local, local + "/cb"), DockRoutes.Allow, "theme");
+
+        Assert.Equal(HttpStatusCode.SeeOther, answer.StatusCode);
+        Assert.Equal($"{local}/cb?state=s7ate_value-123&result=allowed&capabilities=theme", answer.Headers.Location?.OriginalString);
+        Assert.Null(portal.Factory.Services.GetRequiredService<Ship.Portal.Settings.BrandingStore>().Current.HomePortalUrl);
+        Assert.Contains(local, file.Read(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Cancel_sends_the_state_back_denied_and_pairs_nothing()
+    {
+        var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        using var browser = await SignInAsync(portal);
+
+        using var answer = await AnswerAsync(browser, PairingQuery(), DockRoutes.Deny, "theme");
+
+        Assert.Equal(HttpStatusCode.SeeOther, answer.StatusCode);
+        Assert.Equal($"{Host}/admin/tabs/dock-return?state=s7ate_value-123&result=denied", answer.Headers.Location?.OriginalString);
+        Assert.DoesNotContain("Dock", file.Read(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Only_an_admin_with_a_recent_sign_in_can_pair()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        await using var portal = await PortalWithBroker.StartAsync(portalTime: time, policyFile: file);
+        using var browser = await SignInAsync(portal);
+        var html = await browser.GetStringAsync(new Uri(PairingQuery(), UriKind.Relative), Ct);
+
+        time.Advance(TimeSpan.FromMinutes(20));
+        var stale = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(PairingQuery(), UriKind.Relative), Ct));
+        var form = new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(html),
+            ["dock"] = "1", ["host_origin"] = Host, ["return_uri"] = Host + "/admin/tabs/dock-return", ["state"] = "s7ate_value-123",
+            ["capabilities"] = "theme", ["approve"] = "theme", [DockRoutes.DecisionField] = DockRoutes.Allow,
+        };
+        using var content = new FormUrlEncodedContent(form);
+        using var answer = await browser.PostAsync(new Uri(DockRoutes.PairingAnswerPath, UriKind.Relative), content, Ct);
+
+        Assert.Contains("connecting a home portal needs a recent sign-in", stale, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Redirect, answer.StatusCode);
+        Assert.StartsWith(DockRoutes.PairingPath, answer.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.DoesNotContain("Dock", file.Read(), StringComparison.Ordinal);
+
+        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Remove(FakeDirectory.Josh.Sid);
+        using var fresh = await SignInAsync(portal);
+        var notAdmin = WebUtility.HtmlDecode(await fresh.GetStringAsync(new Uri(PairingQuery(), UriKind.Relative), Ct));
+        Assert.Contains("Only SHIP admins can connect a home portal", notAdmin, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"decision\"", notAdmin, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("https://homepage.example.com", "https://elsewhere.example.com/back", "Wrong origin")]
+    [InlineData("https://homepage.example.com", "https://homepage.example.com/back?x=1", "A query")]
+    [InlineData("https://homepage.example.com", "https://homepage.example.com/back#x", "A fragment")]
+    [InlineData("https://homepage.example.com", "https://user@homepage.example.com/back", "User info")]
+    [InlineData("https://homepage.example.com", "http://homepage.example.com/back", "http for an https host")]
+    [InlineData("http://homepage.example.com", "http://homepage.example.com/back", "http on a public name")]
+    [InlineData("https://homepage.example.com/path", "https://homepage.example.com/back", "A path in the origin")]
+    [InlineData("null", "https://homepage.example.com/back", "The null origin")]
+    [InlineData("*", "https://homepage.example.com/back", "A wildcard")]
+    public void Pairing_requests_with_a_bad_origin_or_return_address_are_refused(string origin, string returnUri, string why)
+    {
+        Assert.True(DockPairingRequest.Read("1", origin, "HomePort", returnUri, "state", "theme", out var problem) is null, why);
+        Assert.NotNull(problem);
+    }
+
+    [Fact]
+    public void A_pairing_request_keeps_its_state_and_only_known_capabilities()
+    {
+        var request = DockPairingRequest.Read("1", "https://HomePage.Example.com/", " Home\u202EPort ", "https://homepage.example.com/cb", "a.b~c-1_2",
+            "shortcuts made-up theme theme", out _)!;
+
+        Assert.Equal("https://homepage.example.com", request.Origin);
+        Assert.Equal("HomePort", request.Name);
+        Assert.Equal(["theme", "shortcuts"], request.Capabilities);
+        Assert.Equal("https://homepage.example.com/cb?state=a.b~c-1_2&result=allowed&capabilities=theme", request.ReturnWith("allowed", ["theme"]));
+        Assert.Null(DockPairingRequest.Read("0", "https://homepage.example.com", null, "https://homepage.example.com/cb", "s", null, out _));
+        Assert.Null(DockPairingRequest.Read("1", "https://homepage.example.com", null, "https://homepage.example.com/cb", "with space", null, out _));
+        Assert.NotNull(DockPairingRequest.Read("1", "http://192.168.1.10:3000", null, "http://192.168.1.10:3000/cb", "s", null, out _));
+    }
+
+    [Theory]
+    [InlineData("/signin", true)]
+    [InlineData("/Sign%69n?returnUrl=/", true)]
+    [InlineData("/password", true)]
+    [InlineData("/set-password?token=x", true)]
+    [InlineData("/auth/signout", true)]
+    [InlineData("/connect/dock?dock=1", true)]
+    [InlineData("/settings/Mail", true)]
+    [InlineData("/admin/objects/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11/delegate", true)]
+    [InlineData("/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?do=reset", true)]
+    [InlineData("/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?%64o=unlock", true)]
+    [InlineData("/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11/copy", true)]
+    [InlineData("/admin/new/user", true)]
+    [InlineData("/admin/family", true)]
+    [InlineData("/secure-account?t=abc", true)]
+    [InlineData("/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11", false)]
+    [InlineData("/me", false)]
+    [InlineData("/people?q=ann", false)]
+    public void Hosts_cannot_navigate_to_password_pages_pairing_sign_out_top_level_pages_or_actions(string path, bool refused)
+    {
+        Assert.Equal(refused, FramePaths.RefusesHostNavigation(path));
+    }
+
+    [Fact]
+    public void Search_results_are_navigation_only_with_dock_kinds_and_never_actions_pins_or_pages_a_host_cannot_open()
+    {
+        var id = Guid.NewGuid();
+        var items = new List<PaletteItem>
+        {
+            new(PaletteCatalog.PagesGroup, "My profile", null, "", "/me"),
+            new(PaletteCatalog.PagesGroup, "Change password", null, "", "/password"),
+            new(PaletteCatalog.PagesGroup, "Mail server", "Settings", "", "/settings/Mail"),
+            new(PaletteCatalog.PinnedGroup, "Pinned", null, "", $"/admin/users/{id}"),
+            new(PaletteCatalog.ActionsGroup, "Reset password for Ann", "ann", "", PaletteCatalog.ActionHref(id, PaletteUserAction.ResetPassword)),
+            new(PaletteCatalog.UsersGroup, "Ann Example", "ann.example · Staff", "", $"/admin/users/{id}"),
+            new(PaletteCatalog.GroupsGroup, "Staff", "Groups", "", $"/admin/objects/{id}"),
+            new(PaletteCatalog.ComputersGroup, "PC-01", "Computers", "", $"/admin/objects/{id}"),
+            new(PaletteCatalog.UsersGroup, new string('x', 60), null, "", "//evil.example/x"),
+            new(PaletteCatalog.UsersGroup, "Dot segments", null, "", "/a/..//x.example"),
+        };
+
+        var results = FramedSearchResult.From(items, 15);
+
+        Assert.Equal(["page", "user", "group", "device"], results.Select(result => result.Kind));
+        Assert.Equal("/me", results[0].Path);
+        Assert.All(results, result => Assert.True(result.Label.Length <= DockProtocol.Limits.MaxLabelLength));
+        Assert.Single(FramedSearchResult.From(items, 1));
+    }
+
+    [Fact]
+    public async Task Search_from_a_host_runs_as_the_signed_in_person_so_only_admins_get_directory_results()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: new Dictionary<string, string?> { ["Admin:Group"] = FakeDirectory.AdminGroup });
+        using var scope = portal.Factory.Services.CreateScope();
+        var user = await SignedInUserAsync(portal, scope);
+        var search = scope.ServiceProvider.GetRequiredService<PaletteSearch>();
+
+        var admin = await search.FindForHostAsync(user, "ann", includeDirectory: true, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Remove(FakeDirectory.Josh.Sid);
+        using var later = portal.Factory.Services.CreateScope();
+        var notAdmin = await later.ServiceProvider.GetRequiredService<PaletteSearch>()
+            .FindForHostAsync(await SignedInUserAsync(portal, later), "ann", includeDirectory: true, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+
+        Assert.Contains(FramedSearchResult.From(admin, 15), result => result.Kind == "user" && result.Label == "Ann Example");
+        Assert.DoesNotContain(FramedSearchResult.From(notAdmin, 15), result => result.Kind != "page");
+        Assert.NotEmpty(FramedSearchResult.From(admin, 15));
+        // The palette offers its quick actions to the admin; a host never gets them.
+        Assert.Contains(admin, item => item.Group == PaletteCatalog.ActionsGroup);
+        Assert.DoesNotContain(FramedSearchResult.From(admin, 15), result => result.Path.Contains("do=", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Badges_flag_an_expiring_or_expired_password_and_missing_recovery()
+    {
+        var now = DateTimeOffset.Parse("2026-12-21T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        Ship.Channel.UserProfile Profile(DateTimeOffset? expires, bool mustChange = false, bool never = false) => new(
+            new Ship.Channel.AccountSummary("S-1", "jane", "jane@example.test", "Jane"), "CN=Jane", null, null, null, null, null, null, null, null, null, [],
+            null, expires, never, mustChange, null);
+
+        Assert.Equal(new FramedBadge("warning", "Your password expires in 3 days", "password-expiry"), FramedBadge.For(Profile(now.AddDays(2.5)), false, now));
+        Assert.Equal("danger", FramedBadge.For(Profile(now.AddDays(-1)), false, now)!.Tone);
+        Assert.Equal("danger", FramedBadge.For(Profile(null, mustChange: true), false, now)!.Tone);
+        Assert.Equal(new FramedBadge("info", "Set up your security questions", "recovery-missing"), FramedBadge.For(Profile(now.AddDays(60)), true, now));
+        Assert.Null(FramedBadge.For(Profile(now.AddDays(-1), never: true), false, now));
+        Assert.Null(FramedBadge.For(null, false, now));
+    }
+
+    [Theory]
+    [InlineData("https://homepage.example.com", "https://homepage.example.com")]
+    [InlineData("https://HOMEPAGE.example.com:443/", "https://homepage.example.com")]
+    [InlineData("https://homepage.example.com:8443", "https://homepage.example.com:8443")]
+    [InlineData("http://192.168.1.10:3000", "http://192.168.1.10:3000")]
+    [InlineData("http://127.0.0.1:5862", "http://127.0.0.1:5862")]
+    [InlineData("https://bücher.example", "https://xn--bcher-kva.example")]
+    [InlineData("http://homepage.example.com", null)]
+    [InlineData("https://homepage.example.com/x", null)]
+    [InlineData("https://homepage.example.com/?a", null)]
+    [InlineData("https://*.example.com", null)]
+    [InlineData("null", null)]
+    [InlineData("http://[fd00::5]", null)]
+    [InlineData("https://[2001:db8::1]", null)]
+    public void Dock_host_origins_are_canonical(string value, string? expected) => Assert.Equal(expected, DockOrigin.Parse(value));
+}

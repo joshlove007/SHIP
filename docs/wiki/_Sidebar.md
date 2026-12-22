@@ -13,6 +13,7 @@
 - [Push channels](Push-Channels.md)
 - [Email templates](Email-Templates.md)
 - [Migrating from PWM](Migrating-from-PWM.md)
+- [Show SHIP inside HomePort](Show-SHIP-inside-HomePort.md)
 
 **Run it**
 - [Admin console tour](Admin-Console-Tour.md)

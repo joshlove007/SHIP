@@ -86,7 +86,13 @@ internal static class ShipAuthentication
                 {
                     if (context.Request.Path == "/" && !context.Request.QueryString.HasValue)
                     {
-                        context.Response.Redirect(SignInPath);
+                        // A home portal checks, without credentials, that SHIP's embed address ("/") may be framed by it
+                        // (Dock §10), and the sign-in page never may. A request that doesn't say what it loads (no
+                        // Sec-Fetch-Dest: that check, not a browser) gets the frameable sign-in button page instead.
+                        var framing = context.HttpContext.RequestServices.GetRequiredService<Embedding.FrameAncestors>();
+                        context.Response.Redirect(!context.Request.Headers.ContainsKey("Sec-Fetch-Dest") && framing.AllowsFraming
+                            ? $"{Embedding.DockRoutes.LauncherPath}?{Embedding.DockRoutes.LauncherPageParameter}={Uri.EscapeDataString(SignInPath)}"
+                            : SignInPath);
                         return Task.CompletedTask;
                     }
 
