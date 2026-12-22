@@ -3260,6 +3260,7 @@ an object's history or activity doesn't name it as a target.
 | 8006 | Warning | A test email failed, with the mail server's error |
 | 8007 | Error | At startup, settings in `policy.json` can't be read or break their rules; requests that need them may fail |
 | 8008 | Warning | The SMTP password wasn't sent because the Mail settings now name a different server or username than it was saved for. Enter it again |
+| 8020 | Information | (Portal) An admin changed the site's look in Settings › General: which of the site name, tagline, accent color and home portal link changed, and the home portal link's origin now (never its path or query, which can hold a share token) |
 | **8100s** | | **Importing settings from PWM** |
 | 8101 | Information | An admin uploaded a PWM configuration in Settings (Import from PWM): how many SHIP settings it can set and how many PWM settings it can't import. Nothing is saved until the admin imports (event 8001) |
 | 8102 | Warning | A PWM import was refused, with the reason (not a PWM configuration, a DTD, sign-in too old) |

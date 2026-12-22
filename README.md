@@ -208,7 +208,8 @@ reflects each project's public documentation; corrections are welcome.
 | | |
 |---|---|
 | [Wiki](https://github.com/joshlove007/SHIP/wiki) | Step-by-step guides: installation, upgrading, Entra sign-in, recovery, helpdesk, family accounts, troubleshooting |
-| [docs/deployment.md](docs/deployment.md) | The container: compose file, settings, metrics, extra host names |
+| [docs/deployment.md](docs/deployment.md) | The container: compose file, settings, health checks, metrics, extra host names |
+| [docs/integration-contract.md](docs/integration-contract.md) | What other apps may rely on: public paths, health endpoints and metric names |
 | [docs/architecture.md](docs/architecture.md) | How SHIP works and why the broker exists |
 | [docs/broker.md](docs/broker.md) | Installing, upgrading and uninstalling the broker, every policy setting and event ID |
 | [docs/entra.md](docs/entra.md) | Sign in with Microsoft Entra ID |

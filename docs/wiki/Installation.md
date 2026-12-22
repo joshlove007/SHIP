@@ -329,6 +329,30 @@ browser), and **Settings › Guided setup** opens the wizard any time.
 
 ![The Finish setting up SHIP card on Home](images/home-finish-setup-card.png)
 
+## Using SHIP with a home portal
+
+SHIP works on its own, but if people usually reach it from a home page or dashboard, a few optional settings make the two
+feel like one place. All of them are off until you set them, and SHIP never contacts the other app.
+
+- **A way back.** In **Settings › General**, set **Home portal address** (and, if you like, **Home portal name**, which
+  defaults to "Home"). SHIP then shows a home button in the top bar (in the account menu on phones) and a **Back to
+  Home** button after someone changes or resets their password. It's a plain link that opens in the same tab (the whole
+  tab, if SHIP is shown in a frame) and sends no referrer. Use an https address, or plain http only to a private IP
+  address such as `http://192.168.1.10:8080`; addresses with a username or password in them are refused. Leave it empty
+  for no link.
+- **Links into SHIP.** Point the home portal's "Forgot your password?", "Change your password" and "Create an account"
+  links at `/forgot`, `/password` and `/register` on SHIP's address, and a profile link at `/me`. These paths, the health
+  endpoints and the metric names are a published contract: see
+  [integration-contract.md](https://github.com/joshlove007/SHIP/blob/main/docs/integration-contract.md).
+- **Opening SHIP.** Open SHIP in a new tab or window rather than inside a frame, so people can see its address on the
+  password pages. Embedding only works when the home portal is on the same site as SHIP (for example
+  `home.example.com` and `ship.example.com`): SHIP's sign-in cookie isn't sent inside a frame on another site, so people
+  couldn't stay signed in there. To embed, allow the portal's origin with `Ship__Hosting__FrameAncestors__0`.
+- **Theme.** Everyone picks **System**, **Light** or **Dark** with the theme button in the top bar (in the account menu on
+  phones). System, the default, follows the device's setting; the choice is remembered in that browser.
+- **Status.** A dashboard or uptime monitor can poll `/healthz/ready`, which answers `200` while the broker is connected
+  and `503` when it isn't ([Monitoring](Monitoring.md#health-checks)).
+
 ## What's next
 
 - Sign in as an ordinary user and try **My profile**, **Change password** and **Forgot password**.

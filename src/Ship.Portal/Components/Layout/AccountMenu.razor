@@ -7,7 +7,8 @@
 @inject BrandingStore Branding
 @inject SignInRedirect Redirect
 
-@* The phone app bar's one account button: the name, the places the wide app bar links to, dark mode and Sign out. Which
+@* The phone app bar's one account button: the name, the places the wide app bar links to, the home portal (when one is
+   set), the theme and Sign out. Which
    links show is read when the menu opens (the app bar's own links have usually asked already, so it comes from the cache). *@
 
 <form method="post" action="/auth/signout" class="ship-account-signout" @ref="_signOut">
@@ -15,7 +16,7 @@
     <input type="hidden" name="@SignInRedirect.FormField" value="@Redirect.PageId" />
 </form>
 @* Until the page is interactive (and on pages that never are, such as the recovery codes) it's a plain-HTML disclosure:
-   My profile, dark mode and Sign out as a link and two form posts, which work without a live connection. *@
+   My profile, the home portal, the theme and Sign out as links and form posts, which work without a live connection. *@
 @if (!RendererInfo.IsInteractive)
 {
     <span class="@Class"><details class="ship-account-static">
@@ -29,16 +30,16 @@
                     <span class="ship-account-sub">My profile</span>
                 </span>
             </a>
-            @if (ShowDarkMode)
+            @if (HomePortal is { } home)
             {
-                <form method="post" action="@ThemePreference.PostPath">
-                    <AntiforgeryToken />
-                    <input type="hidden" name="mode" value="@(IsDarkMode ? ThemePreference.Light : ThemePreference.Dark)" />
-                    <input type="hidden" name="returnUrl" value="@ReturnUrl" />
-                    <button type="submit" class="ship-account-static-item" aria-pressed="@(IsDarkMode ? "true" : "false")">
-                        <MudIcon Icon="@Icons.Material.Outlined.DarkMode" Size="Size.Small" /> Dark mode
-                    </button>
-                </form>
+                <a href="@home.Url" target="@HomePortalLink.Target" rel="@HomePortalLink.Rel" class="ship-account-static-item">
+                    <MudIcon Icon="@Icons.Material.Outlined.Home" Size="Size.Small" aria-hidden="true" /> @home.Name
+                </a>
+            }
+            @if (ShowTheme)
+            {
+                <span class="ship-account-static-label" aria-hidden="true">Theme</span>
+                <ThemeChoiceForm Choice="@ThemeChoice" ReturnUrl="@ReturnUrl" />
             }
             <form method="post" action="/auth/signout">
                 <AntiforgeryToken />
@@ -90,13 +91,29 @@ else
                 @* Only where the browser offered to install SHIP as an app (see ship.pwa in ship.js). *@
                 <MudMenuItem Icon="@Icons.Material.Outlined.InstallMobile" OnClick="InstallAsync">@($"Install {Branding.Current.SiteName}")</MudMenuItem>
             }
-            <MudMenuItem Icon="@Icons.Material.Outlined.DarkMode" OnClick="OnToggleDarkMode" AutoClose="false"
-                         role="menuitemcheckbox" aria-checked="@(IsDarkMode ? "true" : "false")">
-                <span class="ship-account-switch-row">
-                    Dark mode
-                    <span class="ship-account-switch @(IsDarkMode ? "on" : null)" aria-hidden="true"></span>
-                </span>
-            </MudMenuItem>
+            @if (HomePortal is { } home)
+            {
+                <MudMenuItem Href="@home.Url" Target="@HomePortalLink.Target" Icon="@Icons.Material.Outlined.Home" rel="@HomePortalLink.Rel">@home.Name</MudMenuItem>
+            }
+            @if (ShowTheme)
+            {
+                <MudDivider />
+                <div class="ship-account-menu-label" aria-hidden="true">Theme</div>
+                @foreach (var (value, label, icon) in ThemeMenu.Choices)
+                {
+                    <MudMenuItem Icon="@icon" OnClick="() => OnChooseTheme.InvokeAsync(value)" AutoClose="false"
+                                 role="menuitemradio" aria-checked="@(ThemeChoice == value ? "true" : "false")" aria-label="@($"{label} theme")">
+                        <span class="ship-theme-row">
+                            @label
+                            @if (ThemeChoice == value)
+                            {
+                                <MudIcon Icon="@Icons.Material.Outlined.Check" Size="Size.Small" aria-hidden="true" />
+                            }
+                        </span>
+                    </MudMenuItem>
+                }
+                <MudDivider />
+            }
             <MudMenuItem Icon="@Icons.Material.Outlined.Logout" OnClick="SignOutAsync">Sign out</MudMenuItem>
         </ChildContent>
     </MudMenu>
@@ -109,17 +126,22 @@ else
     [Parameter, EditorRequired]
     public string Name { get; set; } = default!;
 
+    /// <summary>"system", "light" or "dark": what the theme menu shows as chosen.</summary>
     [Parameter]
-    public bool IsDarkMode { get; set; }
+    public string ThemeChoice { get; set; } = ThemePreference.SystemTheme;
 
     [Parameter]
-    public EventCallback OnToggleDarkMode { get; set; }
+    public EventCallback<string> OnChooseTheme { get; set; }
 
-    /// <summary>False on a page the plain-HTML dark mode post would reload and lose (it shows something only once).</summary>
+    /// <summary>False on a page the plain-HTML theme post would reload and lose (it shows something only once).</summary>
     [Parameter]
-    public bool ShowDarkMode { get; set; } = true;
+    public bool ShowTheme { get; set; } = true;
 
-    /// <summary>Where the plain-HTML dark mode post comes back to: this page.</summary>
+    /// <summary>The link back to the home portal, or null for none.</summary>
+    [Parameter]
+    public HomePortalLink? HomePortal { get; set; }
+
+    /// <summary>Where the plain-HTML theme post comes back to: this page.</summary>
     [Parameter]
     public string ReturnUrl { get; set; } = "/";
 

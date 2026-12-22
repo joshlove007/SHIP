@@ -36,6 +36,17 @@
                 }
                 <div class="ship-setting-help"><span>Buttons, links, focus outlines and highlights, so it needs to stand out on a light page. Dark mode uses a lighter shade of it.</span><span class="ship-setting-default">Default: SHIP blue</span></div>
             </div>
+            <div class="ship-setting">
+                <MudTextField T="string" @bind-Value="_homePortalUrl" Label="Home portal address" Variant="Variant.Outlined" Immediate="true"
+                              MaxLength="PortalBranding.MaxHomePortalUrlLength" Disabled="_saving" Clearable="true" InputType="InputType.Url"
+                              UserAttributes="@(new Dictionary<string, object?> { ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
+                <div class="ship-setting-help"><span>The home page or dashboard people open SHIP from. A home button in the top bar and the account menu, and a "Back to" button after a password change or reset, link to it. Use https, or plain http to a private IP address. Leave it empty for no link.</span><span class="ship-setting-default">Default: none</span></div>
+            </div>
+            <div class="ship-setting">
+                <MudTextField T="string" @bind-Value="_homePortalName" Label="Home portal name" Variant="Variant.Outlined" Immediate="true"
+                              MaxLength="PortalBranding.MaxHomePortalNameLength" Disabled="_saving" Clearable="true" />
+                <div class="ship-setting-help"><span>What those links call it, as in "Back to Home".</span><span class="ship-setting-default">Default: @PortalBranding.DefaultHomePortalName</span></div>
+            </div>
         </div>
 
         @if (_error is not null)
@@ -84,6 +95,8 @@
     private string? _tagline;
     private bool _customAccent;
     private string _accent = "#1d4ed8";
+    private string? _homePortalUrl;
+    private string? _homePortalName;
     private bool _saving;
     private bool _uploading;
     private string? _error;
@@ -97,7 +110,8 @@
         {
             var current = Branding.Current;
             return _siteName?.Trim() != current.SiteName || (_tagline?.Trim() ?? string.Empty) != current.Tagline ||
-                   (_customAccent ? _accent.ToLowerInvariant() : null) != current.AccentColor;
+                   (_customAccent ? _accent.ToLowerInvariant() : null) != current.AccentColor ||
+                   NullIfEmpty(_homePortalUrl) != current.HomePortalUrl || NullIfEmpty(_homePortalName) != current.HomePortalName;
         }
     }
 
@@ -110,13 +124,17 @@
         _tagline = current.Tagline;
         _customAccent = current.AccentColor is not null;
         _accent = current.AccentColor ?? "#1d4ed8";
+        _homePortalUrl = current.HomePortalUrl;
+        _homePortalName = current.HomePortalName;
         _error = null;
     }
+
+    private static string? NullIfEmpty(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 
     private async Task SaveAsync()
     {
         var accent = _customAccent ? _accent.Trim() : null;
-        if (BrandingStore.Check(_siteName, _tagline, accent) is { } problem)
+        if ((BrandingStore.Check(_siteName, _tagline, accent) ?? BrandingStore.HomePortalProblem(_homePortalUrl, _homePortalName)) is { } problem)
         {
             _error = problem;
             return;
@@ -131,7 +149,8 @@
                 return;
             }
 
-            Branding.Save(_siteName!, _tagline, accent);
+            var (before, after) = Branding.Save(_siteName!, _tagline, accent, _homePortalUrl, _homePortalName);
+            BrandingStore.LogLookChanged(Logger, User.Identity?.Name ?? "someone", ChangedFields(before, after), BrandingStore.HomePortalOrigin(after.HomePortalUrl));
             Reset();
             Snackbar.Add("Saved. Everyone sees the new look right away.", Severity.Success);
         }
@@ -243,4 +262,33 @@
     }
 
     private sealed record UploadResult(bool Ok, int Status, string? Message);
+
+    [Inject]
+    private ILogger<GeneralSettings> Logger { get; set; } = default!;
+
+    private static string ChangedFields(PortalBranding before, PortalBranding after)
+    {
+        var changed = new List<string>();
+        if (before.SiteName != after.SiteName)
+        {
+            changed.Add("site name");
+        }
+
+        if (before.Tagline != after.Tagline)
+        {
+            changed.Add("tagline");
+        }
+
+        if (before.AccentColor != after.AccentColor)
+        {
+            changed.Add("accent color");
+        }
+
+        if (before.HomePortalUrl != after.HomePortalUrl || before.HomePortalName != after.HomePortalName)
+        {
+            changed.Add("home portal link");
+        }
+
+        return changed.Count == 0 ? "nothing" : string.Join(", ", changed);
+    }
 }

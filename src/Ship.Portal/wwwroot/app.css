@@ -1,3 +1,29 @@
+/* Inter Variable, self-hosted (SIL Open Font License 1.1, fonts/LICENSE-Inter.txt): one file for every weight. The
+   fallback stack is in ShipTheme.cs. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/InterVariable.woff2") format("woff2");
+}
+
+/* The shared design tokens (docs/branding/tokens.md) that MudBlazor's palette has no place for. The colors themselves are
+   in ShipTheme.cs. */
+:root {
+  --ship-success-tint: #f0fdf4;
+  --ship-warning-tint: #fffbeb;
+  --ship-danger-tint: #fef2f2;
+  --ship-info-tint: #eff6ff;
+  --ship-shadow-overlay: 0 12px 32px rgba(15, 23, 42, .18), 0 2px 6px rgba(15, 23, 42, .08);
+  /* Filled main buttons: the action gradient with a white label in both themes. With an admin's accent, MainLayout points
+     these at the accent's own gradient and text color instead. */
+  --ship-action-start: #2563eb;
+  --ship-action-end: #0f766e;
+  --ship-action-text: #ffffff;
+  --ship-action-hover: brightness(.92);
+}
+
 html, body {
   min-height: 100%;
 }
@@ -7,6 +33,11 @@ html, body {
 html[data-theme="dark"] {
   color-scheme: dark;
   background: #0b1220;
+  --ship-success-tint: #0f2a1f;
+  --ship-warning-tint: #2e2410;
+  --ship-danger-tint: #3b1a20;
+  --ship-info-tint: #13254a;
+  --ship-shadow-overlay: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .3);
 }
 
 html[data-theme="light"] {
@@ -25,7 +56,7 @@ main:focus {
   left: .5rem;
   z-index: 2000;
   padding: .6rem 1rem;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--mud-palette-surface);
   color: var(--mud-palette-primary);
   font-weight: 600;
@@ -107,6 +138,28 @@ html .mud-appbar :focus-visible {
   --ship-badge-text: var(--mud-palette-info-darken);
 }
 
+/* MudBlazor's alerts are banners: the fixed status tints rather than its faint mix. */
+.mud-alert.mud-alert-text-success {
+  background-color: var(--ship-success-tint);
+}
+
+.mud-alert.mud-alert-text-warning {
+  background-color: var(--ship-warning-tint);
+}
+
+.mud-alert.mud-alert-text-error {
+  background-color: var(--ship-danger-tint);
+}
+
+.mud-alert.mud-alert-text-info {
+  background-color: var(--ship-info-tint);
+}
+
+/* Menus, selects and other popovers float with the overlay shadow (tooltips keep their own). */
+html .mud-popover.mud-paper:not(.mud-tooltip, .mud-elevation-0) {
+  box-shadow: var(--ship-shadow-overlay);
+}
+
 /* Less movement for people who ask for it: no hover lifts, ripples or sliding. Spinners still turn, since they say
    something is happening. */
 @media (prefers-reduced-motion: reduce) {
@@ -184,7 +237,7 @@ html .mud-appbar :focus-visible {
   gap: 1rem;
   padding: 1.25rem 2.75rem 1.25rem 1.25rem;
   border: 1px solid var(--mud-palette-lines-default);
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--mud-palette-surface);
   transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
 }
@@ -292,7 +345,7 @@ html .ship-tile-link:focus-visible {
   .ship-tile-icon {
     width: 36px;
     height: 36px;
-    border-radius: 10px;
+    border-radius: 8px;
   }
 
   .ship-tile-description {
@@ -347,7 +400,7 @@ html .ship-tile-link:focus-visible {
   align-items: flex-start;
   gap: .5rem;
   padding: .75rem 1rem;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--mud-palette-background-gray);
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
   font-size: .85rem;
@@ -378,7 +431,7 @@ html .ship-tile-link:focus-visible {
   max-height: 22rem;
   overflow: auto;
   padding: .75rem 1rem;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--mud-palette-background-gray);
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: .8125rem;
@@ -418,18 +471,18 @@ html .ship-tile-link:focus-visible {
   white-space: nowrap;
 }
 
-/* Primary actions share the brand gradient (the logo's blue to teal), including the plain-HTML sign-in button. */
+/* Primary actions share the action gradient (blue to teal, white label), including the plain-HTML sign-in button. */
 .mud-button-filled.mud-button-filled-primary:not(:disabled),
 .ship-auth-form button,
 .ship-auth-button {
-  color: var(--mud-palette-primary-text);
-  background: linear-gradient(135deg, var(--mud-palette-primary), var(--mud-palette-secondary));
+  color: var(--ship-action-text);
+  background: linear-gradient(135deg, var(--ship-action-start), var(--ship-action-end));
 }
 
 .mud-button-filled.mud-button-filled-primary:not(:disabled):hover,
 .ship-auth-form button:hover,
 .ship-auth-button:hover {
-  filter: brightness(1.08);
+  filter: var(--ship-action-hover);
 }
 
 /* App bar user area */
@@ -556,11 +609,16 @@ span.ship-appbar-wide {
   display: flex;
   flex-direction: column;
   min-width: 220px;
+  /* Anchored to the fixed app bar, so on a short or narrow screen the list scrolls and wraps rather than running off it. */
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 72px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   padding: .35rem 0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--mud-palette-surface);
   color: var(--mud-palette-text-primary);
-  box-shadow: 0 10px 30px -8px rgba(15, 23, 42, .45);
+  box-shadow: var(--ship-shadow-overlay);
 }
 
 .ship-account-static-list form {
@@ -628,7 +686,8 @@ span.ship-appbar-wide {
   min-height: 48px;
 }
 
-.ship-account-switch-row {
+/* System, Light and Dark: the chosen one has a check at the end of its row (the row is a menuitemradio). */
+.ship-theme-row {
   display: flex;
   flex: 1;
   align-items: center;
@@ -636,36 +695,49 @@ span.ship-appbar-wide {
   gap: 1rem;
 }
 
-/* The dark mode row's on/off look (the row itself is the menuitemcheckbox). */
-.ship-account-switch {
-  position: relative;
-  flex-shrink: 0;
-  width: 34px;
-  height: 14px;
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--mud-palette-text-secondary) 45%, transparent);
+.ship-theme-popover {
+  min-width: 180px;
 }
 
-.ship-account-switch::after {
-  content: "";
-  position: absolute;
-  top: -3px;
-  left: -2px;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--mud-palette-surface);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, .4);
-  transition: transform .15s ease;
+.ship-theme-popover .mud-menu-item {
+  min-height: 44px;
 }
 
-.ship-account-switch.on {
-  background: color-mix(in srgb, var(--mud-palette-primary) 55%, transparent);
+.ship-account-menu-label,
+.ship-account-static-label {
+  padding: .5rem 1rem .25rem;
+  font-size: .75rem;
+  font-weight: 600;
+  letter-spacing: .02em;
+  color: var(--mud-palette-text-secondary);
 }
 
-.ship-account-switch.on::after {
-  transform: translateX(18px);
-  background: var(--mud-palette-primary);
+.ship-theme-form {
+  margin: 0;
+}
+
+.ship-theme-choices {
+  display: flex;
+  flex-direction: column;
+}
+
+.ship-theme-choice {
+  justify-content: space-between;
+}
+
+.ship-theme-choice[aria-pressed="true"] {
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--mud-palette-primary);
+}
+
+/* aria-pressed already says it; the empty alternative keeps screen readers from reading the check too. */
+.ship-theme-choice[aria-pressed="true"]::after {
+  content: "\2713";
+  content: "\2713" / "";
+}
+
+.ship-theme-static .ship-account-static-list {
+  min-width: 180px;
 }
 
 /* A page's sections as one list to pick from (SectionPicker), shown on phones instead of tabs or a sidebar. */
@@ -687,7 +759,7 @@ span.ship-appbar-wide {
   min-height: 44px;
   padding: .5rem .75rem;
   border: 1px solid var(--mud-palette-lines-inputs, #cbd5e1);
-  border-radius: 10px;
+  border-radius: 8px;
   background-color: var(--mud-palette-surface);
   color: var(--mud-palette-text-primary);
   font: inherit;
@@ -696,7 +768,7 @@ span.ship-appbar-wide {
 
 .ship-section-picker select:focus-visible {
   outline: 2px solid var(--mud-palette-primary);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 /* Phones: less space above the page, and a page title that doesn't push everything below the fold. */
@@ -738,7 +810,7 @@ span.ship-appbar-wide {
   font-size: 1.5rem;
   font-weight: 650;
   line-height: 1.25;
-  letter-spacing: -.02em;
+  letter-spacing: -.01em;
 }
 
 .ship-auth-muted {
@@ -810,7 +882,7 @@ span.ship-appbar-wide {
   min-height: 44px;
   box-sizing: border-box;
   padding: .65rem .85rem;
-  border-radius: 10px;
+  border-radius: 8px;
   border: 1px solid var(--mud-palette-lines-inputs, #cbd5e1);
   background: var(--mud-palette-background);
   color: var(--mud-palette-text-primary);
@@ -818,9 +890,13 @@ span.ship-appbar-wide {
 }
 
 .ship-auth-form input:focus {
-  outline: 2px solid var(--mud-palette-primary);
-  outline-offset: 1px;
+  outline: none;
   border-color: var(--mud-palette-primary);
+}
+
+.ship-auth-form input:focus-visible {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 0;
 }
 
 .ship-auth-form button,
@@ -829,7 +905,7 @@ span.ship-appbar-wide {
   min-height: 44px;
   padding: .7rem;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -883,12 +959,12 @@ span.ship-appbar-wide {
 }
 
 .ship-auth-card .mud-input.mud-input-outlined {
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--mud-palette-background);
 }
 
 .ship-auth-card .mud-input.mud-input-outlined .mud-input-outlined-border {
-  border-radius: 10px;
+  border-radius: 8px;
 }
 
 .ship-auth-card .mud-input.mud-input-outlined .mud-input-outlined-border legend {
@@ -905,7 +981,7 @@ span.ship-appbar-wide {
 
 .ship-auth-card .mud-button-filled-primary {
   min-height: 44px;
-  border-radius: 10px;
+  border-radius: 8px;
   font-weight: 600;
 }
 
@@ -913,31 +989,31 @@ span.ship-appbar-wide {
 .ship-auth-alert {
   margin-bottom: 1rem;
   padding: .75rem 1rem;
-  border-radius: 10px;
+  border-radius: 8px;
   border-left: 4px solid var(--mud-palette-error);
   text-align: left;
   font-size: .9rem;
-  background: color-mix(in srgb, var(--mud-palette-error) 10%, transparent);
+  background: var(--ship-danger-tint);
   color: var(--mud-palette-text-primary);
 }
 
 .ship-auth-alert-info {
   border-left-color: var(--mud-palette-warning);
-  background: color-mix(in srgb, var(--mud-palette-warning) 12%, transparent);
+  background: var(--ship-warning-tint);
 }
 
 .ship-auth-alert-success {
   border-left-color: var(--mud-palette-success);
-  background: color-mix(in srgb, var(--mud-palette-success) 12%, transparent);
+  background: var(--ship-success-tint);
 }
 
 /* After pressing a button with something missing: one line naming the fields to fix. */
 .ship-form-summary {
   margin: 1rem 0 0;
   padding: .6rem .9rem;
-  border-radius: 10px;
+  border-radius: 8px;
   border-left: 4px solid var(--mud-palette-error);
-  background: color-mix(in srgb, var(--mud-palette-error) 8%, transparent);
+  background: var(--ship-danger-tint);
   font-size: .9rem;
 }
 
@@ -1004,7 +1080,7 @@ span.ship-appbar-wide {
   justify-content: center;
   gap: .65rem;
   padding: .7rem;
-  border-radius: 10px;
+  border-radius: 8px;
   border: 1px solid var(--mud-palette-lines-inputs, #cbd5e1);
   background: var(--mud-palette-surface);
   color: var(--mud-palette-text-primary);
@@ -1359,10 +1435,6 @@ span.ship-appbar-wide {
     margin-bottom: 1rem;
   }
 
-  .ship-page-head h1 {
-    font-size: 1.6rem;
-  }
-
   /* The icon beside the title squeezes the explanation into a narrow column on a phone. */
   .ship-page-head .mud-avatar {
     display: none;
@@ -1436,8 +1508,8 @@ img.ship-avatar {
 }
 
 .ship-avatar-button:focus-visible {
-  outline: 3px solid var(--mud-palette-primary);
-  outline-offset: 4px;
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 2px;
 }
 
 .ship-avatar-badge {
@@ -1511,7 +1583,7 @@ img.ship-avatar {
 }
 
 .ship-photo-canvas:focus-visible {
-  outline: 3px solid var(--mud-palette-primary);
+  outline: 2px solid var(--mud-palette-primary);
   outline-offset: 2px;
 }
 
@@ -1587,7 +1659,7 @@ img.ship-avatar {
   gap: .6rem;
   min-height: 38px;
   padding: .4rem .8rem;
-  border-radius: 10px;
+  border-radius: 8px;
   font-size: .9rem;
   font-weight: 600;
   white-space: nowrap;
@@ -1737,7 +1809,7 @@ img.ship-avatar {
   height: 56px;
   flex-shrink: 0;
   font-size: 1.2rem;
-  border-radius: 14px;
+  border-radius: 12px;
 }
 
 .ship-object-header-row > .ship-avatar.ship-avatar-md {
@@ -1789,11 +1861,6 @@ img.ship-avatar {
 @media (max-width: 600px) {
   .ship-page-header {
     margin-bottom: 1rem;
-  }
-
-  .ship-page-header h1,
-  .ship-object-header h1 {
-    font-size: 1.5rem;
   }
 
   .ship-page-header-sub {
@@ -1953,7 +2020,7 @@ img.ship-avatar {
 .ship-create-where {
   padding: .75rem 1rem;
   border: 1px solid var(--mud-palette-lines-default);
-  border-radius: 10px;
+  border-radius: 8px;
 }
 
 .ship-create-path {
@@ -2046,7 +2113,7 @@ img.ship-avatar {
   align-items: center;
   gap: .25rem;
   padding: .5rem .75rem;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--mud-palette-background);
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
   font-size: .8rem;
@@ -2074,7 +2141,7 @@ img.ship-avatar {
   flex: 1 1 16rem;
   min-width: 0;
   padding: .5rem .75rem;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--mud-palette-background);
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
   font-size: 1rem;
@@ -2305,7 +2372,7 @@ img.ship-avatar {
     width: min(340px, 88vw);
     max-height: none;
     padding: .75rem .5rem;
-    border-radius: 0 14px 14px 0;
+    border-radius: 0 12px 12px 0;
     background: var(--mud-palette-surface);
     transform: translateX(-105%);
     visibility: hidden;
@@ -2462,7 +2529,7 @@ img.ship-avatar {
 .ship-object-avatar {
   width: 72px;
   height: 72px;
-  border-radius: 18px;
+  border-radius: 16px;
 }
 
 .ship-admin-main .mud-tab {
@@ -2486,7 +2553,7 @@ img.ship-avatar {
   max-height: 50vh;
   overflow: auto;
   border: 1px solid var(--mud-palette-lines-default);
-  border-radius: 10px;
+  border-radius: 8px;
 }
 
 .ship-picker-row {
@@ -2540,7 +2607,7 @@ img.ship-avatar {
 }
 
 .ship-attr-row.pending {
-  background: color-mix(in srgb, var(--mud-palette-warning) 10%, transparent);
+  background: var(--ship-warning-tint);
 }
 
 .ship-attr-name code {
@@ -2635,7 +2702,7 @@ img.ship-avatar {
   padding: .6rem .9rem;
   border: 1px solid var(--mud-palette-warning);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--mud-palette-warning) 12%, var(--mud-palette-surface));
+  background: var(--ship-warning-tint);
 }
 
 @media (max-width: 700px) {
@@ -2689,7 +2756,7 @@ img.ship-avatar {
 .ship-diff-item {
   padding: .6rem .8rem;
   border: 1px solid var(--mud-palette-lines-default);
-  border-radius: 10px;
+  border-radius: 8px;
 }
 
 .ship-diff-name {
@@ -2821,7 +2888,7 @@ img.ship-avatar {
   align-items: center;
   gap: .6rem;
   padding: .55rem .8rem;
-  border-radius: 10px;
+  border-radius: 8px;
   font-size: .925rem;
   font-weight: 600;
   line-height: 1.3;
@@ -2966,7 +3033,7 @@ img.ship-avatar {
   gap: .75rem;
   margin-top: 1rem;
   padding: .75rem 1rem .75rem 1.25rem;
-  border-radius: 14px;
+  border-radius: 12px;
   border: 1px solid color-mix(in srgb, var(--mud-palette-primary) 35%, transparent);
   background: var(--mud-palette-surface);
   box-shadow: 0 16px 40px -18px rgba(15, 23, 42, .45);
@@ -3118,7 +3185,7 @@ a.ship-link {
 
 /* People search */
 .ship-people-search {
-  border-radius: 14px;
+  border-radius: 12px;
 }
 
 .ship-people-search:focus-within {
@@ -3197,7 +3264,7 @@ a.ship-link {
   gap: .85rem;
   min-width: 0;
   padding: 1rem;
-  border-radius: 14px;
+  border-radius: 12px;
   border: 1px solid var(--mud-palette-lines-default);
   background: var(--mud-palette-surface);
   transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
@@ -3843,7 +3910,7 @@ html .ship-query-run:focus-visible {
 
 .ship-query-group {
   border: 1px solid var(--mud-palette-lines-default);
-  border-radius: 10px;
+  border-radius: 8px;
   padding: .5rem .75rem .25rem;
 }
 
@@ -3923,7 +3990,7 @@ html .ship-query-run:focus-visible {
 
 .ship-tree-choice:focus-visible {
   outline: 2px solid var(--mud-palette-primary);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 .ship-tree-choice:disabled {
@@ -4071,7 +4138,7 @@ html .ship-query-run:focus-visible {
 
 .ship-dc-card.picked {
   border-color: var(--mud-palette-success);
-  background: color-mix(in srgb, var(--mud-palette-success) 8%, var(--mud-palette-surface));
+  background: var(--ship-success-tint);
 }
 
 .ship-dc-text {
@@ -4148,7 +4215,7 @@ html .ship-query-run:focus-visible {
 
 /* Permissions tab and Delegate control */
 .ship-ace-risky {
-  background: color-mix(in srgb, var(--mud-palette-warning) 10%, transparent);
+  background: var(--ship-warning-tint);
 }
 
 .ship-ace-danger {
@@ -4581,8 +4648,8 @@ html .ship-query-run:focus-visible {
   padding: .9rem 1rem;
   border: 1px solid color-mix(in srgb, var(--mud-palette-error) 45%, transparent);
   border-left-width: 4px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--mud-palette-error) 6%, transparent);
+  border-radius: 8px;
+  background: var(--ship-danger-tint);
 }
 
 .ship-lockout-panel-head {
@@ -4774,10 +4841,10 @@ html .ship-query-run:focus-visible {
   max-height: min(70vh, 560px);
   transform: translateX(-50%);
   border: 1px solid var(--mud-palette-lines-default);
-  border-radius: 14px;
+  border-radius: 16px;
   background: var(--mud-palette-surface);
   color: var(--mud-palette-text-primary);
-  box-shadow: 0 16px 48px rgba(15, 23, 42, .35);
+  box-shadow: var(--ship-shadow-overlay);
   overflow: hidden;
 }
 
@@ -4808,7 +4875,7 @@ html .ship-query-run:focus-visible {
 /* The box itself is the focus: its frame shows it instead of the input's own ring. */
 .ship-palette:focus-within {
   border-color: var(--mud-palette-primary);
-  box-shadow: 0 0 0 2px var(--mud-palette-primary), 0 16px 48px rgba(15, 23, 42, .35);
+  box-shadow: 0 0 0 2px var(--mud-palette-primary), var(--ship-shadow-overlay);
 }
 
 .ship-palette-key {
@@ -4840,7 +4907,7 @@ html .ship-query-run:focus-visible {
   gap: .75rem;
   min-height: 44px;
   padding: .4rem .6rem;
-  border-radius: 10px;
+  border-radius: 8px;
   cursor: pointer;
   color: var(--mud-palette-text-secondary);
 }

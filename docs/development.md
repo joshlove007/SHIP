@@ -166,7 +166,7 @@ it's about.
 | 5000s | Profile editing (5100s: confirming a new recovery email; 5200 to 5219: signed-in sessions and "Wasn't me" links, 5210 and up written by the portal) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles; 6200 to 6249: notifications; 6300 to 6319: forgotten usernames and the wording of emails; 6400 to 6429: push channels) |
 | 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7530 to 7559: the Permissions tab and Delegate control; 7560 to 7599: the helpdesk; 7600 to 7619: who may use the console from where, and admins' changes to their own account; 7620 to 7639: a user's sign-ins across DCs and where lockouts come from; 7640 to 7659: stale accounts, scheduled cleanup and reports; 7660 to 7679: family accounts; 7680 to 7699: import and export) |
-| 8000s | Settings (policy changes; 8100 to 8199: the PWM import; 8200 to 8219: app tiles on Home, 8210 and up written by the portal) |
+| 8000s | Settings (policy changes; 8020 to 8029: the portal's own General settings, written by the portal; 8100 to 8199: the PWM import; 8200 to 8219: app tiles on Home, 8210 and up written by the portal) |
 | 9000s | People search (9100 to 9109: admins' pins, written by the portal) |
 
 Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, password rules 1300 to 1349, the bot check 1400 to 1419, the broker installer 3100 to 3199, direct LDAP mode
@@ -273,10 +273,16 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   Keep the global focus ring and reduced-motion rules in `app.css`; don't add `outline: none` without a
   visible replacement. A file upload is a real button that calls `ship.openFilePicker` on a `ship-sr-only` file input with
   `tabindex="-1"`, never a label over the input (keyboard focus would land on something nobody can see).
-- **Theme:** light or dark is remembered in the `ship-theme` cookie (or follows the device via `ship-theme-system`) and
-  rendered by the server, so pages, the static sign-in pages included, never flash the other theme (`ThemePreference`).
-  Once someone picks one with the button, the device's setting no longer changes it. Plain-HTML pages that show something
-  only once (the new recovery codes) don't offer the theme button, since its post reloads the page. An admin's accent
+- **Theme:** System, Light or Dark from the app bar's theme menu (`ThemeMenu`; in `AccountMenu` on phones). Light or dark
+  is remembered in the `ship-theme` cookie; System clears it and follows the device via `ship-theme-system`. The server
+  renders it, so pages, the static sign-in pages included, never flash the other theme (`ThemePreference`). While light or
+  dark is chosen, the device's setting doesn't change it. Plain-HTML pages post the choice to `/theme`
+  (`ThemeChoiceForm`); the ones that show something only once (the new recovery codes) don't offer the theme menu, since
+  its post reloads the page.
+- **Home portal link:** an optional link back to the home page people came from (Settings › General, `PortalBranding.HomePortal`):
+  a home button in the app bar, an item in the account menu and `HomePortalBackButton` on success states. It's a plain
+  same-tab link (`target="_top"`, so it leaves a frame too) with `rel="noopener noreferrer"`; SHIP never calls it, and the CSP doesn't change. Keep the wording
+  generic ("home portal"), never another product's name. An admin's accent
   must reach 3:1 against the light page (`ShipTheme.IsVisibleAccent`); the theme shades an older saved one until it does,
   and picks white, navy or black for text on it, whichever reaches 4.5:1.
 - **Wording:** sentence case for headings, labels and buttons; "username", "sign in", "recovery email", "mobile phone",

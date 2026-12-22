@@ -468,7 +468,7 @@ public class ShipScriptTests
             const request = (url, extra = {}) => ({ url: 'https://ship.example' + url, method: 'GET', mode: 'no-cors', destination: 'script', headers: headers(), ...extra });
 
             for (const url of ['/_framework/blazor.web.abc123.js', '/_content/MudBlazor/MudBlazor.min.x1y2.css', '/app.k3j4.css', '/Ship.Portal.styles.css',
-                               '/js/ship.js', '/icons/ship-192.png', '/ship-logo.svg']) {
+                               '/js/ship.js', '/icons/ship-192.png', '/ship-logo.svg', '/fonts/InterVariable.woff2']) {
               assert.ok(shouldCache(request(url)), url);
             }
 
@@ -544,10 +544,12 @@ public class ShipScriptTests
               }
 
               assert.strictEqual(store.size, self.shipWorker.MAX_ENTRIES);
-              assert.ok(store.has('/offline.html') && store.has('/icons/ship-192.png'), 'the precached files stay');
+              assert.ok(store.has('/offline.html') && store.has('/icons/ship-192.png') && store.has('/fonts/InterVariable.woff2'), 'the precached files stay');
               assert.ok(!store.has('/app.k3j4.css') && store.has(`/_content/x/file${self.shipWorker.MAX_ENTRIES + 9}.abcd${self.shipWorker.MAX_ENTRIES + 9}.js`), 'the oldest go');
               offline = true;
               assert.deepStrictEqual((await dispatch(request('/me', { mode: 'navigate', destination: 'document' }))).result, { offline: '/offline.html' });
+              // The offline page's font comes from the cache too.
+              assert.deepStrictEqual((await dispatch(request('/fonts/InterVariable.woff2', { destination: 'font' }))).result, { offline: '/fonts/InterVariable.woff2' });
 
               // A new version takes over only when a page asks it to, then drops the older caches (and only SHIP's).
               listeners.message({ data: 'something else' });
@@ -626,6 +628,31 @@ public class ShipScriptTests
             assert.ok(!press('k', { ctrlKey: true }), 'a dialog keeps the keys');
             assert.strictEqual(opened.length, 2);
             listener.stop();
+            """);
+    }
+
+    [Fact]
+    public void Choosing_system_forgets_light_or_dark_and_shows_what_the_device_asks_for()
+    {
+        RunInNode(Page + """
+            const cookies = [];
+            document.documentElement.dataset = {};
+            Object.defineProperty(document, 'cookie', { get: () => '', set: (value) => cookies.push(value) });
+            let deviceDark = true;
+            context.window.matchMedia = (query) => ({ matches: query === '(prefers-color-scheme: dark)' && deviceDark });
+
+            context.window.ship.setTheme('light');
+            assert.ok(cookies.pop().startsWith('ship-theme=light;'));
+            assert.strictEqual(document.documentElement.dataset.theme, 'light');
+
+            context.window.ship.setTheme('system');
+            assert.ok(cookies.some((cookie) => cookie.startsWith('ship-theme=;') && cookie.includes('max-age=0')), 'the choice is forgotten');
+            assert.ok(cookies.some((cookie) => cookie.startsWith('ship-theme-system=dark;')));
+            assert.strictEqual(document.documentElement.dataset.theme, 'dark');
+
+            cookies.length = 0;
+            context.window.ship.setTheme('<script>');
+            assert.strictEqual(cookies.length, 0);
             """);
     }
 
