@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
@@ -50,12 +51,26 @@ public sealed class EntraSignInPortalTests : IDisposable
         return portal;
     }
 
-    /// <summary>Presses "Sign in with Microsoft" on the sign-in page: a form post with the page's antiforgery token.</summary>
+    /// <summary>Presses "Sign in with Microsoft" on the sign-in page (a form post with the page's antiforgery token) and returns where it goes on to.</summary>
     private static async Task<Uri> StartSignInAsync(HttpClient browser, string returnUrl = "/me", bool reauth = false)
     {
         using var start = await PostStartAsync(browser, returnUrl, reauth);
-        Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
-        return start.Headers.Location!;
+        return await AuthorizeUrlAsync(start);
+    }
+
+    /// <summary>
+    /// The Microsoft address the answer to the form post goes on to: a page with a refresh and a link, not a redirect, so the
+    /// sign-in page's form-action stays SHIP alone.
+    /// </summary>
+    private static async Task<Uri> AuthorizeUrlAsync(HttpResponseMessage start)
+    {
+        Assert.Equal(HttpStatusCode.OK, start.StatusCode);
+        Assert.True(start.Headers.CacheControl?.NoStore);
+        var page = await start.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var refresh = WebUtility.HtmlDecode(Regex.Match(page, "<meta http-equiv=\"refresh\" content=\"0;url=([^\"]+)\"").Groups[1].Value);
+        Assert.Contains($"href=\"{WebUtility.HtmlEncode(refresh)}\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("<script", page, StringComparison.Ordinal);
+        return new Uri(refresh);
     }
 
     private static async Task<HttpResponseMessage> PostStartAsync(HttpClient browser, string returnUrl = "/me", bool reauth = false, bool withToken = true)
@@ -95,8 +110,8 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.Contains("Sign in with Microsoft", page, StringComparison.Ordinal);
         Assert.Contains("<form method=\"post\" action=\"/auth/entra/start\"", page, StringComparison.Ordinal);
         Assert.DoesNotContain("name=\"reauth\"", page, StringComparison.Ordinal);
-        // The form's post ends at Microsoft, and browsers hold that redirect to the page's form-action.
-        Assert.Contains("form-action 'self' https://login.microsoftonline.com;", signInPage.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        // The form's answer goes on to Microsoft by itself, so form-action stays SHIP alone.
+        Assert.Contains("form-action 'self';", signInPage.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
 
         var authorize = await StartSignInAsync(browser);
         var request = Query(authorize);
@@ -152,7 +167,7 @@ public sealed class EntraSignInPortalTests : IDisposable
 
         using var start = await PostStartAsync(browser);
         var flow = Assert.Single(start.Headers.GetValues("Set-Cookie"), cookie => cookie.Contains("ship.entra=", StringComparison.Ordinal));
-        var authorize = start.Headers.Location!;
+        var authorize = await AuthorizeUrlAsync(start);
         using var callback = await CallbackAsync(browser, $"?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}");
 
         // The prefix needs Path=/, so the flow cookie isn't limited to /auth/entra over https.

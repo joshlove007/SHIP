@@ -80,20 +80,6 @@ internal static partial class EntraSignInEndpoints
     private static string SignInPageFor(string returnUrl) =>
         returnUrl == "/" ? ShipAuthentication.SignInPath : $"{ShipAuthentication.SignInPath}?returnUrl={Uri.EscapeDataString(returnUrl)}";
 
-    /// <summary>
-    /// Lets the sign-in page's "Sign in with Microsoft" form end at Microsoft: browsers hold the redirect that follows a form
-    /// post to the page's form-action too, which is otherwise SHIP alone.
-    /// </summary>
-    public static void AllowFormToMicrosoft(HttpResponse response)
-    {
-        ArgumentNullException.ThrowIfNull(response);
-        const string self = "form-action 'self';";
-        var csp = response.Headers.ContentSecurityPolicy.ToString();
-        if (csp.Contains(self, StringComparison.Ordinal))
-        {
-            response.Headers.ContentSecurityPolicy = csp.Replace(self, $"form-action 'self' {EntraSignIn.Authority};", StringComparison.Ordinal);
-        }
-    }
 
     private static async Task<IResult> StartAsync(
         HttpContext context,
@@ -134,7 +120,33 @@ internal static partial class EntraSignInEndpoints
             query["max_age"] = "0";
         }
 
-        return Results.Redirect(EntraTokenClient.AuthorizeEndpoint(tenantId) + QueryString.Create(query));
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Content(OnToMicrosoft(EntraTokenClient.AuthorizeEndpoint(tenantId) + QueryString.Create(query)), "text/html; charset=utf-8");
+    }
+
+    /// <summary>
+    /// The answer to the form post: a page that goes on to Microsoft by itself, not a redirect. Browsers hold a redirect after
+    /// a form post to the posting page's CSP form-action, which stays SHIP alone (Dock §13.3), and a page reached through
+    /// Blazor's enhanced navigation even keeps an earlier page's policy. No script: a refresh, and a link in case it doesn't go.
+    /// </summary>
+    private static string OnToMicrosoft(string authorizeUrl)
+    {
+        var url = System.Text.Encodings.Web.HtmlEncoder.Default.Encode(authorizeUrl);
+        return $"""
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+                <meta charset="utf-8" />
+                <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+                <meta name="color-scheme" content="light dark" />
+                <meta http-equiv="refresh" content="0;url={url}" />
+                <title>Sign in with Microsoft</title>
+            </head>
+            <body>
+                <p>Taking you to Microsoft to sign in. If nothing happens, <a href="{url}">continue to Microsoft</a>.</p>
+            </body>
+            </html>
+            """;
     }
 
     private static async Task<IResult> CallbackAsync(

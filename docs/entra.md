@@ -13,9 +13,9 @@ ID or in Microsoft Graph: the app registration only lets SHIP ask Microsoft who 
 2. The button posts a form (with antiforgery) to `/auth/entra/start`; a plain visit to that address only shows the sign-in
    page, so another page can't start or replace a sign-in. The portal sends the browser to Microsoft with an OpenID Connect
    authorization code request (PKCE, a random `state`, and a `nonce` derived from the browser session it's about to
-   create). Those values wait in a short-lived, encrypted cookie (`__Host-ship.entra` over https). The sign-in page's CSP
-   lets that one form end at `https://login.microsoftonline.com` (`form-action`), since browsers check the redirect that
-   follows a form post too.
+   create). Those values wait in a short-lived, encrypted cookie (`__Host-ship.entra` over https). The answer to the post is
+   a small page that goes on to Microsoft by itself (a refresh, with a link in case it doesn't), not a redirect: browsers
+   hold a redirect after a form post to the page's CSP `form-action`, which stays SHIP alone.
 3. Microsoft signs the person in and sends the browser back to `/auth/entra/callback` with a code. The portal checks the
    `state`, redeems the code at Microsoft's token endpoint (proving it's the registered app with a certificate, see below)
    and receives an ID token.

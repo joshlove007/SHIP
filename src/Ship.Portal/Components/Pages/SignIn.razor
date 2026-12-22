@@ -36,8 +36,8 @@
 
         @if (_entraEnabled)
         {
-            @* A plain form post with antiforgery (starting a sign-in is never a GET), not enhanced, so the redirect to Microsoft is
-               a full page load. *@
+            @* A plain form post with antiforgery (starting a sign-in is never a GET), not enhanced: its answer is a page that goes
+               on to Microsoft. *@
             <form method="post" action="@EntraSignInEndpoints.StartPath" class="ship-auth-microsoft-form">
                 <AntiforgeryToken />
                 <input type="hidden" name="returnUrl" value="@ReturnUrl" />
@@ -112,10 +112,7 @@
         {
             _registrationOpen = (await Registration.GetSettingsAsync(CancellationToken.None)).Value?.Enabled == true;
             _entraEnabled = (await Entra.GetSettingsAsync(CancellationToken.None)).Value?.Enabled == true;
-            if (_entraEnabled)
-            {
-                EntraSignInEndpoints.AllowFormToMicrosoft(HttpContext.Response);
-            }
+
         }
 
         // A check is part of the form once this address has had recent failures, or after a refused sign-in said the next
@@ -133,8 +130,6 @@
         }
     }
 
-    [CascadingParameter]
-    private HttpContext HttpContext { get; set; } = default!;
 
     [SupplyParameterFromQuery(Name = "check")]
     public string? Check { get; set; }
