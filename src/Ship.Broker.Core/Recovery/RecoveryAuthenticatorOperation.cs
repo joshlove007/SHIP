@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Recovery;
@@ -22,6 +23,7 @@ public sealed partial class RecoveryAuthenticatorOperation(
     RecoveryProgress progress,
     Authenticators authenticators,
     AuthenticatorThrottle throttle,
+    ITicketKey ticketKey,
     ILogger<RecoveryAuthenticatorOperation> logger) : IBrokerOperation
 {
     public const string InvalidCodeMessage =
@@ -38,6 +40,10 @@ public sealed partial class RecoveryAuthenticatorOperation(
         {
             return BrokerRequests.InvalidRequest(request);
         }
+
+        // A ticket key that can't be read (event 5233) fails the request here, before a code is used up, rather than when the
+        // token it earns is signed.
+        _ = ticketKey.Keys;
 
         if (recovery.RefuseIfUnavailable(request) is { } unavailable)
         {

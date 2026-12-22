@@ -375,6 +375,23 @@ public class FramedAccountTests
     public void Pairing_permissions_keep_only_well_formed_tokens(string? permissions, string[] expected) =>
         Assert.Equal(expected, DockPairingRequest.ReadPermissions(permissions));
 
+    [Fact]
+    public async Task A_second_factor_proven_at_sign_in_counts_as_the_frames_step_up_for_a_few_minutes()
+    {
+        await using var portal = await StartAsync();
+        using var scope = portal.Factory.Services.CreateScope();
+        var stepUp = scope.ServiceProvider.GetRequiredService<FramedStepUp>();
+        var dialogs = new MudBlazor.DialogService();
+        System.Security.Claims.ClaimsPrincipal SignedIn(TimeSpan ago) => new(new System.Security.Claims.ClaimsIdentity(
+        [
+            new System.Security.Claims.Claim(Ship.Portal.Auth.ShipClaims.MfaAt,
+                DateTimeOffset.UtcNow.Add(-ago).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)),
+        ], "test"));
+
+        Assert.True(await stepUp.ConfirmAsync(SignedIn(TimeSpan.FromHours(1)), new EmbedStart(false), dialogs));
+        Assert.True(await stepUp.ConfirmAsync(SignedIn(TimeSpan.FromMinutes(1)), new EmbedStart(true), dialogs));
+    }
+
     [Theory]
     [InlineData("https://home.example.com", "ship.example.com", true)]
     [InlineData("https://homepage.josh-nas.com", "ship.josh-nas.com", true)]

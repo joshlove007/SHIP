@@ -134,7 +134,7 @@ internal static class MailCommand
         }
     }
 
-    private static async Task<bool> IsElevatedAsync()
+    internal static async Task<bool> IsElevatedAsync()
     {
         using var identity = WindowsIdentity.GetCurrent();
         if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))

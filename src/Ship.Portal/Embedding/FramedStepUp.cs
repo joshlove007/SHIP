@@ -43,7 +43,9 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
         }
 
         var now = time.GetUtcNow();
-        if (fresh ? now - _guarded < GuardedFresh : now < _until)
+        // A second factor proven when signing in (the session's mfa_at) counts like a code given here, within the same window.
+        var signedInWithMfa = ShipClaims.SignInFactsOf(user).MfaAt is { } mfaAt && mfaAt <= now && now - mfaAt < Window;
+        if (fresh ? now - _guarded < GuardedFresh : now < _until || signedInWithMfa)
         {
             // A guarded click's confirmation is used up by the one change it started.
             _guarded = DateTimeOffset.MinValue;

@@ -32,7 +32,9 @@ When the broker isn't the version the new portal was released with, the setup pa
 2. On the DC, open PowerShell with **Run as administrator** and paste it.
 3. It stops the service, installs the new `ship-broker.exe` in a fresh `C:\Program Files\SHIP Broker` folder (the old
    one becomes `SHIP Broker.previous`), starts the service again and waits until it has reconnected. The pairing,
-   `policy.json` and the mail password stay as they are.
+   `policy.json` and the mail password stay as they are, and so do signed-in sessions: the broker keeps the key it signs
+   them with in `ticket-key.bin`, so nobody is signed out. The exception is the upgrade to the first version that keeps
+   that file, which makes the key when it starts: everyone signs in again once, then never again for an upgrade.
 4. The update notice disappears once the broker reconnects with the new version.
 
 Add `-WhatIf` to the command to see what it would do first. If the DC can't reach github.com, use the offline install
@@ -53,7 +55,8 @@ Start-Service 'SHIP Broker'
 ```
 
 Roll the portal back too, so the two versions match again (the portal would otherwise offer the newer broker as an
-update). Delete `SHIP Broker.failed` once you're happy.
+update). Delete `SHIP Broker.failed` once you're happy. Going back to a broker from before `ticket-key.bin` signs everyone
+out, and it refuses a `policy.json` with a `Sessions` section, so remove that section first if you added one.
 
 ## Things to know
 
@@ -61,6 +64,8 @@ update). Delete `SHIP Broker.failed` once you're happy.
   new version.
 - **`main` images** (`joshlove007/ship:main`) aren't releases. They show the manual broker steps instead of an update
   command; use them for testing only.
+- **Restarts and upgrades keep people signed in.** To sign everyone out on purpose, run
+  `ship-broker sessions rotate-key` twice on the DC (see [broker.md](https://github.com/joshlove007/SHIP/blob/main/docs/broker.md#sessions-the-session-ticket-key)).
 - **An install folder the script can't trust** (changed by someone other than SYSTEM and Administrators) is moved aside
   as `SHIP Broker.untrusted-<date and time>` and logged as event 3106. Look at it, then delete it.
 - To remove the broker completely, see [broker.md](https://github.com/joshlove007/SHIP/blob/main/docs/broker.md#4-uninstalling).

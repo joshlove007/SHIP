@@ -18,6 +18,7 @@ public class AuthenticatorTests
     private readonly FakeAuthenticatorFiles _files = new();
     private readonly FakeLogCollector _logs = new();
     private readonly FixedAuthenticatorKey _key = new(7);
+    private readonly SwitchableTicketKey _ticketKey = new();
     private readonly Dictionary<string, string?> _policy = new()
     {
         ["Admin:Group"] = FakeDirectory.AdminGroup,
@@ -29,6 +30,7 @@ public class AuthenticatorTests
     {
         services.AddSingleton<IAuthenticatorStore>(_files);
         services.AddSingleton<IAuthenticatorKey>(_key);
+        services.AddSingleton<Ship.Broker.Core.Sessions.ITicketKey>(_ticketKey);
     });
 
     private Task<BrokerResponse> SendAsync(string operation, object payload) => Broker.SendAsync(_time, operation, payload);
@@ -374,6 +376,36 @@ public class AuthenticatorTests
             (await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(second.SecondFactor!.Token, PortalSession, code))).ErrorCode);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1201);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1202 && record.Message.Contains("already used", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_ticket_records_the_code_as_a_second_factor_and_when_it_was_given()
+    {
+        var passwordOnly = (await PasswordSignInAsync()).PayloadAs<SignInResult>()!;
+        Assert.Equal(["pwd"], passwordOnly.Amr);
+        Assert.Null(passwordOnly.MfaAt);
+        var (secret, _) = await EnrollJoshAsync();
+
+        var challenge = (await PasswordSignInAsync()).PayloadAs<SignInResult>()!.SecondFactor!.Token;
+        _time.Advance(TimeSpan.FromSeconds(20));
+        var finished = (await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(challenge, PortalSession, CodeFor(secret)))).PayloadAs<SignInResult>()!;
+
+        Assert.Equal(["pwd", "otp", "mfa"], finished.Amr);
+        Assert.Equal(_time.GetUtcNow(), finished.MfaAt);
+    }
+
+    [Fact]
+    public async Task A_ticket_key_that_cant_be_read_refuses_before_the_code_is_used_up()
+    {
+        var (_, codes) = await EnrollJoshAsync();
+        var challenge = (await PasswordSignInAsync()).PayloadAs<SignInResult>()!.SecondFactor!.Token;
+
+        _ticketKey.Unavailable = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(challenge, PortalSession, codes[0])));
+        _ticketKey.Unavailable = false;
+        var finished = await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(challenge, PortalSession, codes[0]));
+
+        Assert.True(finished.Success, finished.ErrorMessage);
     }
 
     [Fact]

@@ -39,6 +39,11 @@ The container runs as a non-root user (uid `1654`), so the `config` folder must 
 (`chown 1654:1654 config`). Put it behind a reverse proxy that terminates TLS and **passes WebSocket connections through**
 (on Synology: Login Portal › Reverse Proxy › Custom Header › Create › WebSocket).
 
+Recreating the container for an update, or restarting it or the broker, doesn't sign anyone out: the portal keeps its
+cookie keys and the list of sessions in `config`, and the broker keeps the key it signs sessions with in `ticket-key.bin`
+on the DC (in direct LDAP mode, `config/keys/ticket-key.bin`). Only the upgrade to the first version that keeps that key
+signs everyone out, once. See [Sessions](broker.md#sessions-the-session-ticket-key) for rotating it.
+
 To limit the admin console to your own network (`Admin:AllowedNetworks` in Settings), SHIP has to know exactly which
 proxy to believe: publish the website port on the NAS only (`"127.0.0.1:8091:8080"` instead of `"8091:8080"`), open SHIP
 through the proxy once, find the address its requests come from in `docker logs ship` (event 7603), and set

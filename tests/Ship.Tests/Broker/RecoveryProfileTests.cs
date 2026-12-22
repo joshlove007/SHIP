@@ -55,6 +55,7 @@ public class RecoveryProfileTests
 
     private readonly FakeAuthenticatorFiles _authenticators = new();
     private readonly FixedAuthenticatorKey _authenticatorKey = new(5);
+    private readonly SwitchableTicketKey _ticketKey = new();
     private SecurityQuestions? _questions;
     private Action<Ship.Broker.Core.Operations.BrokerOperationOptions>? _options;
 
@@ -64,6 +65,7 @@ public class RecoveryProfileTests
         services.AddSingleton(_answerPepper ?? _pepper);
         services.AddSingleton<IAuthenticatorStore>(_authenticators);
         services.AddSingleton<IAuthenticatorKey>(_authenticatorKey);
+        services.AddSingleton<Ship.Broker.Core.Sessions.ITicketKey>(_ticketKey);
     }, _logs, built: provider => _questions = provider.GetRequiredService<SecurityQuestions>(), options: _options);
 
     /// <summary>Gives an account an authenticator, as if set up in My profile, and returns its secret.</summary>
@@ -940,6 +942,31 @@ public class RecoveryProfileTests
         var notice = await _mailer.NextAsync();
         Assert.Contains("a code from the account's authenticator app", notice.TextBody, StringComparison.Ordinal);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1214);
+    }
+
+    [Fact]
+    public async Task A_ticket_key_that_cant_be_read_refuses_before_an_emailed_or_authenticator_code_is_used_up()
+    {
+        Assert.True((await StartAsync("josh.lovelace")).Success);
+        var emailed = FakeMailer.CodeIn(await _mailer.NextAsync());
+        _ticketKey.Unavailable = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(RecoveryOperations.Verify, new RecoveryVerifyRequest("josh.lovelace", emailed, PortalSession)));
+        _ticketKey.Unavailable = false;
+        Step(await SendAsync(RecoveryOperations.Verify, new RecoveryVerifyRequest("josh.lovelace", emailed, PortalSession)));
+    }
+
+    [Fact]
+    public async Task A_ticket_key_that_cant_be_read_refuses_before_a_recovery_code_is_used_up()
+    {
+        AuthenticatorOnly();
+        Enroll("josh.lovelace");
+        Assert.True((await StartAsync("josh.lovelace")).Success);
+
+        _ticketKey.Unavailable = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => AuthenticatorAsync("josh.lovelace", "abcdefghjk"));
+        _ticketKey.Unavailable = false;
+
+        Assert.NotNull(Step(await AuthenticatorAsync("josh.lovelace", "abcdefghjk")).ResetToken);
     }
 
     [Fact]

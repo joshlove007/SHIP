@@ -73,6 +73,24 @@ public class SessionsPortalTests
     }
 
     [Fact]
+    public void The_session_keeps_what_the_ticket_records_about_the_sign_in_and_knows_nothing_for_older_sessions()
+    {
+        var guid = Guid.Parse("6f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b");
+        var mfaAt = new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
+        var signIn = new SignInResult("t2.x.y", mfaAt.AddHours(8), FakeDirectory.Josh.ToSummary(), Amr: ["pwd", "otp", "mfa"], ObjectGuid: guid, MfaAt: mfaAt);
+
+        var facts = ShipClaims.SignInFactsOf(new ClaimsPrincipal(new ClaimsIdentity(ShipClaims.SignInFactClaims(signIn), "test")));
+        var older = ShipClaims.SignInFactsOf(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, "t1.x.y")], "test")));
+
+        Assert.Equal(["pwd", "otp", "mfa"], facts.Amr);
+        Assert.Equal(guid, facts.ObjectGuid);
+        Assert.Equal(mfaAt, facts.MfaAt);
+        Assert.Empty(older.Amr);
+        Assert.Null(older.ObjectGuid);
+        Assert.Null(older.MfaAt);
+    }
+
+    [Fact]
     public async Task Changing_a_password_signs_out_the_accounts_other_sessions()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: Policy);

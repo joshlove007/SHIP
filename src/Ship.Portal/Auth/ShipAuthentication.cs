@@ -23,6 +23,15 @@ internal static class ShipClaims
     public const string DisplayName = "ship:display";
     public const string UserPrincipalName = "ship:upn";
 
+    /// <summary>How the user signed in, as the broker's ticket records it (<see cref="AuthenticationMethodReferences"/>), one claim per value, in order.</summary>
+    public const string Amr = "ship:amr";
+
+    /// <summary>The account's objectGUID, as the broker's ticket records it.</summary>
+    public const string ObjectGuid = "ship:guid";
+
+    /// <summary>When a second factor was proven (Unix seconds), as the broker's ticket records it.</summary>
+    public const string MfaAt = "ship:mfa_at";
+
     public static SessionRequest ToSessionRequest(ClaimsPrincipal user) =>
         new(user.FindFirstValue(Ticket) ?? string.Empty, user.FindFirstValue(PortalSession) ?? string.Empty);
 
@@ -35,7 +44,48 @@ internal static class ShipClaims
 
     public static string DisplayNameOf(ClaimsPrincipal user) =>
         user.FindFirstValue(DisplayName) ?? user.Identity?.Name ?? "Signed in";
+
+    /// <summary>
+    /// What the session's ticket records about the sign-in. Empty <see cref="SignInFacts.Amr"/> and nulls for a session from
+    /// before the portal kept them, or from a broker that doesn't say: nothing is known then, not "no second factor".
+    /// </summary>
+    public static SignInFacts SignInFactsOf(ClaimsPrincipal user)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        return new SignInFacts(
+            [.. user.FindAll(Amr).Select(claim => claim.Value)],
+            Guid.TryParse(user.FindFirstValue(ObjectGuid), out var guid) ? guid : null,
+            long.TryParse(user.FindFirstValue(MfaAt), NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) && seconds is > 0 and < 253402300800
+                ? DateTimeOffset.FromUnixTimeSeconds(seconds)
+                : null);
+    }
+
+    /// <summary>The claims for what <paramref name="signIn"/>'s ticket records about the sign-in (see <see cref="SignInFactsOf"/>).</summary>
+    public static IEnumerable<Claim> SignInFactClaims(Channel.SignInResult signIn)
+    {
+        ArgumentNullException.ThrowIfNull(signIn);
+        foreach (var method in signIn.Amr ?? [])
+        {
+            yield return new Claim(Amr, method);
+        }
+
+        if (signIn.ObjectGuid is { } guid)
+        {
+            yield return new Claim(ObjectGuid, guid.ToString("D"));
+        }
+
+        if (signIn.MfaAt is { } mfaAt)
+        {
+            yield return new Claim(MfaAt, mfaAt.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));
+        }
+    }
 }
+
+/// <summary>What a session's broker ticket records about how the user signed in, for step-up checks and an OIDC provider.</summary>
+/// <param name="Amr">The methods in order (<see cref="AuthenticationMethodReferences"/>), such as <c>pwd</c>, <c>otp</c>, <c>mfa</c>.</param>
+/// <param name="ObjectGuid">The account's objectGUID, or null when unknown.</param>
+/// <param name="MfaAt">When a second factor was proven, or null when none was (or it isn't known when).</param>
+internal sealed record SignInFacts(IReadOnlyList<string> Amr, Guid? ObjectGuid, DateTimeOffset? MfaAt);
 
 /// <summary>
 /// Sign-in for the portal. The broker checks the password and issues a ticket; the portal keeps that ticket in an
@@ -292,6 +342,7 @@ internal static class ShipAuthentication
                 new Claim(ShipClaims.Ticket, signIn.Ticket),
                 new Claim(ShipClaims.PortalSession, portalSessionId),
                 new Claim(ShipClaims.TicketExpires, signIn.ExpiresAt.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)),
+                .. ShipClaims.SignInFactClaims(signIn),
             ],
             CookieAuthenticationDefaults.AuthenticationScheme);
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));

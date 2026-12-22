@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
 namespace Ship.Broker;
@@ -16,6 +17,7 @@ internal sealed partial class BrokerService(
     BrokerStartup startup,
     IOptionsMonitor<EntraSignInPolicy> entraSignIn,
     AuthenticatorKeyCheck authenticatorKey,
+    ITicketKey ticketKey,
     ILogger<BrokerService> logger) : BackgroundService
 {
     private static readonly TimeSpan NotEnrolledPollInterval = TimeSpan.FromSeconds(30);
@@ -41,6 +43,15 @@ internal sealed partial class BrokerService(
         }
 
         authenticatorKey.AtStart();
+        try
+        {
+            // Reads (or makes) the session ticket key now, so its events are written at start rather than at the first sign-in.
+            _ = ticketKey.Keys;
+        }
+        catch (InvalidOperationException)
+        {
+            // Event 5233 says why; sign-in and sessions refuse until the file can be read, and the next request tries again.
+        }
 
         var backoff = TimeSpan.FromSeconds(1);
         var warnedNotEnrolled = false;
