@@ -29,10 +29,15 @@ public class ContactVerificationTests
         ["Registration:VerifyRecoveryEmail"] = "Required",
     };
 
+    private readonly SwitchableTicketKey _ticketKey = new();
     private IBrokerRequestHandler? _broker;
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(
-        _directory, _time, policy: _policy, services: services => services.AddSingleton<IBrokerMailer>(_mailer), logs: _logs);
+        _directory, _time, policy: _policy, services: services =>
+        {
+            services.AddSingleton<IBrokerMailer>(_mailer);
+            services.AddSingleton<Ship.Broker.Core.Sessions.ITicketKey>(_ticketKey);
+        }, logs: _logs);
 
     private Task<BrokerResponse> SendAsync(string operation, object? payload) => Broker.SendAsync(_time, operation, payload);
 
@@ -57,6 +62,20 @@ public class ContactVerificationTests
         var confirmed = await ConfirmRegistrationAsync(FakeMailer.CodeIn(await _mailer.NextAsync()));
         Assert.True(confirmed.Success, confirmed.ErrorMessage);
         return confirmed.PayloadAs<RegistrationEmailProof>()!.Proof;
+    }
+
+    [Fact]
+    public async Task A_ticket_key_that_cant_be_read_refuses_before_the_registration_code_is_used_up()
+    {
+        Assert.True((await SendRegistrationCodeAsync()).Success);
+        var code = FakeMailer.CodeIn(await _mailer.NextAsync());
+
+        _ticketKey.Unavailable = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ConfirmRegistrationAsync(code));
+        _ticketKey.Unavailable = false;
+        var confirmed = await ConfirmRegistrationAsync(code);
+
+        Assert.True(confirmed.Success, confirmed.ErrorMessage);
     }
 
     [Fact]
