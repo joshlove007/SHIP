@@ -1,6 +1,6 @@
 {
   "profile": "suite-sign-in",
-  "version": 1,
+  "version": "1.1",
   "notes": "See sign-in-profile.md section 7. A case lists only what differs from its section's base; a claim set to null means remove it. Times are Unix seconds.",
   "idToken": {
     "context": {
@@ -900,5 +900,635 @@
       "password": "correct horse",
       "expect": "attempt"
     }
-  ]
+  ],
+  "renewal": {
+    "context": {
+      "hintSub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+      "sessionRole": "admin",
+      "roleOrder": [
+        "admin",
+        "operator"
+      ]
+    },
+    "provider": [
+      {
+        "name": "all good",
+        "session": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "account": "active",
+          "authAgeSeconds": 600,
+          "secondFactor": true
+        },
+        "hint": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "audContainsClient": true,
+          "signedByProvider": true
+        },
+        "request": {
+          "acrValues": "mfa",
+          "maxAge": null
+        },
+        "expect": "code"
+      },
+      {
+        "name": "no hint",
+        "session": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "account": "active",
+          "authAgeSeconds": 600,
+          "secondFactor": true
+        },
+        "hint": null,
+        "request": {
+          "acrValues": "mfa",
+          "maxAge": null
+        },
+        "expect": {
+          "error": "invalid_request"
+        }
+      },
+      {
+        "name": "hint not signed by the provider",
+        "session": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "account": "active",
+          "authAgeSeconds": 600,
+          "secondFactor": true
+        },
+        "hint": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "audContainsClient": true,
+          "signedByProvider": false
+        },
+        "request": {
+          "acrValues": "mfa",
+          "maxAge": null
+        },
+        "expect": {
+          "error": "invalid_request"
+        }
+      },
+      {
+        "name": "hint for another client",
+        "session": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "account": "active",
+          "authAgeSeconds": 600,
+          "secondFactor": true
+        },
+        "hint": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "audContainsClient": false,
+          "signedByProvider": true
+        },
+        "request": {
+          "acrValues": "mfa",
+          "maxAge": null
+        },
+        "expect": {
+          "error": "invalid_request"
+        }
+      },
+      {
+        "name": "no session",
+        "session": null,
+        "hint": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "audContainsClient": true,
+          "signedByProvider": true
+        },
+        "request": {
+          "acrValues": "mfa",
+          "maxAge": null
+        },
+        "expect": {
+          "error": "login_required"
+        }
+      },
+      {
+        "name": "someone else signed in",
+        "session": {
+          "sub": "14131211-1615-1817-191a-1b1c1d1e1f20",
+          "account": "active",
+          "authAgeSeconds": 600,
+          "secondFactor": true
+        },
+        "hint": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "audContainsClient": true,
+          "signedByProvider": true
+        },
+        "request": {
+          "acrValues": "mfa",
+          "maxAge": null
+        },
+        "expect": {
+          "error": "login_required"
+        }
+      },
+      {
+        "name": "someone else signed in, and they are disabled",
+        "session": {
+          "sub": "14131211-1615-1817-191a-1b1c1d1e1f20",
+          "account": "disabled",
+          "authAgeSeconds": 600,
+          "secondFactor": true
+        },
+        "hint": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "audContainsClient": true,
+          "signedByProvider": true
+        },
+        "request": {
+          "acrValues": "mfa",
+          "maxAge": null
+        },
+        "expect": {
+          "error": "login_required"
+        }
+      },
+      {
+        "name": "hinted person status unreadable",
+        "session": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "account": "unreadable",
+          "authAgeSeconds": 600,
+          "secondFactor": true
+        },
+        "hint": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "audContainsClient": true,
+          "signedByProvider": true
+        },
+        "request": {
+          "acrValues": "mfa",
+          "maxAge": null
+        },
+        "expect": {
+          "error": "temporarily_unavailable"
+        }
+      },
+      {
+        "name": "group membership read cut short",
+        "session": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "account": "groups-truncated",
+          "authAgeSeconds": 600,
+          "secondFactor": true
+        },
+        "hint": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "audContainsClient": true,
+          "signedByProvider": true
+        },
+        "request": {
+          "acrValues": "mfa",
+          "maxAge": null
+        },
+        "expect": {
+          "error": "temporarily_unavailable"
+        }
+      },
+      {
+        "name": "hinted person disabled",
+        "session": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "account": "disabled",
+          "authAgeSeconds": 600,
+          "secondFactor": true
+        },
+        "hint": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "audContainsClient": true,
+          "signedByProvider": true
+        },
+        "request": {
+          "acrValues": "mfa",
+          "maxAge": null
+        },
+        "expect": {
+          "error": "access_denied"
+        }
+      },
+      {
+        "name": "hinted person expired",
+        "session": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "account": "expired",
+          "authAgeSeconds": 600,
+          "secondFactor": true
+        },
+        "hint": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "audContainsClient": true,
+          "signedByProvider": true
+        },
+        "request": {
+          "acrValues": "mfa",
+          "maxAge": null
+        },
+        "expect": {
+          "error": "access_denied"
+        }
+      },
+      {
+        "name": "hinted person paused",
+        "session": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "account": "paused",
+          "authAgeSeconds": 600,
+          "secondFactor": true
+        },
+        "hint": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "audContainsClient": true,
+          "signedByProvider": true
+        },
+        "request": {
+          "acrValues": "mfa",
+          "maxAge": null
+        },
+        "expect": {
+          "error": "access_denied"
+        }
+      },
+      {
+        "name": "hinted person no longer in the allowed groups",
+        "session": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "account": "not-allowed",
+          "authAgeSeconds": 600,
+          "secondFactor": true
+        },
+        "hint": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "audContainsClient": true,
+          "signedByProvider": true
+        },
+        "request": {
+          "acrValues": "mfa",
+          "maxAge": null
+        },
+        "expect": {
+          "error": "access_denied"
+        }
+      },
+      {
+        "name": "hinted person deleted",
+        "session": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "account": "deleted",
+          "authAgeSeconds": 600,
+          "secondFactor": true
+        },
+        "hint": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "audContainsClient": true,
+          "signedByProvider": true
+        },
+        "request": {
+          "acrValues": "mfa",
+          "maxAge": null
+        },
+        "expect": {
+          "error": "access_denied"
+        }
+      },
+      {
+        "name": "max_age exceeded",
+        "session": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "account": "active",
+          "authAgeSeconds": 600,
+          "secondFactor": true
+        },
+        "hint": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "audContainsClient": true,
+          "signedByProvider": true
+        },
+        "request": {
+          "acrValues": "mfa",
+          "maxAge": 300
+        },
+        "expect": {
+          "error": "login_required"
+        }
+      },
+      {
+        "name": "max_age met",
+        "session": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "account": "active",
+          "authAgeSeconds": 600,
+          "secondFactor": true
+        },
+        "hint": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "audContainsClient": true,
+          "signedByProvider": true
+        },
+        "request": {
+          "acrValues": "mfa",
+          "maxAge": 3600
+        },
+        "expect": "code"
+      },
+      {
+        "name": "no second factor in the session",
+        "session": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "account": "active",
+          "authAgeSeconds": 600,
+          "secondFactor": false
+        },
+        "hint": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "audContainsClient": true,
+          "signedByProvider": true
+        },
+        "request": {
+          "acrValues": "mfa",
+          "maxAge": null
+        },
+        "expect": {
+          "error": "interaction_required"
+        }
+      },
+      {
+        "name": "no second factor, mfa not asked",
+        "session": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "account": "active",
+          "authAgeSeconds": 600,
+          "secondFactor": false
+        },
+        "hint": {
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "audContainsClient": true,
+          "signedByProvider": true
+        },
+        "request": {
+          "acrValues": null,
+          "maxAge": null
+        },
+        "expect": "code"
+      }
+    ],
+    "client": [
+      {
+        "name": "renewed",
+        "answer": {
+          "code": true,
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "role": "admin",
+          "secondFactor": true
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "renewed"
+      },
+      {
+        "name": "admin renewal without second-factor proof",
+        "answer": {
+          "code": true,
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "role": "admin",
+          "secondFactor": false
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "sign-in-again"
+      },
+      {
+        "name": "code for another person",
+        "answer": {
+          "code": true,
+          "sub": "14131211-1615-1817-191a-1b1c1d1e1f20"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "sign-in-again"
+      },
+      {
+        "name": "same person, role lowered",
+        "answer": {
+          "code": true,
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "role": "operator",
+          "secondFactor": false
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "renewed-lower-role"
+      },
+      {
+        "name": "operator session, groups now map to admin",
+        "sessionRole": "operator",
+        "answer": {
+          "code": true,
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "role": "admin",
+          "secondFactor": false
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "renewed-same-role"
+      },
+      {
+        "name": "same person, no role any more",
+        "answer": {
+          "code": true,
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "role": null
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "sign-in-again"
+      },
+      {
+        "name": "same person, groups cut short",
+        "answer": {
+          "code": true,
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "groupsTruncated": true
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "sign-in-again"
+      },
+      {
+        "name": "same person, no groups claim",
+        "answer": {
+          "code": true,
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "groupsMissing": true
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "sign-in-again"
+      },
+      {
+        "name": "code exchange gets invalid_grant",
+        "answer": {
+          "code": true,
+          "exchangeError": "invalid_grant"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "sign-in-again"
+      },
+      {
+        "name": "code exchange times out",
+        "answer": {
+          "code": true,
+          "exchangeError": "timeout"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "outage"
+      },
+      {
+        "name": "code exchange gets a 503",
+        "answer": {
+          "code": true,
+          "exchangeError": "http-503"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "outage"
+      },
+      {
+        "name": "code exchange gets a 429",
+        "answer": {
+          "code": true,
+          "exchangeError": "http-429"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "outage"
+      },
+      {
+        "name": "code exchange gets a 408",
+        "answer": {
+          "code": true,
+          "exchangeError": "http-408"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "outage"
+      },
+      {
+        "name": "code exchange gets temporarily_unavailable",
+        "answer": {
+          "code": true,
+          "exchangeError": "temporarily_unavailable"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "outage"
+      },
+      {
+        "name": "ID token fails the section 2.2 checks",
+        "answer": {
+          "code": true,
+          "sub": "04030201-0605-0807-090a-0b0c0d0e0f10",
+          "idTokenRejected": "nonce"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "sign-in-again"
+      },
+      {
+        "name": "access_denied from SHIP",
+        "answer": {
+          "error": "access_denied"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "end-access"
+      },
+      {
+        "name": "access_denied from a provider without rules 3 and 4",
+        "answer": {
+          "error": "access_denied"
+        },
+        "providerFollowsRules3And4": false,
+        "expect": "sign-in-again"
+      },
+      {
+        "name": "login_required",
+        "answer": {
+          "error": "login_required"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "sign-in-again"
+      },
+      {
+        "name": "interaction_required",
+        "answer": {
+          "error": "interaction_required"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "sign-in-again"
+      },
+      {
+        "name": "consent_required",
+        "answer": {
+          "error": "consent_required"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "sign-in-again"
+      },
+      {
+        "name": "account_selection_required",
+        "answer": {
+          "error": "account_selection_required"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "sign-in-again"
+      },
+      {
+        "name": "invalid_request",
+        "answer": {
+          "error": "invalid_request"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "sign-in-again"
+      },
+      {
+        "name": "server_error",
+        "answer": {
+          "error": "server_error"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "outage"
+      },
+      {
+        "name": "temporarily_unavailable",
+        "answer": {
+          "error": "temporarily_unavailable"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "outage"
+      },
+      {
+        "name": "no answer",
+        "answer": {
+          "timeout": true
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "outage"
+      },
+      {
+        "name": "no answer after the grace ran out",
+        "answer": {
+          "timeout": true,
+          "graceExpired": true
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "sign-in-again"
+      },
+      {
+        "name": "unauthorized_client",
+        "answer": {
+          "error": "unauthorized_client"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "sign-in-again"
+      },
+      {
+        "name": "an unknown error",
+        "answer": {
+          "error": "something_new"
+        },
+        "providerFollowsRules3And4": true,
+        "expect": "sign-in-again"
+      }
+    ]
+  }
 }

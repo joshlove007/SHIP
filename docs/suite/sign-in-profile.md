@@ -1,6 +1,6 @@
 # Suite sign-in profile
 
-**Version 1, 2026-12-22.** Apache-2.0, like the Dock protocol.
+**Version 1.1, 2026-12-22.** Apache-2.0, like the Dock protocol.
 
 This is the shared rulebook for how the apps in Josh's suite sign people in: SHIP, HomePort, Rigging, and any app that
 wants to join. Each app keeps its own sign-in code; this document and [`sign-in-vectors.json`](sign-in-vectors.json)
@@ -98,8 +98,8 @@ The `groupMapping` vectors cover this.
 
 ### 2.6 Sessions and sign-out
 
-- The app's session lasts at most as long as its own policy. It re-checks with the provider (`prompt=none`) at least
-  every 8 hours, and ends the session when that fails with `login_required` or the account is gone.
+- The app's session lasts at most as long as its own policy. It re-checks with the provider at least every 8 hours,
+  as §2.7 says.
 - **RP-initiated logout:** the app's "Sign out" ends its own session, then sends the browser to the provider's
   `end_session_endpoint` with `id_token_hint` and a registered `post_logout_redirect_uri`.
 - **Back-channel logout:** if the app registers a back-channel URI, it validates every logout token (the
@@ -116,6 +116,61 @@ The `groupMapping` vectors cover this.
 | `events` is an object whose `http://schemas.openid.net/event/backchannel-logout` member is present and is itself a JSON object | `events` |
 | `sub` or `sid` is present | `subject` |
 | `nonce` is **absent** | `nonce` |
+
+### 2.7 Renewal with `prompt=none`
+
+The `renewal` vectors cover this. `access_denied` names no user, so an app can only treat it as a definite "no" if
+it knows the error is about *its* person, and about a status the provider actually read. That's why the provider rules below exist.
+
+**The app sends** an authorization request with `prompt=none`, plus:
+- `id_token_hint`: the last ID token it got from that provider for this person;
+- the same `acr_values` it requires;
+- `max_age` if it wants a fresh second factor.
+
+**A provider in the suite (SHIP) MUST answer in this order:**
+
+| # | Situation | Answer |
+|---|---|---|
+| 1 | `id_token_hint` is missing, or isn't an ID token this provider signed for this client (wrong signature or issuer, `aud` doesn't contain the requesting `client_id`). An expired hint is fine | `invalid_request` |
+| 2 | No session at the provider | `login_required` |
+| 3 | The session's person isn't the hint's `sub` (someone else signed in to the provider in this browser) | `login_required`. The provider MUST NOT evaluate the session's person against this client |
+| 4 | The provider can't determine the hinted person's status or group membership: the directory can't be reached, or a read failed or came back cut short | `temporarily_unavailable` (or `server_error`). **Never** `access_denied`: only a status the provider actually read can refuse |
+| 5 | The hinted person may no longer use this client, as read: disabled, expired, paused, not in the client's allowed groups, or deleted (a lookup by `objectGUID` that succeeded and found nothing) | `access_denied` |
+| 6 | `max_age` was sent, and the person authenticated longer ago than that | `login_required` |
+| 7 | `acr_values=mfa` was sent, and the session has no second factor (within `max_age` when sent) | `interaction_required` |
+| 8 | Otherwise | A code. The new ID token's `sub` equals the hint's |
+
+**The app MUST map the answer like this:**
+
+| Answer | What the app does |
+|---|---|
+| A code, exchanged, with an ID token that passes §2.2, whose `sub` equals the hint's, and whose groups (§2.5) still map to the session's role | Renewed: extend the deadline |
+| The same, but the groups now map to a lower role | Renewed with the lower role (reason `role-lowered`) |
+| The same, but the groups now map to a higher role | Renewed with the session's current role. The higher role needs an interactive sign-in (with §2.3's second factor for admin) |
+| The same, but the groups map to no role, or the list is missing, empty or cut short (§2.5) | Sign in again (reason `role-gone` or `groups-unread`). Never a definite no: the next interactive sign-in decides |
+| A code whose exchange gets an OAuth error body (`invalid_grant`, `invalid_client`, `unauthorized_client` or another `error`), or whose ID token fails §2.2 | Sign in again |
+| A code whose exchange fails in transport, times out, gets a 5xx, a 408 or 429, a 4xx without an OAuth `error` body, `server_error` or `temporarily_unavailable` | An outage, never a "no". The app's bounded grace applies |
+| A code whose ID token's `sub` differs from the hint's | Not renewed: end the session and ask for an interactive sign-in (reason `subject-changed`) |
+| `access_denied`, from a provider that follows rules 3 and 4 (SHIP) | **A definite no:** end every session and token of that person, and stop their access |
+| `access_denied` from any other provider | Sign in again: the error may be about someone else in this browser |
+| `login_required`, `interaction_required`, `consent_required`, `account_selection_required` | Sign in again: end the session and ask for an interactive sign-in, but keep the account and its links |
+| `invalid_request` | Sign in again, and log it: the app's own request is wrong (a missing or unusable hint) and retrying won't help |
+| `server_error`, `temporarily_unavailable`, no answer | An outage, never a "no". The app's bounded grace applies |
+| Any other error (`unauthorized_client`, `invalid_scope`, `unsupported_response_type`, the request-object errors, or anything unknown) | Sign in again, and log it. **Never** end access |
+
+**Renewing an admin role is an admin sign-in** for §2.2 and §2.3. When the role the renewal keeps is admin (the
+session's role, and the groups still map to it), the new token must prove a second factor. If it doesn't (for
+example an Entra session that skipped MFA, since Entra ignores `acr_values`), the result is `sign-in-again`, never a
+quiet renewal or a quiet downgrade to a lower role. A lower role that the groups themselves now map to
+(`renewed-lower-role`) is not a downgrade for this purpose: that role doesn't need a second factor.
+
+**Bounded grace.** During an outage the app MAY keep a person's access past its deadline once, for at most 60 minutes,
+retrying meanwhile. When the grace runs out and the provider still can't answer, the person signs in again
+interactively (`sign-in-again`), which fails until the provider is back. That's never `end-access`. Longer outages are
+what the break-glass admin (§5) is for.
+
+Entra doesn't promise rules 3 and 4, so for Entra, `access_denied` means "sign in again" unless an app adds its own account
+check (Microsoft Graph, say).
 
 ## 3. PKCE
 
@@ -177,6 +232,20 @@ Each case fails at most one rule, so the reason is unambiguous.
 - `maxAge` is the `max_age` the app sent, or `null` for none.
 - In `groupMapping`, `issuer` is the source (`context.defaultIssuer` when absent; `ldap` for LDAP sign-in), and the
   case is looked up in that source's table in `context.maps`.
+- In `renewal`:
+  - `provider` cases give the provider's `session` (`null` for none; `account` is `active`, a refusing state such as
+    `disabled`, or one it couldn't read: `unreadable`, `groups-truncated`), the `hint` (`null` for none) and the
+    `request`, and expect a code or an `error`.
+  - `client` cases give the `answer`: an `error`, a `timeout` (with `graceExpired` once the §2.7 grace has run out), or a `code` with the new token's `sub`, whether it proves a
+    `secondFactor`, and the `role`
+    its groups map to (or `groupsTruncated`, `groupsMissing`, `idTokenRejected`, or `exchangeError`, which is an OAuth error such as
+    `invalid_grant`, or `timeout`, `http-408`, `http-429`, `http-503`, `temporarily_unavailable`). The session's role is
+    `context.sessionRole` unless a case gives its own `sessionRole`. `providerFollowsRules3And4` says whether the
+    provider promises §2.7's rules 3 and 4.
+  - Client `expect` values: `renewed` (extend the deadline), `renewed-lower-role`, `renewed-same-role` (keep the
+    current role though the groups now allow more), `sign-in-again` (end this session and ask for an interactive
+    sign-in, keeping the account and its links), `outage` (bounded grace, never a no) and `end-access` (the definite
+    no: end every session and token of that person).
 - Context fields: `trustedAudiences` are the extra audiences the app trusts (§2.2); `seenJti` are logout-token ids
   already used (§2.6).
 
@@ -185,4 +254,6 @@ DN and objectGUID vectors against SHIP's own code.
 
 ## Changes
 
+- **1.1** (2026-12-22): §2.7, renewal with `prompt=none`: the provider's rules for `id_token_hint`, including
+  `login_required` when someone else is signed in, and how the app maps each answer. `renewal` vectors.
 - **1** (2026-12-22): first version.
