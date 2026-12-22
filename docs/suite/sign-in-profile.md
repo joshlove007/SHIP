@@ -125,7 +125,9 @@ it knows the error is about *its* person, and about a status the provider actual
 **The app sends** an authorization request with `prompt=none`, plus:
 - `id_token_hint`: the last ID token it got from that provider for this person;
 - the same `acr_values` it requires;
-- `max_age` if it wants a fresh second factor.
+- `max_age` if it wants a recent authentication. `max_age` bounds `auth_time`. Only a provider that follows rule 7
+  below (SHIP), and only when the app also sends `acr_values=mfa`, ties it to when the second factor was proved; for others, MFA freshness needs that provider's
+  own controls (for Entra, Conditional Access sign-in frequency).
 
 **A provider in the suite (SHIP) MUST answer in this order:**
 
