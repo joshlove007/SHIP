@@ -74,13 +74,13 @@ public static class DockProtocol
     {
         public const string Account = "account";
         public const string Password = "password";
+        public const string SignIn = "signin";
     }
 
     /// <summary>Browser features SHIP asks a host to grant its frame (§15).</summary>
     public static class Permissions
     {
         public const string ClipboardWrite = "clipboard-write";
-        public const string PublicKeyCredentialsGet = "publickey-credentials-get";
     }
 
     /// <summary>Extra iframe sandbox tokens an app may ask for in its manifest (§13.4): only these two exist.</summary>

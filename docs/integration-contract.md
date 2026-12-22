@@ -63,13 +63,20 @@ Counters start again at 0 when the portal restarts.
 
 ## Docking (contract version 2)
 
-SHIP implements **Dock protocol 1, revision 1.0.1** (wire version 1) as an app: a home portal that implements the
-protocol (a Dock host, for example HomePort) can show SHIP as one of its tabs. The protocol, the manifest schema and SHIP's
-own manifest as an example are in [dock/](dock/protocol.md), unchanged from the protocol's canonical copy.
+SHIP implements **Dock protocol 1, revision 1.1.0** (wire version 1) as an app: a home portal that implements the
+protocol (a Dock host, for example HomePort) can show SHIP as one of its tabs. The protocol, the manifest schema and an
+illustrative example based on SHIP's manifest are in [dock/](dock/protocol.md), unchanged from the protocol's canonical
+copy.
+
+Of 1.1.0's additions, SHIP doesn't yet offer surfaces, status reads, the framed-password exception, the manifest's
+`agent` field or the theme `accent` (SHIP keeps its own accent). Its approval page doesn't yet show the browser
+`permissions` a 1.1 host sends, and its docked layout (§2.8) hides SHIP's own bars and follows the host's light or dark
+mode but doesn't yet use a transparent background or compact spacing. All are optional or SHOULDs, and coming, and two app rules are still open: an approval page that starts from a paired host's current approval on
+re-approval (#340), and the "signed in as" notice for a host's `subject` hint (#341).
 
 | Path | What it is | Signed in? |
 |---|---|---|
-| `/.well-known/dock-app.json` | SHIP's Dock manifest: static, public and the same for everyone (`application/json`, `Access-Control-Allow-Origin: *`, `Cache-Control: max-age=300`). It matches [dock/example-dock-app.json](dock/example-dock-app.json) apart from `version` and `name` (the site name set in Settings) | No |
+| `/.well-known/dock-app.json` | SHIP's Dock manifest: static, public and the same for everyone (`application/json`, `Access-Control-Allow-Origin: *`, `Cache-Control: max-age=300`). It matches the illustrative [dock/example-dock-app.json](dock/example-dock-app.json) without the planned `surfaces`, `status` and `agent` fields and capabilities, and apart from `version` and `name` (the site name set in Settings) | No |
 | `/connect/dock` | The pairing page a host opens top-level with the §10 parameters (`dock=1`, `host_origin`, `host_name`, `return_uri`, `state`, `capabilities`). A SHIP admin with a recent sign-in approves all or some capabilities; SHIP answers with a 303 to `return_uri` carrying `state`, `result` (`allowed`, `denied` or `error`) and the approved `capabilities`. Never framed | Yes, an admin |
 
 What a host may rely on besides the protocol itself:
@@ -88,4 +95,13 @@ What a host may rely on besides the protocol itself:
   Settings, the setup wizard, Delegate control, BitLocker key search, creating, copying or importing users, kids' accounts, the "Wasn't me" link page, resetting someone else's password and revealing
   LAPS or BitLocker secrets always open in SHIP's own window.
 - **Iframe:** the protocol's third-party sandbox set plus SHIP's `embed.sandbox` (`allow-downloads`, `allow-modals`), and
-  `allow="clipboard-write; publickey-credentials-get"`.
+  `allow="clipboard-write"`. Dock 1.1 reserves `publickey-credentials-get` until a later revision defines passkeys in
+  frames, so SHIP no longer asks for it.
+
+## Signing in (suite profile)
+
+The apps in the suite (SHIP, HomePort, Rigging and any that join) follow one written sign-in profile instead of sharing
+a library: [suite/sign-in-profile.md](suite/sign-in-profile.md), with test vectors in
+[suite/sign-in-vectors.json](suite/sign-in-vectors.json) that each app runs in its own tests. SHIP's tests check the LDAP
+escaping and objectGUID vectors against SHIP's code. It isn't part of SHIP's contract version: it describes what an
+app signing people in through SHIP (once SHIP is an OpenID Connect provider), Entra or LDAP should check.

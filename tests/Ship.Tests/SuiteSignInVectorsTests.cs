@@ -1,0 +1,62 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Ship.Broker.Core.DirectoryText;
+
+namespace Ship.Tests;
+
+/// <summary>
+/// The Suite sign-in profile's vectors (docs/suite/sign-in-vectors.json) that SHIP's own code implements: LDAP filter and
+/// DN escaping, and objectGUID as text. Other apps consume the same file, so it has to agree with SHIP. The PKCE vector
+/// is RFC 7636's, checked here so a typo in the file can't spread.
+/// </summary>
+public sealed class SuiteSignInVectorsTests
+{
+    private static readonly Lazy<JsonElement> Vectors = new(() =>
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(directory!.FullName, "Ship.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return JsonElement.Parse(File.ReadAllText(Path.Combine(directory.FullName, "docs", "suite", "sign-in-vectors.json")));
+    });
+
+    [Fact]
+    public void Ldap_filter_escaping_matches_the_vectors()
+    {
+        foreach (var item in Vectors.Value.GetProperty("ldapFilterEscape").EnumerateArray())
+        {
+            Assert.Equal(item.GetProperty("output").GetString(), LdapFilter.Escape(item.GetProperty("input").GetString()!));
+        }
+    }
+
+    [Fact]
+    public void Dn_value_escaping_matches_the_vectors()
+    {
+        foreach (var item in Vectors.Value.GetProperty("ldapDnEscape").EnumerateArray())
+        {
+            Assert.Equal(item.GetProperty("output").GetString(), RelativeDistinguishedName.EscapeValue(item.GetProperty("input").GetString()!));
+        }
+    }
+
+    [Fact]
+    public void Object_guids_are_written_in_windows_byte_order()
+    {
+        foreach (var item in Vectors.Value.GetProperty("objectGuid").EnumerateArray())
+        {
+            Assert.Equal(item.GetProperty("text").GetString(), new Guid(Convert.FromHexString(item.GetProperty("bytes").GetString()!)).ToString("D"));
+        }
+    }
+
+    [Fact]
+    public void Pkce_vector_is_rfc_7636s()
+    {
+        foreach (var item in Vectors.Value.GetProperty("pkce").EnumerateArray())
+        {
+            var hash = SHA256.HashData(Encoding.ASCII.GetBytes(item.GetProperty("verifier").GetString()!));
+            Assert.Equal(item.GetProperty("challenge").GetString(), Convert.ToBase64String(hash).TrimEnd('=').Replace('+', '-').Replace('/', '_'));
+        }
+    }
+}
