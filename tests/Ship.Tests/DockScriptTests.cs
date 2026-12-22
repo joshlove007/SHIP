@@ -319,7 +319,7 @@ public class DockScriptTests
     public void A_password_page_opens_in_a_popup_and_the_frame_carries_on_when_the_popup_says_so_on_the_channel_even_without_an_opener()
     {
         RunInNode(Page + """
-            const link = { dataset: { shipPopup: '/me' }, href: '/signin?returnUrl=%2Fauth%2Fpopup-done&ship-popup=1',
+            const link = { dataset: { shipPopup: '/me', shipPopupKind: 'signin' }, href: '/signin?returnUrl=%2Fauth%2Fpopup-done&ship-popup=1',
               getAttribute() { return this.href; }, setAttribute(name, value) { this[name] = value; } };
             const reload = { hidden: true };
             const frame = docked({ pathname: '/in-own-window', elements: { 'a[data-ship-popup]': link, '[data-ship-popup-reload]': reload } });
@@ -344,6 +344,12 @@ public class DockScriptTests
             docked({ pathname: '/in-own-window', session: { 'ship-popup-finished': String(now - 5000) },
               elements: { 'a[data-ship-popup][href]': link, '[data-ship-popup-cross-site]': crossSite } });
             assert.strictEqual(crossSite.hidden, false);
+
+            // Not after a page that only takes a password (it signs nobody in).
+            const quiet = { hidden: true };
+            docked({ pathname: '/in-own-window', session: { 'ship-popup-finished': String(now - 5000) },
+              elements: { 'a[data-ship-popup][href]': tokenLink, '[data-ship-popup-cross-site]': quiet } });
+            assert.strictEqual(quiet.hidden, true);
             """);
         // The popup's last page, with no opener (COOP cut it off), tells the frame on the channel and closes.
         RunInNode(Page + """

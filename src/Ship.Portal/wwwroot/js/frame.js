@@ -11,9 +11,9 @@
   const root = document.documentElement;
   const AUTH_CHANNEL = 'ship-dock-auth';
   const POPUP_FLAG = 'ship-popup';
-  const DONE = { ship: 'popup-done' };
+  const DONE = 'popup-done';
 
-  const isDone = (data) => !!data && typeof data === 'object' && data.ship === DONE.ship;
+  const isDone = (data) => !!data && typeof data === 'object' && data.ship === DONE;
   const memory = () => {
     try {
       return window.sessionStorage;
@@ -75,10 +75,11 @@
 
   // Tells the frame that opened this popup that it's done: on the channel, and to the opener (SHIP's own origin only) if
   // there still is one.
-  const signalDone = () => {
+  const signalDone = (kind) => {
+    const message = { ship: DONE, kind };
     try {
       const channel = new BroadcastChannel(AUTH_CHANNEL);
-      channel.postMessage(DONE);
+      channel.postMessage(message);
       channel.close();
     } catch {
       // No BroadcastChannel: only the opener can hear it.
@@ -86,7 +87,7 @@
 
     try {
       if (window.opener && window.opener !== window) {
-        window.opener.postMessage(DONE, location.origin);
+        window.opener.postMessage(message, location.origin);
       }
     } catch {
       // The opener is gone (COOP); the channel carried it.
@@ -113,7 +114,7 @@
       }
 
       store && store.removeItem(POPUP_FLAG);
-      signalDone();
+      signalDone(signIn ? 'signin' : 'done');
       if (signIn) {
         setTimeout(() => window.close(), 100);
       } else {
@@ -322,10 +323,15 @@
   // target=_blank: a new tab, which tells this frame the same way.
   let popup = null;
   const FINISHED = 'ship-popup-finished';
-  const finish = () => {
+  // signedIn: a sign-in popup said it's done, for this frame's sign-in launcher. Only then can being asked to sign in
+  // again mean the browser kept SHIP's session out of the frame.
+  const finish = (signedIn) => {
     const link = document.querySelector('a[data-ship-popup]');
     const store = memory();
-    store && store.setItem(FINISHED, String(Date.now()));
+    if (signedIn && link && link.dataset.shipPopupKind === 'signin') {
+      store && store.setItem(FINISHED, String(Date.now()));
+    }
+
     location.assign(link && localPath(link.dataset.shipPopup) ? localPath(link.dataset.shipPopup) : '/');
   };
 
@@ -341,7 +347,7 @@
   if (finishedAt) {
     memory().removeItem(FINISHED);
     const crossSite = document.querySelector('[data-ship-popup-cross-site]');
-    if (crossSite && launcher && Date.now() - finishedAt < 60000) {
+    if (crossSite && launcher && launcher.dataset.shipPopupKind === 'signin' && Date.now() - finishedAt < 60000) {
       crossSite.hidden = false;
     }
   }
@@ -349,7 +355,7 @@
     const channel = new BroadcastChannel(AUTH_CHANNEL);
     channel.onmessage = (event) => {
       if (isDone(event.data) && document.querySelector('a[data-ship-popup]')) {
-        finish();
+        finish(event.data.kind === 'signin');
       }
     };
   } catch {
@@ -358,7 +364,7 @@
 
   window.addEventListener('message', (event) => {
     if (popup && event.source === popup && event.origin === location.origin && isDone(event.data)) {
-      finish();
+      finish(event.data.kind === 'signin');
     }
   });
 
@@ -366,7 +372,7 @@
     const target = event.target instanceof Element ? event.target : null;
     const reload = target && target.closest('[data-ship-popup-reload]');
     if (reload) {
-      finish();
+      finish(false);
       return;
     }
 

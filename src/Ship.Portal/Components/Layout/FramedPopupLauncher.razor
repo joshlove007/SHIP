@@ -7,15 +7,18 @@
 <AuthShell Title="@Title">
     <Subtitle>For your security, SHIP asks for your password only in its own window, where you can see its address.</Subtitle>
     <ChildContent>
-        <a class="ship-auth-button ship-framed-open" href="@PopupUrl" target="_blank" data-ship-popup="@FrameReturn">@Button</a>
+        <a class="ship-auth-button ship-framed-open" href="@PopupUrl" target="_blank" data-ship-popup="@FrameReturn" data-ship-popup-kind="@(IsSignIn ? "signin" : "page")">@Button</a>
         <p class="ship-auth-muted ship-framed-popup-note">When you're done there, this page carries on by itself.</p>
         <button type="button" class="ship-popup-close" data-ship-popup-reload hidden>Finished? Reload</button>
         @* frame.js shows this when the page is still asking right after a finished popup: the browser keeps SHIP's sign-in
            out of a portal on another site. *@
-        <div class="ship-auth-alert ship-auth-alert-info mt-3" role="status" data-ship-popup-cross-site hidden>
-            Still asked to sign in? This portal is probably on a different site from SHIP, so your browser keeps SHIP's sign-in
-            out of it. <a href="@FrameReturn" target="_blank" rel="noopener">Open SHIP in a new tab</a> instead.
-        </div>
+        @if (IsSignIn)
+        {
+            <div class="ship-auth-alert ship-auth-alert-info mt-3" role="status" data-ship-popup-cross-site hidden>
+                Still asked to sign in? This portal is probably on a different site from SHIP, so your browser keeps SHIP's sign-in
+                out of it. <a href="@FrameReturn" target="_blank" rel="noopener">Open SHIP in a new tab</a> instead.
+            </div>
+        }
     </ChildContent>
 </AuthShell>
 
