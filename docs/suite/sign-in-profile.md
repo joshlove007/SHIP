@@ -51,7 +51,7 @@ After the signature checks out against the provider's JWKS, the app MUST check a
 | `nbf`, if present, is not after now plus 60 s | `not-yet-valid` |
 | `nonce` is present and equals the one sent | `nonce` |
 | `sub` is present and not empty | `subject` |
-| When the app sent `max_age`: `auth_time` is present, and now − `auth_time` ≤ `max_age` + 60 s | `auth-time` |
+| `auth_time`, if present, is not after now plus 60 s. When the app sent `max_age`: `auth_time` is present, and now − `auth_time` ≤ `max_age` + 60 s | `auth-time` |
 | For an admin sign-in (§2.3): proof of a second factor | `mfa-required` |
 
 ### 2.3 Admins need a second factor
@@ -103,7 +103,9 @@ The `groupMapping` vectors cover this.
 - **RP-initiated logout:** the app's "Sign out" ends its own session, then sends the browser to the provider's
   `end_session_endpoint` with `id_token_hint` and a registered `post_logout_redirect_uri`.
 - **Back-channel logout:** if the app registers a back-channel URI, it validates every logout token (the
-  `logoutToken` vectors) and ends every session that matches `sid`, or every session of `sub` when there's no `sid`.
+  `logoutToken` vectors) and ends every session from **that issuer** that matches `sid`, or every session of that
+  issuer's `sub` when there's no `sid`. `sid` and `sub` are only unique within an issuer, so sessions are looked up by
+  (`iss`, `sid`) or (`iss`, `sub`), never by `sid` alone.
 
 | Rule for a logout token | Reject with |
 |---|---|
@@ -111,7 +113,7 @@ The `groupMapping` vectors cover this.
 | `exp` is present and after now, minus at most 60 s (Back-Channel Logout §2.4 requires it) | `expired` |
 | `iat` is not after now plus 60 s, and not older than 300 s | `issued-in-future`, `too-old` |
 | `jti` is present and not seen before (keep seen values for at least 10 minutes) | `replay` |
-| `events` is an object containing `http://schemas.openid.net/event/backchannel-logout` | `events` |
+| `events` is an object whose `http://schemas.openid.net/event/backchannel-logout` member is present and is itself a JSON object | `events` |
 | `sub` or `sid` is present | `subject` |
 | `nonce` is **absent** | `nonce` |
 

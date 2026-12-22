@@ -319,6 +319,25 @@
           "auth_time": 1766900000
         },
         "expect": "accept"
+      },
+      {
+        "name": "auth_time in the future",
+        "claims": {
+          "auth_time": 1767003600
+        },
+        "expect": {
+          "reject": "auth-time"
+        }
+      },
+      {
+        "name": "auth_time in the future with max_age 0",
+        "maxAge": 0,
+        "claims": {
+          "auth_time": 1767003600
+        },
+        "expect": {
+          "reject": "auth-time"
+        }
       }
     ]
   },
@@ -402,6 +421,17 @@
         "claims": {
           "events": {
             "https://example.com/other": {}
+          }
+        },
+        "expect": {
+          "reject": "events"
+        }
+      },
+      {
+        "name": "logout event member is not an object",
+        "claims": {
+          "events": {
+            "http://schemas.openid.net/event/backchannel-logout": false
           }
         },
         "expect": {
