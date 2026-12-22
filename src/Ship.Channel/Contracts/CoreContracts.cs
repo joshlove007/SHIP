@@ -28,16 +28,41 @@ public sealed record PasswordSignInRequest(string Username, string Password, str
 /// account has one. False for every other ticket, including one issued without a code because authenticator apps were
 /// turned off while the sign-in waited.
 /// </param>
+/// <param name="Amr">
+/// What the ticket records about how the user signed in, in order (<see cref="AuthenticationMethodReferences"/>); null from
+/// a broker that doesn't say. For later work such as step-up and an OIDC provider's <c>amr</c>.
+/// </param>
+/// <param name="ObjectGuid">The account's objectGUID, as the ticket records it; null when the broker doesn't know or say.</param>
+/// <param name="MfaAt">When a second factor was proven, as the ticket records it; null when none was (or it isn't known when).</param>
 public sealed record SignInResult(
     string Ticket,
     DateTimeOffset ExpiresAt,
     AccountSummary Account,
     AuthenticatorChallenge? SecondFactor = null,
     IReadOnlyList<string>? RecoveryCodes = null,
-    bool AuthenticatorConfirmed = false)
+    bool AuthenticatorConfirmed = false,
+    IReadOnlyList<string>? Amr = null,
+    Guid? ObjectGuid = null,
+    DateTimeOffset? MfaAt = null)
 {
     public override string ToString() =>
         $"{nameof(SignInResult)} {{ Account = {Account.SamAccountName}, ExpiresAt = {ExpiresAt:O}, SecondFactor = {SecondFactor is not null}, RecoveryCodes = {RecoveryCodes?.Count}, AuthenticatorConfirmed = {AuthenticatorConfirmed} }}";
+}
+
+/// <summary>
+/// The values a session ticket records for how the user signed in (its <c>amr</c>), named as in RFC 8176 so an OIDC
+/// provider can pass them on.
+/// </summary>
+public static class AuthenticationMethodReferences
+{
+    /// <summary>The first proof: a password, or a Microsoft Entra sign-in.</summary>
+    public const string Password = "pwd";
+
+    /// <summary>A code from the account's authenticator app, or one of its recovery codes.</summary>
+    public const string OneTimePassword = "otp";
+
+    /// <summary>A second factor was proven: one of the above, or Entra's own MFA. Always last.</summary>
+    public const string MultiFactor = "mfa";
 }
 
 /// <summary>Proof of a signed-in user: the broker-issued ticket and the portal session it was issued for.</summary>

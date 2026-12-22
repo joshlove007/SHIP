@@ -9,9 +9,9 @@ namespace Ship.Broker.Core.Recovery;
 
 /// <summary>
 /// Issues the short-lived tokens that allow one password reset after a recovery code was verified. Like session tickets,
-/// they are HMAC-signed with a key only the broker holds (derived from the ticket key for this one purpose) and bound to
-/// the portal session that verified the code and to the account's SID. The broker remembers spent tokens until they
-/// expire, so each works once.
+/// they are HMAC-signed with a key only the broker holds (derived from the ticket key for this one purpose, and a value that
+/// changes at every start) and bound to the portal session that verified the code and to the account's SID. The broker
+/// remembers spent tokens in memory until they expire, so each works once; a restart ends them all, since the list goes with it.
 /// </summary>
 public sealed class ResetTokenService
 {
@@ -22,16 +22,16 @@ public sealed class ResetTokenService
     private const int MaxTokenLength = 2048;
     internal const int MaxTracked = 100_000;
 
-    private readonly byte[] _key;
+    private readonly ITicketKey _key;
+    // Changes at every start: which tokens were used is only remembered in memory, so a token must not outlive it.
+    private readonly byte[] _purpose = [.. "SHIP recovery reset token v1"u8, .. RandomNumberGenerator.GetBytes(32)];
     private readonly TimeProvider _timeProvider;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, (DateTimeOffset ExpiresAt, bool Spent)> _claimed = new(StringComparer.Ordinal);
 
     public ResetTokenService(ITicketKey key, TimeProvider timeProvider)
     {
-        ArgumentNullException.ThrowIfNull(key);
-        // A separate key per purpose: a session ticket can never pass as a reset token, or the other way round.
-        _key = HMACSHA256.HashData(key.Value.Span, "SHIP recovery reset token v1"u8);
+        _key = key ?? throw new ArgumentNullException(nameof(key));
         _timeProvider = timeProvider;
     }
 
@@ -56,7 +56,7 @@ public sealed class ResetTokenService
             authenticatorProven,
             pushProven);
         var body = Prefix + Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(wire, ChannelProtocol.JsonOptions));
-        return (body + "." + Base64Url.EncodeToString(Sign(body)), DateTimeOffset.FromUnixTimeSeconds(wire.Exp));
+        return (body + "." + Base64Url.EncodeToString(Sign(_key.Keys.Current.Span, body)), DateTimeOffset.FromUnixTimeSeconds(wire.Exp));
     }
 
     /// <summary>
@@ -128,7 +128,8 @@ public sealed class ResetTokenService
         Wire? wire;
         try
         {
-            if (!CryptographicOperations.FixedTimeEquals(Base64Url.DecodeFromChars(token.AsSpan(dot + 1)), Sign(body)))
+            var signature = Base64Url.DecodeFromChars(token.AsSpan(dot + 1));
+            if (!_key.Keys.Verifying.Any(key => CryptographicOperations.FixedTimeEquals(signature, Sign(key.Span, body))))
             {
                 return null;
             }
@@ -151,7 +152,9 @@ public sealed class ResetTokenService
         return expires <= now || issued > now + ReplayGuard.AllowedClockSkew ? null : new ResetGrant(wire.Sid, wire.Jti, expires, wire.Email, Math.Max(0, wire.Correct), wire.Otp, wire.Push);
     }
 
-    private byte[] Sign(string body) => HMACSHA256.HashData(_key, Encoding.UTF8.GetBytes(body));
+    // A separate key per purpose, derived from the ticket key: a session ticket can never pass as a reset token, or the other way round.
+    private byte[] Sign(ReadOnlySpan<byte> ticketKey, string body) =>
+        HMACSHA256.HashData(HMACSHA256.HashData(ticketKey, _purpose), Encoding.UTF8.GetBytes(body));
 
     private static byte[] HashSession(string portalSessionId) => SHA256.HashData(Encoding.UTF8.GetBytes(portalSessionId));
 

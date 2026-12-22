@@ -20,8 +20,9 @@ public sealed class SignInChallenges(TimeProvider timeProvider)
     private readonly Dictionary<string, Pending> _pending = new(StringComparer.Ordinal);
 
     /// <summary>A waiting sign-in. <see cref="SetupSecret"/> is the new secret once a setup has started.</summary>
+    /// <param name="ProvenMfa">The first proof already included a second factor the policy trusts (an Entra token whose amr says mfa).</param>
     public sealed record Pending(
-        string Sid, string SamAccountName, string Method, DateTimeOffset? SignedInAt, byte[] SessionHash, bool Setup, DateTimeOffset ExpiresAt)
+        string Sid, string SamAccountName, string Method, DateTimeOffset? SignedInAt, byte[] SessionHash, bool Setup, DateTimeOffset ExpiresAt, bool ProvenMfa = false)
     {
         public byte[]? SetupSecret { get; set; }
 
@@ -31,12 +32,13 @@ public sealed class SignInChallenges(TimeProvider timeProvider)
     }
 
     /// <returns>The token, or null when the table is full of live sign-ins (refused rather than evicting one).</returns>
-    public (string Token, DateTimeOffset ExpiresAt)? Issue(DirectoryAccount account, string portalSessionId, string method, DateTimeOffset? signedInAt, bool setup)
+    public (string Token, DateTimeOffset ExpiresAt)? Issue(
+        DirectoryAccount account, string portalSessionId, string method, DateTimeOffset? signedInAt, bool setup, bool provenMfa = false)
     {
         ArgumentNullException.ThrowIfNull(account);
         var now = timeProvider.GetUtcNow();
         var token = Prefix + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
-        var pending = new Pending(account.Sid, account.SamAccountName, method, signedInAt, HashSession(portalSessionId), setup, now + Lifetime);
+        var pending = new Pending(account.Sid, account.SamAccountName, method, signedInAt, HashSession(portalSessionId), setup, now + Lifetime, provenMfa);
         lock (_gate)
         {
             if (_pending.Count >= MaxTracked)
