@@ -1466,7 +1466,7 @@ upgrade. Later upgrades and restarts keep everyone signed in.
 records the account's objectGUID and how the user signed in as an ordered `amr` list (as in RFC 8176): `pwd` for the
 password or Microsoft sign-in, `otp` for a code from the authenticator app (or a recovery code), and `mfa` last when a
 second factor was proven, with when it was (`mfaAt`): a password and an authenticator code is `pwd otp mfa`, and a
-Microsoft sign-in that asked for MFA (trusted with `Authenticator:TrustEntraMfa`) is `pwd mfa`, proven at its `auth_time`.
+Microsoft sign-in that asked for MFA is `pwd mfa`, proven at its `auth_time`, as long as `Authenticator:TrustEntraMfa` trusts it (otherwise it's just `pwd`).
 The portal keeps these with the session for later features (step-up for framed pages, an OIDC provider's `amr`, `acr` and
 `auth_time`). Tickets issued by the version before (`t1.`) are still accepted for one release, as "no second factor known".
 

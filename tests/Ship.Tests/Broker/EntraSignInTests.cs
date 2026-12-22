@@ -445,6 +445,20 @@ public class EntraSignInTests
         }
     }
 
+    [Fact]
+    public async Task Microsofts_mfa_isnt_recorded_as_a_second_factor_when_the_policy_doesnt_trust_it()
+    {
+        _policy["Authenticator:TrustEntraMfa"] = "false";
+        var claims = Claims();
+        claims["amr"] = new[] { "pwd", "mfa" };
+
+        var result = (await SignInAsync(claims)).PayloadAs<SignInResult>()!;
+
+        Assert.NotEmpty(result.Ticket);
+        Assert.Equal(["pwd"], result.Amr);
+        Assert.Null(result.MfaAt);
+    }
+
     [Theory]
     [InlineData("0", 0x200, true)]
     [InlineData("0", 0x10200, false)]

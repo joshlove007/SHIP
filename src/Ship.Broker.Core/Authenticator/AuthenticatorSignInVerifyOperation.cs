@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Authenticator;
@@ -19,6 +20,7 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
     PendingSetups setups,
     IAccountDirectory directory,
     SecurityNotices notices,
+    ITicketKey ticketKey,
     ILogger<AuthenticatorSignInVerifyOperation> logger) : IBrokerOperation
 {
     public const string InvalidCodeMessage = "That code didn't work. Enter the newest code from your authenticator app, or one of your recovery codes.";
@@ -33,6 +35,10 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
         {
             return BrokerRequests.InvalidRequest(request);
         }
+
+        // A ticket key that can't be read (event 5233) fails the request here, before a code is used up or an authenticator
+        // set up while signing in is saved, rather than after with nothing to show for it.
+        _ = ticketKey.Keys;
 
         if (challenges.Find(input.Challenge, input.PortalSessionId) is not { } pending)
         {

@@ -20,7 +20,7 @@ public sealed class SignInChallenges(TimeProvider timeProvider)
     private readonly Dictionary<string, Pending> _pending = new(StringComparer.Ordinal);
 
     /// <summary>A waiting sign-in. <see cref="SetupSecret"/> is the new secret once a setup has started.</summary>
-    /// <param name="ProvenMfa">The first proof already included a second factor (an Entra token whose amr says mfa).</param>
+    /// <param name="ProvenMfa">The first proof already included a second factor the policy trusts (an Entra token whose amr says mfa).</param>
     public sealed record Pending(
         string Sid, string SamAccountName, string Method, DateTimeOffset? SignedInAt, byte[] SessionHash, bool Setup, DateTimeOffset ExpiresAt, bool ProvenMfa = false)
     {

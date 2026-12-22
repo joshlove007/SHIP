@@ -49,16 +49,19 @@ public sealed partial class SignInSecondStep(
             // can't have asked for a code; otherwise nobody can be shown not to need one, so the sign-in is refused.
             if (written.RulesOutSignInCodes)
             {
-                return (Ticket(request, account, portalSessionId, method, signedInAt, provenMfa), true);
+                // Whether Entra's MFA is trusted can't be read either, so the ticket doesn't count it.
+                return (Ticket(request, account, portalSessionId, method, signedInAt, provenMfa: false), true);
             }
 
             LogSectionUnusable(logger, account.SamAccountName);
             return (Unavailable(request), false);
         }
 
-        if (!policy.Enabled || policy.SignIn == AuthenticatorSignIn.Off || (provenMfa && policy.TrustEntraMfa))
+        // Entra's MFA counts as a second factor (here and in the ticket) only when the policy trusts it.
+        var trustedMfa = provenMfa && policy.TrustEntraMfa;
+        if (!policy.Enabled || policy.SignIn == AuthenticatorSignIn.Off || trustedMfa)
         {
-            return (Ticket(request, account, portalSessionId, method, signedInAt, provenMfa), true);
+            return (Ticket(request, account, portalSessionId, method, signedInAt, trustedMfa), true);
         }
 
         AuthenticatorRead stored;
@@ -98,18 +101,18 @@ public sealed partial class SignInSecondStep(
         {
             if (!await requirement.IsRequiredAsync(account, cancellationToken))
             {
-                return (Ticket(request, account, portalSessionId, method, signedInAt, provenMfa), true);
+                return (Ticket(request, account, portalSessionId, method, signedInAt, trustedMfa), true);
             }
 
             if (policy.Deadline is { } deadline && timeProvider.GetUtcNow() < deadline)
             {
                 LogGrace(logger, account.SamAccountName, policy.EnrollmentDeadline);
-                return (Ticket(request, account, portalSessionId, method, signedInAt, provenMfa), true);
+                return (Ticket(request, account, portalSessionId, method, signedInAt, trustedMfa), true);
             }
         }
 
         var setup = stored.Record is null;
-        if (challenges.Issue(account, portalSessionId, method, signedInAt, setup, provenMfa) is not { } challenge)
+        if (challenges.Issue(account, portalSessionId, method, signedInAt, setup, trustedMfa) is not { } challenge)
         {
             LogRefused(logger, account.SamAccountName, "too many sign-ins are waiting for a code");
             return (BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "Too many sign-ins are in progress. Try again in a moment."), false);
@@ -120,7 +123,7 @@ public sealed partial class SignInSecondStep(
     }
 
     /// <summary>The finished sign-in's ticket, with any recovery codes of an authenticator just set up.</summary>
-    /// <param name="provenMfa">The first proof already included a second factor (Entra's MFA), proven at <paramref name="signedInAt"/>.</param>
+    /// <param name="provenMfa">The first proof included a second factor the policy trusts (Entra's MFA), proven at <paramref name="signedInAt"/>.</param>
     /// <param name="authenticatorConfirmed">A code from the account's authenticator (stored, or just set up) checked out, just now.</param>
     public BrokerResponse Ticket(
         BrokerRequest request,
