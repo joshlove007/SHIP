@@ -357,7 +357,11 @@ PowerShell 5.1 as well as PowerShell 7. `BrokerInstallTests` runs it with `-What
   Copilot's review on GitHub is the final check, not the first.
 - One feature per branch and pull request, against `main`.
 - Copilot reviews every push. Address each comment (fix it, or reply with the reason it doesn't apply) and resolve the
-  thread. The `Build`, `Docker image` and `Owner approval` checks must pass.
+  thread. The `Build`, `Docker image` and `Owner approval` checks must pass. Changes under `.github/` also need a code
+  owner's review (`.github/CODEOWNERS` plus the ruleset), since a pull request could otherwise edit the owner approval
+  workflow, whose review-event runs use the pull request's own copy. Copilot's approval doesn't satisfy that, so the
+  owner's own `.github/` changes merge through the admin bypass, and Dependabot's Actions updates need the owner's
+  approval.
 - Write titles, descriptions, commit messages and replies the way a person would: plain language, no em dashes, and no
   "[Copilot]" prefixes.
 - The wiki is published from `docs/wiki` by `.github/workflows/wiki.yml` on every push to `main` that changes it (edits

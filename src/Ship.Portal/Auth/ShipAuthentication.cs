@@ -57,8 +57,10 @@ internal static class ShipAuthentication
             new SessionStore(Path.Combine(dataPath, SessionStore.FileName)),
             services.GetRequiredService<ILogger<SessionActivity>>()));
         builder.Services.AddSingleton<SessionRevocations>();
+        builder.Services.AddScoped<SignInRedirect>();
         builder.Services.AddScoped<AuthenticationStateProvider, ShipAuthenticationStateProvider>();
         builder.Services.AddScoped<CircuitHandler, SessionActivityCircuitHandler>();
+        builder.Services.AddScoped<CircuitHandler, SignInRedirectCircuitHandler>();
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddScoped<ClientAddress>();
         builder.Services.AddScoped<CircuitHandler, ClientAddressCircuitHandler>();
@@ -129,7 +131,10 @@ internal static class ShipAuthentication
                 return Results.BadRequest();
             }
 
-            activity.End(context.User.FindFirstValue(ShipClaims.PortalSession));
+            // The page the button was on, so that page isn't sent to sign-in again (see SignInRedirect). The antiforgery
+            // check has read the form already.
+            var form = context.Request.HasFormContentType ? await context.Request.ReadFormAsync(context.RequestAborted) : null;
+            activity.End(context.User.FindFirstValue(ShipClaims.PortalSession), form?[SignInRedirect.FormField]);
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             return Results.LocalRedirect(SignInPath);
         }).DisableAntiforgery();

@@ -1,3 +1,5 @@
+@inject SignInRedirect Redirect
+
 @* The account essentials of a framed page once the home portal shows SHIP's sections in its own bar (the slim row is
    hidden then): who's signed in, Sign out, "Open in a new tab", and the theme unless the home portal sets it. Hidden
    until then (CSS on html[data-ship-host]), so a page never shows both. *@
@@ -17,6 +19,7 @@
         <Authorized>
             <form method="post" action="/auth/signout" class="ship-inline-form">
                 <AntiforgeryToken />
+                <input type="hidden" name="@SignInRedirect.FormField" value="@Redirect.PageId" />
                 <button type="submit" class="ship-framed-signout">Sign out</button>
             </form>
         </Authorized>

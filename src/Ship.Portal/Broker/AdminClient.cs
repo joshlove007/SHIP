@@ -16,7 +16,7 @@ internal sealed class AdminClient(
 {
     private static readonly TimeSpan CapabilitiesCacheTime = TimeSpan.FromMinutes(1);
 
-    // The broker reads the Security logs for up to 25 seconds.
+    // The broker reads the Security logs for up to 30 seconds and waits up to 35 (less when this request would run out first).
     private static readonly TimeSpan LockoutSearchTimeout = TimeSpan.FromSeconds(60);
     private const int MaxCachedSessions = 1000;
 
@@ -318,7 +318,7 @@ internal sealed class AdminClient(
     public Task<BrokerResult<AdminSignInActivity>> GetSignInActivityAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminSignInActivity>(AdminLockoutOperations.SignIns, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
 
-    /// <summary>Where a user's failed sign-ins and lockouts come from, from the Security log; it may read for up to half a minute.</summary>
+    /// <summary>Where a user's failed sign-ins and lockouts come from, from the Security log; it may read for up to 30 seconds.</summary>
     /// <param name="hours">How many hours back; null for as far as the broker allows.</param>
     public Task<BrokerResult<AdminLockoutReport>> FindLockoutSourcesAsync(ClaimsPrincipal user, Guid id, int? hours, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminLockoutReport>(AdminLockoutOperations.FindSources, new AdminLockoutSearchRequest(Session(user), Target(id), hours), cancellationToken, LockoutSearchTimeout);

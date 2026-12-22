@@ -3,6 +3,7 @@
 @inject BrandingStore Branding
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
+@inject SignInRedirect Redirect
 
 @* The device's setting is followed only while the theme is System (nobody chose light or dark in the theme menu). *@
 <MudThemeProvider @ref="_themeProvider" Theme="ShipTheme.For(_branding.AccentColor)" IsDarkMode="_isDarkMode" IsDarkModeChanged="OnSystemDarkModeChangedAsync"
@@ -59,6 +60,7 @@
                     <InstallButton Class="ship-appbar-wide" />
                     <form method="post" action="/auth/signout" class="ship-inline-form ship-appbar-wide">
                         <AntiforgeryToken />
+                        <input type="hidden" name="@SignInRedirect.FormField" value="@Redirect.PageId" />
                         <MudTooltip Text="Sign out" Placement="Placement.Bottom">
                             <MudIconButton ButtonType="ButtonType.Submit" Icon="@Icons.Material.Outlined.Logout" Color="Color.Inherit" aria-label="Sign out" />
                         </MudTooltip>

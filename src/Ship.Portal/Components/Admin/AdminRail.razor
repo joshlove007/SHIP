@@ -223,7 +223,7 @@
             {
                 await Browser.InvokeVoidAsync("ship.modal.close", false);
             }
-            catch (Exception e) when (e is JSDisconnectedException or JSException)
+            catch (Exception e) when (e is JSDisconnectedException or JSException or OperationCanceledException)
             {
                 // The page is gone anyway, or never had the script.
             }

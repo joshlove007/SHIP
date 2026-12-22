@@ -137,20 +137,21 @@ jobs:
             BROKER_REPOSITORY=${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      # The image must start healthy, serve the Blazor script and know the broker it was released with.
+      # The image must start healthy, serve the Blazor script, honour TZ and know the broker it was released with.
       - name: Smoke test the image
         env:
           VERSION: ${{ needs.build.outputs.version }}
           BROKER_SHA256: ${{ needs.build.outputs.broker-sha256 }}
           SCRIPT_SHA256: ${{ needs.build.outputs.script-sha256 }}
         run: |
-          docker run -d --name ship-smoke -p 18080:8080 ship:release
+          docker run -d --name ship-smoke -e TZ=America/Chicago -p 18080:8080 ship:release
           for i in $(seq 1 30); do curl -fsS http://localhost:18080/healthz && break; sleep 1; done
           echo
           script=$(curl -fsS http://localhost:18080/signin | grep -o '_framework/blazor\.web[^"]*\.js' | head -n 1)
           echo "Blazor script: $script"
           test -n "$script"
           curl -fsS -o /dev/null "http://localhost:18080/$script"
+          docker logs ship-smoke 2>&1 | grep -F "shown in the America/Chicago time zone"
           docker cp ship-smoke:/app/broker-release.json broker-release.json
           cat broker-release.json
           jq -e --arg v "$VERSION" --arg h "$BROKER_SHA256" --arg s "$SCRIPT_SHA256" \

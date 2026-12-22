@@ -110,6 +110,13 @@ internal sealed partial class SessionActivity
     /// </summary>
     public event Action<IReadOnlySet<string>>? Ended;
 
+    /// <summary>
+    /// Raised before <see cref="Ended"/> when Sign out on an open page ends its session, with the session's <see cref="IdOf"/>
+    /// id and the page's <see cref="SignInRedirect.PageId"/>, so that page isn't sent to sign-in a second time. Handlers run
+    /// on the caller's thread.
+    /// </summary>
+    public event Action<string, string>? SignedOut;
+
     /// <summary>How a session is named in memory, in the file and on pages: a hash of its id, which can't be turned back into one.</summary>
     public static string IdOf(string portalSessionId) =>
         Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes(portalSessionId)));
@@ -217,12 +224,23 @@ internal sealed partial class SessionActivity
     }
 
     /// <summary>Ends this browser's session (signing out, or the broker rejecting its ticket).</summary>
-    public void End(string? portalSessionId)
+    /// <param name="fromPage">
+    /// For Sign out, the <see cref="SignInRedirect.PageId"/> of the open page whose button it was, when the form sent one.
+    /// </param>
+    public void End(string? portalSessionId, string? fromPage = null)
     {
-        if (!string.IsNullOrEmpty(portalSessionId))
+        if (string.IsNullOrEmpty(portalSessionId))
         {
-            Remove(IdOf(portalSessionId));
+            return;
         }
+
+        var id = IdOf(portalSessionId);
+        if (!string.IsNullOrEmpty(fromPage))
+        {
+            SignedOut?.Invoke(id, fromPage);
+        }
+
+        Remove(id);
     }
 
     /// <summary>The account's live sessions, most recently used first.</summary>
@@ -473,15 +491,18 @@ internal sealed class ShipAuthenticationStateProvider : RevalidatingServerAuthen
 {
     private readonly SessionActivity _activity;
     private readonly TimeProvider _timeProvider;
+    private readonly SignInRedirect? _redirect;
     private Task<AuthenticationState>? _state;
 
-    public ShipAuthenticationStateProvider(ILoggerFactory loggerFactory, SessionActivity activity, TimeProvider timeProvider)
+    public ShipAuthenticationStateProvider(ILoggerFactory loggerFactory, SessionActivity activity, TimeProvider timeProvider, SignInRedirect? redirect = null)
         : base(loggerFactory)
     {
         _activity = activity;
         _timeProvider = timeProvider;
+        _redirect = redirect;
         AuthenticationStateChanged += OnAuthenticationStateChanged;
         activity.Ended += OnSessionsEnded;
+        activity.SignedOut += OnSignedOut;
     }
 
     protected override TimeSpan RevalidationInterval => TimeSpan.FromMinutes(1);
@@ -494,6 +515,7 @@ internal sealed class ShipAuthenticationStateProvider : RevalidatingServerAuthen
         if (disposing)
         {
             _activity.Ended -= OnSessionsEnded;
+            _activity.SignedOut -= OnSignedOut;
             AuthenticationStateChanged -= OnAuthenticationStateChanged;
         }
 
@@ -503,12 +525,25 @@ internal sealed class ShipAuthenticationStateProvider : RevalidatingServerAuthen
     private void OnAuthenticationStateChanged(Task<AuthenticationState> state) => _state = state;
 
     // Before the circuit has a user there's nothing to sign out; its first check finds the session gone.
+    private string? SessionId =>
+        _state is { IsCompletedSuccessfully: true } current && current.Result.User.FindFirstValue(ShipClaims.PortalSession) is { Length: > 0 } session
+            ? SessionActivity.IdOf(session)
+            : null;
+
     private void OnSessionsEnded(IReadOnlySet<string> ended)
     {
-        if (_state is { IsCompletedSuccessfully: true } current && current.Result.User.FindFirstValue(ShipClaims.PortalSession) is { Length: > 0 } session &&
-            ended.Contains(SessionActivity.IdOf(session)))
+        if (SessionId is { } id && ended.Contains(id))
         {
             SetAuthenticationState(Task.FromResult(new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity()))));
+        }
+    }
+
+    // This page's own Sign out button: the form post already sends it to the sign-in page.
+    private void OnSignedOut(string id, string page)
+    {
+        if (_redirect is { } redirect && string.Equals(page, redirect.PageId, StringComparison.Ordinal) && SessionId == id)
+        {
+            redirect.MarkSignedOutHere();
         }
     }
 }

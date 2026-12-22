@@ -16,8 +16,7 @@ directory. A small broker service on a domain controller checks proof from the p
 
 ![Home in SHIP, with app tiles](images/home.png)
 
-> **Status:** 1.0 release candidate. SHIP is feature-complete for 1.0 and in beta use; releases are tagged
-> `0.1.0-beta.N` until v1.0.0. These pages are published from [`docs/wiki`](https://github.com/joshlove007/SHIP/tree/main/docs/wiki)
+> **Status:** SHIP 1.0.0 is released. These pages are published from [`docs/wiki`](https://github.com/joshlove007/SHIP/tree/main/docs/wiki)
 > in the repository, so fixes to them come in as pull requests.
 
 ## Start here

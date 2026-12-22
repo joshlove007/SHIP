@@ -143,7 +143,8 @@ before you enter a domain admin's password for it.
 ### Finishing setup: the setup wizard
 
 Once the broker is paired (or direct LDAP is on), the setup page offers **Sign in and finish setting up**. You sign in with
-your directory account, and `/setup/wizard` walks through:
+your own directory account (a named one: the built-in Administrator can't sign in to SHIP, see
+[Accounts that can't sign in](#accounts-that-cant-sign-in)), and `/setup/wizard` walks through:
 
 1. **Admin group.** Who may use Settings and the directory admin console, defaulting to Domain Admins (found by its RID,
    512, so a non-English domain's own name for it is suggested). Only a domain
@@ -171,6 +172,22 @@ Each can be skipped ("Do this later"). How far setup has got comes from `policy.
 section (for Admin access, `Admin:AllowedNetworks`) is written there, even at its defaults, so an install set up by hand
 picks up at the right step. Until every step is done, admins see a **Finish setting up SHIP** card on Home with what's
 left; **Hide this** hides it in that browser, and Settings, Guided setup opens the wizard any time.
+
+### Accounts that can't sign in
+
+SHIP never signs in the domain's built-in **Administrator** (RID 500), **Guest** (501) or **krbtgt** (502), computer
+accounts or disabled accounts, with a password or with Microsoft, and they can't use password recovery either. The built-in
+Administrator is what password spraying goes after, because it never locks out. Its password still works everywhere else
+(RSAT, WinRM, Remote Desktop); only SHIP refuses it.
+
+A password sign-in for these accounts gets exactly the answer a wrong password gets ("That username and password didn't
+work"), so the public page can't be used to find out which accounts exist or may sign in. The broker records the real
+reason: event 1002, `Sign-in refused for 'Administrator': account may not use SHIP.` A Microsoft sign-in that matches one
+gets the usual "isn't linked to an account that can sign in here" answer, and event 1102 with the same reason.
+
+So set SHIP up, and use the admin console, with a **named admin account**: a member of Domain Admins for the setup
+wizard's first step, and of `Admin:Group` after that. On a small domain where the built-in Administrator is the only
+domain admin, add a named account to Domain Admins (or to the group you choose for SHIP) before you start.
 
 ### Let SHIP install it for you (WinRM)
 
@@ -1397,7 +1414,9 @@ answer, "This link can't be used", which names nobody. The page shares the sign-
 
 ### Admin: the directory admin console
 
-The console is off until you name the AD group whose members may use it.
+The console is off until you name the AD group whose members may use it. Its members sign in with their own accounts; the
+built-in Administrator never can (see [Accounts that can't sign in](#accounts-that-cant-sign-in)), so make sure the group
+has a named member.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -2324,7 +2343,7 @@ offered in direct LDAP mode.
   of every DC with `AllDomainControllers`: event 4740 (locked out, with the caller computer), 4771 (Kerberos
   pre-authentication failed, with the client's address), 4776 (NTLM, with the workstation's name; only failures) and 4625
   (a failed sign-in, with the logon type, workstation and address). The query asks the DC only for those IDs in the chosen
-  hours whose `TargetUserName` is the user's username or sign-in name (as stored, in lower and in upper case) or whose
+  hours (relative to the DC's clock, with five minutes more for clock skew; SHIP drops anything older) whose `TargetUserName` is the user's username or sign-in name (as stored, in lower and in upper case) or whose
   `TargetSid` (4740, 4771) or `TargetUserSid` (4625) is theirs, and SHIP then keeps only events whose SID is the user's (when they carry a domain SID) or whose name
   matches in any case. Names typed in another mix of case are missed unless the event carries the SID (4740 and 4771 do).
   Events are grouped by computer or address, those with lockouts and the most wrong passwords first, with counts, first
@@ -2337,8 +2356,9 @@ offered in direct LDAP mode.
   DC can't be read as the admin (an S4U logon can't sign in elsewhere), so the broker reads it with its own rights, which
   needs the broker DC's computer account in Event Log Readers there (otherwise that DC shows as not read, event 7622). When
   every log refuses, the admin is told they can't read it rather than that nothing happened.
-- **Bounds.** At most `MaxEvents` events kept and looked at (SHIP may fetch one more per DC, only to tell the search was cut short), read newest first in batches, 20 seconds of reading (25 before SHIP stops
-  waiting for a DC), four DCs at a time, at most 50 DCs, and two searches at once on the broker; a search cut short says
+- **Bounds.** At most `MaxEvents` events kept and looked at (SHIP may fetch one more per DC, only to tell the search was cut short), read newest first in batches, 30 seconds of reading (35 before SHIP stops
+  waiting for a DC, less when the portal's request would run out first; a full 2 GB Security log takes about 15 seconds to
+  scan, since the event log has no index), four DCs at a time, at most 50 DCs, and two searches at once on the broker; a search cut short says
   so, and so does a search of every DC in a domain with more than 50. Each search is
   recorded (event 7620) with the admin, the user, the hours, the DCs and how many events and sources it found, never the
   events themselves.
@@ -2857,7 +2877,7 @@ an object's history or activity doesn't name it as a target.
 |---|---|---|
 | **1000s** | | **Sign-in and passwords** |
 | 1001 | Information | Signed in with a password |
-| 1002 | Warning | Sign-in refused, with the reason (wrong password, unknown or disallowed account, throttled, password must be changed) |
+| 1002 | Warning | Sign-in refused, with the reason (wrong password, unknown or disallowed account, throttled, password must be changed). "Account may not use SHIP" is the built-in Administrator, Guest or krbtgt, a computer account or a disabled account (see [Accounts that can't sign in](#accounts-that-cant-sign-in)) |
 | 1004 | Warning | Windows refused the sign-in for a reason other than a wrong password (disabled, locked out, logon hours), with the Windows error |
 | 1005 | Information | Password changed by its owner |
 | 1006 | Warning | Password change refused, with the reason |
@@ -2925,6 +2945,8 @@ an object's history or activity doesn't name it as a target.
 | 3004 | Warning | Couldn't reach the portal; retrying |
 | 3005 | Information | The portal closed the connection; reconnecting |
 | 3006 | Error | `policy.json` couldn't be read when the service started (for example not valid JSON); every feature that reads the policy refuses until the file is fixed (saving the fixed file is enough) |
+| 3050 | Information | (Portal log) At startup: the time zone the portal shows dates and times in, from the container's `TZ` (UTC when it's not set) |
+| 3051 | Warning | (Portal log) At startup: `TZ` names a time zone the container doesn't have, so dates and times are shown in UTC |
 | 3101 | Information | `install-broker.ps1` installed the broker, with the version and who ran it |
 | 3102 | Information | `install-broker.ps1` upgraded the broker, with both versions and who ran it |
 | 3103 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose SHA-256 didn't match, with both hashes |

@@ -52,8 +52,11 @@ and the rules every change follows. Read it before your first change.
 ## Pull requests
 
 - `main` only changes through pull requests, one feature or fix per branch.
-- Every pull request needs the **Build**, **Docker image** and **Owner approval** checks to pass, and the owner's approval
-  to merge.
+- Every pull request needs the **Build**, **Docker image** and **Owner approval** checks to pass and one approving review.
+  For the owner's and Dependabot's pull requests, Copilot's approval is enough; everyone else's also need the owner's
+  approval on the latest commit. Changes under `.github/` (workflows, Dependabot, CODEOWNERS) also need a code owner's
+  review, because workflow files decide which checks pass. Copilot's approval doesn't count for that, so Dependabot's
+  Actions updates need the owner's approval and the owner's own `.github/` changes merge through the admin bypass.
 - Copilot reviews every push. Address each comment (fix it, or reply with the reason it doesn't apply) and resolve the
   thread.
 - Review your own diff before you push: build, run the tests, and read it as a reviewer would. Fill in the pull request

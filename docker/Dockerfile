@@ -44,6 +44,9 @@ RUN if [ -n "$BROKER_VERSION$BROKER_SHA256$BROKER_SCRIPT_SHA256" ]; then \
 # Ubuntu chiseled: no shell, no package manager, runs as the non-root "app" user.
 FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled
 WORKDIR /app
+# Chiseled images have no time zone files, so TZ (such as America/Chicago) would be ignored and every date shown in UTC.
+# They're plain data, the same on every architecture.
+COPY --from=build /usr/share/zoneinfo /usr/share/zoneinfo
 COPY --from=build /app ./
 COPY --from=build --chown=$APP_UID:$APP_UID /config /config
 

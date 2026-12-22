@@ -93,6 +93,7 @@ var app = builder.Build();
 
 // Created now rather than on first use so the setup code is in the log before anyone opens /setup.
 _ = app.Services.GetRequiredService<SetupCodeService>();
+ContainerTimeZone.Report(app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ContainerTimeZone)), Environment.GetEnvironmentVariable("TZ"));
 
 app.UseShipChannelPortIsolation(channel);
 proxyTrust.UsePeerCapture(app, app.Services.GetRequiredService<ILoggerFactory>().CreateLogger<ProxyTrust>());
