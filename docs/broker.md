@@ -2337,7 +2337,7 @@ offered in direct LDAP mode.
   of every DC with `AllDomainControllers`: event 4740 (locked out, with the caller computer), 4771 (Kerberos
   pre-authentication failed, with the client's address), 4776 (NTLM, with the workstation's name; only failures) and 4625
   (a failed sign-in, with the logon type, workstation and address). The query asks the DC only for those IDs in the chosen
-  hours whose `TargetUserName` is the user's username or sign-in name (as stored, in lower and in upper case) or whose
+  hours (relative to the DC's clock, with five minutes more for clock skew; SHIP drops anything older) whose `TargetUserName` is the user's username or sign-in name (as stored, in lower and in upper case) or whose
   `TargetSid` (4740, 4771) or `TargetUserSid` (4625) is theirs, and SHIP then keeps only events whose SID is the user's (when they carry a domain SID) or whose name
   matches in any case. Names typed in another mix of case are missed unless the event carries the SID (4740 and 4771 do).
   Events are grouped by computer or address, those with lockouts and the most wrong passwords first, with counts, first
@@ -2350,8 +2350,9 @@ offered in direct LDAP mode.
   DC can't be read as the admin (an S4U logon can't sign in elsewhere), so the broker reads it with its own rights, which
   needs the broker DC's computer account in Event Log Readers there (otherwise that DC shows as not read, event 7622). When
   every log refuses, the admin is told they can't read it rather than that nothing happened.
-- **Bounds.** At most `MaxEvents` events kept and looked at (SHIP may fetch one more per DC, only to tell the search was cut short), read newest first in batches, 20 seconds of reading (25 before SHIP stops
-  waiting for a DC), four DCs at a time, at most 50 DCs, and two searches at once on the broker; a search cut short says
+- **Bounds.** At most `MaxEvents` events kept and looked at (SHIP may fetch one more per DC, only to tell the search was cut short), read newest first in batches, 30 seconds of reading (35 before SHIP stops
+  waiting for a DC, less when the portal's request would run out first; a full 2 GB Security log takes about 15 seconds to
+  scan, since the event log has no index), four DCs at a time, at most 50 DCs, and two searches at once on the broker; a search cut short says
   so, and so does a search of every DC in a domain with more than 50. Each search is
   recorded (event 7620) with the admin, the user, the hours, the DCs and how many events and sources it found, never the
   events themselves.

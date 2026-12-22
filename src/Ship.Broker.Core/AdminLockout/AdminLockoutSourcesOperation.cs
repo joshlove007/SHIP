@@ -19,11 +19,17 @@ public sealed class AdminLockoutSourcesOperation(AdminLockoutActions actions) : 
 
     public const int Parallelism = 4;
 
-    /// <summary>How long one search reads the logs; what it found by then is shown, marked as cut short.</summary>
-    public static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(20);
+    /// <summary>
+    /// How long one search reads the logs; what it found by then is shown, marked as cut short. A full 2 GB Security log takes
+    /// a DC about 15 seconds to scan, whatever the query, so there's room for twice that.
+    /// </summary>
+    public static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(30);
 
     /// <summary>How much longer a DC may take to stop reading before SHIP stops waiting for it.</summary>
     public static readonly TimeSpan Grace = TimeSpan.FromSeconds(5);
+
+    /// <summary>What's left of the request's lifetime for the answer to reach the portal.</summary>
+    public static readonly TimeSpan AnswerMargin = TimeSpan.FromSeconds(5);
 
     private readonly SemaphoreSlim _slots = new(MaxConcurrentSearches, MaxConcurrentSearches);
 
@@ -31,6 +37,7 @@ public sealed class AdminLockoutSourcesOperation(AdminLockoutActions actions) : 
 
     public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
     {
+        var received = actions.Time.GetTimestamp();
         if (!BrokerRequests.TryRead<AdminLockoutSearchRequest>(request, out var input) || input.Hours is < 1 or > 168)
         {
             return BrokerRequests.InvalidRequest(request);
@@ -81,7 +88,7 @@ public sealed class AdminLockoutSourcesOperation(AdminLockoutActions actions) : 
 
         try
         {
-            return await SearchAsync(request, entered, targets, found.PdcKnown, policy.AllDomainControllers && found.More,
+            return await SearchAsync(request, received, entered, targets, found.PdcKnown, policy.AllDomainControllers && found.More,
                 Math.Min(input.Hours ?? policy.LookbackHours, policy.LookbackHours), cancellationToken);
         }
         finally
@@ -91,20 +98,21 @@ public sealed class AdminLockoutSourcesOperation(AdminLockoutActions actions) : 
     }
 
     private async Task<BrokerResponse> SearchAsync(
-        BrokerRequest request, AdminLockoutActions.Entered entered, IReadOnlyList<DomainController> targets, bool pdcKnown, bool moreDomainControllers, int hours,
+        BrokerRequest request, long received, AdminLockoutActions.Entered entered, IReadOnlyList<DomainController> targets, bool pdcKnown, bool moreDomainControllers, int hours,
         CancellationToken cancellationToken)
     {
         var user = entered.User.Summary;
         var to = actions.Time.GetUtcNow();
         var from = to.AddHours(-hours);
-        var query = LockoutQuery.Structured(LockoutQuery.XPath(LockoutQuery.Names(user.SamAccountName, user.UserPrincipalName), user.Sid, from));
+        var query = LockoutQuery.Structured(LockoutQuery.XPath(LockoutQuery.Names(user.SamAccountName, user.UserPrincipalName), user.Sid, to - from));
         var maxEvents = entered.Policy.MaxEvents;
         var shares = Shares(maxEvents, targets.Count);
         var shareOf = targets.Select((dc, index) => (dc.Name, Share: shares[index])).ToDictionary(item => item.Name, item => item.Share, StringComparer.OrdinalIgnoreCase);
+        var waited = Waited(request.ExpiresAt - request.IssuedAt, actions.Time.GetElapsedTime(received));
         var answers = await DomainControllerCalls.RunAsync(
             targets,
             (dc, left, ct) => actions.Directory.ReadSecurityLogAsync(entered.Admin.Account, dc, query, shareOf[dc.Name], ReadingTime(left), ct),
-            Parallelism, TimeLimit + Grace, TimeLimit + Grace, actions.Time, cancellationToken);
+            Parallelism, waited, waited, actions.Time, cancellationToken);
 
         var logs = new List<AdminLockoutLogRead>();
         var attempts = new List<LockoutAttempt>();
@@ -175,6 +183,19 @@ public sealed class AdminLockoutSourcesOperation(AdminLockoutActions actions) : 
 
     /// <summary>How long a DC may read, given how long SHIP waits for it: the grace less, so it stops reading and answers in time.</summary>
     internal static TimeSpan ReadingTime(TimeSpan waited) => waited - Grace > TimeSpan.FromSeconds(1) ? waited - Grace : TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// How long SHIP waits for the DCs: <see cref="TimeLimit"/> and <see cref="Grace"/>, but never more than what's left of
+    /// the request's <paramref name="lifetime"/> after the <paramref name="spent"/> time and <see cref="AnswerMargin"/>, so
+    /// the answer still reaches the portal. Both ends of the lifetime are the portal's clock, so a broker clock that differs
+    /// (which the replay guard allows) doesn't shorten it.
+    /// </summary>
+    internal static TimeSpan Waited(TimeSpan lifetime, TimeSpan spent)
+    {
+        var full = TimeLimit + Grace;
+        var left = lifetime - spent - AnswerMargin;
+        return left >= full ? full : left > TimeSpan.FromSeconds(1) ? left : TimeSpan.FromSeconds(1);
+    }
 
     public void Dispose() => _slots.Dispose();
 }

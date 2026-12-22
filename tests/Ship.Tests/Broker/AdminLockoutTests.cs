@@ -23,6 +23,8 @@ public class AdminLockoutTests
 
     private DateTimeOffset Now => _time.GetUtcNow();
 
+    private static readonly TimeSpan Lookback = TimeSpan.FromHours(24);
+
     private Task<BrokerResponse> SendAsync(string operation, object payload) => Broker.SendAsync(_time, operation, payload);
 
     private IEnumerable<string> Events(int id) => _logs.GetSnapshot().Where(record => record.Id.Id == id).Select(record => record.Message);
@@ -45,20 +47,38 @@ public class AdminLockoutTests
         _directory.AddSecurityEvent(dc, id, Now.AddMinutes(-minutesAgo), [("TargetUserName", Bob.SamAccountName), .. data]);
 
     [Fact]
-    public void The_query_asks_for_the_four_events_since_the_start_for_the_users_names_and_sid()
+    public void The_query_asks_for_the_four_events_of_the_last_hours_for_the_users_names_and_sid()
     {
         var names = LockoutQuery.Names("Bob.Locked", "Bob.Locked@example.test");
-        var xpath = LockoutQuery.XPath(names, "S-1-5-21-100-200-300-2002", new DateTimeOffset(2026, 12, 16, 12, 0, 0, TimeSpan.Zero));
+        var xpath = LockoutQuery.XPath(names, "S-1-5-21-100-200-300-2002", TimeSpan.FromHours(24));
 
         Assert.Equal(["Bob.Locked", "bob.locked", "BOB.LOCKED", "Bob.Locked@example.test", "bob.locked@example.test", "BOB.LOCKED@EXAMPLE.TEST"], names);
+        // Everything is in the XPath, so the event log service filters; the window is relative to the DC's clock (24 hours
+        // and five minutes for clock skew, in milliseconds).
         Assert.Equal(
-            "*[System[(EventID=4740 or EventID=4771 or EventID=4776 or EventID=4625) and TimeCreated[@SystemTime>='2026-12-16T12:00:00.000Z']]] and " +
+            "*[System[(EventID=4740 or EventID=4771 or EventID=4776 or EventID=4625) and TimeCreated[timediff(@SystemTime) <= 86700000]]] and " +
             "*[EventData[Data[@Name='TargetUserName']='Bob.Locked' or Data[@Name='TargetUserName']='bob.locked' or Data[@Name='TargetUserName']='BOB.LOCKED' or " +
             "Data[@Name='TargetUserName']='Bob.Locked@example.test' or Data[@Name='TargetUserName']='bob.locked@example.test' or " +
             "Data[@Name='TargetUserName']='BOB.LOCKED@EXAMPLE.TEST' or Data[@Name='TargetSid']='S-1-5-21-100-200-300-2002' or " +
             "Data[@Name='TargetUserSid']='S-1-5-21-100-200-300-2002']]",
             xpath);
-        Assert.DoesNotContain("TargetSid", LockoutQuery.XPath(names, "S-1-5-21-1') or (1=1", Now), StringComparison.Ordinal);
+        Assert.DoesNotContain("TargetSid", LockoutQuery.XPath(names, "S-1-5-21-1') or (1=1", Lookback), StringComparison.Ordinal);
+        Assert.Contains("&lt;= 86700000", LockoutQuery.Structured(xpath), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // The portal's 60 second lockout request: 30 seconds of reading, 35 of waiting.
+    [InlineData(60, 0, 35, 30)]
+    // Less when the request is shorter (an older portal's 30 seconds) or the broker already spent part of it: what's left,
+    // less the time the answer needs to get back.
+    [InlineData(30, 0, 25, 20)]
+    [InlineData(60, 30, 25, 20)]
+    [InlineData(3, 0, 1, 1)]
+    public void A_search_waits_about_30_seconds_but_never_past_the_requests_lifetime(int lifetime, int spent, int waited, int reading)
+    {
+        var wait = AdminLockoutSourcesOperation.Waited(TimeSpan.FromSeconds(lifetime), TimeSpan.FromSeconds(spent));
+
+        Assert.Equal((TimeSpan.FromSeconds(waited), TimeSpan.FromSeconds(reading)), (wait, AdminLockoutSourcesOperation.ReadingTime(wait)));
     }
 
     [Theory]
@@ -73,7 +93,7 @@ public class AdminLockoutTests
     [Fact]
     public void The_structured_query_escapes_the_xpath_so_the_event_log_reads_it_back_unchanged()
     {
-        var xpath = LockoutQuery.XPath(LockoutQuery.Names("o'brien&co", "<x>\"y\"@example.test"), null, Now);
+        var xpath = LockoutQuery.XPath(LockoutQuery.Names("o'brien&co", "<x>\"y\"@example.test"), null, Lookback);
 
         var structured = LockoutQuery.Structured(xpath);
         var select = XDocument.Parse(structured).Descendants("Select").Single();
@@ -83,7 +103,7 @@ public class AdminLockoutTests
         Assert.Contains("Data[@Name='TargetUserName']=\"o'brien&co\"", xpath, StringComparison.Ordinal);
         Assert.Contains("Data[@Name='TargetUserName']='<x>\"y\"@example.test'", xpath, StringComparison.Ordinal);
         Assert.DoesNotContain("<x>", structured, StringComparison.Ordinal);
-        Assert.Throws<ArgumentException>(() => LockoutQuery.XPath(LockoutQuery.Names("a'\"b", null), "not a sid", Now));
+        Assert.Throws<ArgumentException>(() => LockoutQuery.XPath(LockoutQuery.Names("a'\"b", null), "not a sid", Lookback));
     }
 
     [Fact]
@@ -295,7 +315,7 @@ public class AdminLockoutTests
         var read = Assert.Single(_directory.SecurityLogReads);
         Assert.Equal((FakeDirectory.Pdc.Name, FakeDirectory.Josh.SamAccountName, 5000), (read.Dc, read.Admin, read.MaxEvents));
         var select = XDocument.Parse(read.Query).Descendants("Select").Single().Value;
-        Assert.Equal(LockoutQuery.XPath(LockoutQuery.Names(Bob.SamAccountName, Bob.UserPrincipalName), Bob.Sid, Now.AddHours(-24)), select);
+        Assert.Equal(LockoutQuery.XPath(LockoutQuery.Names(Bob.SamAccountName, Bob.UserPrincipalName), Bob.Sid, TimeSpan.FromHours(24)), select);
         var source = Assert.Single(report.Sources);
         Assert.Equal(("PHONE-JOSH", 1, 1), (source.Source, source.Lockouts, source.WrongPasswords));
         Assert.Equal([new AdminLockoutLogRead(FakeDirectory.Pdc.Name, true, 2, false, null)], report.Logs);
