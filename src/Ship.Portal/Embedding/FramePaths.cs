@@ -11,10 +11,10 @@ internal static class FramePaths
 
     /// <summary>
     /// Pages that always open top-level, whatever the host may do: Settings (saves), the setup wizard, BitLocker key search,
-    /// delegation, pairing itself, and pages that take a password for someone else (a new or copied user, a kid's account,
+    /// delegation, pairing itself, the "Wasn't me" link page (its token ends every session), and pages that take a password for someone else (a new or copied user, a kid's account,
     /// an import).
     /// </summary>
-    private static readonly string[] TopLevelAreas = ["/settings", "/setup", "/admin/computers/bitlocker", "/connect", "/admin/new", "/admin/import", "/admin/family"];
+    private static readonly string[] TopLevelAreas = ["/settings", "/setup", "/secure-account", "/admin/computers/bitlocker", "/connect", "/admin/new", "/admin/import", "/admin/family"];
 
     /// <summary>
     /// Pages that take a password: in a frame they offer to continue in SHIP's own window instead, so a password is never

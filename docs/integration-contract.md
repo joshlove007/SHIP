@@ -85,7 +85,7 @@ What a host may rely on besides the protocol itself:
   is sent to `/in-own-window?page=%2Fsignin`, the frameable sign-in button page, so its `frame-ancestors` is the one to
   read. Browsers still go to `/signin`.
 - **Console:** the admin console and the helpdesk only for hosts allowed it at pairing, within `Ship__Hosting__FrameScope`.
-  Settings, the setup wizard, Delegate control, BitLocker key search, creating, copying or importing users, kids' accounts, resetting someone else's password and revealing
+  Settings, the setup wizard, Delegate control, BitLocker key search, creating, copying or importing users, kids' accounts, the "Wasn't me" link page, resetting someone else's password and revealing
   LAPS or BitLocker secrets always open in SHIP's own window.
 - **Iframe:** the protocol's third-party sandbox set plus SHIP's `embed.sandbox` (`allow-downloads`, `allow-modals`), and
   `allow="clipboard-write; publickey-credentials-get"`.

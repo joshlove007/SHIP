@@ -186,12 +186,15 @@ public class DockPortalTests
         using var selfService = await GetAsync(client, "/forgot-username", framed: true);
         using var console = await GetAsync(client, "/admin/users", framed: true);
         using var settings = await GetAsync(client, "/settings");
+        using var wasntMe = await GetAsync(client, "/secure-account?t=abc", framed: true);
         using var pairing = await GetAsync(client, DockRoutes.PairingPath);
 
         Assert.Equal($"'self' {Configured} {Host} {Console}", FrameAncestorsOf(selfService));
         Assert.False(selfService.Headers.Contains("X-Frame-Options"));
         Assert.Equal($"'self' {Configured} {Console}", FrameAncestorsOf(console));
         Assert.Equal("'self'", FrameAncestorsOf(settings));
+        // The "Wasn't me" link's token ends every session for the account: never shown to a host (dock:location).
+        Assert.Equal("'self'", FrameAncestorsOf(wasntMe));
         Assert.Equal("'none'", FrameAncestorsOf(pairing));
         Assert.Equal("DENY", Assert.Single(pairing.Headers.GetValues("X-Frame-Options")));
         // The page carries the paired hosts (with what SHIP approved for each) for the handshake.
@@ -557,6 +560,7 @@ public class DockPortalTests
     [InlineData("/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11/copy", true)]
     [InlineData("/admin/new/user", true)]
     [InlineData("/admin/family", true)]
+    [InlineData("/secure-account?t=abc", true)]
     [InlineData("/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11", false)]
     [InlineData("/me", false)]
     [InlineData("/people?q=ann", false)]
