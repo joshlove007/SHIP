@@ -4,6 +4,7 @@
 @inject ISnackbar Snackbar
 @inject FramedStepUp StepUp
 @inject FrameHost FrameHost
+@inject FramedAuditor FramedAudit
 
 <MudPaper Class="@($"pa-6 mt-4 ship-settings-panel{(Content.Actions?.Any(action => action.Live) == true ? " live" : null)}")" Outlined="true">
     <MudText Typo="Typo.h6" HtmlTag="h3">@Content.Title</MudText>
@@ -156,6 +157,10 @@
         try
         {
             _result = await action.RunAsync(Context, action.InputLabel is null ? null : input, CancellationToken.None);
+            if (action.Live && _result is { Succeeded: true })
+            {
+                FramedAudit.Record(Embed, Context.User, $"ran \"{action.Label}\" in Settings");
+            }
         }
         finally
         {
