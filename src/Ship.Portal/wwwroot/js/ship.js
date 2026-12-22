@@ -7,8 +7,18 @@ const themeCookie = (name, value) => {
 window.ship = {
   copyText: (text) => navigator.clipboard.writeText(text),
 
-  // Remembers light or dark chosen with the app bar button, and marks the page so its background matches at once.
+  // Remembers light or dark chosen with the theme menu, and marks the page so its background matches at once. System
+  // forgets the choice, so the device decides again (noted for the server like on every page).
   setTheme: (mode) => {
+    if (mode === 'system') {
+      const secure = window.location && window.location.protocol === 'https:' ? '; secure' : '';
+      document.cookie = `ship-theme=; path=/; max-age=0; samesite=lax${secure}`;
+      const device = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      themeCookie('ship-theme-system', device);
+      window.ship.showTheme(device);
+      return;
+    }
+
     if (mode !== 'dark' && mode !== 'light') {
       return;
     }

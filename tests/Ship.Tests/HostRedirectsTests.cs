@@ -37,6 +37,7 @@ public class HostRedirectsTests
         using var admin = await GetAsync(factory, "AD.josh-nas.com", "/anything/else?q=ann");
         using var reset = await GetAsync(factory, "passwordreset.josh-nas.com:443", "/");
         using var health = await GetAsync(factory, "ad.josh-nas.com", "/healthz");
+        using var ready = await GetAsync(factory, "ad.josh-nas.com", "/healthz/ready");
         using var canonical = await GetAsync(factory, "ship.josh-nas.com");
         using var unknown = await GetAsync(factory, "elsewhere.example.com");
 
@@ -44,6 +45,7 @@ public class HostRedirectsTests
         Assert.Equal("https://ship.josh-nas.com/admin?q=ann", admin.Headers.Location?.OriginalString);
         Assert.Equal("https://ship.josh-nas.com/", reset.Headers.Location?.OriginalString);
         Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, ready.StatusCode);
         Assert.Equal(HttpStatusCode.OK, canonical.StatusCode);
         Assert.Equal(HttpStatusCode.OK, unknown.StatusCode);
     }

@@ -1,7 +1,7 @@
 # Monitoring
 
 SHIP gives you three ways to watch it: the **event log** on the DC (always on), **syslog forwarding** to a SIEM or log
-server, and **Prometheus metrics** from the portal.
+server, and **Prometheus metrics** from the portal. Uptime monitors can also poll its [health checks](#health-checks).
 
 ## The event log
 
@@ -70,11 +70,20 @@ connected and how fast it answers, live sessions, and (from the broker) emails a
 audit events forwarded or dropped. Labels never hold usernames or addresses. The full list and the network option are in
 [deployment.md](https://github.com/joshlove007/SHIP/blob/main/docs/deployment.md#metrics).
 
+## Health checks
+
+Two anonymous endpoints on the website port answer uptime monitors (Uptime Kuma, a dashboard, a load balancer):
+
+- `/healthz` says the portal is running (`200 Healthy`). Docker's own health check uses it.
+- `/healthz/ready` also says whether the broker is there: `200 ready` while it's connected (or direct LDAP mode serves
+  the portal), `503 not ready: broker not connected` otherwise. It's the same signal as `ship_broker_connected`, without
+  turning on metrics. It doesn't try a sign-in, so in direct LDAP mode it stays at 200 while the LDAP server is down.
+
 ## What to alert on
 
 | Signal | Why |
 |---|---|
-| `ship_broker_connected == 0` | The broker is down or can't reach the portal: sign-in and everything else stop |
+| `ship_broker_connected == 0`, or `/healthz/ready` answering 503 | The broker is down or can't reach the portal: sign-in and everything else stop |
 | A rise in `ship_sign_ins_total{outcome="refused"}` or `{outcome="throttled"}` | Someone may be guessing passwords |
 | `ship_mail_sends_total{outcome="failure"}` growing | Codes and notices aren't arriving |
 | `ship_audit_events_dropped_total` growing | The syslog server has been unreachable for a while |

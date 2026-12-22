@@ -629,6 +629,31 @@ public class ShipScriptTests
             """);
     }
 
+    [Fact]
+    public void Choosing_system_forgets_light_or_dark_and_shows_what_the_device_asks_for()
+    {
+        RunInNode(Page + """
+            const cookies = [];
+            document.documentElement.dataset = {};
+            Object.defineProperty(document, 'cookie', { get: () => '', set: (value) => cookies.push(value) });
+            let deviceDark = true;
+            context.window.matchMedia = (query) => ({ matches: query === '(prefers-color-scheme: dark)' && deviceDark });
+
+            context.window.ship.setTheme('light');
+            assert.ok(cookies.pop().startsWith('ship-theme=light;'));
+            assert.strictEqual(document.documentElement.dataset.theme, 'light');
+
+            context.window.ship.setTheme('system');
+            assert.ok(cookies.some((cookie) => cookie.startsWith('ship-theme=;') && cookie.includes('max-age=0')), 'the choice is forgotten');
+            assert.ok(cookies.some((cookie) => cookie.startsWith('ship-theme-system=dark;')));
+            assert.strictEqual(document.documentElement.dataset.theme, 'dark');
+
+            cookies.length = 0;
+            context.window.ship.setTheme('<script>');
+            assert.strictEqual(cookies.length, 0);
+            """);
+    }
+
     private static void RunInNode(string script, bool reportsItself = false)
     {
         var node = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
