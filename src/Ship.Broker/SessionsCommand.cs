@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Sessions;
+using Ship.Broker.Core.Settings;
 
 namespace Ship.Broker;
 
@@ -22,18 +23,19 @@ internal static class SessionsCommand
             return 1;
         }
 
-        var (policy, error) = PolicyFile.Load();
         SessionsPolicy sessions;
         try
         {
-            if (error is not null)
+            // Read exactly the way the service reads it (an unknown section or a null anywhere makes it unusable too), so both
+            // agree on whether the key file is in use.
+            using var policyFile = new PolicyFile();
+            var document = new BrokerPolicyDocument(policyFile);
+            if (document.Problem is { } problem)
             {
-                throw new InvalidOperationException($"{PolicyFile.DefaultPath} can't be read: {error}");
+                throw new InvalidOperationException($"{PolicyFile.DefaultPath} can't be read: {problem}");
             }
 
-            // Read the way the service reads it (an unknown section anywhere makes it unusable too), so both agree on whether
-            // the key file is in use.
-            using var services = new ServiceCollection().AddShipBrokerCore(policy).BuildServiceProvider();
+            using var services = new ServiceCollection().AddShipBrokerCore(document).BuildServiceProvider();
             sessions = services.GetRequiredService<IOptionsMonitor<SessionsPolicy>>().CurrentValue;
         }
         catch (Exception ex) when (ex is InvalidOperationException or FormatException)
