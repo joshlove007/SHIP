@@ -142,18 +142,35 @@ public partial class IntegrationContractTests : IDisposable
             Assert.Contains(item, contract, StringComparison.Ordinal);
         }
 
-        // Each metric's row in the table names every label value, in backticks.
-        AssertRow(contract, "ship_sign_ins_total", [.. SignInMethods, .. Outcomes]);
-        AssertRow(contract, "ship_recoveries_total", [.. RecoveryMethods, .. Outcomes]);
-        AssertRow(contract, "ship_recovery_resets_total", ResetOutcomes);
+        // Each metric's row in the table gives its type and each label with exactly its values.
+        AssertRow(contract, "ship_broker_connected", "gauge", []);
+        AssertRow(contract, "ship_active_sessions", "gauge", []);
+        AssertRow(contract, "ship_sign_ins_total", "counter", [("method", SignInMethods), ("outcome", Outcomes)]);
+        AssertRow(contract, "ship_recoveries_total", "counter", [("method", RecoveryMethods), ("outcome", Outcomes)]);
+        AssertRow(contract, "ship_recovery_resets_total", "counter", [("outcome", ResetOutcomes)]);
     }
 
-    private static void AssertRow(string contract, string metric, string[] values)
+    // A row reads "| `name` | type | `label`: `value`, `value`; `label`: ... |", or "none. ..." for no labels.
+    private static void AssertRow(string contract, string metric, string type, (string Label, string[] Values)[] labels)
     {
         var row = Assert.Single(contract.Split('\n'), line => line.StartsWith($"| `{metric}` |", StringComparison.Ordinal));
-        foreach (var value in values)
+        var cells = row.Split('|', StringSplitOptions.TrimEntries);
+        Assert.Equal(type, cells[2]);
+        if (labels.Length == 0)
         {
-            Assert.Contains($"`{value}`", row, StringComparison.Ordinal);
+            Assert.StartsWith("none", cells[3], StringComparison.Ordinal);
+            return;
+        }
+
+        var documented = cells[3].Split(';', StringSplitOptions.TrimEntries)
+            .Select(part => part.Split(':', 2, StringSplitOptions.TrimEntries))
+            .ToDictionary(
+                pair => pair[0].Trim('`'),
+                pair => pair[1].Split(',', StringSplitOptions.TrimEntries).Select(value => value.Trim('`')).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(labels.Select(label => label.Label).Order(StringComparer.Ordinal), documented.Keys.Order(StringComparer.Ordinal));
+        foreach (var (label, values) in labels)
+        {
+            Assert.Equal(values.Order(StringComparer.Ordinal), documented[label]);
         }
     }
 

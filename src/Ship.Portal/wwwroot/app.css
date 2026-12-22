@@ -556,9 +556,11 @@ span.ship-appbar-wide {
   display: flex;
   flex-direction: column;
   min-width: 220px;
-  /* Anchored to the fixed app bar, so on a short or zoomed screen the list scrolls rather than running off it. */
+  /* Anchored to the fixed app bar, so on a short or narrow screen the list scrolls and wraps rather than running off it. */
+  max-width: calc(100vw - 16px);
   max-height: calc(100dvh - 72px);
   overflow-y: auto;
+  overflow-wrap: anywhere;
   padding: .35rem 0;
   border-radius: 10px;
   background: var(--mud-palette-surface);

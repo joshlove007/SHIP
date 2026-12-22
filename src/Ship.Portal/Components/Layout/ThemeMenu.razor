@@ -14,16 +14,10 @@
 }
 else
 {
-    <MudMenu AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" PopoverClass="ship-theme-popover" Open="_open" OpenChanged="open => _open = open">
-        <ActivatorContent>
-            <MudTooltip Text="@AccessibleName" Placement="Placement.Left">
-                <button type="button" class="ship-account-button" aria-haspopup="menu" aria-expanded="@(_open ? "true" : "false")"
-                        aria-label="@AccessibleName" @onclick="context.ToggleAsync">
-                    <MudIcon Icon="@IconOf(Choice)" aria-hidden="true" />
-                </button>
-            </MudTooltip>
-        </ActivatorContent>
-        <ChildContent>
+    @* MudMenu's own icon activator: one named button (a custom activator would sit inside a second focusable wrapper). *@
+    <MudTooltip Text="@AccessibleName" Placement="Placement.Left">
+        <MudMenu Icon="@IconOf(Choice)" Color="Color.Inherit" AriaLabel="@AccessibleName" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight"
+                 PopoverClass="ship-theme-popover">
             @foreach (var (value, label, icon) in Choices)
             {
                 <MudMenuItem Icon="@icon" OnClick="() => OnChoose.InvokeAsync(value)" role="menuitemradio" aria-checked="@(Choice == value ? "true" : "false")">
@@ -36,8 +30,8 @@ else
                     </span>
                 </MudMenuItem>
             }
-        </ChildContent>
-    </MudMenu>
+        </MudMenu>
+    </MudTooltip>
 }
 
 @code {
@@ -49,7 +43,6 @@ else
         (ThemePreference.Dark, "Dark", Icons.Material.Outlined.DarkMode),
     ];
 
-    private bool _open;
 
     /// <summary>"system", "light" or "dark": what's chosen now.</summary>
     [Parameter, EditorRequired]
