@@ -180,11 +180,12 @@ internal sealed partial class BrandingStore
     /// <summary>The home portal's address as a URI when it has the shape of one (an absolute http or https address); otherwise null.</summary>
     internal static Uri? HomePortalUri(string? url) => AppTileUrl.Parse(url, PortalBranding.MaxHomePortalUrlLength);
 
-    // A fragment only matters to the page it opens, but one that reads like script or markup has no business in a link.
+    // A fragment only matters to the page it opens, but one that carries a script address (javascript:, vbscript:) or
+    // markup has no business in a link. Routes such as #/subscriptions are fine.
     private static bool HasScriptInFragment(Uri uri)
     {
-        var fragment = Uri.UnescapeDataString(uri.Fragment);
-        return fragment.Contains("script", StringComparison.OrdinalIgnoreCase) || fragment.IndexOfAny(['<', '>', '"', '\'', '`']) >= 0;
+        var fragment = new string([.. Uri.UnescapeDataString(uri.Fragment).Where(c => !char.IsWhiteSpace(c) && !char.IsControl(c))]);
+        return fragment.Contains("script:", StringComparison.OrdinalIgnoreCase) || fragment.IndexOfAny(['<', '>', '"', '\'', '`']) >= 0;
     }
 
     /// <summary>Saves the name, tagline and accent color and keeps the home portal link as it is.</summary>
@@ -199,7 +200,8 @@ internal sealed partial class BrandingStore
     }
 
     /// <summary>Saves everything the General settings page edits, in one step.</summary>
-    public void Save(string siteName, string? tagline, string? accentColor, string? homePortalUrl, string? homePortalName)
+    /// <returns>The branding just before and just after this save, read in the same step (for the audit line).</returns>
+    public (PortalBranding Before, PortalBranding After) Save(string siteName, string? tagline, string? accentColor, string? homePortalUrl, string? homePortalName)
     {
         if ((Check(siteName, tagline, accentColor) ?? HomePortalProblem(homePortalUrl, homePortalName)) is { } problem)
         {
@@ -207,7 +209,7 @@ internal sealed partial class BrandingStore
         }
 
         var home = HomePortalUri(homePortalUrl)?.AbsoluteUri;
-        Update(current => current with
+        return UpdateBoth(current => current with
         {
             SiteName = siteName.Trim(),
             Tagline = tagline?.Trim() ?? string.Empty,
@@ -258,13 +260,16 @@ internal sealed partial class BrandingStore
     }
 
     /// <returns>The branding as it was before, read in the same step as the change.</returns>
-    private PortalBranding Update(Func<PortalBranding, PortalBranding> change)
+    private PortalBranding Update(Func<PortalBranding, PortalBranding> change) => UpdateBoth(change).Before;
+
+    private (PortalBranding Before, PortalBranding After) UpdateBoth(Func<PortalBranding, PortalBranding> change)
     {
         PortalBranding previous;
+        PortalBranding updated;
         lock (_gate)
         {
             previous = _current;
-            var updated = change(_current) with { Version = _current.Version + 1 };
+            updated = change(_current) with { Version = _current.Version + 1 };
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             var temp = _path + ".tmp";
             File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(updated, ChannelProtocol.JsonOptions));
@@ -273,8 +278,15 @@ internal sealed partial class BrandingStore
         }
 
         Changed?.Invoke();
-        return previous;
+        return (previous, updated);
     }
+
+    /// <summary>
+    /// Where a home portal link goes, for the log: its origin only, since a dashboard's path, query or fragment can hold a
+    /// share token.
+    /// </summary>
+    public static string HomePortalOrigin(string? url) =>
+        HomePortalUri(url) is { } uri ? uri.GetLeftPart(UriPartial.Authority) : "none";
 
     // Never the logo in use: an old name can equal the current one (an upload that reused it), and deleting it then would
     // leave the site without its logo.
@@ -295,7 +307,7 @@ internal sealed partial class BrandingStore
 
     private static bool IsLogoName(string name) => LogoName().IsMatch(name);
 
-    /// <summary>The General settings page's audit line: who changed the look, what changed, and where the home portal link goes now.</summary>
+    /// <summary>The General settings page's audit line: who changed the look, what changed, and the home portal link's origin now.</summary>
     [LoggerMessage(EventId = 8020, Level = LogLevel.Information, Message = "{Admin} changed the site's look in Settings: {Fields}. Home portal link: {HomePortal}.")]
     public static partial void LogLookChanged(ILogger logger, string admin, string fields, string homePortal);
 

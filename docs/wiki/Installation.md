@@ -343,7 +343,9 @@ feel like one place. All of them are off until you set them, and SHIP never cont
   endpoints and the metric names are a published contract: see
   [integration-contract.md](https://github.com/joshlove007/SHIP/blob/main/docs/integration-contract.md).
 - **Opening SHIP.** Open SHIP in a new tab or window rather than inside a frame, so people can see its address on the
-  password pages. If you do embed it, allow the portal's origin with `Ship__Hosting__FrameAncestors__0`.
+  password pages. Embedding only works when the home portal is on the same site as SHIP (for example
+  `home.example.com` and `ship.example.com`): SHIP's sign-in cookie isn't sent inside a frame on another site, so people
+  couldn't stay signed in there. To embed, allow the portal's origin with `Ship__Hosting__FrameAncestors__0`.
 - **Theme.** Everyone picks **System**, **Light** or **Dark** with the theme button in the top bar (in the account menu on
   phones). System, the default, follows the device's setting; the choice is remembered in that browser.
 - **Status.** A dashboard or uptime monitor can poll `/healthz/ready`, which answers `200` while the broker is connected

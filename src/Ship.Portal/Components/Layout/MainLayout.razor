@@ -178,7 +178,12 @@
                 await CallThemeScriptAsync("ship.setTheme", ThemePreference.SystemTheme);
                 if (_themeProvider is not null)
                 {
-                    _isDarkMode = await _themeProvider.GetSystemDarkModeAsync();
+                    var system = await _themeProvider.GetSystemDarkModeAsync();
+                    // The menu stays open, so light or dark may have been picked while the device was asked.
+                    if (!_themeChosen)
+                    {
+                        _isDarkMode = system;
+                    }
                 }
 
                 break;

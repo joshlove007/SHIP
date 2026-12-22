@@ -75,9 +75,9 @@ audit events forwarded or dropped. Labels never hold usernames or addresses. The
 Two anonymous endpoints on the website port answer uptime monitors (Uptime Kuma, a dashboard, a load balancer):
 
 - `/healthz` says the portal is running (`200 Healthy`). Docker's own health check uses it.
-- `/healthz/ready` also says whether SHIP can do its work: `200 ready` while the broker is connected (or direct LDAP
-  mode serves the portal), `503 not ready: broker not connected` otherwise. It's the same signal as
-  `ship_broker_connected`, without turning on metrics.
+- `/healthz/ready` also says whether the broker is there: `200 ready` while it's connected (or direct LDAP mode serves
+  the portal), `503 not ready: broker not connected` otherwise. It's the same signal as `ship_broker_connected`, without
+  turning on metrics. It doesn't try a sign-in, so in direct LDAP mode it stays at 200 while the LDAP server is down.
 
 ## What to alert on
 

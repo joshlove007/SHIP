@@ -67,11 +67,18 @@ neither depends on `Admin:AllowedNetworks` or extra host names, and both answer 
 
 | Path | Answers |
 |---|---|
-| `/healthz` | Liveness: `200 Healthy` while the portal runs. The image's `HEALTHCHECK` uses it (the app checks itself with `--healthcheck`, since the image has no shell or curl), so a restart only happens when the portal itself is stuck |
+| `/healthz` | Liveness: `200 Healthy` while the portal runs. The image's `HEALTHCHECK` uses it (the app checks itself with `--healthcheck`, since the image has no shell or curl) to mark the container healthy or unhealthy |
 | `/healthz/ready` | Readiness: `200 ready` while a broker is connected (or direct LDAP mode serves the portal), otherwise `503 not ready: broker not connected`. The same signal as the `ship_broker_connected` metric, without turning metrics on |
 
-Point Uptime Kuma, a dashboard or a load balancer at `/healthz/ready` to see when sign-in and password changes would
-fail. Keep Docker's health check on `/healthz`: a broker that's down (a DC reboot) is no reason to restart the container.
+Docker only reports an unhealthy container; `restart: unless-stopped` restarts it when it exits, not when its health
+check fails. Restarting an unhealthy container takes something that watches the health status (Swarm, an orchestrator,
+or a tool such as autoheal).
+
+`/healthz/ready` is a connection signal, not an end-to-end test: it says a broker is connected, or that direct LDAP mode
+is running, without trying a sign-in or reaching the directory. In direct LDAP mode it stays at `200` while the LDAP
+server itself is down. Point Uptime Kuma, a dashboard or a load balancer at it to see when the broker drops away (a DC
+reboot, a lost pairing), and keep Docker's health check on `/healthz`: a broker that's down is no reason to restart the
+portal.
 
 ## Metrics
 

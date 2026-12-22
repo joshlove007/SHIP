@@ -221,6 +221,8 @@ public class ThemeAndSafetyTests
     [Theory]
     [InlineData("https://home.example.test", null)]
     [InlineData("https://home.example.test/apps?tab=2#/dashboard", null)]
+    [InlineData("https://home.example.test/#/subscriptions", null)]
+    [InlineData("https://home.example.test/#description", null)]
     [InlineData("http://192.168.1.10:8080/", null)]
     [InlineData("http://10.0.0.5", null)]
     [InlineData("http://172.20.1.1", null)]
@@ -250,6 +252,7 @@ public class ThemeAndSafetyTests
     [InlineData("home.example.test", "full address")]
     [InlineData("https://home.example.test/#javascript:alert(1)", "after #")]
     [InlineData("https://home.example.test/#%3Cimg%20src=x%3E", "after #")]
+    [InlineData("https://home.example.test/#java%09script:alert(1)", "after #")]
     public void The_home_portal_link_is_https_or_plain_http_to_a_private_address_only(string url, string? problem)
     {
         var found = BrandingStore.HomePortalProblem(url, null);
@@ -284,6 +287,9 @@ public class ThemeAndSafetyTests
 
         Assert.Equal(new HomePortalLink("https://home.example.test/", "Home"), store.Current.HomePortal);
         Assert.Equal("Back to Home", store.Current.HomePortal!.BackText);
+        // The audit line names where the link goes, never a share token in its path, query or fragment.
+        Assert.Equal("https://home.example.test:8443", BrandingStore.HomePortalOrigin("https://home.example.test:8443/share/abc?token=secret#key=1"));
+        Assert.Equal("none", BrandingStore.HomePortalOrigin(null));
         // Saving the name, tagline and accent alone (the PWM import) keeps the link.
         store.Save("Lovelace Family", null, null);
         Assert.Equal("https://home.example.test/", new BrandingStore(folder.Path).Current.HomePortal?.Url);

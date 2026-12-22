@@ -8,8 +8,9 @@ pages, the broker channel, `/api` and internal endpoints, HTML, CSS classes, eve
 
 ## Rules
 
-- **Changes are additive.** A new release may add paths, metrics, labels or label values; it doesn't remove or rename the
-  ones below.
+- **Changes are additive.** A new release may add paths, metrics and label values; it doesn't remove or rename the ones
+  below. The label names of a metric below don't change either: adding one would change every series in the family,
+  so a metric that needs different labels is published under a new name, next to the old one.
 - **Renames keep the old name for one release.** When something here has to be renamed, the old name keeps working (or
   keeps being published next to the new one) for one more release, and the release notes say so. Then the version
   line above goes up.
@@ -41,7 +42,7 @@ Both are anonymous plain-text `GET` endpoints on the website port, not rate-limi
 | Path | Answers |
 |---|---|
 | `/healthz` | Liveness: `200` with `Healthy` while the portal process runs. Docker's `HEALTHCHECK` uses it |
-| `/healthz/ready` | Readiness: `200` with `ready` while a broker is connected (or direct LDAP mode serves the portal), otherwise `503` with `not ready: broker not connected`. The same signal as `ship_broker_connected` |
+| `/healthz/ready` | Readiness: `200` with `ready` while a broker is connected (or direct LDAP mode serves the portal), otherwise `503` with `not ready: broker not connected`. The same signal as `ship_broker_connected`: a connection, not an end-to-end sign-in test (in direct LDAP mode it doesn't reach the directory) |
 
 ## Metrics
 

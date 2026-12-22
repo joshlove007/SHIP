@@ -149,9 +149,8 @@
                 return;
             }
 
-            var before = Branding.Current;
-            Branding.Save(_siteName!, _tagline, accent, _homePortalUrl, _homePortalName);
-            BrandingStore.LogLookChanged(Logger, User.Identity?.Name ?? "someone", ChangedFields(before, Branding.Current), Branding.Current.HomePortalUrl ?? "none");
+            var (before, after) = Branding.Save(_siteName!, _tagline, accent, _homePortalUrl, _homePortalName);
+            BrandingStore.LogLookChanged(Logger, User.Identity?.Name ?? "someone", ChangedFields(before, after), BrandingStore.HomePortalOrigin(after.HomePortalUrl));
             Reset();
             Snackbar.Add("Saved. Everyone sees the new look right away.", Severity.Success);
         }
