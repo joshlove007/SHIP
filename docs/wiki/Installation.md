@@ -142,7 +142,8 @@ Add labels to the `ship` service (and you can drop the `8091:8080` port mapping)
 SHIP only vouches for a visitor's address (for Admin access, and for skipping the setup code through a proxy) when the
 proxy is listed explicitly:
 
-1. Publish the website on the host only: `"127.0.0.1:8091:8080"` instead of `"8091:8080"` (the proxy still reaches it).
+1. If the proxy runs on the same host, publish the website on the host only: `"127.0.0.1:8091:8080"` instead of
+   `"8091:8080"`, so nothing reaches SHIP around the proxy.
 2. Open SHIP through the proxy once, then look in `docker logs ship` for event **7603**: it names the address the
    forwarded requests come from.
 3. Set that single address, for example `Ship__Hosting__TrustedProxyNetworks__0=172.17.0.1/32`, under `environment:` and
@@ -152,12 +153,22 @@ proxy is listed explicitly:
 
 Open `https://ship.example.com/setup`.
 
-**From your home network** (the browser has a private address SHIP can vouch for: directly, or through a proxy you
-listed in `TrustedProxyNetworks`), setup opens straight away and says so:
+**From your home network**, setup opens straight away and says so when both of these are true:
+
+- the browser has a private address SHIP can vouch for: it reaches the portal directly, or through a proxy you listed in
+  `TrustedProxyNetworks`;
+- the address in the browser names the portal by an IP address, `localhost`, the host of `Ship__Hosting__PublicUrl`, an
+  extra host name, or a name you list in `Ship__Setup__TrustedHosts__0` (and so on). Any other name could be a stranger's
+  pointed at your LAN, so it needs the code.
+
+So to skip the code through your proxy at `https://ship.example.com`, set `Ship__Hosting__PublicUrl=https://ship.example.com`
+(or `Ship__Setup__TrustedHosts__0=ship.example.com`) along with `TrustedProxyNetworks`, and leave
+`Ship__Setup__RequireCode` at `Auto`.
 
 ![Setup on the home network: no code needed, and the domain controller already found](images/setup-home-network.png)
 
-**From anywhere else**, or through a proxy SHIP doesn't trust explicitly, it asks for the setup code from
+**Otherwise** (from anywhere else, through a proxy SHIP doesn't trust explicitly, or under a host name it doesn't know)
+it asks for the setup code from
 `docker logs ship` first. The code changes every time the container restarts.
 
 ![Setup asking for the code from the container log](images/setup-code.png)

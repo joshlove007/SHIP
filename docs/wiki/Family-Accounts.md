@@ -10,9 +10,6 @@ accounts need the broker (they aren't offered in direct LDAP mode).
 
 1. Create an OU for the kids, for example `OU=Kids,DC=example,DC=com`. Keep parents' and admins' accounts out of it.
 2. Create a group for the parents, for example `Parents`, and add them.
-3. In the console, **Browse** to the kids' OU, open **Delegate control…**, add the `Parents` group and tick the
-   **Family** preset. It grants exactly what My family does: Reset Password, reading and writing `logonHours` and
-   `userAccountControl`, and reading `lastLogonTimestamp` and `lockoutTime`. Review and apply.
 
 ## 2. Turn it on
 
@@ -27,10 +24,20 @@ accounts need the broker (they aren't offered in direct LDAP mode).
 6. **Schedules**: the named windows you'll pick from, such as *School nights* (Sun-Thu, 07:00 to 21:00) and *Weekends*
    (Fri, Sat, 08:00 to 22:00), and the **Time zone** they're in.
 7. **Allow bedtime** (optional, see below).
+8. Save.
 
 ![Family accounts in Settings](images/settings-family.png)
 
-## 3. The Family page
+## 3. Give the parents the rights
+
+Delegate control only offers the **Family** preset once family accounts are on, so do this after step 2.
+
+1. In the console, **Browse** to the kids' OU and open **Delegate control…**.
+2. Add the `Parents` group and tick the **Family** preset. It grants exactly what My family does: Reset Password,
+   reading and writing `logonHours` and `userAccountControl`, and reading `lastLogonTimestamp` and `lockoutTime`.
+3. Review the entries it adds and apply.
+
+## 4. The Family page
 
 **Admin › Manage › Family** shows the setup and every kid with their parents, sign-in hours and last sign-in.
 
@@ -44,7 +51,7 @@ accounts need the broker (they aren't offered in direct LDAP mode).
 - **Parents** and **Remove parents** change who a kid's parents are.
 - **Pause** disables a kid's account until someone unpauses it.
 
-## 4. My family, for parents
+## 5. My family, for parents
 
 Parents see **My family** on Home. For each of their kids:
 

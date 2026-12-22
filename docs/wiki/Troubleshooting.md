@@ -12,7 +12,7 @@ Start with the logs:
 
 | Symptom | Look for | What to do |
 |---|---|---|
-| Setup asks for a code at home | | You're behind a proxy SHIP doesn't trust explicitly. Use the code from `docker logs ship`, or set `TrustedProxyNetworks` ([Installation](Installation.md#trusting-your-proxy)) |
+| Setup asks for a code at home | | Through a proxy, SHIP needs the proxy in `TrustedProxyNetworks` and the host name you use in `Ship__Hosting__PublicUrl` or `Ship__Setup__TrustedHosts__0`. Or just use the code from `docker logs ship` ([Installation](Installation.md#4-the-first-visit-to-setup)) |
 | "That code doesn't match" | | The code changes every restart: use the newest line in `docker logs ship` |
 | No domain controller found | Portal event 3411 | Type your domain and choose **Find my domain controller**, or type the DC's name. The container needs DNS that knows your AD domain |
 | Install it for me: WinRM over HTTPS isn't available | Portal event 3303 | Create an HTTPS listener on the DC ([broker.md](https://github.com/joshlove007/SHIP/blob/main/docs/broker.md#let-ship-install-it-for-you-winrm)), allow HTTP with encryption on a trusted network, or paste the command |
@@ -63,7 +63,7 @@ Start with the logs:
 | Symptom | Look for | What to do |
 |---|---|---|
 | A parent's change is refused | 7661 | Not their kid, outside the kids' OUs, a protected account, or the parents' group lacks the Family preset ("Access denied") |
-| Family changes and the scheduler stopped | 7662 | `family.json` in the broker's data folder can't be read: fix or remove it |
+| Family changes and the scheduler stopped | 7662 | `family.json` in the broker's data folder can't be read. Repair it or restore it from a backup. Deleting it makes SHIP forget extra time to take back and accounts bedtime disabled, so check those kids' hours and accounts by hand if you must |
 | A kid's hours aren't followed | 7667 | They were changed outside SHIP: apply them again on the Family page |
 | Helpdesk refused | 7560 to 7581 | The check the action needs wasn't done, the account is protected, or AD's delegation refuses |
 | Syslog server unreachable | 8301, 8302 (dropped), 8303 (back) | Check the server, port, protocol and certificate; **Send test event** shows the error |

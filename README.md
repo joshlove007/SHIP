@@ -172,9 +172,9 @@ with TLS for the website.
 
    `chown 1654:1654 config` first (the container runs as that user), then `docker compose up -d`. Point your reverse
    proxy at port 8091 and let it pass WebSockets through.
-2. **Open `/setup`** and enter the setup code from `docker logs ship`. A browser on your home network skips the code when
-   it reaches SHIP directly, or through a proxy you've listed in `Ship__Hosting__TrustedProxyNetworks`
-   ([details](https://github.com/joshlove007/SHIP/wiki/Installation#4-the-first-visit-to-setup)).
+2. **Open `/setup`** and enter the setup code from `docker logs ship`. A browser on your home network can skip the code
+   when it reaches SHIP directly, or through a proxy listed in `Ship__Hosting__TrustedProxyNetworks` under a host name
+   SHIP knows ([details](https://github.com/joshlove007/SHIP/wiki/Installation#4-the-first-visit-to-setup)).
 3. **Install the broker.** Pick the domain controller SHIP found, then choose **Install it for me** (a domain admin
    account typed once, used over WinRM and never stored) or paste one PowerShell command on the DC. Either way the
    installer checks the release's SHA-256 before it runs anything.

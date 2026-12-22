@@ -79,4 +79,5 @@ audit events forwarded or dropped. Labels never hold usernames or addresses. The
 | `ship_mail_sends_total{outcome="failure"}` growing | Codes and notices aren't arriving |
 | `ship_audit_events_dropped_total` growing | The syslog server has been unreachable for a while |
 | Event 5201 (Critical) | Someone used a "Wasn't me" link: check that account |
-| Events 8003 or 3006 | `policy.json` can't be used, so features refuse |
+| Event 3006 | `policy.json` couldn't be read when the broker started, so features that read it refuse until it's fixed |
+| Event 8003 | An edit to `policy.json` can't be used; the last good settings stay in effect, but the edit you made isn't |

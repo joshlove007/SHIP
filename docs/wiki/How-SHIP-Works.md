@@ -31,7 +31,7 @@ The broker never takes the portal's word for who someone is. Every request carri
 | A password | It asks Windows on the DC |
 | A Microsoft Entra sign-in | It checks the ID token's signature against Microsoft's keys (fetched by the broker itself), the tenant, the app, the lifetime and the nonce, and maps the person by their on-premises SID |
 | A one-time code | It generated the code, sent it to the recovery address stored in AD, and checks it |
-| Security answers, an authenticator code | It holds the hashes and secrets; the portal never sees them |
+| Security answers, an authenticator code | It keeps the answer hashes and authenticator secrets and checks them itself. The portal never reads stored ones; it only shows a new authenticator's key once, while the person sets it up |
 | A session ticket | It signed the ticket itself, bound to the user and the browser session |
 
 ## And then acts as that person
