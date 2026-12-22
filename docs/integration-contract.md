@@ -89,3 +89,11 @@ What a host may rely on besides the protocol itself:
   LAPS or BitLocker secrets always open in SHIP's own window.
 - **Iframe:** the protocol's third-party sandbox set plus SHIP's `embed.sandbox` (`allow-downloads`, `allow-modals`), and
   `allow="clipboard-write; publickey-credentials-get"`.
+
+## Signing in (suite profile)
+
+The apps in the suite (SHIP, HomePort, Rigging and any that join) follow one written sign-in profile instead of sharing
+a library: [suite/sign-in-profile.md](suite/sign-in-profile.md), with test vectors in
+[suite/sign-in-vectors.json](suite/sign-in-vectors.json) that each app runs in its own tests. SHIP's tests check the LDAP
+escaping and objectGUID vectors against SHIP's code. It isn't part of SHIP's contract version: it describes what an
+app signing people in through SHIP (once SHIP is an OpenID Connect provider), Entra or LDAP should check.
