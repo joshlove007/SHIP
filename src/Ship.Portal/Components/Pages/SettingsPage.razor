@@ -18,6 +18,7 @@
 @inject DockHosts DockHosts
 @inject ILogger<DockPairing> DockLogger
 @inject FramedAuditor FramedAudit
+@inject FramedStepUp StepUp
 
 <ShipPageTitle Text="@(CurrentTitle is { } title ? $"{title} · Settings" : "Settings")" />
 
@@ -722,7 +723,8 @@
         var dialog = await Dialogs.ShowAsync<ChangesDialog>($"Save changes to {details.Title}?",
             new DialogParameters<ChangesDialog> { { x => x.Changes, changes } },
             new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
-        if (await dialog.Result is not { Canceled: false })
+        // Inside a home portal's frame, a code from the admin's authenticator app too (as for the admin console's changes).
+        if (await dialog.Result is not { Canceled: false } || !await StepUp.ConfirmAsync(_user, Embed, Dialogs))
         {
             return;
         }
@@ -840,7 +842,8 @@
         if (await Dialogs.ShowMessageBoxAsync(
                 $"Reset {details.Title} to defaults?",
                 "Everything written for this section in policy.json is removed, so every setting in it goes back to its default right away. Write-only settings such as passwords are kept. This can't be undone.",
-                yesText: "Reset", cancelText: "Cancel") != true)
+                yesText: "Reset", cancelText: "Cancel") != true ||
+            !await StepUp.ConfirmAsync(_user, Embed, Dialogs))
         {
             return;
         }

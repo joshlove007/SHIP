@@ -6,6 +6,7 @@
 @inject SignInRedirect Redirect
 @inject FrameHost FrameHost
 @inject FrameAncestors Ancestors
+@inject DockHosts DockHosts
 
 @* The device's setting is followed only while the theme is System (nobody chose light or dark in the theme menu). *@
 <MudThemeProvider @ref="_themeProvider" Theme="ShipTheme.For(_branding.AccentColor)" IsDarkMode="_isDarkMode" IsDarkModeChanged="OnSystemDarkModeChangedAsync"
@@ -228,9 +229,11 @@
         Navigation.LocationChanged += OnLocationChanged;
         FrameHost.Start(Embed);
         FrameHost.Changed += OnFrameHostChanged;
+        DockHosts.Changed += OnFrameHostChanged;
     }
 
-    // A Dock welcome named the host: a page waiting on it may now wait for frame.js instead of offering SHIP's own window.
+    // A Dock welcome named the host, or the pairings changed: what this frame may show is decided again (a host that lost
+    // the console or the account pages loses them in this page at once).
     private void OnFrameHostChanged() => _ = InvokeAsync(StateHasChanged);
 
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => _ = InvokeAsync(StateHasChanged);
@@ -247,6 +250,7 @@
         Branding.Changed -= OnBrandingChanged;
         Navigation.LocationChanged -= OnLocationChanged;
         FrameHost.Changed -= OnFrameHostChanged;
+        DockHosts.Changed -= OnFrameHostChanged;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
