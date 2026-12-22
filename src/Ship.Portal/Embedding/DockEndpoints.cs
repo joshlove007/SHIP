@@ -44,7 +44,7 @@ internal static partial class DockEndpoints
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(ancestors);
-        return ancestors.AllowsFraming && string.Equals(request.Headers["Sec-Fetch-Dest"].ToString(), "iframe", StringComparison.OrdinalIgnoreCase);
+        return ancestors.AllowsFraming && FramePaths.IsNested(request);
     }
 
     /// <summary>SHIP's release version for the manifest and hello: the version alone, never build or commit details; null when unknown.</summary>
@@ -139,7 +139,7 @@ internal static partial class DockEndpoints
         ILogger<DockPairing> logger)
     {
         // The page can't be framed; an answer posted from a frame is refused too.
-        if (string.Equals(context.Request.Headers["Sec-Fetch-Dest"].ToString(), "iframe", StringComparison.OrdinalIgnoreCase) ||
+        if (FramePaths.IsNested(context.Request) ||
             DockPairingRequest.Read(marker, origin, name, returnUri, state, capabilities, out _) is not { } request)
         {
             return Results.BadRequest();

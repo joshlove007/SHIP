@@ -286,6 +286,24 @@
   };
 
   if (!framed) {
+    // Rendered as a top-level page but shown inside another (an <object> or <embed>, or a browser that doesn't say what
+    // it's loading): fail closed, with only a way to open SHIP in its own tab.
+    if (window.top !== window.self) {
+      root.dataset.shipUnframed = '1';
+      const notice = document.createElement('div');
+      notice.className = 'ship-unframed-notice';
+      const text = document.createElement('p');
+      text.textContent = "SHIP can't be shown here. Open it in its own tab.";
+      const link = document.createElement('a');
+      link.href = location.href;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = 'Open in a new tab';
+      notice.append(text, link);
+      document.body.append(notice);
+      return;
+    }
+
     topLevel();
     return;
   }

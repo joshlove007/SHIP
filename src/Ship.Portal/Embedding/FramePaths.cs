@@ -25,6 +25,31 @@ internal static class FramePaths
     /// <summary>What a host may never navigate a frame to (besides the password pages): sign-out, sign-in endpoints, pairing.</summary>
     private static readonly string[] NoHostNavigation = ["/auth", "/connect"];
 
+    /// <summary>
+    /// Whether a request is for a document nested in another page (an iframe, a frame, an object or an embed), from its
+    /// Sec-Fetch-Dest. All of them count: frame-ancestors lets a paired origin use any of them.
+    /// </summary>
+    public static bool IsNested(Microsoft.AspNetCore.Http.HttpRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return request.Headers["Sec-Fetch-Dest"].ToString().ToLowerInvariant() is "iframe" or "frame" or "object" or "embed";
+    }
+
+    /// <summary>The address without a quick action (<c>?do=</c>), or null when it has none.</summary>
+    public static string? WithoutAction(Microsoft.AspNetCore.Http.HttpRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(request.QueryString.Value);
+        if (!query.Keys.Any(key => key.Equals("do", StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        var kept = query.Where(pair => !pair.Key.Equals("do", StringComparison.OrdinalIgnoreCase))
+            .SelectMany(pair => pair.Value.Select(value => new KeyValuePair<string, string?>(pair.Key, value)));
+        return Microsoft.AspNetCore.Http.QueryString.Create(kept).Value is { Length: > 0 } rest ? request.Path + rest : request.Path.ToString();
+    }
+
     public static bool IsConsole(string path) => IsUnder(path, ConsoleAreas);
 
     public static bool IsTopLevelOnly(string path) =>

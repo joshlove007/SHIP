@@ -74,7 +74,7 @@ internal static class SecurityHeaders
         {
             var path = context.Request.Path.Value ?? "/";
             // A page a portal frames needs the current list of paired hosts, or the browser refuses it.
-            if (string.Equals(context.Request.Headers["Sec-Fetch-Dest"].ToString(), "iframe", StringComparison.OrdinalIgnoreCase))
+            if (FramePaths.IsNested(context.Request))
             {
                 await ancestors.EnsureFreshAsync(context.RequestAborted);
 
@@ -86,10 +86,25 @@ internal static class SecurityHeaders
                     context.Response.Redirect($"{DockRoutes.LauncherPath}?{DockRoutes.LauncherPageParameter}={Uri.EscapeDataString(page)}");
                     return;
                 }
+
+                // A host can point its frame anywhere, so a quick action (?do=) never opens by itself in one: the page
+                // loads without it. SHIP's own palette opens them inside the live page, which never comes through here.
+                if (HttpMethods.IsGet(context.Request.Method) && FramePaths.WithoutAction(context.Request) is { } plain)
+                {
+                    context.Response.Redirect(plain);
+                    return;
+                }
             }
 
             var headers = context.Response.Headers;
             var csp = ancestors.ContentSecurityPolicyFor(path);
+            // The approval page's form answers with a 303 to the host, and browsers hold redirects after a form post to
+            // form-action too, so that one (already checked) origin is added there.
+            if (path.StartsWith(DockRoutes.PairingPath, StringComparison.OrdinalIgnoreCase) &&
+                Ship.Core.Dock.DockOrigin.Parse(context.Request.Query[Ship.Core.Dock.DockProtocol.Pairing.HostOrigin].ToString()) is { } host)
+            {
+                csp = csp.Replace("form-action 'self';", $"form-action 'self' {host};", StringComparison.Ordinal);
+            }
             headers.ContentSecurityPolicy = csp;
             headers.XContentTypeOptions = "nosniff";
             headers["Referrer-Policy"] = "strict-origin-when-cross-origin";

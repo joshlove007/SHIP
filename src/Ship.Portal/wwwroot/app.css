@@ -5163,3 +5163,17 @@ html[data-ship-host-theme] .ship-framed-theme {
   color: var(--mud-palette-text-primary);
 }
 
+
+/* A page rendered for the top level but shown inside another page anyway (frame.js): only "Open in a new tab". */
+html[data-ship-unframed] body > :not(.ship-unframed-notice) {
+  display: none !important;
+}
+
+.ship-unframed-notice {
+  display: grid;
+  gap: .75rem;
+  justify-items: center;
+  padding: 3rem 1rem;
+  font: 1rem/1.5 system-ui, sans-serif;
+  text-align: center;
+}

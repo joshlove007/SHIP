@@ -65,6 +65,55 @@ public class DockPortalTests
         Assert.Equal(chromeless, page.Contains(":is(html[data-ship-host-theme=\"dark\"]){", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("object")]
+    [InlineData("embed")]
+    [InlineData("frame")]
+    public async Task Every_way_of_nesting_a_page_counts_as_framed(string destination)
+    {
+        using var factory = new PortalFactory(("Ship:Hosting:FrameAncestors:0", Configured));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/forgot-username", UriKind.Relative));
+        request.Headers.Add("Sec-Fetch-Dest", destination);
+        using var signIn = new HttpRequestMessage(HttpMethod.Get, new Uri("/signin", UriKind.Relative));
+        signIn.Headers.Add("Sec-Fetch-Dest", destination);
+
+        using var response = await client.SendAsync(request, Ct);
+        using var password = await client.SendAsync(signIn, Ct);
+
+        Assert.Contains("data-ship-framed-bar", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.StartsWith(DockRoutes.LauncherPath, password.Headers.Location?.OriginalString, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_quick_action_never_opens_by_itself_in_a_frame_a_host_pointed_at_it()
+    {
+        using var factory = new PortalFactory(("Ship:Hosting:FrameAncestors:0", Configured));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        const string user = "/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11";
+
+        using var framed = await GetAsync(client, user + "?tab=account&DO=unlock", framed: true);
+        using var top = await GetAsync(client, user + "?do=unlock");
+
+        Assert.Equal(HttpStatusCode.Redirect, framed.StatusCode);
+        Assert.Equal(user + "?tab=account", framed.Headers.Location?.OriginalString);
+        Assert.NotEqual(user + "?tab=account", top.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
+    public async Task The_pairing_page_lets_its_form_answer_only_to_the_host_that_asked()
+    {
+        using var factory = new PortalFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        using var asked = await GetAsync(client, PairingQuery());
+        using var forged = await GetAsync(client, PairingQuery(origin: "https://x.example; script-src *"));
+
+        Assert.Contains($"form-action 'self' {Host};", Csp(asked), StringComparison.Ordinal);
+        Assert.Contains("form-action 'self';", Csp(forged), StringComparison.Ordinal);
+        Assert.Equal("'none'", FrameAncestorsOf(asked));
+    }
+
     [Fact]
     public async Task Every_answer_sends_the_isolation_headers_and_only_the_manifest_and_its_icons_are_shared_with_the_site()
     {

@@ -53,6 +53,8 @@ public class DockScriptTests
             documentElement: { dataset: Object.assign(framed ? { shipEmbed: 'framed' } : {}, dataset) },
             querySelector: (selector) => selector === '[data-ship-framed-bar]' ? barElement : (elements[selector] || null),
             addEventListener: (type, handler) => { (docListeners[type] ||= []).push(handler); },
+            body: { children: [], append(...nodes) { this.children.push(...nodes); } },
+            createElement: (tag) => ({ tag, children: [], append(...nodes) { this.children.push(...nodes); } }),
           };
           const window = {
             name: '', closed: false, opened: [], blazor: [],
@@ -65,7 +67,7 @@ public class DockScriptTests
             Blazor: { navigateTo: (path) => window.blazor.push(path) },
           };
           window.parent = framed ? parent : window;
-          window.top = framed ? (top || {}) : window;
+          window.top = top || (framed ? {} : window);
           window.self = window;
           class MutationObserver { constructor(callback) { this.callback = callback; observers.push(this); } observe() {} disconnect() {} }
           const observers = [];
@@ -348,6 +350,20 @@ public class DockScriptTests
             const third = docked({ pathname: '/in-own-window', elements: { 'a[data-ship-popup]': { dataset: { shipPopup: '/' } } } });
             makePage({ framed: false, pathname: '/password', elements: { '[data-ship-popup-done]': { dataset: { shipPopupDone: 'done' } } } });
             assert.strictEqual(third.location.assigned, null);
+            """);
+    }
+
+    [Fact]
+    public void A_page_rendered_for_the_top_level_but_shown_inside_another_shows_only_open_in_a_new_tab()
+    {
+        RunInNode(Page + """
+            const page = makePage({ framed: false, top: {} });
+            assert.strictEqual(page.document.documentElement.dataset.shipUnframed, '1');
+            const [notice] = page.document.body.children;
+            assert.strictEqual(notice.className, 'ship-unframed-notice');
+            assert.strictEqual(notice.children[1].textContent, 'Open in a new tab');
+            assert.strictEqual(notice.children[1].target, '_blank');
+            assert.strictEqual(page.posted.length, 0, 'and it says nothing to the page around it');
             """);
     }
 
