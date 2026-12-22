@@ -45,6 +45,9 @@ internal static class ShipAuthentication
 {
     public const string SignInPath = "/signin";
 
+    /// <summary>The session cookie's name; <c>__Host-ship.session</c> over https (see <see cref="Hosting.HostCookies"/>).</summary>
+    public const string SessionCookie = "ship.session";
+
     /// <param name="dataPath">The portal's data folder, where the list of signed-in sessions is kept (<see cref="SessionStore"/>).</param>
     public static void AddShipAuthentication(this WebApplicationBuilder builder, string dataPath)
     {
@@ -62,12 +65,13 @@ internal static class ShipAuthentication
         builder.Services.AddScoped<CircuitHandler, SessionActivityCircuitHandler>();
         builder.Services.AddScoped<CircuitHandler, SignInRedirectCircuitHandler>();
         builder.Services.AddHttpContextAccessor();
+        builder.Services.Configure<AntiforgeryOptions>(options => options.Cookie.Name = Hosting.HostCookies.Antiforgery);
         builder.Services.AddScoped<ClientAddress>();
         builder.Services.AddScoped<CircuitHandler, ClientAddressCircuitHandler>();
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
             .AddCookie(options =>
             {
-                options.Cookie.Name = "ship.session";
+                options.Cookie.Name = SessionCookie;
                 options.Cookie.HttpOnly = true;
                 // Lax still works inside an Organizr tab on the same site (for example homepage.example.com and
                 // passwords.example.com), while blocking cross-site use.

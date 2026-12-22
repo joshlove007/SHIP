@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Ship.Channel;
 using Ship.Portal.Broker;
@@ -25,9 +26,9 @@ internal static class EntraPortalErrors
 }
 
 /// <summary>
-/// The browser side of "Sign in with Microsoft": an OpenID Connect authorization code flow with PKCE. <c>/auth/entra/start</c>
-/// sends the browser to Microsoft with a state, a nonce derived from the portal session it will become, and a code
-/// challenge, all remembered in a short-lived encrypted cookie; <c>/auth/entra/callback</c> checks the state, redeems the
+/// The browser side of "Sign in with Microsoft": an OpenID Connect authorization code flow with PKCE. A form post to
+/// <c>/auth/entra/start</c> sends the browser to Microsoft with a state, a nonce derived from the portal session it will
+/// become, and a code challenge, all remembered in a short-lived encrypted cookie; <c>/auth/entra/callback</c> checks the state, redeems the
 /// code and hands the ID token to the broker, which decides whether and as whom the person is signed in.
 /// </summary>
 internal static partial class EntraSignInEndpoints
@@ -54,12 +55,16 @@ internal static partial class EntraSignInEndpoints
         builder.Services.AddSingleton<EntraTokenClient>();
         builder.Services.AddSingleton(services => new EntraClientCertificate(PrivateDirectory.Ensure(keys), services.GetRequiredService<TimeProvider>()));
         builder.Services.AddHttpClient(EntraTokenClient.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15));
-        builder.Services.AddSingleton<ISettingsPanel, EntraSettingsPanel>();
+        // Scoped: its Create certificate asks the broker as the signed-in admin (AdminClient), within their connection.
+        builder.Services.AddScoped<ISettingsPanel, EntraSettingsPanel>();
     }
 
     public static void MapShipEntraSignIn(this WebApplication app)
     {
-        app.MapGet(StartPath, StartAsync);
+        // A form post with antiforgery (Dock §12.3: a GET never changes anything, and starting writes the flow cookie, which
+        // would end a sign-in under way in another window). The address alone just shows the sign-in page.
+        app.MapPost(StartPath, StartAsync);
+        app.MapGet(StartPath, (string? returnUrl) => Results.LocalRedirect(SignInPageFor(ShipAuthentication.SafeReturnUrl(returnUrl))));
         app.MapGet(CallbackPath, CallbackAsync);
         app.MapGet(CertificatePath, DownloadCertificateAsync).RequireAuthorization();
     }
@@ -72,8 +77,17 @@ internal static partial class EntraSignInEndpoints
         return (options.GetPublicBaseUrl() ?? $"{request.Scheme}://{request.Host}{request.PathBase}") + CallbackPath;
     }
 
+    private static string SignInPageFor(string returnUrl) =>
+        returnUrl == "/" ? ShipAuthentication.SignInPath : $"{ShipAuthentication.SignInPath}?returnUrl={Uri.EscapeDataString(returnUrl)}";
+
+
     private static async Task<IResult> StartAsync(
-        HttpContext context, string? returnUrl, string? reauth, EntraSignInClient entra, IDataProtectionProvider protection, IOptions<EntraSignInOptions> options)
+        HttpContext context,
+        [FromForm] string? returnUrl,
+        [FromForm] string? reauth,
+        EntraSignInClient entra,
+        IDataProtectionProvider protection,
+        IOptions<EntraSignInOptions> options)
     {
         var target = ShipAuthentication.SafeReturnUrl(returnUrl);
         var settings = await entra.GetSettingsAsync(context.RequestAborted);
@@ -106,7 +120,33 @@ internal static partial class EntraSignInEndpoints
             query["max_age"] = "0";
         }
 
-        return Results.Redirect(EntraTokenClient.AuthorizeEndpoint(tenantId) + QueryString.Create(query));
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Content(OnToMicrosoft(EntraTokenClient.AuthorizeEndpoint(tenantId) + QueryString.Create(query)), "text/html; charset=utf-8");
+    }
+
+    /// <summary>
+    /// The answer to the form post: a page that goes on to Microsoft by itself, not a redirect. Browsers hold a redirect after
+    /// a form post to the posting page's CSP form-action, which stays SHIP alone (Dock §13.3), and a page reached through
+    /// Blazor's enhanced navigation even keeps an earlier page's policy. No script: a refresh, and a link in case it doesn't go.
+    /// </summary>
+    private static string OnToMicrosoft(string authorizeUrl)
+    {
+        var url = System.Text.Encodings.Web.HtmlEncoder.Default.Encode(authorizeUrl);
+        return $"""
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+                <meta charset="utf-8" />
+                <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+                <meta name="color-scheme" content="light dark" />
+                <meta http-equiv="refresh" content="0;url={url}" />
+                <title>Sign in with Microsoft</title>
+            </head>
+            <body>
+                <p>Taking you to Microsoft to sign in. If nothing happens, <a href="{url}">continue to Microsoft</a>.</p>
+            </body>
+            </html>
+            """;
     }
 
     private static async Task<IResult> CallbackAsync(
@@ -119,12 +159,15 @@ internal static partial class EntraSignInEndpoints
         ILogger<EntraTokenClient> logger)
     {
         var flow = ReadFlow(context, protection);
-        context.Response.Cookies.Delete(FlowCookie, FlowCookieOptions(context));
         var query = context.Request.Query;
         if (flow is null || !FixedTimeEquals(query["state"].ToString(), flow.State))
         {
+            // Changes nothing: another page pointing a frame or an image here mustn't end a sign-in under way (Dock §12.3).
             return Results.LocalRedirect(ShipAuthentication.SignInPage(EntraPortalErrors.Expired, flow?.ReturnUrl ?? "/"));
         }
+
+        // Only Microsoft's answer to this flow uses it up, whatever comes of it.
+        context.Response.Cookies.Delete(FlowCookie, FlowCookieOptions(context));
 
         if (query["error"].ToString() is { Length: > 0 } error)
         {
@@ -174,8 +217,11 @@ internal static partial class EntraSignInEndpoints
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
+        // Never made here: a GET changes nothing. An admin creates it in Settings › Sign in with Microsoft.
         context.Response.Headers.CacheControl = "no-store";
-        return Results.File(certificate.ExportPublicCertificate(), "application/pkix-cert", CertificateFileName);
+        return certificate.ExportPublicCertificate() is { } bytes
+            ? Results.File(bytes, "application/pkix-cert", CertificateFileName)
+            : Results.NotFound();
     }
 
     private static Flow? ReadFlow(HttpContext context, IDataProtectionProvider protection)
@@ -201,7 +247,8 @@ internal static partial class EntraSignInEndpoints
     private static ITimeLimitedDataProtector Protector(IDataProtectionProvider protection) =>
         protection.CreateProtector(ProtectorPurpose).ToTimeLimitedDataProtector();
 
-    // Lax: Microsoft sends the browser back with a top-level GET, which Lax cookies come along with.
+    // Lax: Microsoft sends the browser back with a top-level GET, which Lax cookies come along with. Over https the cookie is
+    // __Host-ship.entra, and the prefix needs Path=/ (HostCookies sets that).
     private static CookieOptions FlowCookieOptions(HttpContext context) => new()
     {
         Path = FlowCookiePath,

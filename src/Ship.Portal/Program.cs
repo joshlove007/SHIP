@@ -99,7 +99,9 @@ app.UseShipChannelPortIsolation(channel);
 proxyTrust.UsePeerCapture(app, app.Services.GetRequiredService<ILoggerFactory>().CreateLogger<ProxyTrust>());
 app.UseForwardedHeaders();
 // Every cookie SHIP sets is Secure over https (behind the proxy too, from X-Forwarded-Proto or an https PublicUrl's host) and at least SameSite=Lax.
+// Secure session and sign-in cookies carry the __Host- prefix, taken off again on the way in (HostCookies).
 app.UseCookiePolicy(hosting.GetCookiePolicy());
+app.UseShipHostCookies(hosting);
 app.UseShipHostRedirects(hosting);
 if (!app.Environment.IsDevelopment())
 {
