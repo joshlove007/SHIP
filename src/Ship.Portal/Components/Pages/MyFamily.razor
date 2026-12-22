@@ -125,6 +125,10 @@
                             <MudLink Href="@AdminText.SignInAgainUrl(Navigation)">Sign in again</MudLink> and come back here.
                         </MudAlert>
                     }
+                    else if (Embed?.Framed == true)
+                    {
+                        <OwnWindowNote />
+                    }
                     else
                     {
                         <form @onsubmit="() => SetPasswordAsync(kid)" @onsubmit:preventDefault="true">

@@ -11,9 +11,10 @@ internal static class FramePaths
 
     /// <summary>
     /// Pages that always open top-level, whatever the host may do: Settings (saves), the setup wizard, BitLocker key search,
-    /// delegation, and pairing itself.
+    /// delegation, pairing itself, and pages that take a password for someone else (a new or copied user, a kid's account,
+    /// an import).
     /// </summary>
-    private static readonly string[] TopLevelAreas = ["/settings", "/setup", "/admin/computers/bitlocker", "/connect"];
+    private static readonly string[] TopLevelAreas = ["/settings", "/setup", "/admin/computers/bitlocker", "/connect", "/admin/new", "/admin/import", "/admin/family"];
 
     /// <summary>
     /// Pages that take a password: in a frame they offer to continue in SHIP's own window instead, so a password is never
@@ -27,7 +28,9 @@ internal static class FramePaths
     public static bool IsConsole(string path) => IsUnder(path, ConsoleAreas);
 
     public static bool IsTopLevelOnly(string path) =>
-        IsUnder(path, TopLevelAreas) || (IsUnder(path, ["/admin/objects"]) && Bare(path).EndsWith("/delegate", StringComparison.OrdinalIgnoreCase));
+        IsUnder(path, TopLevelAreas) ||
+        (IsUnder(path, ["/admin/objects"]) && Bare(path).EndsWith("/delegate", StringComparison.OrdinalIgnoreCase)) ||
+        (IsUnder(path, ["/admin/users"]) && Bare(path).EndsWith("/copy", StringComparison.OrdinalIgnoreCase));
 
     public static bool TakesPassword(string path) => IsUnder(path, PasswordAreas);
 

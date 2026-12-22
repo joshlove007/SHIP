@@ -51,7 +51,7 @@
   // Pages a host may never send the frame to (FramePaths on the server): pages that take a password, pages that only open
   // top-level, sign-in endpoints and sign-out, pairing, and quick actions (?do=).
   const PASSWORD_AREAS = ['/signin', '/password', '/forgot', '/register', '/set-password'];
-  const TOP_LEVEL_AREAS = ['/settings', '/setup', '/admin/computers/bitlocker', '/connect', '/auth'];
+  const TOP_LEVEL_AREAS = ['/settings', '/setup', '/admin/computers/bitlocker', '/connect', '/auth', '/admin/new', '/admin/import', '/admin/family'];
   const under = (path, area) => path === area || path.startsWith(`${area}/`);
   const refusesNavigation = (path) => {
     const resolved = localPath(path);
@@ -69,6 +69,7 @@
 
     return [...PASSWORD_AREAS, ...TOP_LEVEL_AREAS].some((area) => under(bare, area)) ||
       (under(bare, '/admin/objects') && bare.endsWith('/delegate')) ||
+      (under(bare, '/admin/users') && bare.endsWith('/copy')) ||
       [...url.searchParams.keys()].some((key) => key.toLowerCase() === 'do');
   };
 

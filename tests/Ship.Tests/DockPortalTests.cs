@@ -352,6 +352,22 @@ public class DockPortalTests
     }
 
     [Fact]
+    public async Task A_host_the_back_link_cannot_use_still_pairs_and_is_sent_back()
+    {
+        var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        using var browser = await SignInAsync(portal);
+        const string local = "http://127.0.0.1:5862";
+
+        using var answer = await AnswerAsync(browser, PairingQuery(local, local + "/cb"), DockRoutes.Allow, "theme");
+
+        Assert.Equal(HttpStatusCode.SeeOther, answer.StatusCode);
+        Assert.Equal($"{local}/cb?state=s7ate_value-123&result=allowed&capabilities=theme", answer.Headers.Location?.OriginalString);
+        Assert.Null(portal.Factory.Services.GetRequiredService<Ship.Portal.Settings.BrandingStore>().Current.HomePortalUrl);
+        Assert.Contains(local, file.Read(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Cancel_sends_the_state_back_denied_and_pairs_nothing()
     {
         var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
@@ -439,6 +455,9 @@ public class DockPortalTests
     [InlineData("/admin/objects/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11/delegate", true)]
     [InlineData("/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?do=reset", true)]
     [InlineData("/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?%64o=unlock", true)]
+    [InlineData("/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11/copy", true)]
+    [InlineData("/admin/new/user", true)]
+    [InlineData("/admin/family", true)]
     [InlineData("/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11", false)]
     [InlineData("/me", false)]
     [InlineData("/people?q=ann", false)]

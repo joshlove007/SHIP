@@ -2649,7 +2649,7 @@ Each host:
 
 Whatever a host may do, these always open in SHIP's own window: every page that takes a password (sign-in and its steps,
 change, forgotten and set password, registration), resetting someone else's password, showing LAPS passwords and BitLocker
-keys, Delegate control, Settings and the setup wizard. A section that breaks its rules (a hand edit) pairs nothing: framing
+keys, Delegate control, creating, copying or importing users, kids' accounts, Settings and the setup wizard. A section that breaks its rules (a hand edit) pairs nothing: framing
 only ever gets narrower.
 ### EntraSignIn: sign in with Microsoft
 

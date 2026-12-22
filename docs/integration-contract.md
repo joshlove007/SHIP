@@ -82,7 +82,7 @@ What a host may rely on besides the protocol itself:
   registration) and pairing send `frame-ancestors 'none'` and `X-Frame-Options: DENY`. A frame asking for one gets a button
   that opens it in a popup at SHIP's own address; the popup tells the frame on a `BroadcastChannel` when it's done.
 - **Console:** the admin console and the helpdesk only for hosts allowed it at pairing, within `Ship__Hosting__FrameScope`.
-  Settings, the setup wizard, Delegate control, BitLocker key search, resetting someone else's password and revealing
+  Settings, the setup wizard, Delegate control, BitLocker key search, creating, copying or importing users, kids' accounts, resetting someone else's password and revealing
   LAPS or BitLocker secrets always open in SHIP's own window.
 - **Iframe:** the protocol's third-party sandbox set plus SHIP's `embed.sandbox` (`allow-downloads`, `allow-modals`), and
   `allow="clipboard-write; publickey-credentials-get"`.

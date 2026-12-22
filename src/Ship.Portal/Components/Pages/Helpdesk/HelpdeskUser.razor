@@ -192,6 +192,12 @@ else
                     }
                     else if (_resetting && card.Reset is { } reset && Action(card, HelpdeskAction.ResetPassword) is { Allowed: true } resetState)
                     {
+                        @if (Embed?.Framed == true)
+                        {
+                            <OwnWindowNote />
+                        }
+                        else
+                        {
                         <form @onsubmit="ResetAsync">
                             <MudText Typo="Typo.subtitle2" HtmlTag="h3" Class="mb-1">Reset password</MudText>
                             <MudRadioGroup T="HelpdeskResetMode" Value="_mode" ValueChanged="OnModeChanged" Disabled="_busy">
@@ -257,6 +263,7 @@ else
                                 </MudButton>
                             </MudStack>
                         </form>
+                        }
                     }
                     else
                     {

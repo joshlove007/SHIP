@@ -55,7 +55,9 @@ keeps everything that matters out of the frame:
   SHIP's own address. When you finish there, the tab carries on by itself (or press **Finished? Reload**). So a password
   box *inside* the portal is always a fake.
 - **Sensitive actions** open in SHIP's own tab even where the console is allowed: resetting someone else's password,
-  showing a LAPS password or a BitLocker key, Delegate control, Settings and the setup wizard.
+  showing a LAPS password or a BitLocker key, Delegate control, creating, copying or importing users, kids' accounts,
+  Settings and the setup wizard. Where the console page itself is allowed, setting a password for someone else (the
+  helpdesk, My family) says to open SHIP in a new tab instead of showing the password box.
 - **Pairing** itself is never framed.
 
 Passkeys (planned) make sign-in phishing-resistant on top of this; the iframe's `allow` already lists

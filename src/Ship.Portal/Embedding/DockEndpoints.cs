@@ -187,7 +187,8 @@ internal static partial class DockEndpoints
         }
 
         // The first portal paired becomes the "Back to …" link too; one an admin already chose stays.
-        if (branding.Current.HomePortalUrl is null)
+        // Only an address the link may use (never loopback, for example a test host on the same machine); the pairing stands either way.
+        if (branding.Current.HomePortalUrl is null && BrandingStore.HomePortalProblem(request.Origin + "/", request.Name) is null)
         {
             branding.SaveHomePortal(request.Origin + "/", request.Name.Length > 0 ? request.Name : null);
         }
