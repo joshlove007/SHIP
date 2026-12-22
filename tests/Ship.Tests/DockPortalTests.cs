@@ -547,6 +547,13 @@ public class DockPortalTests
     }
 
     [Theory]
+    [InlineData("Home\tPort\r\nHub", "Home Port Hub")]
+    [InlineData("Home\vPort\fHub\u0085X", "HomePortHubX")]
+    [InlineData("Home\u0000\u007FPort", "HomePort")]
+    public void Names_follow_the_dock_text_rule(string text, string expected) =>
+        Assert.Equal(expected, DockPairingRequest.Clean(text));
+
+    [Theory]
     [InlineData("/signin", true)]
     [InlineData("/Sign%69n?returnUrl=/", true)]
     [InlineData("/password", true)]
