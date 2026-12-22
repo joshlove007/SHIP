@@ -102,15 +102,22 @@ public static class AppTileUrl
         return IPAddress.TryParse(uri.IdnHost.Trim('[', ']'), out var literal) && IsPrivateAddress(literal, sharedAddressSpace: false);
     }
 
-    /// <summary>localhost, *.localhost or a loopback address: wherever the link is opened, it would point at that device itself.</summary>
+    /// <summary>
+    /// localhost, *.localhost, a loopback address or the unspecified address (0.0.0.0, ::), which some browsers also send to
+    /// the device itself: wherever the link is opened, it would point at that device. A trailing dot, which browsers drop,
+    /// doesn't hide one.
+    /// </summary>
     public static bool IsLoopback(Uri uri)
     {
         ArgumentNullException.ThrowIfNull(uri);
-        var host = uri.IdnHost.Trim('[', ']');
-        return IPAddress.TryParse(host, out var literal)
-            ? IPAddress.IsLoopback(NetworkRanges.Normalize(literal))
-            : string.Equals(host.TrimEnd('.'), "localhost", StringComparison.OrdinalIgnoreCase) ||
-              host.TrimEnd('.').EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
+        var host = uri.IdnHost.Trim('[', ']').TrimEnd('.');
+        if (IPAddress.TryParse(host, out var literal))
+        {
+            var address = NetworkRanges.Normalize(literal);
+            return IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any);
+        }
+
+        return string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsPrivateAddress(IPAddress address, bool sharedAddressSpace)
