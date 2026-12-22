@@ -269,6 +269,8 @@ public class ThemeAndSafetyTests
         Assert.NotNull(BrandingStore.HomePortalProblem("https://home.example.test", "Lovelace\nHome"));
         Assert.NotNull(BrandingStore.HomePortalProblem("https://home.example.test", new string('a', 41)));
         Assert.NotNull(BrandingStore.HomePortalProblem("https://home.example.test/" + new string('a', 2048), null));
+        // 1,000 characters typed, but each is six once escaped, and the escaped form is what's saved and shown.
+        Assert.NotNull(BrandingStore.HomePortalProblem("https://home.example.test/" + new string('\u00e9', 1000), null));
         Assert.Null(store.Current.HomePortal);
 
         store.Save("SHIP", null, null, " https://Home.Example.test ", "  ");

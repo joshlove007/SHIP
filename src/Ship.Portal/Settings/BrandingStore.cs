@@ -152,6 +152,12 @@ internal sealed partial class BrandingStore
             return "Enter the home portal's full address, for example https://home.example.com.";
         }
 
+        // What's saved and shown is the escaped form, which can be much longer than what was typed.
+        if (uri.AbsoluteUri.Length > PortalBranding.MaxHomePortalUrlLength)
+        {
+            return $"Keep the home portal's address to {PortalBranding.MaxHomePortalUrlLength} characters.";
+        }
+
         if (AppTileUrl.IsLoopback(uri))
         {
             return "This address points at the device the link is opened on. Use the home portal's own address.";

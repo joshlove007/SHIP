@@ -137,9 +137,23 @@ public partial class IntegrationContractTests : IDisposable
         var contract = File.ReadAllText(Path.Combine(directory.FullName, "docs", "integration-contract.md"));
 
         Assert.Contains("Contract version 1", contract, StringComparison.Ordinal);
-        foreach (var item in DocumentedNames.Concat(SignInMethods).Concat(Outcomes).Concat(RecoveryMethods))
+        foreach (var item in DocumentedNames)
         {
             Assert.Contains(item, contract, StringComparison.Ordinal);
+        }
+
+        // Each metric's row in the table names every label value, in backticks.
+        AssertRow(contract, "ship_sign_ins_total", [.. SignInMethods, .. Outcomes]);
+        AssertRow(contract, "ship_recoveries_total", [.. RecoveryMethods, .. Outcomes]);
+        AssertRow(contract, "ship_recovery_resets_total", ResetOutcomes);
+    }
+
+    private static void AssertRow(string contract, string metric, string[] values)
+    {
+        var row = Assert.Single(contract.Split('\n'), line => line.StartsWith($"| `{metric}` |", StringComparison.Ordinal));
+        foreach (var value in values)
+        {
+            Assert.Contains($"`{value}`", row, StringComparison.Ordinal);
         }
     }
 
