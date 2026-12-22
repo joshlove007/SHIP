@@ -146,12 +146,15 @@ internal static partial class EntraSignInEndpoints
         ILogger<EntraTokenClient> logger)
     {
         var flow = ReadFlow(context, protection);
-        context.Response.Cookies.Delete(FlowCookie, FlowCookieOptions(context));
         var query = context.Request.Query;
         if (flow is null || !FixedTimeEquals(query["state"].ToString(), flow.State))
         {
+            // Changes nothing: another page pointing a frame or an image here mustn't end a sign-in under way (Dock §12.3).
             return Results.LocalRedirect(ShipAuthentication.SignInPage(EntraPortalErrors.Expired, flow?.ReturnUrl ?? "/"));
         }
+
+        // Only Microsoft's answer to this flow uses it up, whatever comes of it.
+        context.Response.Cookies.Delete(FlowCookie, FlowCookieOptions(context));
 
         if (query["error"].ToString() is { Length: > 0 } error)
         {

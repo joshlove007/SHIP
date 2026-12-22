@@ -196,7 +196,7 @@ public sealed class EntraSignInPortalTests : IDisposable
     }
 
     [Fact]
-    public async Task A_callback_with_the_wrong_state_or_from_another_browser_is_refused_before_the_code_is_used()
+    public async Task A_callback_with_the_wrong_state_or_from_another_browser_is_refused_and_changes_nothing()
     {
         await using var portal = await StartAsync();
         using var browser = portal.CreateBrowser();
@@ -207,13 +207,21 @@ public sealed class EntraSignInPortalTests : IDisposable
 
         using var elsewhere = await CallbackAsync(otherBrowser, $"?code={code}&state={state}");
         using var wrongState = await CallbackAsync(browser, $"?code={code}&state=forged");
-        using var replayed = await CallbackAsync(browser, $"?code={code}&state={state}");
+        // What another page pointing an image or a frame at the address does.
+        using var bare = await CallbackAsync(browser, string.Empty);
 
         Assert.Equal("/signin?error=entra_expired", elsewhere.Headers.Location?.OriginalString);
         Assert.Equal("/signin?error=entra_expired&returnUrl=%2Fme", wrongState.Headers.Location?.OriginalString);
-        // A callback ends the browser's pending sign-in whatever happens, so the right state can't be tried after a wrong one.
-        Assert.Equal("/signin?error=entra_expired", replayed.Headers.Location?.OriginalString);
+        Assert.Equal("/signin?error=entra_expired&returnUrl=%2Fme", bare.Headers.Location?.OriginalString);
         Assert.Empty(_server.TokenRequests);
+
+        // The sign-in under way still finishes, once; its flow is used up then.
+        using var finished = await CallbackAsync(browser, $"?code={code}&state={state}");
+        using var replayed = await CallbackAsync(browser, $"?code={code}&state={state}");
+
+        Assert.Equal("/me", finished.Headers.Location?.OriginalString);
+        Assert.Equal("/signin?error=entra_expired", replayed.Headers.Location?.OriginalString);
+        Assert.Single(_server.TokenRequests);
     }
 
     [Fact]
