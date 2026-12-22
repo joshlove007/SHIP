@@ -145,6 +145,7 @@ public class AppTilesTests
     [InlineData("https://jelly fin.example.com", true, "Enter the app's address")]
     [InlineData("https://jellyfin.example.com/\tpath", true, "Enter the app's address")]
     [InlineData("ftp://files.example.com", true, "Enter the app's address")]
+    [InlineData("https://[::1%11]/", true, "Enter the app's address")]
     [InlineData("https://jelly\u200Dfin.example.com", true, "Enter the app's address")]
     public void Tile_links_are_https_or_plain_http_on_the_home_network_only(string url, bool allowPrivateNetwork, string? problem)
     {

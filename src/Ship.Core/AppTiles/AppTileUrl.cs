@@ -37,12 +37,13 @@ public static class AppTileUrl
         return uri;
     }
 
-    // Some hosts Uri accepts (a zero-width joiner, "⒈") have no IDN form, and reading it later would throw.
+    // Some hosts Uri accepts (a zero-width joiner, "⒈") have no IDN form, and reading it later would throw. An IPv6 zone
+    // (https://[::1%11]/) means nothing in a link, and the address the browser gets drops it, so it could hide loopback.
     private static bool HasIdnHost(Uri uri)
     {
         try
         {
-            return !string.IsNullOrEmpty(uri.IdnHost);
+            return !string.IsNullOrEmpty(uri.IdnHost) && !uri.IdnHost.Contains('%', StringComparison.Ordinal);
         }
         catch (UriFormatException)
         {

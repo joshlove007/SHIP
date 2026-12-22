@@ -243,6 +243,8 @@ public class ThemeAndSafetyTests
     [InlineData("JavaScript://home.example.test/%0Aalert(1)", "full address")]
     [InlineData("data:text/html,hi", "full address")]
     [InlineData("//home.example.test", "full address")]
+    [InlineData("https://[::1%11]/", "full address")]
+    [InlineData("https://[::%2511]/", "full address")]
     [InlineData("https://home.ex\u200Dample.test/", "full address")]
     [InlineData("https://a\u2488.example.test/", "full address")]
     [InlineData("home.example.test", "full address")]
