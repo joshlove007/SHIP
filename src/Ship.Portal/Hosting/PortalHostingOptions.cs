@@ -39,13 +39,24 @@ public sealed class PortalHostingOptions
     public IDictionary<string, string> HostRedirects { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Secure cookies: always when <see cref="PublicUrl"/> is https (so TLS ending at the reverse proxy can't leave them off),
-    /// otherwise whenever the request came in over https (as the proxy's X-Forwarded-Proto says, from a trusted proxy).
+    /// Every cookie SHIP sets is Secure when the request came in over https (as a trusted proxy's X-Forwarded-Proto says),
+    /// and also whenever it's for <see cref="PublicUrl"/>'s host when that's https, so TLS ending at the reverse proxy can't
+    /// leave them off. Plain http to another address (the LAN IP while the proxy is down) keeps working. At least SameSite=Lax.
     /// </summary>
-    internal Microsoft.AspNetCore.Http.CookieSecurePolicy GetCookieSecurePolicy() =>
-        Uri.TryCreate(PublicUrl, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps
-            ? Microsoft.AspNetCore.Http.CookieSecurePolicy.Always
-            : Microsoft.AspNetCore.Http.CookieSecurePolicy.SameAsRequest;
+    internal Microsoft.AspNetCore.Builder.CookiePolicyOptions GetCookiePolicy()
+    {
+        var publicHost = Uri.TryCreate(PublicUrl, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps ? url.Host : null;
+        return new Microsoft.AspNetCore.Builder.CookiePolicyOptions
+        {
+            Secure = Microsoft.AspNetCore.Http.CookieSecurePolicy.SameAsRequest,
+            MinimumSameSitePolicy = Microsoft.AspNetCore.Http.SameSiteMode.Lax,
+            OnAppendCookie = cookie => cookie.CookieOptions.Secure |= IsPublicHost(cookie.Context, publicHost),
+            OnDeleteCookie = cookie => cookie.CookieOptions.Secure |= IsPublicHost(cookie.Context, publicHost),
+        };
+    }
+
+    private static bool IsPublicHost(Microsoft.AspNetCore.Http.HttpContext context, string? publicHost) =>
+        publicHost is not null && string.Equals(context.Request.Host.Host, publicHost, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Plain HTTP port for the website, behind the reverse proxy.</summary>
     public int HttpPort { get; set; } = 8080;

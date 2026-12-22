@@ -97,8 +97,8 @@ _ = app.Services.GetRequiredService<SetupCodeService>();
 app.UseShipChannelPortIsolation(channel);
 proxyTrust.UsePeerCapture(app, app.Services.GetRequiredService<ILoggerFactory>().CreateLogger<ProxyTrust>());
 app.UseForwardedHeaders();
-// Every cookie SHIP sets is Secure over https (behind the proxy too, from X-Forwarded-Proto or an https PublicUrl) and at least SameSite=Lax.
-app.UseCookiePolicy(new CookiePolicyOptions { Secure = hosting.GetCookieSecurePolicy(), MinimumSameSitePolicy = SameSiteMode.Lax });
+// Every cookie SHIP sets is Secure over https (behind the proxy too, from X-Forwarded-Proto or an https PublicUrl's host) and at least SameSite=Lax.
+app.UseCookiePolicy(hosting.GetCookiePolicy());
 app.UseShipHostRedirects(hosting);
 if (!app.Environment.IsDevelopment())
 {

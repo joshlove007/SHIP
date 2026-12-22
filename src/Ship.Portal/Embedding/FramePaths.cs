@@ -47,7 +47,9 @@ internal static class FramePaths
 
         var kept = query.Where(pair => !pair.Key.Equals("do", StringComparison.OrdinalIgnoreCase))
             .SelectMany(pair => pair.Value.Select(value => new KeyValuePair<string, string?>(pair.Key, value)));
-        return Microsoft.AspNetCore.Http.QueryString.Create(kept).Value is { Length: > 0 } rest ? request.Path + rest : request.Path.ToString();
+        // Only ever a path on SHIP (//evil.example/x?do=1 must not become a redirect elsewhere), still encoded as it came.
+        var rest = Microsoft.AspNetCore.Http.QueryString.Create(kept).Value ?? string.Empty;
+        return Auth.ShipAuthentication.SafeReturnUrl(request.Path.ToUriComponent() + rest);
     }
 
     public static bool IsConsole(string path) => IsUnder(path, ConsoleAreas);

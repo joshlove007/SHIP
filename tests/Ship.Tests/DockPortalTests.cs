@@ -98,6 +98,13 @@ public class DockPortalTests
         Assert.Equal(HttpStatusCode.Redirect, framed.StatusCode);
         Assert.Equal(user + "?tab=account", framed.Headers.Location?.OriginalString);
         Assert.NotEqual(user + "?tab=account", top.Headers.Location?.OriginalString);
+
+        // Never a way off SHIP.
+        using var offSiteRequest = new HttpRequestMessage(HttpMethod.Get, new Uri("http://localhost//evil.example/x?do=1"));
+        offSiteRequest.Headers.Add("Sec-Fetch-Dest", "iframe");
+        using var offSite = await client.SendAsync(offSiteRequest, Ct);
+        Assert.Equal("//evil.example/x", offSiteRequest.RequestUri!.AbsolutePath);
+        Assert.Equal("/", offSite.Headers.Location?.OriginalString);
     }
 
     [Fact]
@@ -208,17 +215,19 @@ public class DockPortalTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Every_cookie_is_secure_over_https_and_always_with_an_https_public_address_behind_the_proxy(bool publicUrl)
+    [InlineData(false, "https://localhost", true)]
+    [InlineData(true, "http://ship.example.com", true)]
+    [InlineData(true, "http://192.168.1.10", false)]
+    public async Task Every_cookie_is_secure_over_https_and_for_an_https_public_address_behind_the_proxy(bool publicUrl, string address, bool secure)
     {
-        // Behind the reverse proxy the request reaches SHIP over plain http; an https PublicUrl still makes every cookie Secure.
+        // Behind the reverse proxy the request reaches SHIP over plain http; for an https PublicUrl's host every cookie is
+        // still Secure. Plain http to the LAN address (the proxy is down) keeps working.
         await using var portal = await PortalWithBroker.StartAsync(factory: publicUrl ? new PortalFactory(("Ship:Hosting:PublicUrl", "https://ship.example.com")) : new PortalFactory());
         using var browser = portal.Factory.CreateClient(new WebApplicationFactoryClientOptions
         {
             AllowAutoRedirect = false,
             HandleCookies = false,
-            BaseAddress = new Uri(publicUrl ? "http://localhost" : "https://localhost"),
+            BaseAddress = new Uri(address),
         });
 
         using var page = await GetAsync(browser, "/signin");
@@ -253,7 +262,7 @@ public class DockPortalTests
         Assert.All(cookies, cookie =>
         {
             var attributes = cookie.Split(';', StringSplitOptions.TrimEntries).Skip(1).Select(attribute => attribute.ToLowerInvariant()).ToList();
-            Assert.Contains("secure", attributes);
+            Assert.Equal(secure, attributes.Contains("secure"));
             Assert.Contains(attributes, attribute => attribute is "samesite=lax" or "samesite=strict");
             Assert.DoesNotContain(attributes, attribute => attribute.StartsWith("domain=", StringComparison.Ordinal));
         });
