@@ -180,7 +180,8 @@ An Entra sign-in never logs on to AD with a password, so the broker checks what 
   sent to change it, exactly as after a password sign-in;
 - when `AllowedGroups` is set, it's a member of one of those AD groups (nested membership counts);
 - when `RequireMfa` is on, the token says MFA was used;
-- after 10 refused sign-ins in 15 minutes the account is throttled (shared with password sign-in).
+- after 10 refused sign-ins in 15 minutes the account is throttled (shared with password sign-in; refused
+  [automatic](#signing-in-automatically) attempts don't count, as nobody can guess anything with them).
 
 Logon hours and "log on to" workstation restrictions aren't checked: they apply to Windows logons, which an Entra sign-in
 isn't. Use Conditional Access for the equivalent at Microsoft's end.
@@ -203,8 +204,11 @@ It doesn't try:
 - more than **once per browser session**, until someone signs in;
 - after **signing out** of SHIP (the account pages, "Switch account", an app's sign-out through `/oidc/logout`, a
   "Wasn't me" link) or after someone ends the session (another device, an admin, a password reset), until they sign in by
-  clicking. Sessions that just time out are tried again. SHIP remembers a session ended from elsewhere until the portal
-  restarts;
+  clicking. Sessions that just time out are tried again;
+- for an account whose sessions were all ended (a password change or reset, "sign out everywhere", an admin, "Wasn't me"),
+  in any browser and after portal restarts too, until that account signs in by clicking. (If the portal's session list
+  can't be saved and it restarts before it can, that note is lost with the list.) A single session ended from "Where
+  you're signed in" is remembered only until the portal restarts;
 - when the sign-in page says why it asks (a session that ended, an error, signing in again for a protected action or an
   app's `prompt=login` or `max_age=0`), or for an open page whose session just ended;
 - for anything but a page load: scripts, API calls, health checks, files and prefetches don't.

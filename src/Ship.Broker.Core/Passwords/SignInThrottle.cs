@@ -46,6 +46,16 @@ public sealed class SignInThrottle(TimeProvider timeProvider)
         }
     }
 
+    /// <summary>Whether <paramref name="key"/> has an attempt left, without taking one.</summary>
+    public bool HasAttemptLeft(string key)
+    {
+        var now = timeProvider.GetUtcNow();
+        lock (_gate)
+        {
+            return !_attempts.TryGetValue(key, out var entry) || entry.Start + Window <= now || entry.Count < MaxAttempts;
+        }
+    }
+
     /// <summary>Clears the count after a successful sign-in.</summary>
     public void Reset(string key)
     {

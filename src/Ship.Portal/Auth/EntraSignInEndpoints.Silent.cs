@@ -81,7 +81,7 @@ internal static partial class EntraSignInEndpoints
         var target = DockRoutes.SurfaceOf(path) is { } surface
             ? request.Query.ContainsKey(NotAgainParameter) ? null : DockRoutes.SurfacePath(surface)
             : SilentTarget(page);
-        if (target is null || !(await context.RequestServices.GetRequiredService<EntraSignInClient>().GetSettingsAsync(context.RequestAborted) is { Value: { Enabled: true, Silent: true } }))
+        if (target is null || !await SilentIsOnAsync(context))
         {
             return;
         }
@@ -138,9 +138,13 @@ internal static partial class EntraSignInEndpoints
             tenantId, clientId, flow, SilentFlowCookie, new() { ["prompt"] = "none" });
     }
 
+    private static async Task<bool> SilentIsOnAsync(HttpContext context) =>
+        (await context.RequestServices.GetRequiredService<EntraSignInClient>().GetSettingsAsync(context.RequestAborted))
+            .Value is { Enabled: true, Silent: true };
+
     // A silent answer without its flow (cookie expired, blocked or overwritten). In a frame, some browsers hold Lax cookies
     // back right after Microsoft's cross-site redirect, so ask once more from SHIP itself before giving up.
-    private static IResult SilentWithoutFlow(HttpContext context)
+    private static async Task<IResult> SilentWithoutFlowAsync(HttpContext context)
     {
         var request = context.Request;
         if (!FramePaths.IsNested(request))
@@ -150,39 +154,45 @@ internal static partial class EntraSignInEndpoints
 
         if (request.Query.ContainsKey(AskedAgainParameter))
         {
-            return InFrame(context, null);
+            return await InFrameAsync(context, null);
         }
 
-        AllowFraming(context);
+        await AllowFramingAsync(context);
         return OidcSignInEndpoints.OnwardPage(
             request.PathBase + CallbackPath + request.QueryString.Value + $"&{AskedAgainParameter}=1", "Signing in", "Continuing your sign-in.");
     }
 
     // Turns what a clicked sign-in would answer into what a silent one does: on success or a second step the same place,
     // anything else the usual page.
-    private static IResult Quietly(HttpContext context, IResult result, string fallback)
+    private static async Task<IResult> QuietlyAsync(HttpContext context, IResult result, string fallback)
     {
         var next = (result as RedirectHttpResult)?.Url is { } url && !url.StartsWith(ShipAuthentication.SignInPath + "?error=", StringComparison.Ordinal)
             ? url
             : null;
-        return FramePaths.IsNested(context.Request) ? InFrame(context, next) : Results.LocalRedirect(next ?? fallback);
+        return FramePaths.IsNested(context.Request) ? await InFrameAsync(context, next) : Results.LocalRedirect(next ?? fallback);
     }
 
     // The hidden frame's last page. frame.js reads where to go from it (empty: nowhere); it has nothing to click and no script.
-    private static IResult InFrame(HttpContext context, string? next)
+    private static async Task<IResult> InFrameAsync(HttpContext context, string? next)
     {
-        AllowFraming(context);
+        await AllowFramingAsync(context);
         return Results.Content(
             $"<!DOCTYPE html><html lang=\"en\" data-ship-silent-result=\"{System.Text.Encodings.Web.HtmlEncoder.Default.Encode(next ?? string.Empty)}\">" +
             "<head><meta charset=\"utf-8\" /><title>Sign in with Microsoft</title></head><body></body></html>",
             "text/html; charset=utf-8");
     }
 
-    // The sign-in endpoints are never framed, but these two pages are the end of SHIP's own hidden frame.
-    private static void AllowFraming(HttpContext context)
+    // The sign-in endpoints are never framed, but these two pages are the end of SHIP's own hidden frame, while the setting
+    // is on.
+    private static async Task AllowFramingAsync(HttpContext context)
     {
         var headers = context.Response.Headers;
         headers.CacheControl = "no-store";
+        if (!await SilentIsOnAsync(context))
+        {
+            return;
+        }
+
         headers.ContentSecurityPolicy = SecurityHeaders.BuildContentSecurityPolicy(context.RequestServices.GetRequiredService<FrameAncestors>().Origins);
         headers.Remove("X-Frame-Options");
     }

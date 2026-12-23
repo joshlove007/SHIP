@@ -2858,7 +2858,7 @@ How it's protected:
 - **What Windows would check.** No password logon happens, so the broker refuses disabled, expired and locked-out accounts,
   the built-in Administrator, Guest and krbtgt, and computer accounts itself, and sends people whose password has expired or
   must be changed to change it. After 10 refused Entra sign-ins in 15 minutes an account is throttled (shared with password
-  sign-in). Logon hours and workstation restrictions don't apply.
+  sign-in; refused automatic attempts aren't counted). Logon hours and workstation restrictions don't apply.
 - **Names are weaker than SIDs.** A match by user principal name never signs in to a protected account (`adminCount=1` or
   a member of a protected group, nested included) or a member of the SHIP admin group, and needs `AllowedGroups`.
 - **Recent sign-ins.** The session's sign-in time is the token's `auth_time`, so the admin console's

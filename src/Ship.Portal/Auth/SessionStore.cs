@@ -31,11 +31,13 @@ internal class SessionStore(string path)
     public string EndedMarkerPath => Path + ".ended";
 
     /// <summary>
-    /// The saved sessions, when each account's sessions were last all ended, and before when no sign-in under way may finish
-    /// at all (after a list that couldn't be used); empty when there is no file. Throws when the file can't be read, isn't
-    /// one SHIP wrote, or sessions ended after it was saved (<see cref="EndedMarkerPath"/>).
+    /// The saved sessions, when each account's sessions were last all ended, before when no sign-in under way may finish at
+    /// all (after a list that couldn't be used), and the accounts no silent sign-in may open
+    /// (<see cref="SessionActivity.NeedsClick"/>); empty when there is no file. Throws when the file can't be read, isn't one
+    /// SHIP wrote, or sessions ended after it was saved (<see cref="EndedMarkerPath"/>).
     /// </summary>
-    public (IReadOnlyList<SessionRecord> Sessions, IReadOnlyDictionary<string, DateTimeOffset> Ended, DateTimeOffset? EverythingEnded) Load()
+    public (IReadOnlyList<SessionRecord> Sessions, IReadOnlyDictionary<string, DateTimeOffset> Ended, DateTimeOffset? EverythingEnded,
+        IReadOnlyDictionary<string, DateTimeOffset> NeedClick) Load()
     {
         if (File.Exists(EndedMarkerPath))
         {
@@ -52,12 +54,12 @@ internal class SessionStore(string path)
 
             var file = JsonSerializer.Deserialize<StoredSessions>(stream);
             return file is { Version: 1, Sessions: { } sessions }
-                ? (sessions, file.Ended ?? new Dictionary<string, DateTimeOffset>(), file.EverythingEnded)
+                ? (sessions, file.Ended ?? new Dictionary<string, DateTimeOffset>(), file.EverythingEnded, file.NeedClick ?? new Dictionary<string, DateTimeOffset>())
                 : throw new InvalidDataException("The file isn't a SHIP session list.");
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            return ([], new Dictionary<string, DateTimeOffset>(), null);
+            return ([], new Dictionary<string, DateTimeOffset>(), null, new Dictionary<string, DateTimeOffset>());
         }
     }
 
@@ -65,9 +67,12 @@ internal class SessionStore(string path)
     /// Replaces the file, trying again briefly when it's held by something else for a moment, then removes the
     /// <see cref="EndedMarkerPath"/> marker, since the list is current again. Throws when either can't be done.
     /// </summary>
-    public virtual void Save(IReadOnlyCollection<SessionRecord> sessions, IReadOnlyDictionary<string, DateTimeOffset> ended, DateTimeOffset? everythingEnded)
+    public virtual void Save(
+        IReadOnlyCollection<SessionRecord> sessions, IReadOnlyDictionary<string, DateTimeOffset> ended, DateTimeOffset? everythingEnded,
+        IReadOnlyDictionary<string, DateTimeOffset> needClick)
     {
-        var content = JsonSerializer.SerializeToUtf8Bytes(new StoredSessions(1, [.. sessions], new Dictionary<string, DateTimeOffset>(ended), everythingEnded));
+        var content = JsonSerializer.SerializeToUtf8Bytes(new StoredSessions(
+            1, [.. sessions], new Dictionary<string, DateTimeOffset>(ended), everythingEnded, new Dictionary<string, DateTimeOffset>(needClick)));
         for (var attempt = 0; ; attempt++)
         {
             try
@@ -97,7 +102,8 @@ internal class SessionStore(string path)
     }
 
     private sealed record StoredSessions(
-        int Version, List<SessionRecord>? Sessions, Dictionary<string, DateTimeOffset>? Ended = null, DateTimeOffset? EverythingEnded = null);
+        int Version, List<SessionRecord>? Sessions, Dictionary<string, DateTimeOffset>? Ended = null, DateTimeOffset? EverythingEnded = null,
+        Dictionary<string, DateTimeOffset>? NeedClick = null);
 }
 
 /// <summary>One signed-in session, as the portal remembers it.</summary>
@@ -112,5 +118,9 @@ public sealed record SessionRecord(
 
 /// <summary>What the portal learns about a session when it signs in.</summary>
 /// <param name="ProvedAt">When the sign-in's first step started; null skips the check against ended sessions (tests only).</param>
+/// <param name="Silent">
+/// Made without a click: refused when the account needs one (<see cref="SessionActivity.NeedsClick"/>), which any other
+/// sign-in settles.
+/// </param>
 internal sealed record SessionDetails(
-    string Sid, string Account, string Device, string? Address, string Method, DateTimeOffset ExpiresAt, DateTimeOffset? ProvedAt = null);
+    string Sid, string Account, string Device, string? Address, string Method, DateTimeOffset ExpiresAt, DateTimeOffset? ProvedAt = null, bool Silent = false);

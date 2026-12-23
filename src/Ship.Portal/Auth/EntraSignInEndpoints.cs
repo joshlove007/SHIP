@@ -181,8 +181,8 @@ internal static partial class EntraSignInEndpoints
         if (flow is null || !FixedTimeEquals(state, flow.State))
         {
             // Changes nothing: another page pointing a frame or an image here mustn't end a sign-in under way (Dock §12.3).
-            return silent
-                ? SilentWithoutFlow(context)
+            return silent && await SilentIsOnAsync(context)
+                ? await SilentWithoutFlowAsync(context)
                 : Results.LocalRedirect(ShipAuthentication.SignInPage(EntraPortalErrors.Expired, flow?.ReturnUrl ?? "/"));
         }
 
@@ -191,7 +191,7 @@ internal static partial class EntraSignInEndpoints
         if (flow.Fallback is { } fallback)
         {
             context.Items[SilentSignInMark.SilentItem] = true;
-            return Quietly(context, await FinishFlowAsync(context, flow, entra, tokens, limiter, options.Value, logger), fallback);
+            return await QuietlyAsync(context, await FinishFlowAsync(context, flow, entra, tokens, limiter, options.Value, logger), fallback);
         }
 
         return await FinishFlowAsync(context, flow, entra, tokens, limiter, options.Value, logger);
@@ -227,7 +227,9 @@ internal static partial class EntraSignInEndpoints
         }
 
         var settings = await entra.GetSettingsAsync(context.RequestAborted);
-        if (settings.Value is not { Enabled: true, TenantId: { } tenantId, ClientId: { } clientId })
+        var silent = flow.Fallback is not null;
+        // A silent attempt also needs the setting still on.
+        if (settings.Value is not { Enabled: true, TenantId: { } tenantId, ClientId: { } clientId } || (silent && !settings.Value.Silent))
         {
             return Results.LocalRedirect(ShipAuthentication.SignInPage(settings.ErrorCode ?? EntraErrorCodes.Disabled, flow.ReturnUrl));
         }
@@ -239,10 +241,16 @@ internal static partial class EntraSignInEndpoints
         }
 
         var provedAt = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
-        var result = await entra.SignInAsync(idToken, flow.PortalSessionId, context.RequestAborted);
+        var result = await entra.SignInAsync(idToken, flow.PortalSessionId, silent, context.RequestAborted);
         if (result.Value is not { } signIn)
         {
             return Results.LocalRedirect(ShipAuthentication.SignInPage(result.ErrorCode, flow.ReturnUrl));
+        }
+
+        // Someone ended the account's sessions: only a click signs it in again, so not even the second step is offered.
+        if (silent && context.RequestServices.GetRequiredService<SessionActivity>().NeedsClick(signIn.Account.Sid, signIn.Account.SamAccountName))
+        {
+            return Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.InvalidSession, flow.ReturnUrl));
         }
 
         return await SecondFactorSignIn.FinishAsync(context, signIn, flow.PortalSessionId, flow.ReturnUrl, SignInMethods.Microsoft, provedAt);

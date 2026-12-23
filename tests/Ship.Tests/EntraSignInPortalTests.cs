@@ -255,11 +255,16 @@ public sealed class EntraSignInPortalTests : IDisposable
         using var signIn = await LoadAsync(browser, "/signin?returnUrl=%2Fme");
         using var surface = await FrameAsync(browser, ProfileSurface, "same-site");
         using var start = await FrameAsync(browser, $"{EntraSignInEndpoints.SilentStartPath}?returnUrl=%2Fme");
+        using var answer = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state=silent.lost", "cross-site");
 
         AssertSignInPage(signIn, await BodyAsync(signIn));
         Assert.DoesNotContain("data-ship-silent", await BodyAsync(surface), StringComparison.Ordinal);
         Assert.DoesNotContain("frame-src", surface.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.NoContent, start.StatusCode);
+        // The callback stays unframeable, as before there was a setting.
+        Assert.Equal("/signin?error=entra_expired", answer.Headers.Location?.OriginalString);
+        Assert.EndsWith("frame-ancestors 'none'", answer.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        Assert.Equal("DENY", answer.Headers.GetValues("X-Frame-Options").Single());
     }
 
     [Fact]
@@ -270,7 +275,8 @@ public sealed class EntraSignInPortalTests : IDisposable
         var files = new FakeAuthenticatorFiles();
         var key = new FixedAuthenticatorKey(6);
         var sid = FakeDirectory.Josh.Sid;
-        files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(Authenticators.NewSecret(), DateTimeOffset.UtcNow, [], OtpFormat.Ship), sid, key.Value.Span);
+        var secret = Authenticators.NewSecret();
+        files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(secret, DateTimeOffset.UtcNow, [], OtpFormat.Ship), sid, key.Value.Span);
         await using var portal = await StartAsync(policy, withCertificate: true, [], services =>
         {
             services.AddSingleton<IAuthenticatorStore>(files);
@@ -285,6 +291,52 @@ public sealed class EntraSignInPortalTests : IDisposable
 
         Assert.Equal("/signin/code", callback.Headers.Location?.OriginalString);
         Assert.Equal(HttpStatusCode.Redirect, profile.StatusCode);
+
+        var ct = TestContext.Current.CancellationToken;
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(await browser.GetStringAsync(new Uri("/signin/code", UriKind.Relative), ct)),
+            ["code"] = Totp.Compute(secret, Totp.StepAt(DateTimeOffset.UtcNow)),
+        });
+        using var code = await browser.PostAsync(new Uri("/auth/signin/code", UriKind.Relative), form, ct);
+
+        Assert.Equal("/me", code.Headers.Location?.OriginalString);
+        // Still the silent sign-in, not a click.
+        Assert.Contains(code.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.silent=tried; max-age=60;", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_ended_account_is_not_signed_in_silently_in_any_browser_until_it_signs_in_by_hand(bool secondFactor)
+    {
+        var policy = Silent();
+        var files = new FakeAuthenticatorFiles();
+        var key = new FixedAuthenticatorKey(6);
+        var sid = FakeDirectory.Josh.Sid;
+        if (secondFactor)
+        {
+            policy["Authenticator:Enabled"] = "true";
+            files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(Authenticators.NewSecret(), DateTimeOffset.UtcNow, [], OtpFormat.Ship), sid, key.Value.Span);
+        }
+
+        await using var portal = await StartAsync(policy, withCertificate: true, [], services =>
+        {
+            services.AddSingleton<IAuthenticatorStore>(files);
+            services.AddSingleton<IAuthenticatorKey>(key);
+        });
+        portal.Factory.Services.GetRequiredService<SessionRevocations>().SecureAccount(sid, "josh.lovelace");
+        // A browser with nothing left from before.
+        using var browser = portal.CreateBrowser();
+        using var signIn = await LoadAsync(browser, "/signin?returnUrl=%2Fme");
+        var authorize = await AuthorizeUrlAsync(signIn);
+
+        using var callback = await LoadAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}", site: "cross-site");
+
+        // Not even as far as the code.
+        Assert.Equal("/signin?returnUrl=%2Fme&auto=off", callback.Headers.Location?.OriginalString);
+        Assert.DoesNotContain(callback.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.session=", StringComparison.Ordinal) || cookie.StartsWith("ship.signin2=", StringComparison.Ordinal));
+        Assert.True(portal.Factory.Services.GetRequiredService<SessionActivity>().NeedsClick(sid, "josh.lovelace"));
     }
 
     [Fact]

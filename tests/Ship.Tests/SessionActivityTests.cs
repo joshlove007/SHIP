@@ -93,6 +93,28 @@ public class SessionActivityTests
         Assert.False(restarted.IsActive("portal-session-laptop-0001"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void After_an_account_wide_end_only_a_clicked_sign_in_allows_silent_ones_again_across_restarts(bool bySid)
+    {
+        using var folder = new TempDirectory();
+        var path = Path.Combine(folder.Path, SessionStore.FileName);
+        SessionActivity Open() => new(_time, new SessionStore(path), NullLogger<SessionActivity>.Instance);
+        SessionDetails Silent() => Josh() with { ProvedAt = _time.GetUtcNow(), Silent = true };
+        // No session to end: it was pruned, expired or closed long ago.
+        Open().EndAll(bySid ? JoshSid : null, "josh.lovelace", null);
+        _time.Advance(TimeSpan.FromDays(30));
+        var restarted = Open();
+
+        Assert.False(restarted.Start("silent-after-end", Silent()));
+        Assert.True(restarted.Start("ann", Ann() with { Silent = true }));
+        Assert.False(Open().Start("silent-again", Silent()));
+
+        Assert.True(restarted.Start("clicked", Josh() with { ProvedAt = _time.GetUtcNow() }));
+        Assert.True(Open().Start("silent-after-click", Silent()));
+    }
+
     [Fact]
     public void Sessions_ended_while_the_list_can_be_neither_saved_nor_removed_dont_come_back_after_a_restart()
     {
@@ -423,14 +445,16 @@ public class SessionActivityTests
     {
         public bool Stuck { get; set; }
 
-        public override void Save(IReadOnlyCollection<SessionRecord> sessions, IReadOnlyDictionary<string, DateTimeOffset> ended, DateTimeOffset? everythingEnded)
+        public override void Save(
+            IReadOnlyCollection<SessionRecord> sessions, IReadOnlyDictionary<string, DateTimeOffset> ended, DateTimeOffset? everythingEnded,
+            IReadOnlyDictionary<string, DateTimeOffset> needClick)
         {
             if (Stuck)
             {
                 throw new IOException("The file is in use.");
             }
 
-            base.Save(sessions, ended, everythingEnded);
+            base.Save(sessions, ended, everythingEnded, needClick);
         }
 
         public override void Delete()

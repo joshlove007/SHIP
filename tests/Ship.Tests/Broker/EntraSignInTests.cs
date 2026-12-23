@@ -527,6 +527,28 @@ public class EntraSignInTests
         Assert.Equal(BrokerErrorCodes.Throttled, (await SignInAsync(Claims())).ErrorCode);
     }
 
+    // A silent attempt is nobody guessing: Microsoft says who it is. Its refusals leave the budget password sign-ins share.
+    [Fact]
+    public async Task Refused_silent_attempts_dont_count_against_the_accounts_sign_in_budget()
+    {
+        _policy["EntraSignIn:RequireMfa"] = "true";
+        Task<BrokerResponse> SilentlyAsync() => Broker.SendAsync(_time, EntraOperations.SignIn,
+            new EntraSignInRequest(_entra.IdToken(Claims()), EntraSignIn.NonceFor(PortalSession), PortalSession, Silent: true));
+
+        for (var i = 0; i <= Ship.Broker.Core.Passwords.SignInThrottle.MaxAttempts; i++)
+        {
+            Assert.Equal(EntraErrorCodes.MfaRequired, (await SilentlyAsync()).ErrorCode);
+        }
+
+        // Clicked ones still have the whole budget, and once it's used up a silent one is refused too.
+        for (var i = 0; i < Ship.Broker.Core.Passwords.SignInThrottle.MaxAttempts; i++)
+        {
+            Assert.Equal(EntraErrorCodes.MfaRequired, (await SignInAsync(Claims())).ErrorCode);
+        }
+
+        Assert.Equal(BrokerErrorCodes.Throttled, (await SilentlyAsync()).ErrorCode);
+    }
+
     [Theory]
     [InlineData("false", FakeEntra.TenantId)]
     [InlineData("true", "josh-nas.com")]

@@ -8,7 +8,7 @@ internal sealed class EntraSignInClient(BrokerClient broker, Profile.EnrolledAut
     public Task<BrokerResult<EntraSignInSettings>> GetSettingsAsync(CancellationToken cancellationToken) =>
         broker.CallAsync<EntraSignInSettings>(EntraOperations.GetSettings, null, cancellationToken);
 
-    public Task<BrokerResult<SignInResult>> SignInAsync(string idToken, string portalSessionId, CancellationToken cancellationToken) =>
+    public Task<BrokerResult<SignInResult>> SignInAsync(string idToken, string portalSessionId, bool silent, CancellationToken cancellationToken) =>
         broker.CallAsync<SignInResult>(
-            EntraOperations.SignIn, new EntraSignInRequest(idToken, EntraSignIn.NonceFor(portalSessionId), portalSessionId, enrolled.Remembered()), cancellationToken);
+            EntraOperations.SignIn, new EntraSignInRequest(idToken, EntraSignIn.NonceFor(portalSessionId), portalSessionId, enrolled.Remembered(), silent), cancellationToken);
 }

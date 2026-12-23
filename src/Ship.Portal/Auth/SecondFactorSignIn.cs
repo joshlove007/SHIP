@@ -35,8 +35,10 @@ internal static class SecondFactorSignIn
     /// </param>
     /// <param name="Sid">The account the first step proved, so a code isn't even sent to the broker once its sessions were ended.</param>
     /// <param name="Account">The account's username, for the same check.</param>
+    /// <param name="Silent">The first step was made without a click, so finishing it doesn't count as one.</param>
     internal sealed record Pending(
-        string Challenge, string PortalSessionId, string ReturnUrl, bool Setup, string? Method = null, DateTimeOffset? ProvedAt = null, string? Sid = null, string? Account = null)
+        string Challenge, string PortalSessionId, string ReturnUrl, bool Setup, string? Method = null, DateTimeOffset? ProvedAt = null, string? Sid = null, string? Account = null,
+        bool Silent = false)
     {
         public override string ToString() => $"{nameof(Pending)} {{ ReturnUrl = {ReturnUrl}, Setup = {Setup} }}";
     }
@@ -71,7 +73,8 @@ internal static class SecondFactorSignIn
 
             var lifetime = challenge.ExpiresAt - context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
             lifetime = lifetime > MaxLifetime || lifetime <= TimeSpan.Zero ? MaxLifetime : lifetime;
-            var pending = new Pending(challenge.Token, portalSessionId, returnUrl, challenge.SetupRequired, method, provedAt, signIn.Account.Sid, signIn.Account.SamAccountName);
+            var pending = new Pending(challenge.Token, portalSessionId, returnUrl, challenge.SetupRequired, method, provedAt, signIn.Account.Sid, signIn.Account.SamAccountName,
+                context.Items.ContainsKey(SilentSignInMark.SilentItem));
             var cookie = CookieOptions(context);
             cookie.MaxAge = lifetime;
             context.Response.Cookies.Append(PendingCookie, Protector(context).Protect(JsonSerializer.Serialize(pending), lifetime), cookie);
@@ -195,6 +198,11 @@ internal static class SecondFactorSignIn
             if (pending.Setup)
             {
                 context.RequestServices.GetRequiredService<Embedding.FramedAuditor>().Record(context, FrameHostOf(context, frameHost), pending.Account, "set up an authenticator app while signing in");
+            }
+
+            if (pending.Silent)
+            {
+                context.Items[SilentSignInMark.SilentItem] = true;
             }
 
             return await FinishAsync(context, signIn, pending.PortalSessionId, pending.ReturnUrl, SignInMethods.Known(pending.Method), pending.ProvedAt ?? DateTimeOffset.MinValue);

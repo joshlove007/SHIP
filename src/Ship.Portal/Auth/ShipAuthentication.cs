@@ -340,7 +340,8 @@ internal static class ShipAuthentication
     /// <param name="method">How the user signed in (<see cref="SignInMethods"/>), shown in "Where you're signed in".</param>
     /// <param name="provedAt">When the sign-in's first step started.</param>
     /// <param name="returnUrl">Where the sign-in goes on to, as it was when the first step started.</param>
-    /// <returns>False, with no session created, when the account's sessions were ended after <paramref name="provedAt"/>.</returns>
+    /// <returns>False, with no session created, when the account's sessions were ended after <paramref name="provedAt"/>, or
+    /// ever for a sign-in made without a click.</returns>
     internal static async Task<bool> CompleteSignInAsync(
         HttpContext context, Channel.SignInResult signIn, string portalSessionId, string method, DateTimeOffset provedAt, string returnUrl)
     {
@@ -353,7 +354,8 @@ internal static class ShipAuthentication
                 address,
                 signIn.AuthenticatorConfirmed ? SignInMethods.WithAuthenticator(method) : method,
                 signIn.ExpiresAt,
-                provedAt)))
+                provedAt,
+                context.Items.ContainsKey(SilentSignInMark.SilentItem))))
         {
             return false;
         }
