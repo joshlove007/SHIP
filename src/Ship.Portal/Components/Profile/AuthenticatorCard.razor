@@ -133,6 +133,9 @@
     [Parameter, EditorRequired]
     public ClaimsPrincipal User { get; set; } = default!;
 
+    [Parameter]
+    public string? ReturnTarget { get; set; }
+
     // Inside a home portal's frame, removing the app or making new recovery codes also takes a fresh code from it.
     [CascadingParameter]
     private EmbedStart? Embed { get; set; }
@@ -332,6 +335,6 @@
         }
     }
 
-    private static string SignInAgainUrl =>
-        $"{ShipAuthentication.SignInPath}?error={AuthenticatorErrorCodes.ReauthenticationRequired}&returnUrl={Uri.EscapeDataString("/me#authenticator")}";
+    private string SignInAgainUrl =>
+        DockRoutes.ReauthenticationUrl(AuthenticatorErrorCodes.ReauthenticationRequired, ReturnTarget ?? "/me#authenticator");
 }

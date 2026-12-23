@@ -290,10 +290,10 @@
 
   // dock:resize (§8.3): the content's height in whole CSS pixels, when it changes, at most 10 a second (the latest one goes
   // out once the rate allows). Dialogs and menus count, so they fit in the frame. A sign-in started in the frame asks for
-  // room first (TALL), since the sign-in pages don't resize.
+  // room first (TALL); its own pages keep that minimum and report their height when they change.
   const TALL = 640;
   let lastHeight = null;
-  let tall = false;
+  let tall = root.dataset.shipSurfaceSignin === '1';
   let pendingTall = null;
   const heightOf = (element) => (element && typeof element.getBoundingClientRect === 'function' ? element.getBoundingClientRect().height : 0);
   const contentHeight = () => {
@@ -372,6 +372,10 @@
     // Links (§2.8): SHIP's pages go to its docked tab through dock:open; the pages a host may never send the frame to open
     // at the top level, as from the docked tab. Popups, new tabs and the frame's own sign-in are left alone.
     document.addEventListener('click', (event) => {
+      if (root.dataset.shipSurfaceSignin === '1') {
+        return;
+      }
+
       const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
       if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
         return;

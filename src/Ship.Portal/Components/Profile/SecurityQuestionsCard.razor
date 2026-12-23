@@ -133,6 +133,9 @@
     [Parameter, EditorRequired]
     public ClaimsPrincipal User { get; set; } = default!;
 
+    [Parameter]
+    public string? ReturnTarget { get; set; }
+
     private List<Draft> _drafts = [];
     private bool _editing;
     private bool _saving;
@@ -293,6 +296,6 @@
         }
     }
 
-    private static string SignInAgainUrl =>
-        $"{ShipAuthentication.SignInPath}?error={QuestionsErrorCodes.ReauthenticationRequired}&returnUrl={Uri.EscapeDataString("/me#questions")}";
+    private string SignInAgainUrl =>
+        DockRoutes.ReauthenticationUrl(QuestionsErrorCodes.ReauthenticationRequired, ReturnTarget ?? "/me#questions");
 }
