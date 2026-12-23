@@ -1,7 +1,7 @@
 namespace Ship.Core.Dock;
 
 /// <summary>
-/// Every name the Dock protocol (docs/dock/protocol.md, wire version 1) puts on the wire, in the manifest or in the pairing
+/// Every name the Dock protocol (OwnWaters-Dock protocol.md, wire version 1) puts on the wire, in the manifest or in the pairing
 /// address, in one place: if the protocol is renamed, this file and its JavaScript twin (wwwroot/js/dock-protocol.js) are
 /// all that change. SHIP-only addresses (where its pairing page lives) are in the portal, not here.
 /// </summary>
