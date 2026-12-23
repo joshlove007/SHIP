@@ -569,10 +569,18 @@ public class DockScriptTests
               dataset: { shipPopup: '/me', shipPopupKind: 'signin' }, attributes: {},
               closest(selector) { return selector === 'form[data-ship-popup]' ? this : null; },
               setAttribute(name, value) { this.attributes[name] = value; } });
+            const reload = { hidden: true };
             elements['form[data-ship-popup]'] = form;
+            elements['[data-ship-popup-reload]'] = reload;
             page.docListeners.submit.forEach((handler) => handler({ target: form }));
             assert.deepStrictEqual(JSON.parse(JSON.stringify(page.window.opened)), [{ url: '', name: 'ship-popup', features: 'popup,width=520,height=760' }]);
             assert.strictEqual(form.attributes.target, 'ship-popup');
+            assert.strictEqual(reload.hidden, false, 'Finished? Reload is available even when the popup cannot talk back');
+            const target = Object.assign(new page.context.Element(), { closest: (selector) => selector === '[data-ship-popup-reload]' ? reload : null });
+            page.docListeners.click.forEach((handler) => handler({ button: 0, target }));
+            assert.strictEqual(page.location.assigned, '/me');
+            assert.notStrictEqual(page.store.getItem('ship-popup-finished'), null);
+            page.location.assigned = null;
             new BroadcastChannel('ship-dock-auth').postMessage({ ship: 'popup-done', kind: 'signin' });
             assert.strictEqual(page.location.assigned, '/me', 'where sign-in was meant to lead');
             """);

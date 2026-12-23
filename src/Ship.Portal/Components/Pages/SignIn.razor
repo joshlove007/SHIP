@@ -57,6 +57,10 @@
                     Sign in with Microsoft
                 </button>
             </form>
+            @if (Framed)
+            {
+                <button type="button" class="ship-popup-close" data-ship-popup-reload hidden>Finished? Reload</button>
+            }
             <div class="ship-auth-divider"><span>or use your username and password</span></div>
         }
 

@@ -668,7 +668,9 @@ public class DockPortalTests
         using var profile = await GetAsync(client, "/dock/surface/account-profile", framed: true);
         using var security = await GetAsync(client, "/dock/surface/account-security", framed: true);
         using var adminUser = await GetAsync(client, "/dock/surface/admin-user", framed: true);
-        using var topLevel = await GetAsync(client, "/dock/surface/account-profile");
+        using var topLevel = await GetAsync(client, "/dock/surface/account-profile", destination: "document");
+        using var probe = await GetAsync(client, "/dock/surface/account-profile");
+        using var fetch = await GetAsync(client, "/dock/surface/account-profile", destination: "empty");
 
         // The surfaces capability and the surface itself; never a host only configured on the container.
         Assert.Equal($"'self' {Host}", FrameAncestorsOf(profile));
@@ -677,6 +679,13 @@ public class DockPortalTests
         Assert.Equal("same-origin", Assert.Single(profile.Headers.GetValues("Cross-Origin-Resource-Policy")));
         Assert.Equal(HttpStatusCode.Redirect, topLevel.StatusCode);
         Assert.Equal("/me", topLevel.Headers.Location?.PathAndQuery);
+        foreach (var neutral in new[] { probe, fetch })
+        {
+            Assert.Equal(HttpStatusCode.OK, neutral.StatusCode);
+            Assert.Null(neutral.Headers.Location);
+            Assert.Equal($"'self' {Host}", FrameAncestorsOf(neutral));
+            Assert.Contains("data-ship-surface-content", await neutral.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
         var page = await profile.Content.ReadAsStringAsync(Ct);
         Assert.Contains("data-ship-surface=\"account.profile\"", page, StringComparison.Ordinal);
         Assert.Contains(WebUtility.HtmlEncode("[{\"origin\":\"https://homepage.example.com\",\"capabilities\":[\"theme\",\"surfaces\"]}]"), page, StringComparison.Ordinal);

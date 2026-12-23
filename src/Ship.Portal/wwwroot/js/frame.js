@@ -663,6 +663,10 @@
 
     popup = window.open('', 'ship-popup', 'popup,width=520,height=760') || popup;
     form.setAttribute('target', 'ship-popup');
+    const again = document.querySelector('[data-ship-popup-reload]');
+    if (again) {
+      again.hidden = false;
+    }
   }, true);
 
   // Every page this frame loads from here says which host it's in (or that it isn't known).

@@ -74,15 +74,12 @@ internal static class SecurityHeaders
         {
             var path = context.Request.Path.Value ?? "/";
             // A page a portal frames needs the current list of paired hosts, or the browser refuses it. So does a host's
-            // credential-free check of "/" (Dock §10: no Sec-Fetch-Dest), which ends on the sign-in button page.
-            var hostCheck = !context.Request.Headers.ContainsKey("Sec-Fetch-Dest") &&
-                (path == "/" || path.Equals(DockRoutes.LauncherPath, StringComparison.OrdinalIgnoreCase));
-            if (hostCheck)
-            {
-                await ancestors.EnsureFreshAsync(context.RequestAborted);
-            }
-
-            if (FramePaths.IsNested(context.Request))
+            // credential-free check of "/" (Dock §10: no Sec-Fetch-Dest), which ends on the sign-in button page. A
+            // surface probe may also omit fetch headers and needs its own grants, not a redirect to a different CSP.
+            var hostCheck = DockRoutes.SurfaceOf(path) is not null ||
+                (!context.Request.Headers.ContainsKey("Sec-Fetch-Dest") &&
+                 (path == "/" || path.Equals(DockRoutes.LauncherPath, StringComparison.OrdinalIgnoreCase)));
+            if (hostCheck || FramePaths.IsNested(context.Request))
             {
                 await ancestors.EnsureFreshAsync(context.RequestAborted);
             }
