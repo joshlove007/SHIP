@@ -26,7 +26,7 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
     /// <summary>Adds the host (or replaces its earlier pairing) with exactly what the admin approved.</summary>
     public Task<Outcome> PairAsync(
         ClaimsPrincipal user, DockPairingRequest request, IReadOnlyList<string> approved, IReadOnlyList<string> surfaces, bool directorySearch, bool allowConsole,
-        bool accountPages, CancellationToken cancellationToken)
+        bool accountPages, CancellationToken cancellationToken, bool fullApp = false)
     {
         ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(request);
@@ -43,11 +43,24 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
             ["PairedAt"] = time.GetUtcNow().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
             ["PairedBy"] = user.Identity?.Name,
         };
+        // Only written when on: the broker writes it as off otherwise, and an older broker doesn't know it.
+        if (fullApp && allowConsole && accountPages)
+        {
+            entry["FullApp"] = true;
+        }
         return ChangeAsync(user, list =>
         {
+            // Re-approval keeps the portal's security phrase.
+            var phrase = list.Where(host => IsOrigin(host, request.Origin)).Select(host => Field(host, "SecurityPhrase")).FirstOrDefault(value => value is not null)?.DeepClone();
             list.RemoveAll(host => IsOrigin(host, request.Origin));
             // A copy each time: a retry after a conflict builds a new list.
-            list.Add((JsonObject)entry.DeepClone());
+            var added = (JsonObject)entry.DeepClone();
+            if (phrase is not null)
+            {
+                added["SecurityPhrase"] = phrase;
+            }
+
+            list.Add(added);
             return true;
         }, cancellationToken);
     }
@@ -57,6 +70,9 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
     {
         /// <summary>The surfaces approved for it (Dock 1.1 §8.3).</summary>
         public IReadOnlyList<string> Surfaces { get; init; } = [];
+
+        /// <summary>Everything works inside it (with the console and account pages).</summary>
+        public bool FullApp { get; init; }
     }
 
     /// <summary>
@@ -88,6 +104,7 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
         return (true, new Approval(capabilities, search, IsTrue(Field(entry, "AllowConsole")), IsTrue(Field(entry, "AccountPages")))
         {
             Surfaces = Texts(Field(entry, "Surfaces")),
+            FullApp = IsTrue(Field(entry, "FullApp")),
         });
     }
 
@@ -166,13 +183,20 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
     /// origin with whether they're allowed now. A host added with them, or removed while it had them, counts too. Anything but
     /// a JSON true is off.
     /// </summary>
-    internal static IReadOnlyList<(string Origin, bool Allowed)> AccountPagesChanges(SettingsSection? before, SettingsSection after)
+    internal static IReadOnlyList<(string Origin, bool Allowed)> AccountPagesChanges(SettingsSection? before, SettingsSection after) =>
+        Changes(before, after, "AccountPages");
+
+    /// <summary>The same for "Everything works inside the portal".</summary>
+    internal static IReadOnlyList<(string Origin, bool Allowed)> FullAppChanges(SettingsSection? before, SettingsSection after) =>
+        Changes(before, after, "FullApp");
+
+    private static IReadOnlyList<(string Origin, bool Allowed)> Changes(SettingsSection? before, SettingsSection after, string name)
     {
         ArgumentNullException.ThrowIfNull(after);
-        static Dictionary<string, bool> Read(SettingsSection? section) =>
+        Dictionary<string, bool> Read(SettingsSection? section) =>
             (section is null ? [] : Current(section))
                 .Select(host => (Origin: Field(host, "Origin") is JsonValue origin && origin.TryGetValue<string>(out var text) ? text : null,
-                                 Allowed: Field(host, "AccountPages") is JsonValue flag && flag.GetValueKind() == JsonValueKind.True))
+                                 Allowed: Field(host, name) is JsonValue flag && flag.GetValueKind() == JsonValueKind.True))
                 .Where(host => host.Origin is not null)
                 .DistinctBy(host => host.Origin, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(host => host.Origin!, host => host.Allowed, StringComparer.OrdinalIgnoreCase);

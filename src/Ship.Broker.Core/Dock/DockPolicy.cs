@@ -46,7 +46,7 @@ public sealed class DockHost : IValidatableObject
     /// The surfaces this portal may show on its own pages (Dock 1.1 §8.3), with the <c>surfaces</c> capability: account.profile,
     /// account.security and admin.user (that one only with <see cref="AllowConsole"/> too). Default: none.
     /// </summary>
-    [Display(Name = "Surfaces", Description = "Any of account.profile, account.security and admin.user: small SHIP pages the portal shows on its own pages. They need the surfaces capability; admin.user also needs the admin console allowed.", Order = 7)]
+    [Display(Name = "Surfaces", Description = "Any of account.profile, account.security and admin.user: small SHIP pages the portal shows on its own pages. They need the surfaces capability; admin.user also needs the admin console allowed.", Order = 9)]
     [MaxLength(DockProtocol.Limits.MaxSurfaces)]
     public IReadOnlyList<string> Surfaces { get; set; } = [];
 
@@ -55,11 +55,12 @@ public sealed class DockHost : IValidatableObject
     public DockSearchScope Search { get; set; } = DockSearchScope.Pages;
 
     /// <summary>
-    /// Lets the portal show the admin console and the helpdesk too (never beyond Ship__Hosting__FrameScope). LAPS and BitLocker
-    /// keys, delegation, imports and Settings that change who may do what always open in their own window; resetting other
-    /// people's passwords and most of Settings only show there with <see cref="AccountPages"/> too. Default: off.
+    /// Lets the portal show the admin console and the helpdesk too (never beyond Ship__Hosting__FrameScope). Resetting other
+    /// people's passwords and most of Settings only show there with <see cref="AccountPages"/> too, and everything else
+    /// (LAPS and BitLocker keys, delegation, imports, deleting, bulk changes and the Settings that change who may do what)
+    /// only with <see cref="AccountPages"/> and <see cref="FullApp"/>. Default: off.
     /// </summary>
-    [Display(Name = "Allow the admin console", Description = "The admin console and the helpdesk inside this portal. LAPS and BitLocker keys, delegation, imports and the Settings that decide who may do what always open in their own window. Password resets for others and the other Settings need account and password pages too.", Order = 5)]
+    [Display(Name = "Allow the admin console", Description = "The admin console and the helpdesk inside this portal. Password resets for others and most Settings need account and password pages too. LAPS and BitLocker keys, delegation, imports, deleting, bulk changes and the Settings that decide who may do what also need \"Everything works inside the portal\".", Order = 5)]
     public bool AllowConsole { get; set; }
 
     /// <summary>
@@ -71,13 +72,32 @@ public sealed class DockHost : IValidatableObject
     [Display(Name = "Account and password pages", Description = "Sign-in, password changes and the other pages that take a password, inside this portal. Only for a portal you run on the same site as SHIP, over https. With the admin console allowed too: password resets for others, new and copied users, family accounts and most Settings.", Order = 6)]
     public bool AccountPages { get; set; }
 
+    /// <summary>
+    /// With <see cref="AllowConsole"/> and <see cref="AccountPages"/>: everything SHIP does works inside the portal, so it
+    /// never sends people to SHIP's own window (pairing and Microsoft sign-in still open on their own). Dangerous changes
+    /// made there ask the person to confirm it's them first. An admin turns it on here or on the pairing page; default: off.
+    /// A pairing made before it existed where an admin allowed both gets it on once (<see cref="DockFullAppUpgrade"/>).
+    /// </summary>
+    [Display(Name = "Everything works inside the portal", Description = "With the admin console and account and password pages allowed: every page and action of SHIP works inside this portal, with a code or password asked before dangerous changes. Pairing and Microsoft sign-in still open on their own. Off: those parts open in SHIP's own window.", Order = 7)]
+    public bool FullApp { get; set; }
+
+    /// <summary>
+    /// With <see cref="FullApp"/>: words SHIP shows on its trust pages inside this portal, never sent to it, so a copy stands
+    /// out. SHIP picks them when empty (<see cref="DockSecurityPhrase"/>).
+    /// </summary>
+    [Display(Name = "Security phrase", Description = "Where everything works inside the portal, SHIP shows these words on its trust pages there, so you can tell them from a copy. SHIP picks them; change them to your own if you like. The portal never gets them.", Order = 8)]
+    [MaxLength(MaxSecurityPhraseLength)]
+    public string? SecurityPhrase { get; set; }
+
+    public const int MaxSecurityPhraseLength = 100;
+
     /// <summary>When it was paired (ISO 8601). Information only.</summary>
-    [Display(Name = "Paired at", Order = 8)]
+    [Display(Name = "Paired at", Order = 10)]
     [MaxLength(40)]
     public string? PairedAt { get; set; }
 
     /// <summary>The admin who paired it. Information only.</summary>
-    [Display(Name = "Paired by", Order = 9)]
+    [Display(Name = "Paired by", Order = 11)]
     [MaxLength(256)]
     public string? PairedBy { get; set; }
 
@@ -93,6 +113,11 @@ public sealed class DockHost : IValidatableObject
         if (Name is not null && Name.Any(char.IsControl))
         {
             yield return new ValidationResult("Use plain text, on one line.", [nameof(Name)]);
+        }
+
+        if (SecurityPhrase is not null && SecurityPhrase.Any(char.IsControl))
+        {
+            yield return new ValidationResult("Use plain text, on one line.", [nameof(SecurityPhrase)]);
         }
 
         if (Capabilities.Any(token => !DockProtocol.Capabilities.All.Contains(token)) ||

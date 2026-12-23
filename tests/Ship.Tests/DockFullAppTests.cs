@@ -1,0 +1,393 @@
+using System.Net;
+using System.Security.Claims;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Testing;
+using MudBlazor;
+using Ship.Broker.Core.Settings;
+using Ship.Channel;
+using Ship.Portal.Components.Common;
+using Ship.Portal.Components.Layout;
+using Ship.Portal.Components.Pages;
+using Ship.Portal.Embedding;
+using Ship.Tests.Broker;
+
+namespace Ship.Tests.Hosting;
+
+/// <summary>
+/// "Everything works inside": a paired host with both grants and <c>FullApp</c> frames every page and does every action; any
+/// other host keeps the own-window behaviour. It's opt-in, apart from the one-time upgrade of pairings an admin made before.
+/// </summary>
+public class DockFullAppTests
+{
+    private const string Full = "https://full.example.com";
+    private const string Both = "https://both.example.com";
+    private const string Console = "https://console.example.com";
+    private const string Account = "https://account.example.com";
+    private const string Configured = "https://organizr.example.com";
+
+    private static readonly CancellationToken Ct = TestContext.Current.CancellationToken;
+
+    private const string Surfaces = "\"Surfaces\": [ \"account.profile\", \"account.security\", \"admin.user\" ]";
+
+    private const string Policy = $$"""
+        { "Admin": { "Group": "SHIP Admins" },
+          "Dock": { "Hosts": [
+            { "Origin": "{{Full}}", "Capabilities": [ "theme", "surfaces" ], {{Surfaces}}, "AllowConsole": true, "AccountPages": true, "FullApp": true },
+            { "Origin": "{{Both}}", "Capabilities": [ "theme" ], "AllowConsole": true, "AccountPages": true },
+            { "Origin": "{{Console}}", "Capabilities": [ "theme" ], "AllowConsole": true, "FullApp": true },
+            { "Origin": "{{Account}}", "Capabilities": [ "theme" ], "AccountPages": true, "FullApp": true } ] } }
+        """;
+
+    private static async Task<PortalWithBroker> StartAsync(string policy = Policy, params (string Key, string Value)[] settings)
+    {
+        var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(policy), factory: new PortalFactory(settings));
+        await portal.Factory.Services.GetRequiredService<DockHosts>().RefreshNowAsync();
+        return portal;
+    }
+
+    private static string AncestorsOf(string csp) => csp[(csp.IndexOf("frame-ancestors", StringComparison.Ordinal) + 16)..];
+
+    /// <summary>Every routable page of the portal, with its parameters filled in (every Settings section and setup step).</summary>
+    private static List<string> EveryPage()
+    {
+        var sections = FramePaths.TrustSettings.Concat(FramePaths.FramableSettings).Append("SomethingNew").ToList();
+        var templates = typeof(MainLayout).Assembly.GetTypes()
+            .SelectMany(type => type.GetCustomAttributes(typeof(RouteAttribute), false).Cast<RouteAttribute>())
+            .Select(route => route.Template)
+            .ToList();
+        Assert.True(templates.Count > 50, string.Join(", ", templates));
+        return
+        [
+            .. templates.SelectMany(template => template.Contains("{Section}", StringComparison.Ordinal)
+                    ? sections.Select(section => template.Replace("{Section}", section, StringComparison.Ordinal))
+                    : [template])
+                .Select(path => Regex.Replace(path, @"\{(\w+)(:[^}]*)?\}", match => match.Groups[1].Value switch
+                {
+                    "Step" => "admin-group",
+                    "Kind" => "user",
+                    _ => "6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11",
+                })),
+        ];
+    }
+
+    [Fact]
+    public async Task Every_page_is_framed_by_a_host_where_everything_works_and_only_pairing_is_not()
+    {
+        await using var portal = await StartAsync(settings: ("Ship:Hosting:FrameAncestors:0", Configured));
+        var ancestors = portal.Factory.Services.GetRequiredService<FrameAncestors>();
+        var pages = EveryPage();
+        var loaded = ancestors.Decide("/me", Full);
+        var clientSide = new EmbedStart(true, loaded.ConsoleAllowed, loaded.AccountAllowed, loaded.AccountConsoleAllowed, loaded.HostOrigin, loaded.FullAppAllowed);
+
+        Assert.Equal([DockRoutes.PairingPath], pages.Where(path => FramePaths.ClassOf(path) == FrameClass.Never));
+        foreach (var path in pages.Where(path => path != DockRoutes.PairingPath))
+        {
+            var decision = ancestors.Decide(path, Full);
+            var frameAncestors = AncestorsOf(decision.ContentSecurityPolicy);
+
+            Assert.True(frameAncestors.Split(' ').Contains(Full), $"{path}: {frameAncestors}");
+            // A page loaded elsewhere and reached inside the live page shows too, not the "own window" note.
+            Assert.True(MainLayout.FramedViewOf(path.Split('?')[0], MainLayout.Still(clientSide, ancestors, null)) == MainLayout.FramedPage.Shown, path);
+        }
+    }
+
+    [Fact]
+    public async Task Pages_only_where_everything_works_are_never_framed_by_any_other_host()
+    {
+        await using var portal = await StartAsync(settings: ("Ship:Hosting:FrameAncestors:0", Configured));
+        var ancestors = portal.Factory.Services.GetRequiredService<FrameAncestors>();
+        var pages = EveryPage().Where(path => FramePaths.ClassOf(path) == FrameClass.FullApp).ToList();
+
+        Assert.Equal([Full], ancestors.FullAppOrigins);
+        Assert.Contains("/settings/Dock", pages);
+        Assert.Contains("/admin/import", pages);
+        Assert.Contains("/admin/computers/bitlocker", pages);
+        foreach (var path in pages)
+        {
+            foreach (var hint in new[] { Both, Console, Account, Configured, null })
+            {
+                var decision = ancestors.Decide(path, hint);
+                Assert.Equal($"'self' {Full}", AncestorsOf(decision.ContentSecurityPolicy));
+            }
+
+            Assert.Equal("'self'", AncestorsOf(ancestors.Decide(path, Full, nested: false).ContentSecurityPolicy));
+            Assert.Equal(MainLayout.FramedPage.FullAppCheck,
+                MainLayout.FramedViewOf(path, new EmbedStart(true, true, true, true, Both)));
+        }
+    }
+
+    [Fact]
+    public async Task With_FrameScope_SelfService_no_host_does_everything()
+    {
+        await using var portal = await StartAsync(settings: ("Ship:Hosting:FrameScope", "SelfService"));
+        var ancestors = portal.Factory.Services.GetRequiredService<FrameAncestors>();
+
+        Assert.Empty(ancestors.FullAppOrigins);
+        Assert.Equal("'self'", AncestorsOf(ancestors.ContentSecurityPolicyFor("/settings/Dock")));
+    }
+
+    [Theory]
+    [InlineData("/settings", false)]
+    [InlineData("/settings/Dock", false)]
+    [InlineData("/admin/import", false)]
+    [InlineData("/admin/computers/bitlocker", false)]
+    [InlineData("/admin/objects/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11/delegate", false)]
+    [InlineData("/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11/copy", false)]
+    [InlineData("/admin/new/user", false)]
+    [InlineData("/admin/family", false)]
+    [InlineData("/setup/wizard", false)]
+    [InlineData("/password", false)]
+    [InlineData("/signin", false)]
+    [InlineData("/register", false)]
+    [InlineData("/forgot", false)]
+    [InlineData("/set-password", false)]
+    [InlineData("/secure-account?t=abc", false)]
+    [InlineData("/connect/dock", true)]
+    [InlineData("/auth/signout", true)]
+    [InlineData("/auth/entra/start", true)]
+    [InlineData("/oidc/authorize", true)]
+    [InlineData("/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?do=reset", true)]
+    public void A_host_where_everything_works_may_navigate_to_every_page_but_pairing_third_party_sign_in_sign_out_and_actions(string path, bool refused) =>
+        Assert.Equal(refused, FramePaths.RefusesHostNavigation(path, accountPages: true, fullApp: true));
+
+    [Theory]
+    // What only shows where everything works waits for that host's own welcome (Dock 1.3 §12.2), not just the CSP.
+    [InlineData("/settings/Dock", null, false, "AwaitingWelcome")]
+    [InlineData("/settings/Dock", Both, false, "FullAppCheck")]
+    [InlineData("/settings/Dock", Full, true, "Shown")]
+    [InlineData("/setup/wizard", null, false, "AwaitingWelcome")]
+    [InlineData("/secure-account", null, false, "Shown")]
+    [InlineData("/me", null, false, "Shown")]
+    [InlineData("/settings/Mail", null, false, "Shown")]
+    public void Full_app_pages_wait_for_the_welcome(string path, string? welcomed, bool fullApp, string expected) =>
+        Assert.Equal(expected, MainLayout.AfterWelcome(MainLayout.FramedPage.Shown, path, welcomed, fullApp).ToString());
+
+    [Fact]
+    public void Settings_is_a_section_and_search_reaches_it_only_where_everything_works()
+    {
+        var sections = FramedSections.Build(true, true, false, false, true, settingsHere: true);
+        var items = new List<PaletteItem> { new(PaletteCatalog.PagesGroup, "Docking", "Settings", "", "/settings/Dock") };
+
+        Assert.Equal("/settings", Assert.Single(sections, section => section.Id == "settings").Path);
+        Assert.DoesNotContain(FramedSections.Build(true, true, false, false, true), section => section.Id == "settings");
+        Assert.Single(FramedSearchResult.From(items, 10, accountPages: true, fullApp: true));
+        Assert.Empty(FramedSearchResult.From(items, 10, accountPages: true));
+    }
+
+    [Fact]
+    public async Task Refused_actions_work_after_a_welcome_from_a_host_where_everything_works_and_dangerous_ones_ask_first()
+    {
+        var file = new InMemoryPolicyFile(Policy);
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        var hosts = portal.Factory.Services.GetRequiredService<DockHosts>();
+        await hosts.RefreshNowAsync();
+        using var browser = await DockPortalTests.SignInAsync(portal);
+        await using var scope = portal.Factory.Services.CreateAsyncScope();
+        ((Microsoft.AspNetCore.Components.Routing.IHostEnvironmentNavigationManager)scope.ServiceProvider.GetRequiredService<NavigationManager>())
+            .Initialize("http://localhost/", "http://localhost/admin/users");
+        var user = await DockPortalTests.SignedInUserAsync(portal, scope);
+        ((IHostEnvironmentAuthenticationStateProvider)scope.ServiceProvider.GetRequiredService<AuthenticationStateProvider>())
+            .SetAuthenticationState(Task.FromResult(new AuthenticationState(user)));
+        var host = scope.ServiceProvider.GetRequiredService<FrameHost>();
+        var stepUp = scope.ServiceProvider.GetRequiredService<FramedStepUp>();
+        var framed = new EmbedStart(true, true, true, true, null, true);
+        await using var renderer = new HtmlRenderer(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<ILoggerFactory>());
+
+        async Task<(Task<bool> Asked, string Html)> AskAsync(Func<IDialogService, Task<bool>> ask) => await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var rendered = await renderer.RenderComponentAsync<Asking>(ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(Asking.Ask)] = ask }));
+            return (Asking.Last!, WebUtility.HtmlDecode(rendered.ToHtmlString()));
+        });
+
+        Assert.True(host.Welcomed(Full));
+        Assert.False(await OwnWindowDialog.RefuseInFrameAsync(framed, new DialogService(), null!, host));
+        Assert.True(await stepUp.ConfirmDangerousAsync(user, new EmbedStart(false), new DialogService()));
+        // Without an authenticator app the password is asked for: a dangerous change never goes ahead unasked in a frame.
+        var (password, asked) = await AskAsync(dialogs => stepUp.ConfirmDangerousAsync(user, framed, dialogs));
+        Assert.False(password.IsCompleted);
+        Assert.Contains("enter your current password", asked, StringComparison.Ordinal);
+
+        // The host loses it while the page is open: the change doesn't go ahead.
+        file.Edit(Policy.Replace("\"AccountPages\": true, \"FullApp\": true }", "\"AccountPages\": true }", StringComparison.Ordinal));
+        for (var i = 0; i < 100 && host.FullApp; i++)
+        {
+            await Task.Delay(50, Ct);
+            await hosts.RefreshNowAsync();
+        }
+
+        var (refused, html) = await AskAsync(dialogs => stepUp.ConfirmDangerousAsync(user, framed, dialogs));
+        Assert.False(refused.IsCompleted);
+        Assert.Contains("This portal can't do this any more", html, StringComparison.Ordinal);
+    }
+
+    /// <summary>Asks something that shows a dialog, with a provider to show it in.</summary>
+    private sealed class Asking : ComponentBase
+    {
+        public static Task<bool>? Last { get; private set; }
+
+        [Inject]
+        private IDialogService Dialogs { get; set; } = default!;
+
+        [Parameter]
+        public Func<IDialogService, Task<bool>> Ask { get; set; } = default!;
+
+        protected override async Task OnInitializedAsync()
+        {
+            await Task.Yield();
+            Last = Ask(Dialogs);
+            // Long enough for the dialog to be asked for (after a broker call); it then waits for an answer.
+            try
+            {
+                await Last.WaitAsync(TimeSpan.FromSeconds(1), Ct);
+            }
+            catch (TimeoutException)
+            {
+            }
+        }
+
+        protected override void BuildRenderTree(RenderTreeBuilder builder)
+        {
+            builder.OpenComponent<MudDialogProvider>(0);
+            builder.CloseComponent();
+        }
+    }
+
+    [Fact]
+    public void Pairings_an_admin_made_with_both_grants_are_turned_on_once_and_recorded_and_everything_else_stays_off()
+    {
+        var file = new InMemoryPolicyFile("""
+            { "Admin": { "Group": "SHIP Admins" },
+              "Dock": { "Hosts": [
+                { "Origin": "https://both.example.com", "AllowConsole": true, "AccountPages": true, "PairedBy": "jane.admin" },
+                { "Origin": "https://console.example.com", "AllowConsole": true, "PairedBy": "jane.admin" },
+                { "Origin": "https://hand.example.com", "AllowConsole": true, "AccountPages": true },
+                { "Origin": "https://off.example.com", "AllowConsole": true, "AccountPages": true, "PairedBy": "jane.admin", "FullApp": false } ] } }
+            """);
+        var logs = new FakeLogCollector();
+
+        _ = TestBroker.Create(new FakeDirectory(), TestBroker.Clock(), logs: logs, policyFile: file);
+        var written = file.Read()!;
+        _ = TestBroker.Create(new FakeDirectory(), TestBroker.Clock(), logs: logs, policyFile: file);
+
+        var hosts = JsonNode.Parse(written)!["Dock"]!["Hosts"]!.AsArray();
+        Assert.Equal([true, false, null, false], hosts.Select(host => (bool?)host!["FullApp"]));
+        // Where everything works, SHIP picks a security phrase on its own.
+        Assert.Equal([3, 0, 0, 0], hosts.Select(host => ((string?)host!["SecurityPhrase"])?.Split(' ').Length ?? 0));
+        Assert.Equal(written, file.Read());
+        var record = Assert.Single(logs.GetSnapshot(), entry => entry.Id.Id == 8010);
+        Assert.Contains("https://both.example.com", record.Message, StringComparison.Ordinal);
+        Assert.Contains("Turn it off in Settings, Docking", record.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // Ticked on the approval page: saved only with both grants.
+    [InlineData(new[] { "theme", "+console", "+account", "+full" }, true)]
+    [InlineData(new[] { "theme", "+console", "+account" }, false)]
+    [InlineData(new[] { "theme", "+console", "+full" }, false)]
+    public async Task A_new_pairing_does_everything_only_when_the_admin_ticks_it_with_both_grants(string[] ticked, bool full)
+    {
+        var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        using var browser = await DockPortalTests.SignInAsync(portal);
+        var query = DockPortalTests.PairingQuery(capabilities: "theme");
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
+        using var answer = await DockPortalTests.AnswerAsync(browser, query, DockRoutes.Allow, ticked);
+        var again = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
+
+        Assert.Contains("Everything works inside", page, StringComparison.Ordinal);
+        Assert.DoesNotMatch("id=\"ship-full\" name=\"full\" checked", page);
+        Assert.Equal(HttpStatusCode.SeeOther, answer.StatusCode);
+        Assert.EndsWith(full ? "&fullApp=1" : "&fullApp=0", answer.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        var host = Assert.Single(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray())!;
+        Assert.Equal(full, (bool)host["FullApp"]!);
+        var phrase = (string?)host["SecurityPhrase"];
+        Assert.Equal(full, phrase is not null);
+        // Re-approval starts from what it has now, and keeps the security phrase.
+        Assert.Equal(full, again.Contains("id=\"ship-full\" name=\"full\" checked", StringComparison.Ordinal));
+        using var reapproved = await DockPortalTests.AnswerAsync(browser, query, DockRoutes.Allow, ticked);
+        Assert.Equal(phrase, (string?)Assert.Single(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray())!["SecurityPhrase"]);
+    }
+
+    [Fact]
+    public async Task The_security_phrase_shows_only_after_the_welcome_to_admins_and_never_reaches_the_portal()
+    {
+        const string phrase = "otter lamp brick";
+        await using var portal = await StartAsync(Policy.Replace("\"FullApp\": true },", $"\"FullApp\": true, \"SecurityPhrase\": \"{phrase}\" }},", StringComparison.Ordinal));
+        await portal.Factory.Services.GetRequiredService<DockHosts>().RefreshNowAsync();
+        using var browser = await DockPortalTests.SignInAsync(portal);
+        foreach (var path in new[] { "/me", "/settings/Dock", "/admin/users" })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(path, UriKind.Relative));
+            request.Headers.Add("Sec-Fetch-Dest", "iframe");
+            request.Headers.Add("Sec-Fetch-Site", "same-origin");
+            request.Headers.Add("Cookie", $"{FrameAncestors.HostHintCookie}={Uri.EscapeDataString(Full)}");
+            using var response = await browser.SendAsync(request, Ct);
+            var html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync(Ct));
+
+            // What the hello to the portal is built from says it does everything, and never the phrase.
+            Assert.Contains($"{{\"origin\":\"{Full}\",\"capabilities\":[\"theme\",\"surfaces\"],\"fullApp\":true}}", html, StringComparison.Ordinal);
+            Assert.DoesNotContain(phrase, html, StringComparison.Ordinal);
+        }
+
+        await using var scope = portal.Factory.Services.CreateAsyncScope();
+        ((Microsoft.AspNetCore.Components.Routing.IHostEnvironmentNavigationManager)scope.ServiceProvider.GetRequiredService<NavigationManager>())
+            .Initialize("http://localhost/", "http://localhost/settings/Dock");
+        var user = await DockPortalTests.SignedInUserAsync(portal, scope);
+        await using var renderer = new HtmlRenderer(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<ILoggerFactory>());
+        Task<string> CueAsync() => renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var rendered = await renderer.RenderComponentAsync<Signed>(ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(Signed.User)] = user }));
+            return WebUtility.HtmlDecode(rendered.ToHtmlString());
+        });
+
+        Assert.DoesNotContain(phrase, await CueAsync(), StringComparison.Ordinal);
+        Assert.True(scope.ServiceProvider.GetRequiredService<FrameHost>().Welcomed(Full));
+        var cue = await CueAsync();
+        Assert.Contains(phrase, cue, StringComparison.Ordinal);
+        Assert.Contains(Full, cue, StringComparison.Ordinal);
+        Assert.Contains("this portal", cue, StringComparison.Ordinal);
+    }
+
+    /// <summary>The identity cue on Settings, Docking, as the signed-in admin sees it.</summary>
+    private sealed class Signed : ComponentBase
+    {
+        [Parameter]
+        public ClaimsPrincipal User { get; set; } = default!;
+
+        protected override void BuildRenderTree(RenderTreeBuilder builder)
+        {
+            builder.OpenComponent<Microsoft.AspNetCore.Components.CascadingValue<Task<Microsoft.AspNetCore.Components.Authorization.AuthenticationState>>>(0);
+            builder.AddComponentParameter(1, "Value", Task.FromResult(new Microsoft.AspNetCore.Components.Authorization.AuthenticationState(User)));
+            builder.AddComponentParameter(2, "ChildContent", (RenderFragment)(content =>
+            {
+                content.OpenComponent<FramedIdentityCue>(0);
+                content.AddComponentParameter(1, nameof(FramedIdentityCue.Path), "/settings/Dock");
+                content.CloseComponent();
+            }));
+            builder.CloseComponent();
+        }
+    }
+
+    [Fact]
+    public void Turning_everything_on_or_off_in_Docking_settings_is_noticed_for_its_own_audit_event()
+    {
+        static SettingsSection Section(string hosts) => new(
+            "Dock", "Docking", null, 77, "v1",
+            [new SettingField { Key = "Hosts", Label = "Paired portals", Kind = SettingKind.GroupList, Value = JsonElement.Parse(hosts) }], []);
+
+        var changes = DockPairing.FullAppChanges(
+            Section($$"""[ { "Origin": "{{Full}}", "FullApp": true }, { "Origin": "{{Both}}" } ]"""),
+            Section($$"""[ { "Origin": "{{Full}}", "FullApp": false }, { "Origin": "{{Both}}", "FullApp": true } ]"""));
+
+        Assert.Equal([(Full, false), (Both, true)], changes);
+    }
+}

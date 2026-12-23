@@ -430,7 +430,7 @@ public class DockPortalTests
         Assert.Contains("Include SHIP in its search", page, StringComparison.Ordinal);
         Assert.Matches("id=\"ship-console\" name=\"console\" checked", page);
         Assert.Equal(HttpStatusCode.SeeOther, answer.StatusCode);
-        Assert.Equal($"{Host}/admin/tabs/dock-return?state=s7ate_value-123&result=allowed&capabilities=theme%20badge%20search",
+        Assert.Equal($"{Host}/admin/tabs/dock-return?state=s7ate_value-123&result=allowed&capabilities=theme%20badge%20search&fullApp=0",
             answer.Headers.Location?.OriginalString);
         var hosts = JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray();
         var host = Assert.Single(hosts)!;
@@ -479,7 +479,7 @@ public class DockPortalTests
         using var answer = await AnswerAsync(browser, PairingQuery(local, local + "/cb"), DockRoutes.Allow, "theme");
 
         Assert.Equal(HttpStatusCode.SeeOther, answer.StatusCode);
-        Assert.Equal($"{local}/cb?state=s7ate_value-123&result=allowed&capabilities=theme", answer.Headers.Location?.OriginalString);
+        Assert.Equal($"{local}/cb?state=s7ate_value-123&result=allowed&capabilities=theme&fullApp=0", answer.Headers.Location?.OriginalString);
         Assert.Null(portal.Factory.Services.GetRequiredService<Ship.Portal.Settings.BrandingStore>().Current.HomePortalUrl);
         Assert.Contains(local, file.Read(), StringComparison.Ordinal);
     }
@@ -515,7 +515,7 @@ public class DockPortalTests
         Assert.Contains("Profile, on HomePort's account page", page, StringComparison.Ordinal);
         Assert.Contains("User actions, in HomePort's user editor", page, StringComparison.Ordinal);
         Assert.DoesNotContain("value=\"made.up\"", page, StringComparison.Ordinal);
-        Assert.Equal($"{Host}/admin/tabs/dock-return?state=s7ate_value-123&result=allowed&capabilities=theme%20surfaces&surfaces=account.profile%20admin.user",
+        Assert.Equal($"{Host}/admin/tabs/dock-return?state=s7ate_value-123&result=allowed&capabilities=theme%20surfaces&surfaces=account.profile%20admin.user&fullApp=0",
             answer.Headers.Location?.OriginalString);
         var host = Assert.Single(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray())!;
         Assert.Equal("""["theme","surfaces"]""", host["Capabilities"]!.ToJsonString());
@@ -531,16 +531,16 @@ public class DockPortalTests
 
         // Without the surfaces capability approved no surface is, and the return still says so.
         using var narrower = await AnswerAsync(browser, query, DockRoutes.Allow, "theme", "surface:account.profile");
-        Assert.EndsWith("&capabilities=theme&surfaces=", narrower.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.EndsWith("&capabilities=theme&surfaces=&fullApp=0", narrower.Headers.Location?.OriginalString, StringComparison.Ordinal);
         Assert.Equal("[]", Assert.Single(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray())!["Surfaces"]!.ToJsonString());
 
         // admin.user only with the admin console allowed too.
         using var noConsole = await AnswerAsync(browser, query, DockRoutes.Allow, "surfaces", "surface:account.security", "surface:admin.user");
-        Assert.EndsWith("&capabilities=surfaces&surfaces=account.security", noConsole.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.EndsWith("&capabilities=surfaces&surfaces=account.security&fullApp=0", noConsole.Headers.Location?.OriginalString, StringComparison.Ordinal);
 
         // A host that doesn't ask for surfaces gets no surfaces parameter back.
         using var plain = await AnswerAsync(browser, PairingQuery(capabilities: "theme"), DockRoutes.Allow, "theme");
-        Assert.EndsWith("&capabilities=theme", plain.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.EndsWith("&capabilities=theme&fullApp=0", plain.Headers.Location?.OriginalString, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -634,7 +634,8 @@ public class DockPortalTests
         Assert.Equal("https://homepage.example.com", request.Origin);
         Assert.Equal("HomePort", request.Name);
         Assert.Equal(["theme", "shortcuts"], request.Capabilities);
-        Assert.Equal("https://homepage.example.com/cb?state=a.b~c-1_2&result=allowed&capabilities=theme", request.ReturnWith("allowed", ["theme"]));
+        Assert.Equal("https://homepage.example.com/cb?state=a.b~c-1_2&result=allowed&capabilities=theme&fullApp=0", request.ReturnWith("allowed", ["theme"]));
+        Assert.EndsWith("&capabilities=theme&fullApp=1", request.ReturnWith("allowed", ["theme"], fullApp: true), StringComparison.Ordinal);
         Assert.Null(DockPairingRequest.Read("0", "https://homepage.example.com", null, "https://homepage.example.com/cb", "s", null, out _));
         Assert.Null(DockPairingRequest.Read("1", "https://homepage.example.com", null, "https://homepage.example.com/cb", "with space", null, out _));
         Assert.NotNull(DockPairingRequest.Read("1", "http://192.168.1.10:3000", null, "http://192.168.1.10:3000/cb", "s", null, out _));
@@ -643,7 +644,7 @@ public class DockPortalTests
         var withSurfaces = DockPairingRequest.Read("1", Host, null, Host + "/cb", "s", "surfaces", out _)!.WithSurfaces("admin.user Account.Profile x account.profile");
         Assert.Equal(["account.profile", "admin.user"], withSurfaces.Surfaces);
         Assert.Empty(request.WithSurfaces("account.profile").Surfaces);
-        Assert.Equal($"{Host}/cb?state=s&result=allowed&capabilities=surfaces&surfaces=admin.user", withSurfaces.ReturnWith("allowed", ["surfaces"], ["admin.user"]));
+        Assert.Equal($"{Host}/cb?state=s&result=allowed&capabilities=surfaces&surfaces=admin.user&fullApp=0", withSurfaces.ReturnWith("allowed", ["surfaces"], ["admin.user"]));
         Assert.Equal($"{Host}/cb?state=s&result=denied", withSurfaces.ReturnWith("denied"));
         Assert.Contains("&surfaces=account.profile%20admin.user", withSurfaces.PagePath, StringComparison.Ordinal);
     }
@@ -703,7 +704,7 @@ public class DockPortalTests
         }
         var page = await profile.Content.ReadAsStringAsync(Ct);
         Assert.Contains("data-ship-surface=\"account.profile\"", page, StringComparison.Ordinal);
-        Assert.Contains(WebUtility.HtmlEncode("[{\"origin\":\"https://homepage.example.com\",\"capabilities\":[\"theme\",\"surfaces\"]}]"), page, StringComparison.Ordinal);
+        Assert.Contains(WebUtility.HtmlEncode("[{\"origin\":\"https://homepage.example.com\",\"capabilities\":[\"theme\",\"surfaces\"],\"fullApp\":false}]"), page, StringComparison.Ordinal);
         Assert.DoesNotContain("class=\"ship-framed-bar\"", page, StringComparison.Ordinal);
     }
 

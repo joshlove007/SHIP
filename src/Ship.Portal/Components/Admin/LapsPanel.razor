@@ -141,7 +141,7 @@ else
     {
         var generation = _generation;
         if (Status is not { } status || _revealing || _expiring || await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(status.RecentSignInUntil) ||
-            generation != _generation)
+            !await ConfirmDangerousAsync() || generation != _generation)
         {
             return;
         }
@@ -152,6 +152,11 @@ else
         {
             var user = await GetUserAsync();
             var result = await Admin.RevealLapsAsync(user, id, CancellationToken.None);
+            if (result.Value is not null)
+            {
+                await RecordFramedAsync($"showed the LAPS password of the computer {id:D}");
+            }
+
             if (generation != _generation)
             {
                 return;

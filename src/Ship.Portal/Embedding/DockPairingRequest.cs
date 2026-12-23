@@ -109,13 +109,14 @@ internal sealed record DockPairingRequest(string Origin, string Name, Uri Return
     }
 
     /// <summary>
-    /// The return address with the state, the result and (when allowed) the approved capabilities, and the approved surfaces
-    /// when the host asked for surfaces (possibly none).
+    /// The return address with the state, the result and (when allowed) the approved capabilities, the approved surfaces
+    /// when the host asked for surfaces (possibly none), and whether everything works inside it (Dock 1.3, <c>fullApp</c>).
     /// </summary>
-    public string ReturnWith(string result, IReadOnlyList<string>? approved = null, IReadOnlyList<string>? surfaces = null) =>
+    public string ReturnWith(string result, IReadOnlyList<string>? approved = null, IReadOnlyList<string>? surfaces = null, bool fullApp = false) =>
         $"{Return.AbsoluteUri}?{DockProtocol.Pairing.State}={Uri.EscapeDataString(State)}&{DockProtocol.Pairing.Result}={result}" +
         (approved is null ? string.Empty : $"&{DockProtocol.Pairing.Capabilities}={Uri.EscapeDataString(string.Join(' ', approved))}") +
-        (approved is null || !AsksForSurfaces ? string.Empty : $"&{DockProtocol.Pairing.Surfaces}={Uri.EscapeDataString(string.Join(' ', surfaces ?? []))}");
+        (approved is null || !AsksForSurfaces ? string.Empty : $"&{DockProtocol.Pairing.Surfaces}={Uri.EscapeDataString(string.Join(' ', surfaces ?? []))}") +
+        (approved is null ? string.Empty : $"&{DockProtocol.Pairing.FullApp}={(fullApp ? '1' : '0')}");
 
     /// <summary>The pairing page's own address for this request (after signing in, SHIP comes back to it).</summary>
     public string PagePath =>

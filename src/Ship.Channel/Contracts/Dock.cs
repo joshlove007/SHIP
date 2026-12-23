@@ -57,4 +57,16 @@ public sealed record DockHostGrant(string Origin, string Name, IReadOnlyList<str
 {
     /// <summary>The surfaces SHIP approved for it (Dock 1.1 §8.3), which count only with the <c>surfaces</c> capability. Missing means none.</summary>
     public IReadOnlyList<string> Surfaces { get; init; } = [];
+
+    /// <summary>
+    /// Everything SHIP does works inside it, with <paramref name="AllowConsole"/> and <paramref name="AccountPages"/> too.
+    /// The broker's policy has it off unless an admin turned it on; missing (a broker from before it) means false.
+    /// </summary>
+    public bool FullApp { get; init; }
+
+    /// <summary>
+    /// With <see cref="FullApp"/>, the words SHIP shows on its trust pages inside this host, so a copy stands out. Only ever
+    /// rendered into SHIP's own pages for its admins; never sent to the host (no Dock message, address or title).
+    /// </summary>
+    public string? SecurityPhrase { get; init; }
 }

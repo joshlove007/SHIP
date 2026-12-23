@@ -29,6 +29,7 @@
     .map((host) => ({
       origin: host.origin,
       capabilities: host.capabilities.filter((token) => Object.values(C).includes(token)).slice(0, dock.limits.capabilities),
+      fullApp: host.fullApp === true,
     }));
   if (hosts.length === 0) {
     return;
@@ -407,7 +408,7 @@
         return;
       }
 
-      send(T.open, { path });
+      send(T.open, { path: frame.hostPath(path) });
     }, true);
   }
 
@@ -468,6 +469,8 @@
           supportedVersions: [...dock.versions],
           app,
           capabilities: candidate.capabilities,
+          // Dock 1.3: whether everything works inside this exact host (a hint for it, never a grant).
+          fullApp: candidate.fullApp,
         }, candidate.origin);
       }
     });

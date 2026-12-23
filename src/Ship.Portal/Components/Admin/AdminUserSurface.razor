@@ -8,7 +8,8 @@
    the host's dock:context subject, a hint: it's read as the signed-in admin (S4U), through the same admin read as
    /admin/users/{id}, and a user that can't be read or doesn't exist shows the same "Not available here". The actions are
    the user page's own, with its rules, click guard and step-up. Protected and system accounts are shown read-only, with
-   "Manage in SHIP" opening their page in SHIP's own window. *@
+   "Manage in SHIP" opening their page: in SHIP's docked tab where everything works inside the portal, otherwise in SHIP's
+   own window. *@
 
 @if (_loading)
 {
@@ -36,8 +37,16 @@ else
                 <MudText Typo="Typo.body2" Class="mud-text-secondary">
                     @(user.IsCritical ? "This is a system account. SHIP never changes it." : "This is a protected account. Changes to it happen in SHIP itself.")
                 </MudText>
-                <MudButton Href="@PagePath(user)" Target="_blank" Rel="noopener" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
-                           EndIcon="@Icons.Material.Outlined.OpenInNew">Manage in SHIP</MudButton>
+                @if (FrameHost.FullApp)
+                {
+                    @* Everything works inside this portal: SHIP's docked tab shows their page. *@
+                    <MudButton Href="@PagePath(user)" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small">Manage in SHIP</MudButton>
+                }
+                else
+                {
+                    <MudButton Href="@PagePath(user)" Target="_blank" Rel="noopener" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                               EndIcon="@Icons.Material.Outlined.OpenInNew">Manage in SHIP</MudButton>
+                }
             }
             else
             {

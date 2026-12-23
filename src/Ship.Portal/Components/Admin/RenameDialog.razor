@@ -98,6 +98,10 @@
     [Parameter]
     public AdminUserDetails? User { get; set; }
 
+    /// <summary>Asked right before the rename is sent (a frame's step-up); false stops.</summary>
+    [Parameter]
+    public Func<Task<bool>>? Confirm { get; set; }
+
     private string? _name;
     private string? _givenName;
     private string? _surname;
@@ -153,6 +157,11 @@
         _error = null;
         try
         {
+            if (Confirm is { } confirm && !await confirm())
+            {
+                return;
+            }
+
             var upn = IsUser ? $"{_logonName!.Trim()}@{_suffix}" : null;
             var request = new AdminRenameRequest(
                 ShipClaims.ToSessionRequest(Principal),

@@ -11,6 +11,8 @@
 @inject IDialogService Dialogs
 @inject ISnackbar Snackbar
 @inject TimeProvider Time
+@inject FramedStepUp StepUp
+@inject FramedAuditor FramedAudit
 
 @Intro
 
@@ -81,7 +83,7 @@ else
 
         @foreach (var panel in _panels)
         {
-            <SettingsPanelView Content="panel" Context="PanelContext" HasUnsavedChanges="IsDirty" NeedsSignIn="!HasRecentSignIn" />
+            <SettingsPanelView Content="panel" Context="PanelContext" HasUnsavedChanges="IsDirty" NeedsSignIn="!HasRecentSignIn" Trust="true" />
         }
     }
 
@@ -94,7 +96,7 @@ else
         <MudButton Href="@Next" Variant="Variant.Text" Disabled="_saving">@(Details.IsWritten ? "Skip" : "Do this later")</MudButton>
         @if (Details.CanSave)
         {
-            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" Disabled="_saving">
+            <MudButton data-guard="settings" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" Disabled="_saving">
                 @(_saving ? "Saving…" : NeedsWrite ? "Save and continue" : "Continue")
             </MudButton>
         }
@@ -104,6 +106,9 @@ else
 <NavigationLock ConfirmExternalNavigation="IsDirty" OnBeforeInternalNavigation="ConfirmLeavingAsync" />
 
 @code {
+    [CascadingParameter]
+    private Layout.EmbedStart? Embed { get; set; }
+
     [Parameter, EditorRequired]
     public ClaimsPrincipal User { get; set; } = default!;
 
@@ -268,6 +273,12 @@ else
             return;
         }
 
+        // Inside a home portal's frame these change trust: the admin confirms it's them again first.
+        if (!await StepUp.ConfirmDangerousAsync(User, Embed, Dialogs))
+        {
+            return;
+        }
+
         await SaveAsync();
     }
 
@@ -282,6 +293,11 @@ else
             var secrets = _state.Secrets.Select(entry => new SettingSecretChange(entry.Key, entry.Value)).ToList();
             var result = await SettingsApi.UpdateAsync(User, details.Key, details.Version, JsonSerializer.SerializeToElement(_draft!.Values), secrets,
                 CancellationToken.None, KeepWritten);
+            if (result.Value is { Saved: true })
+            {
+                FramedAudit.Record(Embed, User, $"saved the {details.Title} settings in setup");
+            }
+
             if (_disposed || !ReferenceEquals(details, Details))
             {
                 return;

@@ -21,11 +21,12 @@ public sealed record FramedSearchResult(string Kind, string Label, string? Detai
 
     /// <summary>
     /// The palette's results as search results, in order, at most <paramref name="max"/>: pages first, then the directory. Only
-    /// what the host may navigate to (<paramref name="accountPages"/>: it's allowed the account and password pages).
+    /// what the host may navigate to (<paramref name="accountPages"/>: it's allowed the account and password pages;
+    /// <paramref name="fullApp"/>: everything works inside it).
     /// </summary>
-    public static IReadOnlyList<FramedSearchResult> From(IEnumerable<PaletteItem> items, int max, bool accountPages = false) =>
+    public static IReadOnlyList<FramedSearchResult> From(IEnumerable<PaletteItem> items, int max, bool accountPages = false, bool fullApp = false) =>
         [.. items
-            .Where(item => Kinds.ContainsKey(item.Group) && IsLocalPath(item.Href) && !FramePaths.RefusesHostNavigation(item.Href, accountPages))
+            .Where(item => Kinds.ContainsKey(item.Group) && IsLocalPath(item.Href) && !FramePaths.RefusesHostNavigation(item.Href, accountPages, fullApp))
             .Select(item => new FramedSearchResult(
                 Kinds[item.Group],
                 Shorten(item.Label, DockProtocol.Limits.MaxLabelLength),

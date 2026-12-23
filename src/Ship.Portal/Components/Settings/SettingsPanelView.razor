@@ -99,6 +99,10 @@
     [Parameter]
     public bool NeedsSignIn { get; set; }
 
+    /// <summary>A section that changes trust: in a frame, a real action confirms it's the admin again, only where everything works.</summary>
+    [Parameter]
+    public bool Trust { get; set; }
+
     private SettingsPanelAction? _running;
     private SettingsActionResult? _result;
 
@@ -128,14 +132,15 @@
             return;
         }
 
-        // Inside a home portal's frame, something that does real work also takes a code from the admin's authenticator app,
-        // and only while the host may still show Settings.
+        // Inside a home portal's frame, something that does real work also takes a code from the admin's authenticator app
+        // (for a section that changes trust, a code or their password, only where everything works), and only while the host
+        // may still show Settings.
         if (action.Live && Embed?.Framed == true)
         {
             _asking = true;
             try
             {
-                if (!await StepUp.ConfirmAsync(Context.User, Embed, Dialogs))
+                if (!(Trust ? await StepUp.ConfirmDangerousAsync(Context.User, Embed, Dialogs) : await StepUp.ConfirmAsync(Context.User, Embed, Dialogs)))
                 {
                     return;
                 }

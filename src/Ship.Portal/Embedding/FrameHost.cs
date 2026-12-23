@@ -39,6 +39,9 @@ internal sealed class FrameHost(DockHosts hosts, FrameAncestors ancestors)
     /// <summary>The welcoming host is allowed both the console and the account and password pages now.</summary>
     public bool AccountConsole => _welcomed is { } origin && ancestors.AccountConsoleOrigins.Contains(origin, StringComparer.Ordinal);
 
+    /// <summary>Everything works inside the welcoming host now (both grants and <c>FullApp</c>).</summary>
+    public bool FullApp => _welcomed is { } origin && ancestors.FullAppOrigins.Contains(origin, StringComparer.Ordinal);
+
     /// <summary>The page was asked for in a frame whose CSP names one host: that's the host.</summary>
     public void Start(EmbedStart? embed)
     {

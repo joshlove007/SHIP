@@ -11,6 +11,8 @@
 @inject NavigationManager Navigation
 @inject SessionActivity Activity
 @inject IDialogService Dialogs
+@inject FramedStepUp StepUp
+@inject FramedAuditor FramedAudit
 
 <MudText Typo="Typo.h5" HtmlTag="h2">Directory connection</MudText>
 <MudText Class="mud-text-secondary mb-4">
@@ -87,7 +89,7 @@ else
             {
                 <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
             }
-            <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.LinkOff" OnClick="StopAsync"
+            <MudButton data-guard="settings" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.LinkOff" OnClick="StopAsync"
                        Disabled="@_busy">@(_busy ? "Stopping…" : "Stop using direct LDAP")</MudButton>
         }
     </MudPaper>
@@ -99,6 +101,9 @@ else
     private string? _error;
     private string? _passwordProblem;
     private bool _busy;
+
+    [CascadingParameter]
+    private Layout.EmbedStart? Embed { get; set; }
 
     [Parameter, EditorRequired]
     public ClaimsPrincipal User { get; set; } = default!;
@@ -162,6 +167,12 @@ else
                 }
             }
 
+            if (!await StepUp.ConfirmDangerousAsync(User, Embed, Dialogs))
+            {
+                return;
+            }
+
+            FramedAudit.Record(Embed, User, "turned off direct LDAP");
             DirectLdap.Stop(User.Identity?.Name ?? User.FindFirstValue(ShipClaims.UserPrincipalName) ?? "an admin");
             _stopped = true;
         }

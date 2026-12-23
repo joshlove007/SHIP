@@ -167,7 +167,7 @@ internal sealed partial class DockHosts(BrokerClient broker, TimeProvider time, 
 
         public bool Equals(DockHostGrant? x, DockHostGrant? y) =>
             x is not null && y is not null && x.Origin == y.Origin && x.Name == y.Name && x.DirectorySearch == y.DirectorySearch &&
-            x.AllowConsole == y.AllowConsole && x.AccountPages == y.AccountPages && x.Capabilities.SequenceEqual(y.Capabilities) &&
+            x.AllowConsole == y.AllowConsole && x.AccountPages == y.AccountPages && x.FullApp == y.FullApp && x.SecurityPhrase == y.SecurityPhrase && x.Capabilities.SequenceEqual(y.Capabilities) &&
             x.Surfaces.SequenceEqual(y.Surfaces);
 
         public int GetHashCode(DockHostGrant obj) => obj.Origin.GetHashCode(StringComparison.Ordinal);

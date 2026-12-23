@@ -11,7 +11,9 @@ namespace Ship.Portal.Embedding;
 /// <summary>
 /// Step-up inside a home portal's frame: before a sensitive change made there (a password reset for someone else, a change
 /// that needs a recent sign-in, removing an authenticator, new recovery codes), a person with an authenticator app also
-/// enters a current code from it, on top of the checks SHIP's own window makes. Where the browser can't say whether a
+/// enters a current code from it, on top of the checks SHIP's own window makes. Before a dangerous change in a host where
+/// everything works, everyone confirms: a code, or their password without an authenticator app
+/// (<see cref="ConfirmDangerousAsync"/>). Where the browser can't say whether a
 /// guarded button is really in sight (no IntersectionObserver v2), every guarded click asks first: a code, or the current
 /// password for someone without an authenticator app (<see cref="ConfirmGuardedAsync"/>). Whether the page is framed comes
 /// from how it was requested (Sec-Fetch-Dest, carried into the live page by the server), never from the browser later. A
@@ -43,9 +45,7 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
         }
 
         var now = time.GetUtcNow();
-        // A second factor proven when signing in (the session's mfa_at) counts like a code given here, within the same window.
-        var signedInWithMfa = ShipClaims.SignInFactsOf(user).MfaAt is { } mfaAt && mfaAt <= now && now - mfaAt < Window;
-        if (fresh ? now - _guarded < GuardedFresh : now < _until || signedInWithMfa)
+        if (fresh ? now - _guarded < GuardedFresh : now < _until || SignedInWithMfa(user, now))
         {
             // A guarded click's confirmation is used up by the one change it started.
             _guarded = DateTimeOffset.MinValue;
@@ -84,6 +84,56 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
             return false;
         }
 
+        return await AskForAsync(user, dialogs, proof, guarded: true);
+    }
+
+    /// <summary>
+    /// Right before a dangerous change made in the frame of a host where everything works (trust settings, delegation, secrets,
+    /// deleting, bulk changes, imports): the host still does everything, the person proves it's them again (a code from their
+    /// authenticator app, or their current password when they have none), and the host is checked once more. A code or
+    /// password given for the guarded click that started it counts. With <paramref name="fresh"/> false, one given within
+    /// <see cref="Window"/> (or at sign-in) counts too. Always true outside a frame.
+    /// </summary>
+    public async Task<bool> ConfirmDangerousAsync(ClaimsPrincipal user, EmbedStart? embed, IDialogService dialogs, bool fresh = true)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        ArgumentNullException.ThrowIfNull(dialogs);
+        if (embed?.Framed != true)
+        {
+            return true;
+        }
+
+        if (!host.FullApp)
+        {
+            return await RefuseAsync(dialogs);
+        }
+
+        var now = time.GetUtcNow();
+        if (fresh ? now - _guarded < GuardedFresh : now < _until || SignedInWithMfa(user, now))
+        {
+            _guarded = DateTimeOffset.MinValue;
+            return true;
+        }
+
+        if (await ProofFor(user, dialogs) is not { } proof || !await AskForAsync(user, dialogs, proof, guarded: false))
+        {
+            return false;
+        }
+
+        return host.FullApp || await RefuseAsync(dialogs);
+    }
+
+    private static async Task<bool> RefuseAsync(IDialogService dialogs)
+    {
+        await dialogs.ShowMessageBoxAsync(
+            "This portal can't do this any more",
+            "Open SHIP in its own window to do this.",
+            yesText: "OK");
+        return false;
+    }
+
+    private async Task<bool> AskForAsync(ClaimsPrincipal user, IDialogService dialogs, StepUpProof proof, bool guarded)
+    {
         // A password is only ever typed into the frame of a host allowed the account and password pages.
         if (proof == StepUpProof.Password && !host.AccountPages)
         {
@@ -94,8 +144,12 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
             return false;
         }
 
-        return await AskAsync(user, dialogs, proof, guarded: true);
+        return await AskAsync(user, dialogs, proof, guarded);
     }
+
+    // A second factor proven when signing in (the session's mfa_at) counts like a code given here, within the same window.
+    private static bool SignedInWithMfa(ClaimsPrincipal user, DateTimeOffset now) =>
+        ShipClaims.SignInFactsOf(user).MfaAt is { } mfaAt && mfaAt <= now && now - mfaAt < Window;
 
     /// <summary>Asks the broker whether the code or password is right for the person signed in.</summary>
     public Task<BrokerResult<AuthenticatorStepUpResult>> VerifyAsync(ClaimsPrincipal user, StepUpProof proof, string value, CancellationToken cancellationToken) =>

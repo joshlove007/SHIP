@@ -421,7 +421,7 @@
     private async Task BulkAsync()
     {
         if (_catalog?.Bulk is not { Enabled: true } options || !_selection.CanAct || !CanActOnRows || _selection.Selected.Count is 0 || _selection.Selected.Count > options.MaxObjects ||
-            await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(required: true))
+            await RefuseInFrameAsync() || !await EnsureRecentSignInBeforeConfirmingAsync(true))
         {
             return;
         }
@@ -443,10 +443,17 @@
                 { x => x.Principal, user },
                 { x => x.Targets, targets },
                 { x => x.Options, options },
+                { x => x.Confirm, ConfirmDangerousAsync },
+                { x => x.StillAllowed, () => StillEverythingHere },
             }, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseOnEscapeKey = false, BackdropClick = false });
             if (await dialog.Result is not { Canceled: false, Data: BulkActionDialog.Outcome outcome })
             {
                 return;
+            }
+
+            if (outcome.Changed)
+            {
+                await RecordFramedAsync($"made a bulk change to {targets.Count} users");
             }
 
             if (outcome.ErrorCode is { } code && TryHandleSessionError(user, code))

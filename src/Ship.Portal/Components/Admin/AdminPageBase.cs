@@ -46,12 +46,30 @@ public abstract partial class AdminPageBase : ComponentBase
     private Embedding.FramedAuditor FramedAudit { get; set; } = default!;
 
     /// <summary>
-    /// For actions that only work in SHIP's own window (LAPS and BitLocker secrets; deleting, renaming and restoring objects,
-    /// and bulk changes; and another person's password unless the host is allowed both the console and the account and
-    /// password pages): in a frame, says so and returns true, so the caller stops.
+    /// For actions that only work in SHIP's own window unless everything works inside the host (LAPS and BitLocker secrets;
+    /// deleting, renaming and restoring objects, and bulk changes), and another person's password (which also works in a host
+    /// allowed both the console and the account and password pages): in a frame that doesn't allow it, says so and returns
+    /// true, so the caller stops. What it lets through in a frame still asks first (<see cref="ConfirmDangerousAsync"/>).
     /// </summary>
     private protected Task<bool> RefuseInFrameAsync(bool passwordForOthers = false) =>
         Common.OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation, FrameHost, passwordForOthers);
+
+    /// <summary>
+    /// Right before a dangerous change is sent, after its confirmation: in a frame, the person confirms it's them again (a code
+    /// or their password) and everything must still work inside the host (<see cref="Embedding.FramedStepUp.ConfirmDangerousAsync"/>).
+    /// Always true outside a frame.
+    /// </summary>
+    private protected async Task<bool> ConfirmDangerousAsync() =>
+        Embed?.Framed != true || (StillShownHere && await StepUp.ConfirmDangerousAsync(await GetUserAsync(), Embed, Dialogs));
+
+    /// <summary>Whether everything still works where this page is shown: true outside a frame (checked between the parts of a long change).</summary>
+    private protected bool StillEverythingHere => Embed?.Framed != true || FrameHost.FullApp;
+
+    /// <summary>
+    /// A recent sign-in for an action that then asks <see cref="ConfirmDangerousAsync"/> in a frame: no separate code first.
+    /// </summary>
+    private protected Task<bool> EnsureRecentSignInBeforeConfirmingAsync(bool required) =>
+        EnsureRecentSignInAsync(required ? Capabilities?.RecentSignInUntil : DateTimeOffset.MaxValue);
 
     /// <summary>
     /// Right before a password for someone else is sent (after any code was typed): whether this frame's host may still set
@@ -77,7 +95,9 @@ public abstract partial class AdminPageBase : ComponentBase
             return false;
         }
 
-        if (stepUp && !await ConfirmStepUpAsync(await GetUserAsync()))
+        if (stepUp && !(FrameHost.FullApp
+                ? await StepUp.ConfirmDangerousAsync(await GetUserAsync(), Embed, Dialogs, fresh: false)
+                : await ConfirmStepUpAsync(await GetUserAsync())))
         {
             return false;
         }

@@ -23,7 +23,7 @@ public sealed class DockHostsOperation(IOptionsMonitor<DockPolicy> policy) : IBr
                 host.Capabilities,
                 host.Search == DockSearchScope.PagesAndDirectory,
                 host.AllowConsole,
-                host.AccountPages) { Surfaces = host.Surfaces }),
+                host.AccountPages) { Surfaces = host.Surfaces, FullApp = host.FullApp, SecurityPhrase = host.FullApp ? host.SecurityPhrase : null }),
         ])));
     }
 }
@@ -36,6 +36,8 @@ internal static class DockServices
         services.AddBrokerPolicy<DockPolicy>(policy, DockPolicy.SectionName);
         services.AddSingleton<IBrokerOperation, DockHostsOperation>();
         services.AddSingleton<IBrokerOperation, DockStatusOperation>();
+        services.AddSingleton<Settings.ISettingsUpgrade, DockFullAppUpgrade>();
+        services.AddSingleton<Settings.ISettingsCheck, DockSecurityPhraseCheck>();
         return services;
     }
 }

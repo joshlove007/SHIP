@@ -109,8 +109,11 @@ public class DockScriptTests
             assert.deepStrictEqual(hellos.map((hello) => hello.origin), ['https://homepage.example.com', 'https://other.example.com']);
             assert.deepStrictEqual(hellos[0].data, { dock: 1, type: 'dock:hello', supportedVersions: [1],
               app: { id: 'io.github.joshlove007.ship', name: 'SHIP', version: '1.0.0' },
-              capabilities: ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts', 'status'] });
+              capabilities: ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts', 'status'], fullApp: false });
             assert.deepStrictEqual(hellos[1].data.capabilities, ['theme'], 'each host is told only what SHIP approved for it');
+            const full = docked({ dataset: { shipDockHosts: JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: [], fullApp: true }]) } });
+            tick(0);
+            assert.strictEqual(ofType(full, 'dock:hello')[0].data.fullApp, true);
             tick(500);
             assert.strictEqual(ofType(page, 'dock:hello').length, 4);
             page.send(welcome(['theme', 'sections', 'navigate']));
@@ -666,6 +669,84 @@ public class DockScriptTests
             other.send(welcome(['navigate']), fromOther);
             other.send({ dock: 1, type: 'dock:navigate', path: '/password' }, fromOther);
             assert.strictEqual(other.location.assigned, null, 'a host without the option keeps today\'s rule');
+            """);
+    }
+
+    [Fact]
+    public void A_host_where_everything_works_may_open_every_page_but_pairing_third_party_sign_in_sign_out_and_actions()
+    {
+        RunInNode(Page + AccountHosts + """
+            const full = accountPage({ dataset: { shipFullAppOrigins: JSON.stringify(['https://homepage.example.com']) } }).window.shipFrame;
+            const both = accountPage().window.shipFrame;
+            const pages = ['/settings', '/settings/Dock', '/setup/wizard', '/admin/import', '/admin/computers/bitlocker', '/admin/new/user', '/admin/family',
+              '/admin/objects/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11/delegate', '/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11/copy'];
+            for (const path of pages) {
+              assert.strictEqual(full.refusesNavigation(path, 'https://homepage.example.com'), false, path);
+              assert.strictEqual(full.refusesNavigation(path, 'https://other.example.com'), true, path);
+              assert.strictEqual(both.refusesNavigation(path, 'https://homepage.example.com'), true, path);
+            }
+            for (const path of ['/signin', '/register', '/forgot', '/set-password', '/secure-account?t=x']) {
+              assert.strictEqual(full.refusesNavigation(path, 'https://homepage.example.com'), false, path);
+              assert.strictEqual(both.refusesNavigation(path, 'https://homepage.example.com'), true, path);
+            }
+            for (const path of ['/connect/dock', '/auth/signout', '/auth/entra/start', '/oidc/authorize', '/settings?do=x']) {
+              assert.strictEqual(full.refusesNavigation(path, 'https://homepage.example.com'), true, path);
+            }
+            """);
+    }
+
+    [Fact]
+    public void The_Wasnt_me_button_in_a_frame_waits_for_the_welcome_of_a_host_where_everything_works()
+    {
+        RunInNode(Page + AccountHosts + """
+            const button = { disabled: false };
+            const open = (dataset) => {
+              const page = accountPage({ dataset });
+              page.document.querySelectorAll = (selector) => selector === '[data-ship-full-app-only]' ? [button] : [];
+              return page;
+            };
+            const full = { shipFullAppOrigins: JSON.stringify(['https://homepage.example.com']) };
+            const page = open(full);
+            tick(0);
+            page.window.shipFrame.setHost(null);
+            assert.strictEqual(button.disabled, true, 'held without a welcome');
+            page.window.shipFrame.setHost('https://other.example.com', false);
+            assert.strictEqual(button.disabled, true);
+            page.window.shipFrame.setHost('https://homepage.example.com', false);
+            assert.strictEqual(button.disabled, false);
+            """);
+    }
+
+    [Fact]
+    public void A_host_is_never_told_a_token_or_secret_in_an_address()
+    {
+        RunInNode(Page + """
+            const frame = docked().window.shipFrame;
+            const sent = {
+              '/set-password#k7Qs': '/set-password',
+              '/set-password?token=k7Qs': '/set-password',
+              '/secure-account?t=abc&result=unavailable': '/secure-account',
+              '/signin?returnUrl=%2Foidc%2Fauthorize%3Fstate%3Ds1%26id_token_hint%3Dj.w.t&ship_reauth=1&user=jane': '/signin',
+              '/Sign%69n/code?returnUrl=%2Fme': '/Sign%69n/code',
+              '/password?user=jane': '/password',
+              '/connect/dock?state=s': '/connect/dock',
+              '/oidc/authorize?code_challenge=c&state=s': '/oidc/authorize',
+              '/auth/entra/callback?code=abc&state=s': '/auth/entra/callback',
+              '/in-own-window?page=%2Fsecure-account%3Ft%3Dabc': '/secure-account',
+              '/me?code=1&state=2&id_token_hint=x&ship_reauth=3&t=4&token=5&%63ode=6': '/me',
+              '/people?q=ann&page=2&code=1': '/people?q=ann&page=2',
+              '/settings/import?preview=abc': '/settings/import',
+              '/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?tab=groups': '/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?tab=groups',
+            };
+            for (const [address, expected] of Object.entries(sent)) {
+              assert.strictEqual(frame.hostPath(address.split('#')[0]), expected, address);
+            }
+
+            const page = docked({ pathname: '/secure-account', search: '?t=abc', hash: '#secret' });
+            tick(0);
+            page.send(welcome(['navigate']));
+            assert.deepStrictEqual(ofType(page, 'dock:location').map((m) => m.data.path), ['/secure-account']);
+            assert.ok(!JSON.stringify(page.posted).includes('abc') && !JSON.stringify(page.posted).includes('secret'));
             """);
     }
 

@@ -155,6 +155,10 @@
     [Parameter]
     public Action? Restorable { get; set; }
 
+    /// <summary>Asked right before anything is changed (a frame's step-up); false stops.</summary>
+    [Parameter]
+    public Func<Task<bool>>? Confirm { get; set; }
+
     private AdminDeletePreview? _preview;
     private string? _confirm;
     private string? _count;
@@ -204,6 +208,11 @@
         _error = null;
         try
         {
+            if (Confirm is { } confirm && !await confirm())
+            {
+                return;
+            }
+
             var result = await Admin.ClearDeletionProtectionAsync(Principal, Target.Id, CancellationToken.None);
             if (result.Value is { } preview && preview.Target.Id == Target.Id)
             {
@@ -245,6 +254,12 @@
         _error = null;
         try
         {
+            // The confirmation may have closed the dialog's question; what's typed is checked again after it.
+            if (Confirm is { } confirm && (!await confirm() || !ReferenceEquals(preview, _preview)))
+            {
+                return;
+            }
+
             var result = await Admin.DeleteAsync(Principal, Target.Id, _confirm!.Trim(), HasChildren && _subtree, HasChildren ? preview.ChildCount : null, CancellationToken.None);
             if (result.Value is not null || PageErrors.Contains(result.ErrorCode ?? string.Empty))
             {

@@ -14,11 +14,13 @@ internal sealed record FramedSection(string Id, string Label, string Svg, string
 internal static class FramedSections
 {
     /// <summary>
-    /// The sections for this person (none when signed out: a Dock host then shows none). Settings isn't one: it always opens
-    /// in its own window.
+    /// The sections for this person (none when signed out: a Dock host then shows none). Settings only where everything works
+    /// inside the host; elsewhere it opens in its own window.
     /// </summary>
     /// <param name="consoleInFrames">Whether any host may show the console at all (FrameScope and the pairings).</param>
-    public static IReadOnlyList<FramedSection> Build(bool signedIn, bool isAdmin, bool isHelpdesk, bool peopleEnabled, bool consoleInFrames)
+    /// <param name="settingsHere">Whether everything works inside this page's host.</param>
+    public static IReadOnlyList<FramedSection> Build(bool signedIn, bool isAdmin, bool isHelpdesk, bool peopleEnabled, bool consoleInFrames,
+        bool settingsHere = false)
     {
         if (!signedIn)
         {
@@ -43,6 +45,11 @@ internal static class FramedSections
         if (isAdmin && consoleInFrames)
         {
             sections.Add(new("admin", "Admin", Icons.Material.Outlined.AdminPanelSettings, "/admin", true));
+        }
+
+        if (isAdmin && settingsHere)
+        {
+            sections.Add(new("settings", "Settings", Icons.Material.Outlined.Settings, "/settings", true));
         }
 
         return sections;

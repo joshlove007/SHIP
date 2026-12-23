@@ -93,8 +93,16 @@
                 {
                     <FramedOtherPerson />
                 }
-                @switch (FramedView)
+                @{ var view = FramedView; }
+                @if (Framed && view == FramedPage.Shown && FramePaths.ShowsIdentityCue("/" + NavPath))
                 {
+                    <FramedIdentityCue Path="@("/" + NavPath)" />
+                }
+                @switch (view)
+                {
+                    case FramedPage.AwaitingWelcome:
+                        <FramedNotice CurrentPath="@CurrentPath" Waiting="true" />
+                        break;
                     case FramedPage.TopLevelOnly:
                         <FramedNotice CurrentPath="@CurrentPath" />
                         break;
@@ -103,6 +111,9 @@
                         break;
                     case FramedPage.AccountConsoleCheck:
                         <FramedNotice CurrentPath="@CurrentPath" Check="@FramedNotice.AccountConsoleCheck" Wait="FrameHost.AccountConsole" />
+                        break;
+                    case FramedPage.FullAppCheck:
+                        <FramedNotice CurrentPath="@CurrentPath" Check="@FramedNotice.FullAppCheck" Wait="FrameHost.FullApp" />
                         break;
                     case FramedPage.Password:
                         <FramedPopupLauncher CurrentPath="@CurrentPath" Wait="FrameHost.AccountPages" />
@@ -168,13 +179,15 @@
         TopLevelOnly,
         ConsoleCheck,
         AccountConsoleCheck,
+        FullAppCheck,
+        AwaitingWelcome,
         Password,
     }
 
     // In a frame, for a page reached inside the live page (no new load, so the CSP it was loaded with still applies): pages
-    // that always open in SHIP's own window (trust settings, delegation...), and pages this frame's CSP doesn't guarantee the
-    // host may show. Those offer SHIP's own window, and frame.js loads them again at once when the host is allowed them (the
-    // browser then checks that against the CSP). Pages that take a password otherwise open in a popup.
+    // that are never framed (pairing), and pages this frame's CSP doesn't guarantee the host may show. Those offer SHIP's
+    // own window, and frame.js loads them again at once when the host is allowed them (the browser then checks that against
+    // the CSP). Pages that take a password otherwise open in a popup.
     private FramedPage FramedView
     {
         get
@@ -184,15 +197,21 @@
                 return FramedPage.Shown;
             }
 
-            return FramedViewOf("/" + NavPath, Still(Embed, Ancestors, FrameHost.Origin));
+            var path = "/" + NavPath;
+            return AfterWelcome(FramedViewOf(path, Still(Embed, Ancestors, FrameHost.Origin)), path, FrameHost.WelcomedOrigin, FrameHost.FullApp);
         }
     }
+
+    // Dock 1.3 §12.2: what only shows where everything works waits for that host's own welcome, never just the CSP.
+    internal static FramedPage AfterWelcome(FramedPage view, string path, string? welcomed, bool fullApp) =>
+        view == FramedPage.Shown && FramePaths.ClassOf(path) == FrameClass.FullApp && !FramePaths.IsLinkPage(path) && !fullApp
+            ? welcomed is null ? FramedPage.AwaitingWelcome : FramedPage.FullAppCheck
+            : view;
 
     // What the frame's CSP let in when the page loaded, as far as the pairings still allow it: a host that lost the console or
     // the account pages since loses them in pages already open too. That needs to know which host it is (the CSP named one,
     // or its welcome did); until then the account pages count as not allowed, and the console as long as any host has it.
-    internal static EmbedStart? Still(EmbedStart? embed, FrameAncestors ancestors, string? knownHost)
-    {
+    internal static EmbedStart? Still(EmbedStart? embed, FrameAncestors ancestors, string? knownHost)    {
         if (embed is not { Framed: true } framed)
         {
             return embed;
@@ -206,12 +225,14 @@
             ConsoleAllowed = framed.ConsoleAllowed && Allowed(ancestors.ConsoleOrigins, needsHost: false),
             AccountAllowed = framed.AccountAllowed && Allowed(ancestors.AccountOrigins, needsHost: true),
             AccountConsoleAllowed = framed.AccountConsoleAllowed && Allowed(ancestors.AccountConsoleOrigins, needsHost: true),
+            FullAppAllowed = framed.FullAppAllowed && Allowed(ancestors.FullAppOrigins, needsHost: true),
         };
     }
 
     internal static FramedPage FramedViewOf(string path, EmbedStart? embed) => FramePaths.ClassOf(path) switch
     {
-        FrameClass.Never or FrameClass.TopLevel => FramedPage.TopLevelOnly,
+        FrameClass.Never => FramedPage.TopLevelOnly,
+        FrameClass.FullApp when embed?.FullAppAllowed != true => FramedPage.FullAppCheck,
         FrameClass.Console when embed?.ConsoleAllowed != true => FramedPage.ConsoleCheck,
         FrameClass.AccountConsole when embed?.AccountConsoleAllowed != true => FramedPage.AccountConsoleCheck,
         FrameClass.Account when embed?.AccountAllowed != true => FramedPage.Password,

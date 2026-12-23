@@ -25,7 +25,8 @@ internal static class SecureAccountEndpoints
     public static void MapShipSecureAccount(this WebApplication app) => app.MapPost(PostPath, SecureAsync);
 
     private static async Task<IResult> SecureAsync(
-        [FromForm] string? token, HttpContext context, BrokerClient broker, SessionRevocations revocations, PasswordAttemptLimiter limiter)
+        [FromForm] string? token, [FromForm(Name = SecondFactorSignIn.FrameHostField)] string? frameHost,
+        HttpContext context, BrokerClient broker, SessionRevocations revocations, PasswordAttemptLimiter limiter, Embedding.FramedAuditor audit)
     {
         if (!limiter.TryAcquire(context.Connection.RemoteIpAddress?.ToString()))
         {
@@ -48,6 +49,7 @@ internal static class SecureAccountEndpoints
         }
 
         revocations.SecureAccount(account.Sid, account.SamAccountName);
+        audit.Record(context, SecondFactorSignIn.FrameHostOf(context, frameHost), account.SamAccountName, "signed out everywhere with a \"Wasn't me\" link");
         if (string.Equals(context.User.FindFirstValue(ClaimTypes.PrimarySid), account.Sid, StringComparison.OrdinalIgnoreCase))
         {
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);

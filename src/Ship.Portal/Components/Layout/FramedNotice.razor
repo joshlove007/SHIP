@@ -1,14 +1,17 @@
-@* In a frame, instead of a page that always opens in SHIP's own window (trust settings, delegation, BitLocker key search), or
-   a page this frame hasn't been cleared for (the admin console, or the pages that set someone else's password and most of
-   Settings): a short note and "Open in a new tab". For a page it may be cleared for, frame.js loads it again at once when the
-   host is one allowed it (the browser then checks that again through the CSP). *@
+@* In a frame, instead of a page that's never framed (pairing), or one this frame hasn't been cleared for (the admin console,
+   the pages that set someone else's password and most of Settings, or the pages only a host where everything works may show:
+   trust settings, delegation, imports...): a short note and "Open in a new tab". For a page it may be cleared for, frame.js
+   loads it again at once when the host is one allowed it (the browser then checks that again through the CSP). Waiting:
+   a page only for a host where everything works, until that host's welcome arrives (Dock 1.3 §12.2). *@
 
 <div class="@(Check is null ? null : Wait ? "ship-frame-decide ship-frame-wait" : "ship-frame-decide")">
-<AuthShell Title="This page opens in its own window">
+<AuthShell Title="@(Waiting ? "Connecting to the portal" : "This page opens in its own window")">
     <Subtitle>
-        @(Check is not null
-            ? "This part of SHIP isn't shown inside this portal. Open it in its own tab instead."
-            : "For your security, this part of SHIP only works in its own window, where you can see its address.")
+        @(Waiting
+            ? "SHIP shows this once the portal says who it is."
+            : Check is not null && Check != FullAppCheck
+                ? "This part of SHIP isn't shown inside this portal. Open it in its own tab instead."
+                : "For your security, this part of SHIP only works in its own window, where you can see its address.")
     </Subtitle>
     <ChildContent>
         <a class="ship-auth-button ship-framed-open" href="@CurrentPath" target="_blank" rel="noopener">Open in a new tab</a>
@@ -27,6 +30,9 @@
     /// <summary>A page for hosts allowed both the console and the account pages.</summary>
     public const string AccountConsoleCheck = "account-console";
 
+    /// <summary>A page for hosts where everything works.</summary>
+    public const string FullAppCheck = "full-app";
+
     /// <summary>A page that takes a password, for hosts allowed the account pages.</summary>
     public const string AccountCheck = "account";
 
@@ -41,4 +47,8 @@
     /// <summary>The host is known to be allowed the page: frame.js loads it again at once, so this only shows if that fails.</summary>
     [Parameter]
     public bool Wait { get; set; }
+
+    /// <summary>Waiting for the welcome of the host that may show the page.</summary>
+    [Parameter]
+    public bool Waiting { get; set; }
 }

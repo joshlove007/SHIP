@@ -375,7 +375,7 @@ else
 
     private async Task RestoreAsync(AdminDeletedObject item)
     {
-        if (await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(required: item.IsProtected))
+        if (await RefuseInFrameAsync() || !await EnsureRecentSignInBeforeConfirmingAsync(item.IsProtected))
         {
             return;
         }
@@ -386,6 +386,7 @@ else
         {
             { x => x.Principal, principal },
             { x => x.Target, item },
+            { x => x.Confirm, ConfirmDangerousAsync },
             // The tree reads its open levels again right away, so a restored OU is there while the dialog still shows the result.
             { x => x.Restored, () =>
                 {
@@ -395,6 +396,11 @@ else
             },
         }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true, BackdropClick = false });
         var closed = await dialog.Result;
+        if (restored)
+        {
+            await RecordFramedAsync($"restored the deleted object {item.Name}");
+        }
+
         if (closed is { Canceled: false, Data: BrokerResult<AdminRestoreResult> { Value: null } failed })
         {
             if (TryHandleSessionError(principal, failed.ErrorCode))

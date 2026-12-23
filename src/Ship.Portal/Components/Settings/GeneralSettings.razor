@@ -8,6 +8,8 @@
 @inject SessionActivity Activity
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
+@inject FramedStepUp StepUp
+@inject FramedAuditor FramedAudit
 
 <MudText Typo="Typo.h5" HtmlTag="h2">General</MudText>
 <MudText Class="mud-text-secondary mb-4">How the site looks to everyone. These settings live on the portal, not on the domain controller.</MudText>
@@ -62,7 +64,7 @@
             <MudText>You have unsaved changes.</MudText>
             <div class="ship-form-actions mt-0">
                 <MudButton Variant="Variant.Text" OnClick="Reset" Disabled="_saving">Discard</MudButton>
-                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving">
+                <MudButton data-guard="settings" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving">
                     @(_saving ? "Saving…" : "Save changes")
                 </MudButton>
             </div>
@@ -78,13 +80,13 @@
     <div class="ship-settings-logo">
         <img src="@Branding.Current.LogoUrl" alt="Current logo" width="56" height="56" />
         @* A real button opens the picker, so keyboard focus shows on what people see; the input itself stays out of the tab order. *@
-        <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="PickFileAsync" Disabled="_uploading">
+        <MudButton data-guard="settings" Variant="Variant.Outlined" Color="Color.Primary" OnClick="PickFileAsync" Disabled="_uploading">
             @(_uploading ? "Uploading…" : "Upload a logo")
         </MudButton>
-        <input type="file" accept="image/png,image/jpeg,image/webp" class="ship-sr-only" tabindex="-1" aria-hidden="true" @ref="_input" @onchange="UploadAsync" disabled="@_uploading" />
+        <input @key="_inputKey" type="file" accept="image/png,image/jpeg,image/webp" class="ship-sr-only" tabindex="-1" aria-hidden="true" @ref="_input" @onchange="UploadAsync" disabled="@_uploading" />
         @if (Branding.Current.LogoFile is not null)
         {
-            <MudButton Variant="Variant.Text" Color="Color.Error" OnClick="RemoveLogoAsync" Disabled="_uploading">Use SHIP's logo</MudButton>
+            <MudButton data-guard="settings" Variant="Variant.Text" Color="Color.Error" OnClick="RemoveLogoAsync" Disabled="_uploading">Use SHIP's logo</MudButton>
         }
     </div>
 </MudPaper>
@@ -100,6 +102,10 @@
     private bool _saving;
     private bool _uploading;
     private string? _error;
+    private int _inputKey;
+
+    [CascadingParameter]
+    private Layout.EmbedStart? Embed { get; set; }
 
     [Parameter, EditorRequired]
     public ClaimsPrincipal User { get; set; } = default!;
@@ -144,13 +150,14 @@
         _error = null;
         try
         {
-            if (!await AuthorizeAsync())
+            if (!await AuthorizeAsync() || !await StepUp.ConfirmDangerousAsync(User, Embed, Dialogs))
             {
                 return;
             }
 
             var (before, after) = Branding.Save(_siteName!, _tagline, accent, _homePortalUrl, _homePortalName);
             BrandingStore.LogLookChanged(Logger, User.Identity?.Name ?? "someone", ChangedFields(before, after), BrandingStore.HomePortalOrigin(after.HomePortalUrl));
+            FramedAudit.Record(Embed, User, "saved the General settings");
             Reset();
             Snackbar.Add("Saved. Everyone sees the new look right away.", Severity.Success);
         }
@@ -183,9 +190,17 @@
         _uploading = true;
         try
         {
+            if (!await StepUp.ConfirmDangerousAsync(User, Embed, Dialogs))
+            {
+                // A new input, so picking the same file again is noticed.
+                _inputKey++;
+                return;
+            }
+
             var result = await JS.InvokeAsync<UploadResult>("ship.uploadFile", _input, BrandingEndpoints.UploadPath, token.FormFieldName, token.Value, BrandingEndpoints.LogoField);
             if (result.Ok)
             {
+                FramedAudit.Record(Embed, User, "uploaded a new logo");
                 Snackbar.Add("The new logo was saved.", Severity.Success);
             }
             else if (result.Status == StatusCodes.Status401Unauthorized)
@@ -213,9 +228,10 @@
 
     private async Task RemoveLogoAsync()
     {
-        if (await AuthorizeAsync())
+        if (await AuthorizeAsync() && await StepUp.ConfirmDangerousAsync(User, Embed, Dialogs))
         {
             Branding.RemoveLogo();
+            FramedAudit.Record(Embed, User, "removed the logo");
             Snackbar.Add("SHIP's own logo is back.", Severity.Success);
         }
     }

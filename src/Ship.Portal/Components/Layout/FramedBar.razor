@@ -95,6 +95,9 @@
     private string _name = string.Empty;
     private string? _person;
     private IReadOnlyList<FramedSection> _sections = [];
+    private bool _isAdmin;
+    private bool _isHelpdesk;
+    private bool _peopleEnabled;
     private string? _current;
     private FramedBadge? _badge;
     private DateTimeOffset _badgeAt;
@@ -120,9 +123,13 @@
             var admin = Admin.GetCapabilitiesAsync(user, CancellationToken.None);
             var helpdesk = Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None);
             var people = People.GetOptionsAsync(user, CancellationToken.None);
-            _sections = FramedSections.Build(
-                true, (await admin).Value?.IsAdmin == true, (await helpdesk).Value?.IsHelpdesk == true, (await people).Value?.Enabled == true,
-                Ancestors.ConsoleOrigins.Count > 0);
+            _isAdmin = (await admin).Value?.IsAdmin == true;
+            _isHelpdesk = (await helpdesk).Value?.IsHelpdesk == true;
+            _peopleEnabled = (await people).Value?.Enabled == true;
+            BuildSections();
+            // Whether Settings is a section depends on the host, which a Dock welcome or a pairing change can settle later.
+            FrameHost.Changed += OnHostChanged;
+            Hosts.Changed += OnHostChanged;
         }
 
         MarkCurrent();
@@ -132,6 +139,16 @@
             await RefreshBadgeAsync(user);
         }
     }
+
+    private void BuildSections() => _sections = FramedSections.Build(
+        true, _isAdmin, _isHelpdesk, _peopleEnabled, Ancestors.ConsoleOrigins.Count > 0, FrameHost.FullApp);
+
+    private void OnHostChanged() => _ = InvokeAsync(() =>
+    {
+        BuildSections();
+        MarkCurrent();
+        StateHasChanged();
+    });
 
     private void MarkCurrent()
     {
@@ -203,7 +220,8 @@
             var console = host.AllowConsole && Ancestors.ConsoleOrigins.Contains(host.Origin, StringComparer.OrdinalIgnoreCase);
             var items = await Palette.FindForHostAsync((await AuthenticationState).User, text, host.DirectorySearch && console, AccessTimeout, SearchBudget);
             var account = host.AccountPages && Ancestors.AccountOrigins.Contains(host.Origin, StringComparer.OrdinalIgnoreCase);
-            return FramedSearchResult.From(items.Where(item => console || !FramePaths.IsConsole(item.Href)), DockEndpoints.SearchMaxResults, account);
+            var full = Ancestors.FullAppOrigins.Contains(host.Origin, StringComparer.OrdinalIgnoreCase);
+            return FramedSearchResult.From(items.Where(item => console || !FramePaths.IsConsole(item.Href)), DockEndpoints.SearchMaxResults, account, full);
         }
         finally
         {
@@ -258,6 +276,8 @@
     public async ValueTask DisposeAsync()
     {
         Navigation.LocationChanged -= OnLocationChanged;
+        FrameHost.Changed -= OnHostChanged;
+        Hosts.Changed -= OnHostChanged;
         if (_self is not null)
         {
             try

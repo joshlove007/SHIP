@@ -226,7 +226,7 @@ else
                 @switch (_step)
                 {
                     case Step.Preview:
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(plan.PlanId is null || _busy)" OnClick="ApplyAsync">
+                        <MudButton data-guard="admin" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(plan.PlanId is null || _busy)" OnClick="ApplyAsync">
                             @(ChangeCount == 0 ? "Nothing to apply" : $"Apply {Plural(ChangeCount, "row")}")
                         </MudButton>
                         <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="BackAsync">Change the file or columns</MudButton>
@@ -471,7 +471,7 @@ else
 
     private async Task PreviewAsync()
     {
-        if (Locked || _file is null || _options is null || !await EnsureRecentSignInAsync(required: true))
+        if (Locked || _file is null || _options is null || !await EnsureRecentSignInBeforeConfirmingAsync(true))
         {
             return;
         }
@@ -548,7 +548,8 @@ else
 
     private async Task ApplyAsync()
     {
-        if (_plan?.PlanId is not { } planId || _busy || _step != Step.Preview || !await EnsureRecentSignInAsync(required: true))
+        if (_plan?.PlanId is not { } planId || _busy || _step != Step.Preview || !await EnsureRecentSignInBeforeConfirmingAsync(true) ||
+            !await ConfirmDangerousAsync() || _plan?.PlanId != planId || _busy || _step != Step.Preview)
         {
             return;
         }
@@ -562,7 +563,9 @@ else
             var pending = _plan.Rows.Where(row => row.Action is AdminImportRowAction.Create or AdminImportRowAction.Update)
                 .Select(row => new AdminImportApplyRow(row.Line, _rows.GetValueOrDefault(row.Line)?.Password)).ToList();
             var run = _run = new ImportRun(
-                chunk => ImportExport.ApplyAsync(user, planId, chunk, CancellationToken.None),
+                chunk => StillEverythingHere
+                    ? ImportExport.ApplyAsync(user, planId, chunk, CancellationToken.None)
+                    : Task.FromResult(new BrokerResult<AdminImportApplyResult>(null, BrokerErrorCodes.BrokerError, "This portal can't do this any more. Open SHIP in its own window to import the rest.")),
                 () => ImportExport.FinishAsync(user, planId, CancellationToken.None));
             await run.RunAsync(pending, _plan.Mode == AdminImportMode.CreateUsers ? CreateChunk : UpdateChunk, () =>
             {
@@ -581,6 +584,11 @@ else
             }
 
             _summary = run.Summary;
+            if (run.Outcomes.Values.Any(outcome => outcome.State is AdminImportOutcomeState.Done or AdminImportOutcomeState.PartlyDone))
+            {
+                await RecordFramedAsync($"imported {pending.Count} rows of users from a file");
+            }
+
             if (run.Refused is { } refused)
             {
                 _error = refused.ErrorCode switch

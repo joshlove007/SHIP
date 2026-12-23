@@ -15,8 +15,11 @@ internal enum FrameClass
     /// <summary>Pages that set someone else's password and most of Settings: hosts allowed both the console and account pages.</summary>
     AccountConsole,
 
-    /// <summary>Only in SHIP's own window (frame-ancestors 'self'), whatever any host may do.</summary>
-    TopLevel,
+    /// <summary>
+    /// The pages that change trust or act on everyone: only hosts where everything works (both grants and
+    /// <c>FullApp</c>); for any other host they only open in SHIP's own window.
+    /// </summary>
+    FullApp,
 
     /// <summary>Never in any frame, not even SHIP's own (frame-ancestors 'none').</summary>
     Never,
@@ -32,11 +35,13 @@ internal static class FramePaths
     private static readonly string[] ConsoleAreas = ["/admin", "/helpdesk"];
 
     /// <summary>
-    /// Pages that always open top-level, whatever the host may do: the setup wizard (its setup code), BitLocker key search,
-    /// bulk import, and the "Wasn't me" link page (its token ends every session). Delegation and the Settings that change
-    /// trust are matched separately (<see cref="IsTopLevelOnly"/>).
+    /// Pages only a host where everything works may frame: the setup wizard (its setup code), BitLocker key search, bulk
+    /// import, and the "Wasn't me" link page (its token ends every session). Delegation and the Settings that change trust
+    /// are matched separately (<see cref="IsFullAppOnly"/>).
     /// </summary>
-    private static readonly string[] TopLevelAreas = ["/setup", "/secure-account", "/admin/computers/bitlocker", "/admin/import"];
+    private static readonly string[] FullAppAreas = ["/setup", SecureAccountPath, "/admin/computers/bitlocker", "/admin/import"];
+
+    private const string SecureAccountPath = "/secure-account";
 
     /// <summary>
     /// Pages that take a password for someone else (a new or copied user, a kid's account) and Settings: framed only for hosts
@@ -63,7 +68,8 @@ internal static class FramePaths
 
     /// <summary>
     /// The Settings sections that decide who may do what or where SHIP points people, so a frame could widen its own framing or
-    /// lower a gate with them: never framed, for any host. By key (<c>/settings/{key}</c>, matched without regard to case):
+    /// lower a gate with them: framed only for a host where everything works, and saving one there asks the person to confirm
+    /// it's them. By key (<c>/settings/{key}</c>, matched without regard to case):
     /// <list type="bullet">
     /// <item><c>Dock</c>: the paired portals and what each may show (framing itself).</item>
     /// <item><c>Admin</c>: the admin group, protected accounts, recent sign-in for sensitive changes and AllowedNetworks.</item>
@@ -76,7 +82,7 @@ internal static class FramePaths
     /// <item><c>broker</c> and <c>DirectLdap</c>: the connection to the domain controller, its pairing and certificate.</item>
     /// <item><c>import</c>: importing a PWM configuration, which can change any of the above.</item>
     /// </list>
-    /// A section this list doesn't know as framable (<see cref="FramableSettings"/>) is top-level too.
+    /// A section this list doesn't know as routine (<see cref="FramableSettings"/>) counts as one of these too.
     /// </summary>
     internal static readonly IReadOnlyList<string> TrustSettings =
         ["Dock", "Admin", "EntraSignIn", "OidcClients", "Authenticator", "AuditForwarding", "general", "Notifications", "broker", "DirectLdap", "import"];
@@ -124,9 +130,9 @@ internal static class FramePaths
             return FrameClass.Never;
         }
 
-        if (IsTopLevelOnly(path))
+        if (IsFullAppOnly(path))
         {
-            return FrameClass.TopLevel;
+            return FrameClass.FullApp;
         }
 
         if (IsUnder(path, PasswordAreas))
@@ -143,14 +149,18 @@ internal static class FramePaths
         return IsUnder(path, ConsoleAreas) ? FrameClass.Console : FrameClass.Everyone;
     }
 
-    /// <summary>Whether the page is shown to hosts allowed the console (the console itself, and the pages that also need account pages).</summary>
-    public static bool IsConsole(string path) => ClassOf(path) is FrameClass.Console or FrameClass.AccountConsole;
+    /// <summary>Whether the page is shown to hosts allowed the console (the console itself, and the pages that also need more).</summary>
+    public static bool IsConsole(string path) => ClassOf(path) is FrameClass.Console or FrameClass.AccountConsole or FrameClass.FullApp;
 
-    /// <summary>Pages that only ever open in SHIP's own window, whatever a host may do.</summary>
-    public static bool IsTopLevelOnly(string path) =>
-        IsUnder(path, TopLevelAreas) ||
+    /// <summary>Pages that only open inside a host where everything works, and otherwise in SHIP's own window.</summary>
+    public static bool IsFullAppOnly(string path) =>
+        IsUnder(path, FullAppAreas) ||
         (IsUnder(path, ["/admin/objects"]) && Bare(path).EndsWith("/delegate", StringComparison.OrdinalIgnoreCase)) ||
         (IsUnder(path, [SettingsArea]) && !IsFramableSettings(path));
+
+    /// <summary>Whether saving the Settings section <paramref name="key"/> changes trust (<see cref="TrustSettings"/>, or unknown).</summary>
+    public static bool IsTrustSetting(string key) =>
+        !FramableSettings.Contains(key, StringComparer.OrdinalIgnoreCase) || TrustSettings.Contains(key, StringComparer.OrdinalIgnoreCase);
 
     public static bool TakesPassword(string path) => IsUnder(path, PasswordAreas);
 
@@ -159,14 +169,24 @@ internal static class FramePaths
 
     /// <summary>
     /// Whether a host's <c>dock:navigate</c> to this path (with its query) is ignored. A host allowed the account and password
-    /// pages (<paramref name="accountPages"/>) may open the change password page; sign-in, sign-up, forgotten passwords,
-    /// set-password links, pairing, sign-out, the pages that only open top-level or for someone else's password, and quick
-    /// actions (<c>?do=</c>) stay refused for every host.
+    /// pages (<paramref name="accountPages"/>) may open the change password page. A host where everything works
+    /// (<paramref name="fullApp"/>, Dock 1.3 §8.1) may open any page: sign-in, registration, password reset, setup, the
+    /// trust Settings and revocation included. Pairing, third-party sign-in and sign-out (<c>/connect</c>, <c>/auth</c>,
+    /// <c>/oidc</c>) and quick actions (<c>?do=</c>) stay refused for every host; for others, also sign-in, sign-up,
+    /// forgotten passwords, set-password and "Wasn't me" links, and the pages only for someone else's password or trust.
     /// </summary>
-    public static bool RefusesHostNavigation(string pathAndQuery, bool accountPages = false) =>
-        (TakesPassword(pathAndQuery) && !(accountPages && IsUnder(pathAndQuery, HostNavigablePasswordAreas))) ||
-        ClassOf(pathAndQuery) is FrameClass.TopLevel or FrameClass.AccountConsole or FrameClass.Never ||
-        HasAction(pathAndQuery);
+    public static bool RefusesHostNavigation(string pathAndQuery, bool accountPages = false, bool fullApp = false) =>
+        ClassOf(pathAndQuery) == FrameClass.Never ||
+        HasAction(pathAndQuery) ||
+        (!fullApp &&
+         ((TakesPassword(pathAndQuery) && !(accountPages && IsUnder(pathAndQuery, HostNavigablePasswordAreas))) ||
+          ClassOf(pathAndQuery) is FrameClass.FullApp or FrameClass.AccountConsole));
+
+    /// <summary>The pages SHIP shows inside a home portal with the security phrase: trust, setup and account management.</summary>
+    public static bool ShowsIdentityCue(string path) => IsUnder(path, [SettingsArea, "/setup", "/admin", "/me", "/password"]);
+
+    /// <summary>A plain page reached from an email link: no live page to hear the welcome, so frame.js holds its button.</summary>
+    public static bool IsLinkPage(string path) => IsUnder(path, [SecureAccountPath]);
 
     // /settings/{key} for a key on the list (only one level: anything deeper isn't a Settings page anyone may frame).
     private static bool IsFramableSettings(string path)

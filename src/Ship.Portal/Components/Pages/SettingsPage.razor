@@ -233,7 +233,8 @@
 
                     @foreach (var panel in _panels)
                     {
-                        <SettingsPanelView Content="panel" Context="PanelContext" HasUnsavedChanges="IsDirty" NeedsSignIn="!HasRecentSignIn" />
+                        <SettingsPanelView Content="panel" Context="PanelContext" HasUnsavedChanges="IsDirty" NeedsSignIn="!HasRecentSignIn"
+                                           Trust="Embedding.FramePaths.IsTrustSetting(details.Key)" />
                     }
                 }
             </section>
@@ -724,14 +725,20 @@
         var dialog = await Dialogs.ShowAsync<ChangesDialog>($"Save changes to {details.Title}?",
             new DialogParameters<ChangesDialog> { { x => x.Changes, changes } },
             new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
-        // Inside a home portal's frame, a code from the admin's authenticator app too (as for the admin console's changes).
-        if (await dialog.Result is not { Canceled: false } || !await StepUp.ConfirmAsync(_user, Embed, Dialogs) || !FramedWriteAllowed())
+        // Inside a home portal's frame, a code from the admin's authenticator app too (as for the admin console's changes); for
+        // the settings that change trust, a code or their password again, and only where everything works.
+        if (await dialog.Result is not { Canceled: false } || !await ConfirmWriteAsync(details.Key))
         {
             return;
         }
 
         await SaveAsync(details);
     }
+
+    private async Task<bool> ConfirmWriteAsync(string section) =>
+        Embedding.FramePaths.IsTrustSetting(section)
+            ? await StepUp.ConfirmDangerousAsync(_user, Embed, Dialogs)
+            : await StepUp.ConfirmAsync(_user, Embed, Dialogs) && FramedWriteAllowed();
 
     /// <summary>Sends the draft. Editors are locked meanwhile, and an answer for a section the admin has left is dropped.</summary>
     private async Task SaveAsync(SettingsSection details)
@@ -836,6 +843,18 @@
             }
         }
 
+        foreach (var (origin, allowed) in DockPairing.FullAppChanges(before, after))
+        {
+            if (allowed)
+            {
+                DockEndpoints.LogFullAppOn(DockLogger, admin, origin);
+            }
+            else
+            {
+                DockEndpoints.LogFullAppOff(DockLogger, admin, origin);
+            }
+        }
+
         await DockHosts.RefreshNowAsync();
     }
 
@@ -857,7 +876,7 @@
                 $"Reset {details.Title} to defaults?",
                 "Everything written for this section in policy.json is removed, so every setting in it goes back to its default right away. Write-only settings such as passwords are kept. This can't be undone.",
                 "Reset", "settings") ||
-            !await StepUp.ConfirmAsync(_user, Embed, Dialogs) || !FramedWriteAllowed())
+            !await ConfirmWriteAsync(details.Key))
         {
             return;
         }
