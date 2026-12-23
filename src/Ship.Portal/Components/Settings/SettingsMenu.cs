@@ -36,6 +36,7 @@ public static class SettingsMenu
         ["Dock"] = ("Site", Icons.Material.Outlined.Dock, "docking dock home portal homeport frame iframe embed pair unpair connect tab"),
 
         ["EntraSignIn"] = ("Sign-in & security", Icons.Material.Outlined.Login, "entra azure microsoft sso single sign-on oidc openid app registration"),
+        ["OidcClients"] = ("Sign-in & security", Icons.Material.Outlined.Key, "apps sign in with ship oidc openid connect provider sso single sign-on clients issuer jwks signing key rotation homeport grafana portainer"),
         ["Authenticator"] = ("Sign-in & security", Icons.Material.Outlined.PhonelinkLock, "mfa 2fa two-factor second factor totp otp authenticator app"),
         ["ProofOfWork"] = ("Sign-in & security", Icons.Material.Outlined.SmartToy, "captcha bot robot spam proof of work pow"),
         ["SecureAccount"] = ("Sign-in & security", Icons.Material.Outlined.GppMaybe, "wasn't me sign out everywhere sessions secure account"),

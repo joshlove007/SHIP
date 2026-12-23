@@ -108,7 +108,8 @@ internal static class BrokerServices
     /// Secrets on this DC: the answer pepper and the encrypted answer files for <see cref="ResponseStorage.BrokerFiles"/>, the
     /// key and the list of used links for "Wasn't me" links, the authenticator key and encrypted authenticator files for
     /// <see cref="AuthenticatorStorage.BrokerFiles"/>, and the encrypted push destination files for
-    /// <see cref="PushDestinationStorage.BrokerFiles"/>, and the session ticket key (<see cref="BrokerTicketKey"/>). Registered
+    /// <see cref="PushDestinationStorage.BrokerFiles"/>, and the session ticket key (<see cref="BrokerTicketKey"/>), and the
+    /// OpenID Connect signing keys (<see cref="CngOidcKeyStore"/>). Registered
     /// before the broker core, which only adds in-memory keys when the host has none.
     /// </summary>
     public static IServiceCollection AddBrokerSecrets(this IServiceCollection services)
@@ -121,6 +122,7 @@ internal static class BrokerServices
         services.AddSingleton<Core.SecureAccount.ISecureLinkKey, SecureLinkKeyFile>();
         services.AddSingleton(new Core.SecureAccount.SecureLinkStorage(Path.Combine(BrokerDataDirectory.Path, "secure-links-used.json"), BrokerDataDirectory.Protect));
         services.AddTicketKeyFile(BrokerTicketKey.Storage);
+        services.AddSingleton<Core.Oidc.IOidcKeyStore>(new CngOidcKeyStore(CngOidcKeyStore.DefaultStatePath));
         return services;
     }
 

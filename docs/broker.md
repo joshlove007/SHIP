@@ -324,7 +324,11 @@ deletes `C:\Program Files\SHIP Broker` and the `SHIP Broker.previous` folders ea
 `SHIP Broker.untrusted-<date and time>` folder (and an install folder that can't be trusted) for you to look at and delete,
 and lists them. It keeps `C:\ProgramData\SHIP Broker` (`policy.json` and the mail password) for a
 later reinstall; add `-RemoveData` to delete that too. A reinstalled broker has to be paired again. To pair a different
-broker with the portal, delete `broker.json` from the portal's config folder and restart the container.
+broker with the portal, delete `broker.json` from the portal's config folder and restart the container. The OpenID Connect
+signing keys (see [OidcClients](#oidcclients-sign-in-with-ship-for-other-apps)) stay in the machine key store either way, so
+a reinstall that kept the data folder signs with the same key; after `-RemoveData`, delete them with
+`certutil -csp "Microsoft Software Key Storage Provider" -delkey "SHIP OIDC signing <id>"` (`certutil -csp "Microsoft Software
+Key Storage Provider" -key` lists them).
 ## 5. Policy (`policy.json`)
 
 What the broker lets people do is decided on the DC, in `C:\ProgramData\SHIP Broker\policy.json`, next to `broker.json`.
@@ -669,6 +673,11 @@ Here is a complete example with every section. Copy the parts you need:
     "AccountMatching": "OnPremisesSid",
     "AllowedGroups": [],
     "RequireMfa": false
+  },
+  "OidcClients": {
+    "Issuer": "https://ship.example.com",
+    "KeyAnnouncePeriod": "7.00:00:00",
+    "RetiredKeyPeriod": "1.00:00:00"
   }
 }
 ```
@@ -2770,6 +2779,37 @@ How it's protected:
 - Events 1101 to 1107 record every Entra sign-in and refusal. They name the account (or the Entra UPN when no account
   matched) and never contain the token.
 
+### OidcClients: sign in with SHIP for other apps
+
+SHIP as an OpenID Connect provider, so other apps (HomePort, Grafana, Portainer) can sign people in with their directory
+accounts. **Core only for now:** this release has the signing key and its rotation; the apps, discovery and sign-in itself
+arrive over the next releases ([oidc-provider.md](oidc-provider.md)). **Broker mode only:** in direct LDAP mode the issuer
+can't be set (event 8414) and Settings says why.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Issuer` | none (off) | SHIP's address as apps know it, exactly the portal's `Ship__Hosting__PublicUrl`, like `https://ship.example.com`: https (http only to `localhost`, `127.0.0.1` or `[::1]`), lowercase, no default port, nothing after the host name, not even a slash. The broker signs for this issuer only. The provider stays off, and no key is made, until it's set |
+| `KeyAnnouncePeriod` | `7.00:00:00` | After **Prepare next key**, how long the next key is published before **Switch now** is allowed, so apps that pin keys can add it (1 minute to 90 days) |
+| `RetiredKeyPeriod` | `1.00:00:00` | After **Switch now**, how long the replaced key stays published so tokens it signed can still be checked (1 hour to 30 days). The ID tokens SHIP will sign live 5 minutes |
+
+**The signing key.** The broker makes an RSA-3072 key for RS256 in the DC's machine key store, non-exportable like the
+channel key, the first time the provider needs one once `Issuer` is set; later starts use it again. The portal never
+sees its private half: it only gets the public keys, and asks the broker to sign. `oidc-keys.json` in
+`C:\ProgramData\SHIP Broker` says which key is current, announced or retiring (it holds names and thumbprints, nothing
+secret). Each key's `kid` is its [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638) JWK thumbprint, which is also what
+apps pin. There's no backup, on purpose: a rebuilt DC makes a new key (event 8404) and apps that pin keys pin it again,
+just as a reinstalled broker has to be paired again.
+
+**Rotating it** takes two steps, each by an admin with a recent sign-in: **Prepare next key** publishes a new key next to
+the current one straight away (event 8401), and **Switch now**, allowed once it has been published for
+`KeyAnnouncePeriod`, makes it the one that signs (event 8402). The replaced key stays published for `RetiredKeyPeriod`,
+then is deleted (event 8403). Only one key is announced at a time.
+
+**When something's wrong** nothing falls back to a weaker key: an `oidc-keys.json` that can't be read or is damaged is
+left alone and nothing is signed until it's fixed (event 8405; delete it to start over with a new key, and apps pin the
+new one). A key the file names but the key store doesn't have is dropped; if it was the current one, the announced key
+takes over, or a new one is made (event 8404).
+
 ### AuditForwarding: sending audit events to syslog
 
 Besides the Application log, the broker can send its audit events to a syslog server (a SIEM, Graylog, rsyslog, Wazuh) as
@@ -3386,6 +3426,16 @@ an object's history or activity doesn't name it as a target.
 | 8310 | Information | (Portal) `/metrics` is served, and how it's protected (a bearer token, allowed networks or both) |
 | 8311 | Error | (Portal) Metrics are turned on but `/metrics` stays off, with why (no token and no networks, a token file that can't be read or is too short, a network that isn't a range) |
 | 8312 | Warning | (Portal) A request for `/metrics` was refused, with the address it came from and why (no or wrong token, not from an allowed network, through a proxy). At most once a minute |
+| **8400 to 8449** | | **OpenID Connect provider** (sign in with SHIP for other apps) |
+| 8400 | Information | The broker made its signing key, with its `kid` and where it's kept |
+| 8401 | Information | An admin announced the next signing key (Prepare next key), with its `kid` and from when Switch now is allowed |
+| 8402 | Information | An admin switched to the announced key (Switch now), with the new and old `kid` and until when the old one stays published |
+| 8403 | Information | A replaced key was retired: no longer published, and deleted from the key store |
+| 8404 | Error | A key `oidc-keys.json` names isn't in the key store any more (a rebuilt or restored DC), so it was dropped; if it was the current key, apps that pin keys must pin the new one |
+| 8405 | Error | Nothing is signed for apps: `oidc-keys.json` can't be read, is damaged or couldn't be saved, or a key couldn't be made or opened, with why. Written once until it works again; the broker tries again at most every 30 seconds |
+| 8406 | Warning | A retired key couldn't be deleted from the key store; it's no longer published or used |
+| 8407 | Warning | A key change (Prepare next key, Switch now) was refused, with the admin and why (sign-in too old, too early to switch, a key already announced, the provider off) |
+| 8414 | Warning | An admin tried to set the issuer in direct LDAP mode, which refuses the provider |
 | **9000s** | | **People search** |
 | 9001 | Debug | Someone searched for people, with how many they found (never the search text). Not written to the Application log, which only gets Information and above |
 | 9002 | Information | Someone opened a person's card, naming the person by objectGUID |
