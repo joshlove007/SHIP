@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -460,8 +461,85 @@ public class OidcSignInTests
         Assert.Null(authorize.Headers.Location);
     }
 
+    // An app's form post from its own site: the SameSite=Lax session cookie stays behind.
+    private static async Task<HttpResponseMessage> CrossSitePostAsync(PortalWithBroker portal, string url)
+    {
+        using var client = portal.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        using var form = new StringContent(url[(url.IndexOf('?', StringComparison.Ordinal) + 1)..], new MediaTypeHeaderValue("application/x-www-form-urlencoded"));
+        return await client.PostAsync(new Uri(OidcEndpoints.AuthorizePath, UriKind.Relative), form, Ct);
+    }
+
+    [Theory]
+    [InlineData("&prompt=none")]
+    [InlineData("")]
+    public async Task A_cross_site_post_goes_on_as_ships_own_get_which_brings_the_session(string prompt)
+    {
+        await using var portal = await StartAsync();
+        var (code, browser) = await CodeAsync(portal);
+        using var app = portal.Factory.CreateClient();
+        using var tokens = await TokenAsync(app, code, _verifier);
+        var hint = JsonNode.Parse(await tokens.Content.ReadAsStringAsync(Ct))!["id_token"]!.GetValue<string>();
+        var request = Authorize($"{prompt}&id_token_hint={hint}");
+        using var stranger = portal.CreateBrowser();
+
+        using var posted = await CrossSitePostAsync(portal, request);
+        var onward = BackToApp(posted);
+        using var signedIn = await GetAsync(browser, onward);
+        using var nobody = await GetAsync(stranger, onward);
+
+        Assert.Equal(request, onward);
+        Assert.True(Query(signedIn).ContainsKey("code"));
+        if (prompt.Length > 0)
+        {
+            Assert.Equal("login_required", Query(nobody)["error"]);
+        }
+        else
+        {
+            Assert.StartsWith("/signin?returnUrl=%2Foidc%2Fauthorize%3F", nobody.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        }
+
+        browser.Dispose();
+    }
+
+    [Fact]
+    public async Task A_cross_site_post_keeps_every_parameter_and_is_refused_before_going_on()
+    {
+        await using var portal = await StartAsync();
+        using var browser = await SignedInAsync(portal);
+
+        using var extras = await CrossSitePostAsync(portal, Authorize("&ui_locales=en&ui_locales=fr&prompt=login"));
+        var onward = BackToApp(extras);
+        using var again = await GetAsync(browser, onward);
+        using var repeated = await CrossSitePostAsync(portal, Authorize("&nonce=twice"));
+        using var unsupported = await CrossSitePostAsync(portal, Authorize("&request_uri=https%3A%2F%2Fevil.example%2Fr"));
+        using var elsewhere = await CrossSitePostAsync(portal, Authorize(redirectUri: "https://evil.example/cb"));
+
+        Assert.Equal(["en", "fr"], QueryHelpers.ParseQuery(onward[onward.IndexOf('?', StringComparison.Ordinal)..])["ui_locales"].ToArray());
+        Assert.StartsWith(OidcEndpoints.AuthorizePath + "?", SignInAgainTo(again), StringComparison.Ordinal);
+        Assert.StartsWith(Callback + "?", BackToApp(repeated), StringComparison.Ordinal);
+        Assert.Equal("invalid_request", Query(repeated)["error"]);
+        Assert.Equal("request_uri_not_supported", Query(unsupported)["error"]);
+        Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
+        Assert.DoesNotContain("evil.example", await elsewhere.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_post_too_long_to_go_on_as_a_get_is_sent_back_to_the_app()
+    {
+        await using var portal = await StartAsync();
+        var fits = Authorize("&padding=");
+        fits += new string('x', OidcSignInEndpoints.MaxOnwardUrlLength - fits.Length);
+
+        using var longest = await CrossSitePostAsync(portal, fits);
+        using var tooLong = await CrossSitePostAsync(portal, fits + "x");
+
+        Assert.Equal(fits, BackToApp(longest));
+        Assert.StartsWith(Callback + "?", BackToApp(tooLong), StringComparison.Ordinal);
+        Assert.Equal(("invalid_request", "state-1"), (Query(tooLong)["error"], Query(tooLong)["state"]));
+    }
+
     // A form sent without Content-Length, as chunked HTTP/1.1 and streamed HTTP/2 bodies are.
-    private sealed class UnsizedForm : HttpContent
+    internal sealed class UnsizedForm : HttpContent
     {
         private readonly byte[] _body;
 
@@ -490,7 +568,8 @@ public class OidcSignInTests
             .ToDictionary(pair => pair.Key, pair => pair.Value.ToString());
 
         using var authorizeForm = new UnsizedForm(request);
-        using var authorize = await browser.PostAsync(new Uri(OidcEndpoints.AuthorizePath, UriKind.Relative), authorizeForm, Ct);
+        using var posted = await browser.PostAsync(new Uri(OidcEndpoints.AuthorizePath, UriKind.Relative), authorizeForm, Ct);
+        using var authorize = await GetAsync(browser, BackToApp(posted));
         var fields = new Dictionary<string, string>
         {
             ["grant_type"] = "authorization_code", ["code"] = Query(authorize)["code"], ["redirect_uri"] = Callback,

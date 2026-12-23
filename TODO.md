@@ -205,15 +205,16 @@ Beyond:
       key kept for `RetiredKeyPeriod`). Off until `OidcClients:Issuer` is set; refused in direct LDAP mode; events 8400 to
       8407 and 8414. On the portal: `/.well-known/openid-configuration` and `/oidc/jwks` (anonymous, CORS `*`, never
       framed, keys read at most once a minute and the last set served for an hour when the broker is away, 404 unless the
-      broker's issuer is exactly `Ship__Hosting__PublicUrl`), the sign-in endpoints declared with 501, and the Signing key
+      broker's issuer is exactly `Ship__Hosting__PublicUrl`), and the Signing key
       panel in Settings, Apps (events 8440, 8441). S5 app registry in `OidcClients:Clients` (exact https redirect URIs,
       required `AllowedGroups` or `everyone`, `GroupClaimFilter` with `groups`, one home portal), client secrets made by the
       broker and shown once (only the SHA-256 kept, other hashes refused), events 8410 to 8416. `oidc.idtoken.sign` builds and signs ID tokens itself from the
-      broker's ticket and the registry, refusing any portal-supplied claim or header (8420 to 8422). Still to come: the
-      endpoints, the profile, email and group claims (S6, S7). S6 part 1: `/oidc/authorize` (PKCE S256, `prompt=none`
-      following the sign-in profile's renewal rules, `iss` in the response) and `/oidc/token` (client secret checked on the
-      broker in constant time, single-use 60 s codes, 5 min access tokens in portal memory), event 8423. Next: userinfo,
-      picture and sign-out, then the claims, and `OidcClients` in #343's never-framed Settings list
+      broker's ticket and the registry, refusing any portal-supplied claim or header (8420 to 8422). S6: `/oidc/authorize`
+      (PKCE S256, `prompt=none` following the sign-in profile's renewal rules, `iss` in the response) and `/oidc/token`
+      (client secret checked on the broker in constant time, single-use 60 s codes, 5 min access tokens in portal memory),
+      event 8423. S7: `/oidc/userinfo` (only with the broker's own 7 minute proof for that person, app and scopes), the
+      profile picture, `/oidc/logout`, and the profile, email and group claims in ID tokens and userinfo (8425 to 8428).
+      Still to come: back-channel logout (S8), and `OidcClients` in #343's never-framed Settings list
 - [~] Web hardening (#335): no GET changes anything. Starting Sign in with Microsoft and "I've saved them" after new
       recovery codes are form posts with antiforgery (loading the codes page only looks, so a framed load can't use them
       up), and the Entra certificate is made only by Settings' Create certificate. Over https the session, second-step,

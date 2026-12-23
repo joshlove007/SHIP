@@ -132,6 +132,93 @@ public sealed partial class RecoveryFlow(
         return record is not null;
     }
 
+    /// <summary>
+    /// Whether the account has what <paramref name="profile"/> asks for set up, as recovery would find it, for telling an app.
+    /// Recovery counts a method that can't be read as not set up; here the answer is null when it depends on one. A store that
+    /// fails throws.
+    /// </summary>
+    public async Task<bool?> ReadinessAsync(RecoveryAccount candidate, RecoveryProfile profile, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        ArgumentNullException.ThrowIfNull(profile);
+        var email = CanUseEmail(candidate, profile);
+        var answers = await HasAnswersToReportAsync(candidate, profile, cancellationToken);
+        var authenticator = await HasAuthenticatorToReportAsync(candidate, profile, cancellationToken);
+        var pushed = await HasPushToReportAsync(candidate, profile, cancellationToken);
+        bool Done(bool unread) => profile.Next(
+            email, answers ?? unread, email, answers ?? unread, authenticator ?? unread, authenticator ?? unread,
+            pushed ?? unread, pushed ?? unread) == RecoveryStep.Done;
+        return Done(false) == Done(true) ? Done(false) : null;
+    }
+
+    private async Task<bool?> HasAnswersToReportAsync(RecoveryAccount candidate, RecoveryProfile profile, CancellationToken cancellationToken)
+    {
+        if (profile.SecurityQuestions == RecoveryMethodUse.Off || !questions.Policy.Enabled)
+        {
+            return false;
+        }
+
+        var (set, raw) = await questions.ReadAsync(candidate.Account, cancellationToken);
+        if (set is null)
+        {
+            return raw is null ? false : null;
+        }
+
+        return questions.Select(candidate.Account, set, raw!) is not null;
+    }
+
+    private async Task<bool?> HasAuthenticatorToReportAsync(RecoveryAccount candidate, RecoveryProfile profile, CancellationToken cancellationToken)
+    {
+        if (profile.Authenticator == RecoveryMethodUse.Off)
+        {
+            return false;
+        }
+
+        if (authenticators.PolicyOrNull is not { } policy)
+        {
+            return null;
+        }
+
+        if (!policy.Enabled)
+        {
+            return false;
+        }
+
+        var read = await authenticators.ReadWithoutSecretAsync(candidate.Account, cancellationToken);
+        if (read.Record is null)
+        {
+            return read.Unreadable ? null : false;
+        }
+
+        return !await authenticators.UserCanChangeItAsync(candidate.Account, "it isn't used for password recovery", cancellationToken);
+    }
+
+    private async Task<bool?> HasPushToReportAsync(RecoveryAccount candidate, RecoveryProfile profile, CancellationToken cancellationToken)
+    {
+        if (profile.PushCode == RecoveryMethodUse.Off)
+        {
+            return false;
+        }
+
+        if (push.Policy is not { } current)
+        {
+            return null;
+        }
+
+        if (!current.Enabled.Any())
+        {
+            return false;
+        }
+
+        var read = await pushDestinations.ReadAsync(candidate.Account, cancellationToken);
+        if (read.Unreadable)
+        {
+            return null;
+        }
+
+        return PushDestinations.Usable(read, current) is { } destination && push.CanSend(current, destination.Kind);
+    }
+
     public async Task<BrokerResponse> ContinueAsync(
         BrokerRequest request, RecoveryAccount candidate, RecoveryProfile profile, RecoveryProgress.State state, string portalSessionId, CancellationToken cancellationToken)
     {

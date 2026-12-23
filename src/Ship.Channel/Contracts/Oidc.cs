@@ -85,6 +85,9 @@ public static class OidcErrorCodes
 
     /// <summary>The client secret isn't the app's, or the app is unknown.</summary>
     public const string InvalidClient = "oidc_invalid_client";
+
+    /// <summary>Userinfo without the broker's own proof for this person, app and scopes (forged, expired, or the broker restarted).</summary>
+    public const string InvalidUserInfoProof = "oidc_invalid_userinfo_proof";
 }
 
 /// <summary>Where a signing key is in its life.</summary>
@@ -168,7 +171,9 @@ public sealed record OidcIdTokenRequest(
 
 /// <summary>A signed ID token (a compact JWS).</summary>
 /// <param name="Kid">The key that signed it.</param>
-public sealed record OidcIdTokenResult(string IdToken, string Kid, DateTimeOffset ExpiresAt)
+/// <param name="UserInfoProof">The broker's short-lived permission to read this person's userinfo for this app and these scopes.
+/// The portal keeps it with the access token and never gives it to the app.</param>
+public sealed record OidcIdTokenResult(string IdToken, string Kid, DateTimeOffset ExpiresAt, string? UserInfoProof = null)
 {
     public override string ToString() => $"{nameof(OidcIdTokenResult)} {{ Kid = {Kid}, ExpiresAt = {ExpiresAt:u} }}";
 }

@@ -63,12 +63,14 @@ internal static class SecurityHeaders
         path.StartsWith("/icons/", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// The OpenID Connect provider's public metadata (discovery and the key set), which any site's page may read with CORS
+    /// The OpenID Connect provider's public metadata (discovery and the key set), which any site's page may read with CORS,
+    /// and its profile picture, which an app's page shows from the unguessable address userinfo gave it
     /// (Cross-Origin-Resource-Policy <c>cross-origin</c>).
     /// </summary>
     internal static bool IsSharedWithEveryone(string path) =>
         path.Equals(Oidc.OidcEndpoints.DiscoveryPath, StringComparison.OrdinalIgnoreCase) ||
-        path.Equals(Oidc.OidcEndpoints.JwksPath, StringComparison.OrdinalIgnoreCase);
+        path.Equals(Oidc.OidcEndpoints.JwksPath, StringComparison.OrdinalIgnoreCase) ||
+        path.Equals(Oidc.OidcUserInfoEndpoints.PicturePath, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The security headers on every answer. Who may frame SHIP is read per request (<see cref="FrameAncestors"/>), so a host

@@ -69,16 +69,20 @@ public class OidcPortalTests
     [InlineData(Issuer + "/", Issuer, true)]
     [InlineData(Issuer, null, true)]
     [InlineData(Issuer, Issuer, false)]
-    public async Task Discovery_and_keys_answer_404_unless_the_broker_and_public_url_agree_on_the_issuer(string? publicUrl, string? issuer, bool keyStore)
+    public async Task The_provider_answers_404_unless_the_broker_and_public_url_agree_on_the_issuer(string? publicUrl, string? issuer, bool keyStore)
     {
         await using var portal = await StartAsync(publicUrl, issuer, keyStore);
         using var client = Client(portal);
 
         using var discovery = await client.GetAsync(new Uri(OidcEndpoints.DiscoveryPath, UriKind.Relative), Ct);
         using var jwks = await client.GetAsync(new Uri(OidcEndpoints.JwksPath, UriKind.Relative), Ct);
+        using var userInfo = await client.GetAsync(new Uri(OidcEndpoints.UserInfoPath, UriKind.Relative), Ct);
+        using var picture = await client.GetAsync(new Uri(OidcUserInfoEndpoints.PicturePath, UriKind.Relative), Ct);
+        using var signOut = await client.GetAsync(new Uri(OidcEndpoints.EndSessionPath, UriKind.Relative), Ct);
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string> { ["client_id"] = "homeport" });
+        using var signOutPost = await client.PostAsync(new Uri(OidcEndpoints.EndSessionPath, UriKind.Relative), form, Ct);
 
-        Assert.Equal(HttpStatusCode.NotFound, discovery.StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, jwks.StatusCode);
+        Assert.All([discovery, jwks, userInfo, picture, signOut, signOutPost], response => Assert.Equal(HttpStatusCode.NotFound, response.StatusCode));
         Assert.Empty(await jwks.Content.ReadAsStringAsync(Ct));
     }
 
@@ -113,17 +117,17 @@ public class OidcPortalTests
     }
 
     [Theory]
-    [InlineData("GET", OidcEndpoints.UserInfoPath)]
-    [InlineData("GET", OidcEndpoints.EndSessionPath)]
-    public async Task The_sign_in_endpoints_are_declared_but_not_built_yet(string method, string path)
+    [InlineData(OidcEndpoints.UserInfoPath, HttpStatusCode.Unauthorized)]
+    [InlineData(OidcEndpoints.EndSessionPath, HttpStatusCode.OK)]
+    public async Task Userinfo_and_sign_out_are_never_framed(string path, HttpStatusCode status)
     {
-        using var factory = new PortalFactory(("Ship:Hosting:PublicUrl", Issuer));
-        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
-        using var request = new HttpRequestMessage(new HttpMethod(method), new Uri(path, UriKind.Relative));
+        await using var portal = await StartAsync();
+        using var client = Client(portal);
 
-        using var response = await client.SendAsync(request, Ct);
+        using var response = await client.GetAsync(new Uri(path, UriKind.Relative), Ct);
 
-        Assert.Equal(HttpStatusCode.NotImplemented, response.StatusCode);
+        Assert.Equal(status, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
         Assert.EndsWith("frame-ancestors 'none'", Assert.Single(response.Headers.GetValues("Content-Security-Policy")), StringComparison.Ordinal);
     }
 

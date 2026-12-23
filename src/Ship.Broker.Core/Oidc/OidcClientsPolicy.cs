@@ -209,7 +209,7 @@ public static class OidcScopes
 /// }
 /// </code>
 /// </example>
-[SettingsSection("Apps (sign in with SHIP)", Description = "SHIP as a sign-in provider (OpenID Connect) for your other apps, and its signing key. Core only: sign-in itself arrives in a later release.", Order = 26)]
+[SettingsSection("Apps (sign in with SHIP)", Description = "SHIP as a sign-in provider (OpenID Connect) for your other apps, and its signing key. Needs the SHIP broker.", Order = 26)]
 public sealed class OidcClientsPolicy : IValidatableObject
 {
     public const string SectionName = "OidcClients";
@@ -224,6 +224,10 @@ public sealed class OidcClientsPolicy : IValidatableObject
     [Display(Name = "Issuer", Description = "SHIP's public address, exactly as Ship__Hosting__PublicUrl, for example https://ship.example.com. The provider stays off until it's set.", Order = 1)]
     [StringLength(OidcUris.MaxLength)]
     public string? Issuer { get; set; }
+
+    /// <summary>Opt in only when directory mail is independently verified; otherwise apps always get false.</summary>
+    [Display(Name = "Directory email is verified", Description = "Only opt in when you independently verify directory mail. Otherwise SHIP always says email_verified is false.", Order = 5)]
+    public bool EmailVerified { get; set; }
 
     /// <summary>The registered apps. Default: none.</summary>
     [Display(Name = "Apps", Description = "Each app that may sign people in with SHIP. Save a new app, then make its secret with New secret below.", Order = 2)]
