@@ -88,6 +88,8 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
         lock (_gate)
         {
             Load();
+            // A replaced key whose time is up verifies nothing, whether or not anyone listed the keys since.
+            Prune(policy.CurrentOrNull());
             return _entries.FirstOrDefault(entry => string.Equals(entry.Kid, kid, StringComparison.Ordinal)) is { } entry &&
                 _open[entry.Name].Key.VerifyData(input, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         }

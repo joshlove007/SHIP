@@ -83,10 +83,12 @@ public sealed partial class OidcIdTokenOperation(
             return SessionResolver.InvalidSession(request);
         }
 
-        // Rule 3: someone else is signed in to SHIP in this browser. Their account isn't looked at for this app.
-        if (hintSubject is not null && ticket.ObjectGuid is { } ticketGuid && !string.Equals(ticketGuid.ToString("D"), hintSubject, StringComparison.OrdinalIgnoreCase))
+        // Rule 3: someone else is signed in to SHIP in this browser. Their account isn't looked at for this app. An older
+        // ticket that doesn't record the objectGUID can't show it's the hint's person, so it signs in again: never judged.
+        if (hintSubject is not null && (ticket.ObjectGuid is not { } ticketGuid || !string.Equals(ticketGuid.ToString("D"), hintSubject, StringComparison.OrdinalIgnoreCase)))
         {
-            return Refuse(request, OidcErrorCodes.LoginRequired, null, client.ClientId, "someone other than the hint's subject is signed in");
+            return Refuse(request, OidcErrorCodes.LoginRequired, null, client.ClientId,
+                ticket.ObjectGuid is null ? "the session doesn't say whose it is, so it can't be matched to the hint" : "someone other than the hint's subject is signed in");
         }
 
         // Rules 4 and 5: the account as the directory says now. A lookup that fails is never a "no"; one that finds nothing is.
@@ -99,6 +101,12 @@ public sealed partial class OidcIdTokenOperation(
         {
             LogMembershipUnknown(logger, ex, ticket.SamAccountName, "the account");
             return Refuse(request, OidcErrorCodes.TemporarilyUnavailable, null, client.ClientId, "the account couldn't be read");
+        }
+
+        // A status that couldn't be read is never a "no": that would end every session of the person (§2.7, rule 4).
+        if (account is { StatusUnreadable: true })
+        {
+            return Refuse(request, OidcErrorCodes.TemporarilyUnavailable, account, client.ClientId, "the account's status couldn't be read");
         }
 
         if (account is null || !AccountPolicy.CanSignIn(account) ||
