@@ -40,7 +40,8 @@ internal sealed class CngOidcKeyStore(string statePath) : IOidcKeyStore
         }
     }
 
-    public void WriteState(string text) => StagedFile.Write(statePath, Encoding.UTF8.GetBytes(text), secure: BrokerDataDirectory.Protect);
+    // The staging file gets its permissions before it takes the state file's place, so a failure there leaves the old state as it was.
+    public void WriteState(string text) => StagedFile.Write(statePath, Encoding.UTF8.GetBytes(text), CreateProtected);
 
     public string CreateKey()
     {
@@ -83,5 +84,16 @@ internal sealed class CngOidcKeyStore(string statePath) : IOidcKeyStore
     }
 
     // The state file names keys; only ever ones this class made, never another program's key in the same store.
-    private static bool IsOurs(string name) => name.StartsWith(NamePrefix, StringComparison.Ordinal);
+    private static bool IsOurs(string name) =>
+        name.StartsWith(NamePrefix, StringComparison.Ordinal) && Guid.TryParseExact(name.AsSpan(NamePrefix.Length), "N", out _);
+
+    private static FileStream CreateProtected(string staging)
+    {
+        using (new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+        }
+
+        BrokerDataDirectory.Protect(staging);
+        return new FileStream(staging, FileMode.Open, FileAccess.Write, FileShare.None);
+    }
 }
