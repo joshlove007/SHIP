@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core.Oidc;
@@ -64,8 +65,19 @@ public class OidcSignInTests
             ["code_challenge_method"] = "S256",
         }) + extra;
 
+    // Where SHIP sends the browser back to the app: a same-origin page that refreshes there (never a redirect, see below).
+    private static string BackToApp(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Null(response.Headers.Location);
+        var page = response.Content.ReadAsStringAsync(Ct).GetAwaiter().GetResult();
+        var refresh = Regex.Match(page, "<meta http-equiv=\"refresh\" content=\"0;url=([^\"]+)\" />");
+        Assert.True(refresh.Success, page);
+        return WebUtility.HtmlDecode(refresh.Groups[1].Value);
+    }
+
     private static Dictionary<string, string> Query(HttpResponseMessage response) =>
-        QueryHelpers.ParseQuery(response.Headers.Location!.Query).ToDictionary(pair => pair.Key, pair => pair.Value.ToString());
+        QueryHelpers.ParseQuery(new Uri(BackToApp(response)).Query).ToDictionary(pair => pair.Key, pair => pair.Value.ToString());
 
     private static async Task<HttpResponseMessage> TokenAsync(HttpClient client, string code, string verifier, string secret = Secret, string redirectUri = Callback)
     {
@@ -84,8 +96,7 @@ public class OidcSignInTests
     {
         var browser = await SignedInAsync(portal);
         using var response = await browser.GetAsync(new Uri(Authorize(), UriKind.Relative), Ct);
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        Assert.StartsWith(Callback + "?", response.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        Assert.StartsWith(Callback + "?", BackToApp(response), StringComparison.Ordinal);
         var query = Query(response);
         Assert.Equal(("state-1", Issuer), (query["state"], query["iss"]));
         return (query["code"], browser);
@@ -136,6 +147,27 @@ public class OidcSignInTests
         Assert.Equal(HttpStatusCode.BadRequest, wrongVerifier.StatusCode);
         Assert.Equal("invalid_grant", JsonNode.Parse(await unknown.Content.ReadAsStringAsync(Ct))!["error"]!.GetValue<string>());
         browser.Dispose();
+    }
+
+    [Fact]
+    public async Task After_the_sign_in_form_the_way_back_to_the_app_is_a_page_and_the_csp_stays_ship_alone()
+    {
+        await using var portal = await StartAsync();
+        using var browser = portal.CreateBrowser();
+        var authorize = Authorize();
+
+        // The sign-in form posts, SHIP redirects to /oidc/authorize, and that answers with a page, not a redirect to the app:
+        // browsers hold a redirect chain that starts with a form post to the form page's form-action ('self').
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, authorize);
+        Assert.Equal(authorize, signIn.Headers.Location?.OriginalString);
+        using var response = await browser.GetAsync(signIn.Headers.Location, Ct);
+        var csp = Assert.Single(response.Headers.GetValues("Content-Security-Policy"));
+
+        Assert.StartsWith(Callback + "?code=", BackToApp(response), StringComparison.Ordinal);
+        Assert.Contains("form-action 'self';", csp, StringComparison.Ordinal);
+        Assert.DoesNotContain("home.example.test", csp, StringComparison.Ordinal);
+        Assert.DoesNotContain("*", csp, StringComparison.Ordinal);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
     }
 
     [Theory]

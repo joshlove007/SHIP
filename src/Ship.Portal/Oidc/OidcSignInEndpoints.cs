@@ -260,7 +260,34 @@ internal static partial class OidcSignInEndpoints
 
         // RFC 9207: says which provider answered, so an app talking to several can't be tricked into mixing them up.
         parameters.Add(new("iss", issuer));
-        return Results.Redirect(QueryHelpers.AddQueryString(redirectUri, parameters));
+        return OnToApp(QueryHelpers.AddQueryString(redirectUri, parameters));
+    }
+
+    /// <summary>
+    /// The way back to the app: a page that goes on by itself, not a redirect, as Sign in with Microsoft does. This request is
+    /// often the end of a redirect chain that started with the sign-in form's post, and browsers hold such a chain to the
+    /// sign-in page's CSP form-action, which stays SHIP alone. So SHIP's CSP is never widened, not even for the app's own
+    /// address, which the broker checked exactly. No script: a refresh, and a link in case it doesn't go.
+    /// </summary>
+    private static IResult OnToApp(string url)
+    {
+        var encoded = System.Text.Encodings.Web.HtmlEncoder.Default.Encode(url);
+        return Results.Content($$"""
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+                <meta charset="utf-8" />
+                <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+                <meta name="color-scheme" content="light dark" />
+                <meta name="referrer" content="no-referrer" />
+                <meta http-equiv="refresh" content="0;url={{encoded}}" />
+                <title>Back to the app</title>
+            </head>
+            <body>
+                <p>Taking you back to the app. If nothing happens, <a href="{{encoded}}">continue</a>.</p>
+            </body>
+            </html>
+            """, "text/html; charset=utf-8");
     }
 
     private static string? Subject(string idToken)

@@ -72,7 +72,9 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
   not in its groups) is `access_denied`, a sign-in older than `max_age` is `login_required`, and `acr_values=mfa` without
   a second factor is `interaction_required`.
 - The broker signs the ID token while the person is at SHIP; the portal keeps it behind a code that works once, within
-  60 seconds, and redirects with `code`, `state` and `iss` (RFC 9207).
+  60 seconds, and sends the browser back with `code`, `state` and `iss` (RFC 9207). It goes back through a small SHIP
+  page that refreshes to the app's exact redirect URI rather than a redirect: browsers hold a redirect chain that started
+  with the sign-in form to SHIP's CSP `form-action 'self'`, which stays as it is. Errors go back the same way.
 - **`/oidc/token`** takes `grant_type=authorization_code`, the code, the same redirect URI and the PKCE `code_verifier`,
   with the client secret as HTTP Basic or `client_id` and `client_secret` in the form. The broker compares the secret's
   hash in constant time; only a request with a live code reaches it. A wrong redirect URI or verifier uses the code up.
