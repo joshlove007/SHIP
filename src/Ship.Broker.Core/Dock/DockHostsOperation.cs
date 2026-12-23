@@ -23,7 +23,7 @@ public sealed class DockHostsOperation(IOptionsMonitor<DockPolicy> policy) : IBr
                 host.Capabilities,
                 host.Search == DockSearchScope.PagesAndDirectory,
                 host.AllowConsole,
-                host.AccountPages) { Surfaces = host.Surfaces }),
+                host.AccountPages) { Surfaces = host.Surfaces, OpenInside = host.OpenInside, Tab = host.Tab }),
         ])));
     }
 }

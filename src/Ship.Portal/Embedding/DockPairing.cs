@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Ship.Channel;
+using Ship.Core.Dock;
 using Ship.Portal.Broker;
 
 namespace Ship.Portal.Embedding;
@@ -21,12 +22,16 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
     /// <summary>The outcome: saved, or the broker's error code, or what Settings said was wrong.</summary>
     /// <param name="Removed">For an unpairing: the host was there and is gone now (false when it wasn't paired any more).</param>
     /// <param name="RemovedAccountPages">For an unpairing: what was removed had the account and password pages.</param>
-    public sealed record Outcome(bool Saved, string? ErrorCode = null, string? Problem = null, bool Removed = false, bool RemovedAccountPages = false);
+    public sealed record Outcome(bool Saved, string? ErrorCode = null, string? Problem = null, bool Removed = false, bool RemovedAccountPages = false)
+    {
+        /// <summary>What the saved change did to "Always open SHIP inside" (<see cref="OpenInsideChanges(SettingsSection?, SettingsSection)"/>).</summary>
+        public IReadOnlyList<(string Origin, string? Tab)> OpenInside { get; init; } = [];
+    }
 
     /// <summary>Adds the host (or replaces its earlier pairing) with exactly what the admin approved.</summary>
     public Task<Outcome> PairAsync(
         ClaimsPrincipal user, DockPairingRequest request, IReadOnlyList<string> approved, IReadOnlyList<string> surfaces, bool directorySearch, bool allowConsole,
-        bool accountPages, CancellationToken cancellationToken)
+        bool accountPages, bool openInside, string tab, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(request);
@@ -43,9 +48,29 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
             ["PairedAt"] = time.GetUtcNow().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
             ["PairedBy"] = user.Identity?.Name,
         };
+        // Left out when they're the defaults, which missing means.
+        if (openInside)
+        {
+            entry["OpenInside"] = true;
+        }
+
+        if (openInside || tab != DockTab.Default)
+        {
+            entry["Tab"] = tab;
+        }
+
         return ChangeAsync(user, list =>
         {
             list.RemoveAll(host => IsOrigin(host, request.Origin));
+            // Only one portal can have it: ticked here, it's off for the others.
+            foreach (var other in openInside ? list.Where(host => IsOn(host, "OpenInside")) : [])
+            {
+                foreach (var key in other.Select(pair => pair.Key).Where(key => key.Equals("OpenInside", StringComparison.OrdinalIgnoreCase)).ToList())
+                {
+                    other[key] = false;
+                }
+            }
+
             // A copy each time: a retry after a conflict builds a new list.
             list.Add((JsonObject)entry.DeepClone());
             return true;
@@ -57,6 +82,10 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
     {
         /// <summary>The surfaces approved for it (Dock 1.1 §8.3).</summary>
         public IReadOnlyList<string> Surfaces { get; init; } = [];
+
+        public bool OpenInside { get; init; }
+
+        public string Tab { get; init; } = DockTab.Default;
     }
 
     /// <summary>
@@ -88,6 +117,8 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
         return (true, new Approval(capabilities, search, IsTrue(Field(entry, "AllowConsole")), IsTrue(Field(entry, "AccountPages")))
         {
             Surfaces = Texts(Field(entry, "Surfaces")),
+            OpenInside = IsOn(entry, "OpenInside"),
+            Tab = TabOf(entry),
         });
     }
 
@@ -126,11 +157,14 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
             }
 
             var list = Current(section);
+            var before = OpenInsideTabs(list);
             if (!change(list))
             {
                 return new Outcome(true);
             }
 
+            // Read now: the list's objects move into the new array below.
+            var openInside = Differences(before, OpenInsideTabs(list));
             var values = JsonSerializer.SerializeToElement(new JsonObject { [HostsKey] = new JsonArray([.. list]) });
             var saved = await settings.UpdateAsync(user, Section, section.Version, values, [], cancellationToken, keepWritten: [HostsKey]);
             if (saved.ErrorCode == SettingsErrorCodes.Conflict)
@@ -149,7 +183,7 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
             }
 
             await hosts.RefreshNowAsync();
-            return new Outcome(true);
+            return new Outcome(true) { OpenInside = openInside };
         }
 
         return new Outcome(false, SettingsErrorCodes.Conflict);
@@ -185,6 +219,32 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
             .. old.Where(host => host.Value && !now.ContainsKey(host.Key)).Select(host => (host.Key, false)),
         ];
     }
+
+    /// <summary>
+    /// What changed between two copies of the section in "Always open SHIP inside": each origin with the tab SHIP now opens
+    /// in (turned on, or the tab changed), or null when it was turned off or the host removed.
+    /// </summary>
+    internal static IReadOnlyList<(string Origin, string? Tab)> OpenInsideChanges(SettingsSection? before, SettingsSection after)
+    {
+        ArgumentNullException.ThrowIfNull(after);
+        return Differences(OpenInsideTabs(before is null ? [] : Current(before)), OpenInsideTabs(Current(after)));
+    }
+
+    private static Dictionary<string, string> OpenInsideTabs(IEnumerable<JsonObject> list) =>
+        list.Where(host => IsOn(host, "OpenInside") && Field(host, "Origin") is JsonValue value && value.TryGetValue<string>(out _))
+            .DistinctBy(host => Field(host, "Origin")!.GetValue<string>(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(host => Field(host, "Origin")!.GetValue<string>(), TabOf, StringComparer.OrdinalIgnoreCase);
+
+    private static IReadOnlyList<(string Origin, string? Tab)> Differences(Dictionary<string, string> old, Dictionary<string, string> now) =>
+    [
+        .. old.Keys.Where(origin => !now.ContainsKey(origin)).Select(origin => (origin, (string?)null)),
+        .. now.Where(host => old.GetValueOrDefault(host.Key) != host.Value).Select(host => (host.Key, (string?)host.Value)),
+    ];
+
+    private static bool IsOn(JsonObject host, string name) => Field(host, name) is JsonValue flag && flag.GetValueKind() == JsonValueKind.True;
+
+    private static string TabOf(JsonObject host) =>
+        Field(host, "Tab") is JsonValue value && value.TryGetValue<string>(out var tab) ? tab : DockTab.Default;
 
     private static JsonNode? Field(JsonObject host, string name) =>
         host.FirstOrDefault(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase)).Value;

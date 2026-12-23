@@ -112,6 +112,8 @@ if (!app.Environment.IsDevelopment())
 }
 
 app.UseShipSecurityHeaders();
+// "Always open SHIP inside" the portal: before authorization, so signed-out visitors go to the portal too.
+app.UseShipOpenInPortal(hosting);
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseAuthentication();
 app.UseAuthorization();

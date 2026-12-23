@@ -57,4 +57,10 @@ public sealed record DockHostGrant(string Origin, string Name, IReadOnlyList<str
 {
     /// <summary>The surfaces SHIP approved for it (Dock 1.1 §8.3), which count only with the <c>surfaces</c> capability. Missing means none.</summary>
     public IReadOnlyList<string> Surfaces { get; init; } = [];
+
+    /// <summary>Opening a SHIP page goes to this host's SHIP tab instead. Missing means false.</summary>
+    public bool OpenInside { get; init; }
+
+    /// <summary>SHIP's tab, as a path on <see cref="Origin"/>. Missing means <c>/tab/SHIP</c>.</summary>
+    public string? Tab { get; init; }
 }

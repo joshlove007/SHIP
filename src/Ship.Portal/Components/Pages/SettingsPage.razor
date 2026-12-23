@@ -835,6 +835,7 @@
                 DockEndpoints.LogAccountPagesStopped(DockLogger, admin, origin);
             }
         }
+        DockEndpoints.LogOpenInsideChanges(DockLogger, admin, DockPairing.OpenInsideChanges(before, after));
 
         await DockHosts.RefreshNowAsync();
     }

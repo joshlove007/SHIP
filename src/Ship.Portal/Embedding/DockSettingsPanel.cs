@@ -28,7 +28,10 @@ internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestor
                     : string.Empty) +
                 $"Search covers {(host.DirectorySearch ? "pages and the directory" : "pages only")}. " +
                 $"Admin console: {(host.AllowConsole && ancestors.Scope == FrameScope.All ? "allowed" : "not allowed")}. " +
-                $"Account and password pages: {(host.AccountPages ? "allowed" : "not allowed, they open in SHIP's own window")}.",
+                $"Account and password pages: {(host.AccountPages ? "allowed" : "not allowed, they open in SHIP's own window")}." +
+                (host.OpenInside
+                    ? $" SHIP always opens inside it, at {host.Origin}{host.Tab} (add ?{OpenInPortal.StandaloneParameter}=1 to a SHIP address to use SHIP by itself)."
+                    : string.Empty),
                 Copyable: false));
             var origin = host.Origin;
             // The container's settings may allow the same origin to frame SHIP: unpairing then removes only its Dock grants.
@@ -46,6 +49,7 @@ internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestor
                         }
 
                         DockEndpoints.LogUnpaired(logger, run.User.Identity?.Name ?? "someone", origin);
+                        DockEndpoints.LogOpenInsideChanges(logger, run.User.Identity?.Name ?? "someone", outcome.OpenInside);
                         // Unpairing also ends the account and password pages there, which is recorded on its own (as from the editor).
                         if (outcome.RemovedAccountPages)
                         {
