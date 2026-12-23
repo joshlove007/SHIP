@@ -2,6 +2,7 @@
 @using Ship.Core.Dock
 @inject Ship.Portal.Profile.EnrolledAuthenticators EnrolledAuthenticators
 @inject FrameAncestors Ancestors
+@inject DockSurfaceContext Context
 
 @* The admin.user surface (Dock 1.1 §8.3): one user's status and actions inside a home portal's user editor. The user is
    the host's dock:context subject, a hint: it's read as the signed-in admin (S4U), through the same admin read as
@@ -89,7 +90,7 @@ else
     // And the action's user is still the one on screen (a new dock:context may have replaced it while a dialog was open).
     private protected override bool StillShownHere =>
         FrameHost.WelcomedOrigin is { } origin && Ancestors.SurfaceOrigins(DockProtocol.SurfaceNames.AdminUser).Contains(origin, StringComparer.Ordinal) &&
-        (_actionTarget is null || _actionTarget == Id);
+        (_actionTarget is null || (_actionTarget == Id && _actionTarget == Context.Subject));
 
     // The user an action started on, until it ends.
     private Guid? _actionTarget;
@@ -218,7 +219,8 @@ else
 
     private async Task RunAsync(Guid target, Func<System.Security.Claims.ClaimsPrincipal, Task<BrokerResult<AdminUserDetails>>> action, string success)
     {
-        if (target != Id || !StillShownHere)
+        // The host's live context too: one cleared meanwhile removes this component without changing Id.
+        if (target != Id || target != Context.Subject || !StillShownHere)
         {
             return;
         }
