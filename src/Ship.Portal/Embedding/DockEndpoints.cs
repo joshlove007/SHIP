@@ -118,9 +118,13 @@ internal static partial class DockEndpoints
         {
             [DockProtocol.SurfaceNames.AccountProfile] = new JsonObject { ["path"] = DockRoutes.SurfacePath(DockProtocol.SurfaceNames.AccountProfile), ["minHeight"] = 160 },
             [DockProtocol.SurfaceNames.AccountSecurity] = new JsonObject { ["path"] = DockRoutes.SurfacePath(DockProtocol.SurfaceNames.AccountSecurity), ["minHeight"] = 160 },
-            [DockProtocol.SurfaceNames.AdminUser] = new JsonObject { ["path"] = DockRoutes.SurfacePath(DockProtocol.SurfaceNames.AdminUser), ["minHeight"] = 200 },
+            [DockProtocol.SurfaceNames.AdminUser] = new JsonObject
+            {
+                ["path"] = DockRoutes.SurfacePath(DockProtocol.SurfaceNames.AdminUser),
+                ["minHeight"] = 200,
+                ["subjects"] = Strings([DockProtocol.SubjectKinds.User]),
+            },
         };
-        manifest["status"] = new JsonObject { ["path"] = DockRoutes.StatusPath };
         manifest["pairing"] = new JsonObject { ["url"] = DockRoutes.PairingPath };
         manifest["homepage"] = "https://github.com/joshlove007/SHIP";
         return manifest;
@@ -180,13 +184,14 @@ internal static partial class DockEndpoints
         // Only what was asked for and ticked; anything else in the form is ignored.
         var ticked = context.Request.Form[DockRoutes.ApproveField].Select(value => value ?? string.Empty).ToHashSet(StringComparer.Ordinal);
         IReadOnlyList<string> approved = [.. request.Capabilities.Where(ticked.Contains)];
-        // Surfaces count only with the surfaces capability approved, and only the ones the host asked for and the admin ticked.
+        // Surfaces count only with the surfaces capability approved, and only the ones the host asked for and the admin ticked;
+        // admin.user only with the admin console allowed too (SHIP never serves it to a host without the console).
         var tickedSurfaces = context.Request.Form[DockRoutes.SurfaceField].Select(value => value ?? string.Empty).ToHashSet(StringComparer.Ordinal);
+        var allowConsole = console == "on";
         IReadOnlyList<string> approvedSurfaces = approved.Contains(DockProtocol.Capabilities.Surfaces)
-            ? [.. request.Surfaces.Where(tickedSurfaces.Contains)]
+            ? [.. request.Surfaces.Where(tickedSurfaces.Contains).Where(surface => allowConsole || surface != DockProtocol.SurfaceNames.AdminUser)]
             : [];
         var directorySearch = directory == "on" && approved.Contains(DockProtocol.Capabilities.Search);
-        var allowConsole = console == "on";
         var accountPages = accountField == "on";
 
         // Asked of the broker now, never from a cache: an admin, signed in recently, from an allowed network. The page says

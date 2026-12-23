@@ -20,9 +20,6 @@ internal static class DockRoutes
     public static string? SurfaceOf(string? path) =>
         Ship.Core.Dock.DockProtocol.SurfaceNames.All.FirstOrDefault(name => string.Equals(SurfacePath(name), path?.TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>Where a host's browser reads account status (Dock 1.1 §8.4), a public contract path.</summary>
-    public const string StatusPath = "/api/dock/v1/status";
-
     /// <summary>The approval form's fields besides the protocol's own parameters.</summary>
     public const string DecisionField = "decision";
 

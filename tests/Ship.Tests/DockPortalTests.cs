@@ -159,12 +159,17 @@ public class DockPortalTests
         // those planned parts (remove each from this list as it ships); then only the version and the site's name may differ.
         var example = JsonNode.Parse(File.ReadAllText(DockSchema.DocPath("example-dock-app.json")))!.AsObject();
         Assert.Empty(DockSchema.Validate(example));
-        string[] planned = ["agent"];
+        string[] planned = ["status", "agent", "badges"];
         foreach (var name in planned)
         {
             Assert.Null(manifest[name]);
             example.Remove(name);
         }
+
+        // Dock 1.2 names the subjects a surface takes; the 1.1.0 example predates that.
+        var adminUser = manifest["surfaces"]!["admin.user"]!.AsObject();
+        Assert.Equal("""["user"]""", adminUser["subjects"]!.ToJsonString());
+        adminUser.Remove("subjects");
 
         example["capabilities"] = new JsonArray([.. example["capabilities"]!.AsArray().Select(c => c!.GetValue<string>()).Where(c => !planned.Contains(c)).Select(c => (JsonNode?)c)]);
         foreach (var node in new[] { manifest, example })
@@ -485,25 +490,25 @@ public class DockPortalTests
     }
 
     [Fact]
-    public async Task Surfaces_and_status_are_approved_one_by_one_stored_and_returned_and_re_approval_starts_from_them()
+    public async Task Surfaces_are_approved_one_by_one_stored_and_returned_and_re_approval_starts_from_them()
     {
         var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
         await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
         using var browser = await SignInAsync(portal);
-        var query = PairingQuery(capabilities: "theme surfaces status", surfaces: "admin.user made.up account.profile account.security");
+        var query = PairingQuery(capabilities: "theme surfaces", surfaces: "admin.user made.up account.profile account.security");
 
         var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
-        using var answer = await AnswerAsync(browser, query, DockRoutes.Allow, "theme", "surfaces", "status", "surface:account.profile", "surface:admin.user",
+        using var answer = await AnswerAsync(browser, query, DockRoutes.Allow, "theme", "surfaces", "surface:account.profile", "surface:admin.user",
             "surface:made.up", "+console");
 
-        Assert.Contains("Share account status with HomePort", page, StringComparison.Ordinal);
+
         Assert.Contains("Profile, on HomePort's account page", page, StringComparison.Ordinal);
         Assert.Contains("User actions, in HomePort's user editor", page, StringComparison.Ordinal);
         Assert.DoesNotContain("value=\"made.up\"", page, StringComparison.Ordinal);
-        Assert.Equal($"{Host}/admin/tabs/dock-return?state=s7ate_value-123&result=allowed&capabilities=theme%20surfaces%20status&surfaces=account.profile%20admin.user",
+        Assert.Equal($"{Host}/admin/tabs/dock-return?state=s7ate_value-123&result=allowed&capabilities=theme%20surfaces&surfaces=account.profile%20admin.user",
             answer.Headers.Location?.OriginalString);
         var host = Assert.Single(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray())!;
-        Assert.Equal("""["theme","surfaces","status"]""", host["Capabilities"]!.ToJsonString());
+        Assert.Equal("""["theme","surfaces"]""", host["Capabilities"]!.ToJsonString());
         Assert.Equal("""["account.profile","admin.user"]""", host["Surfaces"]!.ToJsonString());
         var grant = Assert.Single(portal.Factory.Services.GetRequiredService<DockHosts>().Current);
         Assert.Equal(["account.profile", "admin.user"], grant.Surfaces);
@@ -519,9 +524,33 @@ public class DockPortalTests
         Assert.EndsWith("&capabilities=theme&surfaces=", narrower.Headers.Location?.OriginalString, StringComparison.Ordinal);
         Assert.Equal("[]", Assert.Single(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray())!["Surfaces"]!.ToJsonString());
 
+        // admin.user only with the admin console allowed too.
+        using var noConsole = await AnswerAsync(browser, query, DockRoutes.Allow, "surfaces", "surface:account.security", "surface:admin.user");
+        Assert.EndsWith("&capabilities=surfaces&surfaces=account.security", noConsole.Headers.Location?.OriginalString, StringComparison.Ordinal);
+
         // A host that doesn't ask for surfaces gets no surfaces parameter back.
         using var plain = await AnswerAsync(browser, PairingQuery(capabilities: "theme"), DockRoutes.Allow, "theme");
         Assert.EndsWith("&capabilities=theme", plain.Headers.Location?.OriginalString, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_gated_pairing_request_is_denied_at_once_without_showing_the_approval()
+    {
+        var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        using var anonymous = portal.CreateBrowser();
+        using var browser = await SignInAsync(portal);
+
+        using var signedOut = await GetAsync(anonymous, PairingQuery() + "&gated=1");
+        using var admin = await GetAsync(browser, PairingQuery() + "&gated=yes");
+
+        foreach (var answer in new[] { signedOut, admin })
+        {
+            Assert.True(answer.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.SeeOther, answer.StatusCode.ToString());
+            Assert.Equal($"{Host}/admin/tabs/dock-return?state=s7ate_value-123&result=denied", answer.Headers.Location?.OriginalString);
+        }
+
+        Assert.DoesNotContain("Dock", file.Read(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -613,12 +642,14 @@ public class DockPortalTests
     [InlineData("""["account.profile","admin.user"]""", true)]
     [InlineData("""["account.profile","account.profile"]""", false)]
     [InlineData("""["account.made-up"]""", false)]
-    public void A_hosts_surfaces_are_only_the_ones_SHIP_offers_each_once(string surfaces, bool valid)
+    [InlineData("""["admin.user"]""", false, false)]
+    public void A_hosts_surfaces_are_only_the_ones_SHIP_offers_each_once_and_admin_user_needs_the_console(string surfaces, bool valid, bool console = true)
     {
         var host = new Ship.Broker.Core.Dock.DockHost
         {
             Origin = Host,
             Capabilities = ["surfaces"],
+            AllowConsole = console,
             Surfaces = System.Text.Json.JsonSerializer.Deserialize<string[]>(surfaces)!,
         };
 

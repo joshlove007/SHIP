@@ -201,6 +201,10 @@
     [SupplyParameterFromQuery(Name = DockProtocol.Pairing.Surfaces)]
     public string? Surfaces { get; set; }
 
+    // Dock 1.2 §10.3: a host whose own gate serves SHIP. SHIP's manifest refuses gated docking, so any value is denied.
+    [SupplyParameterFromQuery(Name = DockProtocol.Pairing.Gated)]
+    public string? Gated { get; set; }
+
     private DockPairingRequest? _request;
     private string? _problem;
     private string? _refusal;
@@ -225,6 +229,13 @@
         _appHost = new Uri(Navigation.BaseUri).Host;
         _sameSite = DockOrigin.LooksSameSite(request.Origin, _appHost);
         _accountPagesByDefault = AccountPagesByDefault(request.Origin, _appHost);
+        // A gated request is answered at once, before signing in: nothing is shown or saved, and the pairing stays as it was.
+        if (Gated is not null)
+        {
+            Navigation.NavigateTo(request.ReturnWith(DockProtocol.Pairing.Denied));
+            return;
+        }
+
         var user = (await AuthenticationState).User;
         if (user.Identity?.IsAuthenticated != true)
         {
@@ -278,10 +289,6 @@
         DockProtocol.Capabilities.Search => ("Include SHIP in its search", "What people type in the portal's search is sent to SHIP, which answers with names and links they may open."),
         DockProtocol.Capabilities.Shortcuts => ("Open its search with Ctrl+K inside SHIP", "Only that the shortcut was pressed."),
         DockProtocol.Capabilities.Surfaces => ($"Show parts of SHIP on {host}'s own pages", "Small SHIP pages inside the portal's pages, chosen below. They show only what the person signed in to SHIP may see there."),
-        DockProtocol.Capabilities.Status => ($"Share account status with {host}",
-            "From the person's own browser, on the portal's account page and (with the admin console allowed below) its user list: locked, disabled, " +
-            "password expiry, must change password, whether recovery and an authenticator app are set up, about when they last signed in, and protected " +
-            "accounts. Only their own, and the accounts they may manage in SHIP. Never addresses, phone numbers, answers or authenticator details."),
         _ => (token, string.Empty),
     };
 

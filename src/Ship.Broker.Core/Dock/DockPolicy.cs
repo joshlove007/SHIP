@@ -37,8 +37,8 @@ public sealed class DockHost : IValidatableObject
     [MaxLength(DockProtocol.Limits.MaxNameLength)]
     public string? Name { get; set; }
 
-    /// <summary>The Dock capabilities SHIP allows this portal: theme, navigate, sections, badge, search, shortcuts, surfaces, status.</summary>
-    [Display(Name = "Capabilities", Description = "Any of theme, navigate, sections, badge, search, shortcuts, surfaces and status. Anything not listed is ignored.", Order = 3)]
+    /// <summary>The Dock capabilities SHIP allows this portal: theme, navigate, sections, badge, search, shortcuts, surfaces.</summary>
+    [Display(Name = "Capabilities", Description = "Any of theme, navigate, sections, badge, search, shortcuts and surfaces. Anything not listed is ignored.", Order = 3)]
     [MaxLength(DockProtocol.Limits.MaxCapabilities)]
     public IReadOnlyList<string> Capabilities { get; set; } = [];
 
@@ -107,6 +107,11 @@ public sealed class DockHost : IValidatableObject
         {
             yield return new ValidationResult(
                 $"Use each of {string.Join(", ", DockProtocol.SurfaceNames.All)} at most once.", [nameof(Surfaces)]);
+        }
+
+        if (Surfaces.Contains(DockProtocol.SurfaceNames.AdminUser) && !AllowConsole)
+        {
+            yield return new ValidationResult("admin.user needs Allow the admin console too.", [nameof(Surfaces)]);
         }
 
         if (PairedAt is not null && !DateTimeOffset.TryParse(PairedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _))
