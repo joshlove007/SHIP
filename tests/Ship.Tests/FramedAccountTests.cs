@@ -393,15 +393,15 @@ public class FramedAccountTests
     }
 
     [Theory]
-    [InlineData("https://home.example.com", "ship.example.com", true)]
-    [InlineData("https://homepage.josh-nas.com", "ship.josh-nas.com", true)]
+    [InlineData("https://home.example.com", "ship.example.com", false)]
+    [InlineData("https://homepage.josh-nas.com", "ship.josh-nas.com", false)]
     [InlineData("https://home.other.example", "ship.example.com", false)]
     [InlineData("http://192.168.1.10:3000", "ship.example.com", false)]
     [InlineData("https://192.168.1.10", "192.168.1.10", false)]
     [InlineData("http://home.example.com", "ship.example.com", false)]
     [InlineData("https://home.example.com", "localhost", false)]
     [InlineData("https://unrelated.co.uk", "ship.example.co.uk", false)]
-    [InlineData("https://home.example.co.uk", "ship.example.co.uk", true)]
+    [InlineData("https://home.example.co.uk", "ship.example.co.uk", false)]
     [InlineData("https://someone.duckdns.org", "ship.duckdns.org", false)]
     [InlineData("https://home.josh.duckdns.org", "ship.josh.duckdns.org", false)]
     [InlineData("https://evil.westus.cloudapp.azure.com", "ship.eastus.cloudapp.azure.com", false)]
@@ -409,9 +409,68 @@ public class FramedAccountTests
     [InlineData("https://x.myqnapcloud.com", "ship.myqnapcloud.com", false)]
     [InlineData("https://unrelated.appspot.com", "ship.appspot.com", false)]
     [InlineData("https://home.lab.example.com", "ship.lab.example.com", false)]
-    [InlineData("https://example.com", "ship.example.com", true)]
-    public void Account_pages_start_ticked_only_for_an_https_host_on_ships_own_site(string host, string app, bool ticked) =>
+    [InlineData("https://example.com", "ship.example.com", false)]
+    [InlineData("https://alice.gitlab.io", "bob.gitlab.io", false)]
+    [InlineData("https://alice.uk.com", "bob.uk.com", false)]
+    [InlineData("https://home.alice.gitlab.io", "ship.alice.gitlab.io", false)]
+    [InlineData("https://ship.example.com", "ship.example.com", true)]
+    [InlineData("https://SHIP.example.com:444", "ship.example.com", true)]
+    [InlineData("https://ship.example.com.", "ship.example.com", false)]
+    [InlineData("https://ship.example.com", "ship.example.com.", false)]
+    [InlineData("https://ship.example.com.", "ship.example.com.", true)]
+    [InlineData("https://ship.example.com.", "https://ship.example.com/", false)]
+    [InlineData("https://ship.example.com", "https://ship.example.com./", false)]
+    [InlineData("https://ship.example.com.", "https://ship.example.com./", true)]
+    [InlineData("https://xn--bcher-kva.example", "bücher.example", true)]
+    [InlineData("https://ship.example.com", "https://ship.example.com:8443/", true)]
+    [InlineData("https://ship.example.com", "http://ship.example.com/", false)]
+    [InlineData("http://ship.example.com", "https://ship.example.com/", false)]
+    [InlineData("https://localhost", "localhost", false)]
+    [InlineData("https://[::1]", "[::1]", false)]
+    [InlineData("not a uri", "ship.example.com", false)]
+    [InlineData("https://ship.example.com", "", false)]
+    public void Account_pages_start_ticked_only_for_the_same_https_dns_host_when_the_site_is_known(string host, string app, bool ticked) =>
         Assert.Equal(ticked, ConnectDock.AccountPagesByDefault(host, app));
+
+    [Theory]
+    [InlineData("https://alice.gitlab.io", "bob.gitlab.io", false)]
+    [InlineData("https://alice.uk.com", "bob.uk.com", false)]
+    [InlineData("https://home.example.com", "ship.example.com", false)]
+    [InlineData("https://home.example.co.uk", "ship.example.co.uk", false)]
+    [InlineData("https://ship.example.com:444", "SHIP.example.com", true)]
+    [InlineData("https://ship.example.com:444", "SHIP.example.com.", false)]
+    [InlineData("https://ship.example.com.:444", "SHIP.example.com", false)]
+    [InlineData("https://ship.example.com.:444", "SHIP.example.com.", true)]
+    [InlineData("https://ship.example.com", "http://ship.example.com/", false)]
+    [InlineData("http://ship.example.com", "http://ship.example.com/", true)]
+    [InlineData("https://192.168.1.10", "192.168.1.10", true)]
+    [InlineData("https://192.168.1.10", "192.168.1.11", false)]
+    [InlineData("https://192.168.1.10.", "192.168.1.10", false)]
+    [InlineData("https://192.168.1.10", "192.168.1.10.", false)]
+    [InlineData("https://[::1]", "[0:0:0:0:0:0:0:1]", true)]
+    [InlineData("https://[::1]", "192.168.1.10", false)]
+    [InlineData("https://ship.example.com", "https://else.example.com/", false)]
+    [InlineData("https://ship.example.com", "https://ship.example.com@evil.example/", false)]
+    [InlineData("not a uri", "ship.example.com", false)]
+    [InlineData("https://ship.example.com", "", false)]
+    public void The_pairing_warning_only_says_same_site_when_it_can_tell(string host, string app, bool known) =>
+        Assert.Equal(known, Ship.Core.Dock.DockOrigin.LooksSameSite(host, app));
+
+    [Fact]
+    public async Task Pairing_leaves_unknown_sites_unticked_and_explains_the_admin_can_choose()
+    {
+        await using var portal = await StartAsync();
+        using var browser = await DockPortalTests.SignInAsync(portal);
+
+        foreach (var origin in new[] { "https://alice.gitlab.io", "https://alice.uk.com", "https://homepage.example.com" })
+        {
+            var query = DockPortalTests.PairingQuery(origin: origin, returnUri: origin + "/admin/tabs/dock-return");
+            var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
+            Assert.Contains("SHIP can't confirm this portal is on the same site", page, StringComparison.Ordinal);
+            Assert.Contains("It starts off because this portal isn't using https or SHIP can't confirm it's on its own site.", page, StringComparison.Ordinal);
+            Assert.DoesNotMatch("id=\"ship-account\" name=\"account\" checked", page);
+        }
+    }
 
     [Fact]
     public async Task Pairing_saves_the_account_pages_choice_and_existing_pairings_without_it_stay_off()

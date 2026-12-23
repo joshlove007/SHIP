@@ -45,27 +45,48 @@ public static class DockOrigin
         return $"{uri.Scheme}://{host.ToLowerInvariant()}{(uri.IsDefaultPort ? string.Empty : $":{uri.Port}")}";
     }
 
-    /// <summary>Whether a host on <paramref name="hostOrigin"/> and SHIP on <paramref name="appHost"/> share a parent domain (or are the same IP address).</summary>
+    /// <summary>Whether a host on <paramref name="hostOrigin"/> and SHIP on <paramref name="appHost"/> are known to be on the same site.</summary>
     /// <remarks>
-    /// A heuristic, not the Public Suffix List: the last two labels of each name. The approval page uses it to warn, never to
-    /// allow anything; a host on another site can't share SHIP's sign-in cookie, so SHIP would ask to sign in every time.
+    /// Without the Public Suffix List (including private suffixes), only the same DNS name or IP address is conclusive.
+    /// Different DNS names (including a trailing dot distinction) are unknown, not necessarily different sites. An absolute
+    /// SHIP address also checks the scheme (schemeful sites); a bare host leaves that to the caller. The approval page uses
+    /// this to warn, never to allow anything.
     /// </remarks>
     public static bool LooksSameSite(string hostOrigin, string appHost)
     {
-        if (!Uri.TryCreate(hostOrigin, UriKind.Absolute, out var host) || string.IsNullOrEmpty(appHost))
+        if (!Uri.TryCreate(hostOrigin, UriKind.Absolute, out var host) ||
+            (host.Scheme != Uri.UriSchemeHttps && host.Scheme != Uri.UriSchemeHttp) || string.IsNullOrEmpty(appHost))
         {
             return false;
         }
 
-        var left = host.IdnHost.Trim('[', ']').TrimEnd('.').ToLowerInvariant();
-        var right = appHost.Trim('[', ']').TrimEnd('.').ToLowerInvariant();
-        if (IPAddress.TryParse(left, out _) || IPAddress.TryParse(right, out _))
+        var absoluteApp = Uri.TryCreate(appHost, UriKind.Absolute, out var app) &&
+            (app.Scheme == Uri.UriSchemeHttps || app.Scheme == Uri.UriSchemeHttp);
+        if (absoluteApp && host.Scheme != app!.Scheme)
         {
-            return left == right;
+            return false;
         }
 
-        static string Parent(string name) => string.Join('.', name.Split('.').TakeLast(2));
-        return Parent(left) == Parent(right);
+        var right = absoluteApp ? app!.IdnHost : appHost;
+        var left = host.IdnHost;
+        if (IPAddress.TryParse(left.Trim('[', ']'), out var leftIp) ||
+            IPAddress.TryParse(right.Trim('[', ']'), out _))
+        {
+            return leftIp is not null && IPAddress.TryParse(right.Trim('[', ']'), out var rightIp) && leftIp.Equals(rightIp);
+        }
+
+        static string? DnsName(string name)
+        {
+            if (Uri.CheckHostName(name) != UriHostNameType.Dns ||
+                !Uri.TryCreate($"https://{name}/", UriKind.Absolute, out var uri))
+            {
+                return null;
+            }
+
+            return uri.IdnHost.ToLowerInvariant();
+        }
+
+        return DnsName(left) is { } dns && dns == DnsName(right);
     }
 
     private static bool IsLoopbackLiteral(Uri uri) =>

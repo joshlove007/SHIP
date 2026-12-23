@@ -55,9 +55,9 @@
             @if (!_sameSite)
             {
                 <div class="ship-auth-alert ship-auth-alert-info" role="status">
-                    This portal isn't on the same parent domain as SHIP (@_appHost). Browsers keep SHIP's sign-in apart from it, so
-                    people would have to sign in every time, or can't at all. Put both under one domain, for example
-                    home.example.com and ship.example.com.
+                    SHIP can't confirm this portal is on the same site as SHIP (@_appHost). If it's on another site, browsers
+                    keep SHIP's sign-in apart from it, so people would have to sign in every time, or can't at all. Put both
+                    under one domain, for example home.example.com and ship.example.com.
                 </div>
             }
             @if (request.Origin.StartsWith("http://", StringComparison.Ordinal))
@@ -158,7 +158,7 @@
                             sensitive changes there. Pairing, first-run setup and "Wasn't me" links never show inside a portal.
                             @if (_current is null && !_accountPagesByDefault)
                             {
-                                <span> It starts off because this portal isn't on SHIP's own site over https.</span>
+                                <span> It starts off because this portal isn't using https or SHIP can't confirm it's on its own site.</span>
                             }
                         </span>
                     </span>
@@ -227,8 +227,8 @@
         }
 
         _appHost = new Uri(Navigation.BaseUri).Host;
-        _sameSite = DockOrigin.LooksSameSite(request.Origin, _appHost);
-        _accountPagesByDefault = AccountPagesByDefault(request.Origin, _appHost);
+        _sameSite = DockOrigin.LooksSameSite(request.Origin, Navigation.BaseUri);
+        _accountPagesByDefault = AccountPagesByDefault(request.Origin, Navigation.BaseUri);
         // A gated request is answered at once, before signing in: nothing is shown or saved, and the pairing stays as it was.
         if (Gated is not null)
         {
@@ -309,50 +309,22 @@
         $"{ShipAuthentication.SignInPath}?error={AdminErrorCodes.ReauthenticationRequired}&returnUrl={Uri.EscapeDataString(request.PagePath)}";
 
     /// <summary>
-    /// Whether "Account and password pages" starts ticked: only for an https host name on the same site as SHIP (the same
-    /// registrable domain). Plain http, an IP address, another site, or a site that can't be told apart from a shared
-    /// public suffix start unticked; the admin may still tick it. Without the Public Suffix List only the plain case counts:
-    /// both names are the domain itself or one label under it (homepage.example.com and ship.example.com), and neither is
-    /// under a provider's shared domain (x.westus.cloudapp.azure.com, someone.duckdns.org).
+    /// Whether "Account and password pages" starts ticked. With no Public Suffix List (including private suffixes), only
+    /// the same DNS name over https is conclusive. Different names, IP addresses and single-label hosts start unticked;
+    /// the admin may still tick it. The app address may be a bare host when its scheme is already known.
     /// </summary>
-    internal static bool AccountPagesByDefault(string hostOrigin, string appHost) =>
-        Uri.TryCreate(hostOrigin, UriKind.Absolute, out var host) && host.Scheme == Uri.UriSchemeHttps && host.HostNameType == UriHostNameType.Dns &&
-        Uri.CheckHostName(appHost) == UriHostNameType.Dns &&
-        RegistrableDomain(host.IdnHost) is { } site && site == RegistrableDomain(new Uri($"https://{appHost}/").IdnHost);
-
-    // Domains under which unrelated people get names (not the Public Suffix List, but the ones a home lab meets): a name
-    // under one never starts ticked.
-    private static readonly HashSet<string> SharedSuffixes = new(StringComparer.Ordinal)
+    internal static bool AccountPagesByDefault(string hostOrigin, string appHost)
     {
-        "github.io", "duckdns.org", "ddns.net", "no-ip.org", "dynv6.net", "freeddns.org", "synology.me", "myds.me", "ts.net",
-        "azurewebsites.net", "herokuapp.com", "netlify.app", "vercel.app", "pages.dev", "workers.dev", "ngrok.io", "ngrok-free.app",
-        "myqnapcloud.com", "asuscomm.com", "tplinkdns.com", "dyndns.org", "mooo.com", "dynu.net", "trycloudflare.com", "quickconnect.to",
-        "cloudapp.azure.com", "amazonaws.com", "core.windows.net", "cloudfront.net", "onrender.com", "fly.dev", "railway.app",
-        "appspot.com", "blogspot.com", "firebaseapp.com", "web.app", "glitch.me", "ondigitalocean.app", "cloudfunctions.net",
-    };
-
-    // Second-level labels country domains hand out to everyone (example.co.uk, example.com.au).
-    private static readonly HashSet<string> CountrySecondLevels = new(StringComparer.Ordinal)
-    {
-        "co", "com", "net", "org", "gov", "edu", "ac", "ltd", "plc", "sch", "nhs", "mil", "nom", "or", "ne", "go", "gob", "gv",
-        "lg", "nic", "web", "info", "biz", "gen", "int",
-    };
-
-    /// <summary>
-    /// The name's registrable domain when these rules can tell it (example.com, example.co.uk), or null: no domain, a name
-    /// under a provider's shared domain, or more than one label below the domain.
-    /// </summary>
-    internal static string? RegistrableDomain(string host)
-    {
-        var labels = host.TrimEnd('.').ToLowerInvariant().Split('.');
-        if (labels.Length < 2 || labels.Any(label => label.Length == 0) || System.Net.IPAddress.TryParse(host, out _) ||
-            Enumerable.Range(0, labels.Length - 1).Any(start => SharedSuffixes.Contains(string.Join('.', labels[start..]))))
+        if (!Uri.TryCreate(hostOrigin, UriKind.Absolute, out var host) || host.Scheme != Uri.UriSchemeHttps ||
+            host.HostNameType != UriHostNameType.Dns || !host.IdnHost.TrimEnd('.').Contains('.') ||
+            System.Net.IPAddress.TryParse(host.IdnHost.TrimEnd('.'), out _))
         {
-            return null;
+            return false;
         }
 
-        var suffix = labels[^1].Length == 2 && CountrySecondLevels.Contains(labels[^2]) ? 2 : 1;
-        // The domain itself, or one label under it.
-        return labels.Length - suffix is 1 or 2 ? string.Join('.', labels[^(suffix + 1)..]) : null;
+        var app = Uri.TryCreate(appHost, UriKind.Absolute, out var address) &&
+            (address.Scheme == Uri.UriSchemeHttps || address.Scheme == Uri.UriSchemeHttp) ? address.Host : appHost;
+        return Uri.CheckHostName(app) == UriHostNameType.Dns && !System.Net.IPAddress.TryParse(app.TrimEnd('.'), out _) &&
+            DockOrigin.LooksSameSite(hostOrigin, appHost);
     }
 }
