@@ -2737,7 +2737,7 @@ Each host:
 |---|---|---|
 | `Origin` | (required) | The portal's origin only, lowercase, like `https://homepage.example.com`: https, or plain http only to a private or loopback IPv4 address; nothing after the host name. Never an IPv6 literal (a CSP can't name one) |
 | `Name` | none | What the portal calls itself. Information only |
-| `Capabilities` | `[]` | What it may do: any of `theme`, `navigate`, `sections`, `badge`, `search`, `shortcuts` and `surfaces` (Dock 1.1: SHIP's small pages on the portal's own pages). Anything else is refused; anything not listed is ignored at runtime |
+| `Capabilities` | `[]` | What it may do: any of `theme`, `navigate`, `sections`, `badge`, `search`, `shortcuts`, `surfaces` (Dock 1.1: SHIP's small pages on the portal's own pages) and `status` (Dock 1.2: account status reads). Anything else is refused; anything not listed is ignored at runtime |
 | `Surfaces` | `[]` | With `surfaces`, which of SHIP's surfaces it may show: `account.profile` (the person's profile and photo, on its account page), `account.security` (their password, authenticator, security questions and recovery, on its account page) and `admin.user` (a user's status and actions, in its user editor; only with `AllowConsole` too, or the section is refused). Anything else is refused. Missing means none |
 | `Search` | `Pages` | What its search covers: `Pages` (SHIP's pages the person may open) or `PagesAndDirectory` (also users, groups and devices, as the signed-in person, for hosts allowed the console) |
 | `AllowConsole` | `false` | The admin console and the helpdesk may show there too (never beyond `Ship__Hosting__FrameScope=SelfService`). The pairing page starts with it ticked |
@@ -2771,6 +2771,17 @@ emails link to), the broker or Direct LDAP connection, and Import from PWM. LAPS
 shown in SHIP's own window. Changing `AccountPages` in Settings, Docking is recorded with events 8026 and 8027 (besides
 8001). A section that breaks its rules (a hand edit, or `AccountPages` that isn't `true` or `false`) pairs nothing:
 framing only ever gets narrower.
+
+**Status reads** (`status`, Dock 1.2 §8.4): a host granted it may read a few facts about accounts from its own pages, in
+the person's browser, with their SHIP session (`/api/dock/v1/status`, see [integration-contract.md](integration-contract.md)).
+The broker's `dock.status` operation answers. The person's own account is read as them; other accounts only when the host
+has `AllowConsole` (within `Ship__Hosting__FrameScope`) and the person is an admin (every account they can read) or on
+the helpdesk (accounts in its scope it may act on, never protected ones). Those are read as the person (S4U) in one LDAP
+search, an OR of `objectGUID` matches. Whether each is protected (adminCount, or a protected group), ready for recovery
+(it has everything its recovery profile needs, as Forgotten passwords' **Check a user** decides) and has an authenticator
+app is read with the broker's rights, as the admin and helpdesk pages do. `lockedUntil` isn't given yet: a fine-grained
+password policy can set its own lockout duration, and whether one applies can't be told reliably with the person's rights. Anything else is left out without an error, and what couldn't be read is left out of that
+account's answer (event 8040).
 ### EntraSignIn: sign in with Microsoft
 
 Adds **Sign in with Microsoft** to the sign-in page, for users synced to Entra ID with Entra Connect. It needs an app
@@ -3415,6 +3426,7 @@ an object's history or activity doesn't name it as a target.
 | 8026 | Information | (Portal) An admin allowed a Dock host the account and password pages in Settings, Docking |
 | 8027 | Information | (Portal) An admin stopped a Dock host showing the account and password pages in Settings, Docking (or unpaired it there while it had them) |
 | 8028 | Information | (Portal) A sensitive change was made inside a home portal's frame: what, by whom, and the host's origin when known |
+| 8040 | Warning | A Dock status read couldn't read something for an account (its recovery and authenticator status); that part is left out of the answer |
 | **8100s** | | **Importing settings from PWM** |
 | 8101 | Information | An admin uploaded a PWM configuration in Settings (Import from PWM): how many SHIP settings it can set and how many PWM settings it can't import. Nothing is saved until the admin imports (event 8001) |
 | 8102 | Warning | A PWM import was refused, with the reason (not a PWM configuration, a DTD, sign-in too old) |

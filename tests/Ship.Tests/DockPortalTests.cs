@@ -159,7 +159,7 @@ public class DockPortalTests
         // those planned parts (remove each from this list as it ships); then only the version and the site's name may differ.
         var example = JsonNode.Parse(File.ReadAllText(DockSchema.DocPath("example-dock-app.json")))!.AsObject();
         Assert.Empty(DockSchema.Validate(example));
-        string[] planned = ["status", "agent", "badges"];
+        string[] planned = ["badges", "agent"];
         foreach (var name in planned)
         {
             Assert.Null(manifest[name]);
@@ -760,4 +760,214 @@ public class DockPortalTests
     [InlineData("http://[fd00::5]", null)]
     [InlineData("https://[2001:db8::1]", null)]
     public void Dock_host_origins_are_canonical(string value, string? expected) => Assert.Equal(expected, DockOrigin.Parse(value));
+
+    private const string NoStatusHost = "https://other.example.com";
+
+    // HomePort reads status without the console; the console host may read others' too; a third host wasn't granted status.
+    private static string PolicyWithStatusHosts() => $$"""
+        { "Admin": { "Group": "SHIP Admins" },
+          "Dock": { "Hosts": [
+            { "Origin": "{{Host}}", "Capabilities": [ "theme", "status" ], "AllowConsole": false },
+            { "Origin": "{{Console}}", "Capabilities": [ "status" ], "AllowConsole": true },
+            { "Origin": "{{NoStatusHost}}", "Capabilities": [ "theme" ], "AllowConsole": true } ] } }
+        """;
+
+    private static async Task<HttpResponseMessage> StatusAsync(HttpClient client, string origin, string query, bool dockHeader = true, string? site = "same-site")
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"{DockStatusEndpoints.Path}?{query}", UriKind.Relative));
+        request.Headers.Add("Origin", origin);
+        if (dockHeader)
+        {
+            request.Headers.Add(DockProtocol.RequestHeader, "1");
+        }
+
+        if (site is not null)
+        {
+            request.Headers.Add("Sec-Fetch-Site", site);
+        }
+
+        return await client.SendAsync(request, Ct);
+    }
+
+    private static async Task<JsonArray> UsersAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        return JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!["users"]!.AsArray();
+    }
+
+    private static void AssertCors(HttpResponseMessage response, string? origin)
+    {
+        if (origin is null)
+        {
+            Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
+            Assert.False(response.Headers.Contains("Access-Control-Allow-Credentials"));
+            return;
+        }
+
+        Assert.Equal(origin, Assert.Single(response.Headers.GetValues("Access-Control-Allow-Origin")));
+        Assert.Equal("true", Assert.Single(response.Headers.GetValues("Access-Control-Allow-Credentials")));
+        Assert.Contains("Origin", response.Headers.Vary);
+    }
+
+    [Theory]
+    [InlineData(Host, "GET", "dock-request", true)]
+    [InlineData(Console, "GET", "Dock-Request", true)]
+    [InlineData(NoStatusHost, "GET", "dock-request", false)]
+    [InlineData("https://evil.example.com", "GET", "dock-request", false)]
+    [InlineData(Host + "/", "GET", "dock-request", false)]
+    [InlineData(Host, "POST", "dock-request", false)]
+    [InlineData(Host, "GET", "dock-request,content-type", false)]
+    [InlineData(Host, "GET", "", false)]
+    public async Task A_status_preflight_answers_only_a_paired_origin_granted_status_for_a_GET_with_the_dock_header(
+        string origin, string method, string headers, bool allowed)
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(PolicyWithStatusHosts()));
+        using var client = portal.CreateBrowser();
+        using var request = new HttpRequestMessage(HttpMethod.Options, new Uri(DockStatusEndpoints.Path, UriKind.Relative));
+        request.Headers.Add("Origin", origin);
+        request.Headers.Add("Access-Control-Request-Method", method);
+        if (headers.Length > 0)
+        {
+            request.Headers.Add("Access-Control-Request-Headers", headers);
+        }
+
+        using var response = await client.SendAsync(request, Ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        AssertCors(response, allowed ? origin : null);
+        Assert.Equal(allowed, response.Headers.Contains("Access-Control-Allow-Methods"));
+        if (allowed)
+        {
+            Assert.Equal("GET", Assert.Single(response.Headers.GetValues("Access-Control-Allow-Methods")));
+            Assert.Equal("Dock-Request", Assert.Single(response.Headers.GetValues("Access-Control-Allow-Headers")));
+        }
+    }
+
+    [Fact]
+    public async Task A_status_read_needs_the_dock_header_a_same_site_request_and_a_session_and_is_rate_limited()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(PolicyWithStatusHosts()));
+        using var anonymous = portal.CreateBrowser();
+
+        using var noHeader = await StatusAsync(anonymous, Host, "ids=self", dockHeader: false);
+        using var crossSite = await StatusAsync(anonymous, Host, "ids=self", site: "cross-site");
+        using var sameOrigin = await StatusAsync(anonymous, Host, "ids=self", site: "same-origin");
+        using var noSite = await StatusAsync(anonymous, Host, "ids=self", site: null);
+        using var notGranted = await StatusAsync(anonymous, NoStatusHost, "ids=self");
+        using var signedOut = await StatusAsync(anonymous, Host, "ids=self");
+
+        foreach (var refused in new[] { noHeader, crossSite, sameOrigin, noSite })
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            AssertCors(refused, Host);
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest, notGranted.StatusCode);
+        AssertCors(notGranted, null);
+        Assert.Equal(HttpStatusCode.Unauthorized, signedOut.StatusCode);
+        AssertCors(signedOut, Host);
+        Assert.Equal("no-store", signedOut.Headers.CacheControl?.ToString());
+
+        using var browser = await SignInAsync(portal);
+        for (var i = 0; i < DockStatusLimiter.PermitsPerMinute; i++)
+        {
+            using var malformed = await StatusAsync(browser, Host, "ids=SELF");
+            Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+        }
+
+        using var limited = await StatusAsync(browser, Host, "ids=self");
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        AssertCors(limited, Host);
+        Assert.Equal("Retry-After", Assert.Single(limited.Headers.GetValues("Access-Control-Expose-Headers")));
+        Assert.True(int.Parse(Assert.Single(limited.Headers.GetValues("Retry-After")), System.Globalization.CultureInfo.InvariantCulture) > 0);
+    }
+
+    [Fact]
+    public async Task Self_status_is_the_signed_in_persons_own_with_only_the_protocols_fields()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(PolicyWithStatusHosts()));
+        using var browser = await SignInAsync(portal);
+
+        using var response = await StatusAsync(browser, Host, "ids=self");
+        AssertCors(response, Host);
+        var user = Assert.Single(await UsersAsync(response))!.AsObject();
+
+        Assert.Equal(FakeDirectory.JoshAsTarget.Summary.Id.ToString("D"), user["id"]!.GetValue<string>());
+        string[] allowed = ["id", "locked", "lockedUntil", "disabled", "passwordExpiresAt", "mustChangePassword", "recoveryReady", "mfaEnrolled", "lastSignIn", "protected"];
+        Assert.All(user.Select(field => field.Key), key => Assert.Contains(key, allowed));
+        Assert.False(user["locked"]!.GetValue<bool>());
+        Assert.False(user["disabled"]!.GetValue<bool>());
+        Assert.False(user["mustChangePassword"]!.GetValue<bool>());
+        Assert.Matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$", user["passwordExpiresAt"]!.GetValue<string>());
+        Assert.Matches("^\\d{4}-\\d{2}-\\d{2}$", user["lastSignIn"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Recovery_readiness_requires_the_global_switch_even_with_mail_and_a_recovery_email(bool enabled)
+    {
+        var policy = new Dictionary<string, string?>
+        {
+            ["Admin:Group"] = FakeDirectory.AdminGroup,
+            ["Dock:Hosts:0:Origin"] = Host,
+            ["Dock:Hosts:0:Capabilities:0"] = "status",
+            ["Recovery:Enabled"] = enabled ? "true" : "false",
+        };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy,
+            brokerServices: services => services.AddSingleton<Ship.Broker.Core.IBrokerMailer>(new FakeMailer()));
+        using var browser = await SignInAsync(portal);
+        using var response = await StatusAsync(browser, Host, "ids=self");
+        var user = Assert.Single(await UsersAsync(response))!.AsObject();
+
+        Assert.Equal(enabled, user["recoveryReady"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task Others_status_needs_someone_who_manages_them_and_a_host_allowed_the_console_and_the_rest_is_absent()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(PolicyWithStatusHosts()));
+        using var browser = await SignInAsync(portal);
+        var ann = FakeDirectory.Ann.Summary.Id;
+        var bob = FakeDirectory.LockedBob.Summary.Id;
+        var query = $"ids={ann:D},{bob:D},{Guid.NewGuid():D}";
+
+        using var console = await StatusAsync(browser, Console, query);
+        using var noConsole = await StatusAsync(browser, Host, query);
+        var users = await UsersAsync(console);
+
+        Assert.Equal(new[] { ann.ToString("D"), bob.ToString("D") }, users.Select(user => user!["id"]!.GetValue<string>()).Order(StringComparer.Ordinal));
+        Assert.True(users.Single(user => user!["id"]!.GetValue<string>() == bob.ToString("D"))!["locked"]!.GetValue<bool>());
+        Assert.Empty(await UsersAsync(noConsole));
+
+        // Someone who isn't an admin (or on the helpdesk) sees nobody else, even from the console host.
+        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Clear();
+        using var notAdmin = await StatusAsync(browser, Console, query);
+        Assert.Empty(await UsersAsync(notAdmin));
+    }
+
+    [Theory]
+    [InlineData(100, HttpStatusCode.OK)]
+    [InlineData(101, HttpStatusCode.BadRequest)]
+    public async Task A_status_read_takes_at_most_100_ids(int count, HttpStatusCode expected)
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(PolicyWithStatusHosts()));
+        using var browser = await SignInAsync(portal);
+
+        using var response = await StatusAsync(browser, Console, "ids=" + string.Join(',', Enumerable.Range(1, count).Select(i => $"00000000-0000-0000-0000-{i:D12}")));
+
+        Assert.Equal(expected, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("ids=")]
+    [InlineData("ids=self,00000000-0000-0000-0000-000000000001")]
+    [InlineData("ids=00000000-0000-0000-0000-00000000000A")]
+    [InlineData("ids=00000000-0000-0000-0000-000000000000")]
+    [InlineData("ids=self&extra=1")]
+    [InlineData("ids=self&ids=self")]
+    [InlineData("")]
+    public void Malformed_status_ids_are_refused(string query) =>
+        Assert.Null(DockStatusEndpoints.ParseIds(new Microsoft.AspNetCore.Http.QueryCollection(Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(query))));
 }

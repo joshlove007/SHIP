@@ -25,6 +25,7 @@ window.shipDockProtocol = Object.freeze({
     badge: 'badge',
     search: 'search',
     shortcuts: 'shortcuts',
+    status: 'status',
   }),
   // Which capability a message type needs (hello and welcome need none).
   capabilityOf: Object.freeze({

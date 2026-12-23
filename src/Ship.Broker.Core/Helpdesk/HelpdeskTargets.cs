@@ -47,6 +47,19 @@ public sealed partial class HelpdeskTargets(
         return new HelpdeskTarget(user, account, refusal, reason);
     }
 
+    /// <summary>
+    /// Whether the helpdesk may act on <paramref name="user"/> (already read as <paramref name="helpdesk"/>): in scope, and
+    /// none of the accounts it never changes. Records nothing.
+    /// </summary>
+    public async Task<bool> MayManageAsync(DirectoryAccount helpdesk, HelpdeskPolicy policy, AdminUserDetails user, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(helpdesk);
+        ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(user);
+        return InScope(user.DistinguishedName, policy.Scope) && !AdminDirectoryText.IsCriticalAccount(user.Summary.Sid, user.Summary.SamAccountName) &&
+               (await CheckAsync(helpdesk, policy, user, cancellationToken)).Refusal is null;
+    }
+
     /// <summary>Whether <paramref name="distinguishedName"/> is in one of the scope OUs. An empty scope holds nobody.</summary>
     public static bool InScope(string distinguishedName, IReadOnlyList<string> scope)
     {

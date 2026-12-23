@@ -90,7 +90,7 @@ public class DockScriptTests
         };
 
         const hosts = JSON.stringify([
-          { origin: 'https://homepage.example.com', capabilities: ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts'] },
+          { origin: 'https://homepage.example.com', capabilities: ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts', 'status'] },
           { origin: 'https://other.example.com', capabilities: ['theme'] },
         ]);
         const docked = (extra = {}) => makePage(Object.assign({ dataset: { shipDockHosts: hosts, shipConsoleOrigins: '[]', shipApp: JSON.stringify({ id: 'io.github.joshlove007.ship', name: 'SHIP', version: '1.0.0' }) } }, extra));
@@ -109,7 +109,7 @@ public class DockScriptTests
             assert.deepStrictEqual(hellos.map((hello) => hello.origin), ['https://homepage.example.com', 'https://other.example.com']);
             assert.deepStrictEqual(hellos[0].data, { dock: 1, type: 'dock:hello', supportedVersions: [1],
               app: { id: 'io.github.joshlove007.ship', name: 'SHIP', version: '1.0.0' },
-              capabilities: ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts'] });
+              capabilities: ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts', 'status'] });
             assert.deepStrictEqual(hellos[1].data.capabilities, ['theme'], 'each host is told only what SHIP approved for it');
             tick(500);
             assert.strictEqual(ofType(page, 'dock:hello').length, 4);

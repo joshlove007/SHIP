@@ -35,6 +35,7 @@ internal static class DockServices
     {
         services.AddBrokerPolicy<DockPolicy>(policy, DockPolicy.SectionName);
         services.AddSingleton<IBrokerOperation, DockHostsOperation>();
+        services.AddSingleton<IBrokerOperation, DockStatusOperation>();
         return services;
     }
 }
