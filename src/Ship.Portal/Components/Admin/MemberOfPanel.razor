@@ -140,7 +140,7 @@
         var current = _details?.MemberOf.Select(link => link.Id).OfType<Guid>().ToHashSet() ?? [];
         current.Add(TargetId);
         var picked = await PickAsync($"Add {TargetName} to groups", "Add", [AdminObjectFilter.Group], multiple: true, exclude: current);
-        if (picked.Count == 0 || !await EnsureRecentSignInAsync(IsProtected || picked.Any(group => group.IsProtected)))
+        if (picked.Count == 0 || !await EnsureRecentSignInAsync(IsProtected || picked.Any(group => group.IsProtected)) || !await ConfirmAgainAsync(stepUp: false))
         {
             return;
         }
@@ -158,8 +158,8 @@
         }
 
         var names = removing.Count == 1 ? removing[0].Name : $"{removing.Count} groups";
-        if (await Dialogs.ShowMessageBoxAsync("Remove from groups?", $"{TargetName} will be removed from {names}.", yesText: "Remove", cancelText: "Cancel") != true ||
-            !await EnsureRecentSignInAsync(IsProtected))
+        if (!await GuardedConfirmDialog.AskAsync(Dialogs, "Remove from groups?", $"{TargetName} will be removed from {names}.", "Remove", "admin") ||
+            !await EnsureRecentSignInAsync(IsProtected) || !await ConfirmAgainAsync(stepUp: false))
         {
             return;
         }

@@ -192,10 +192,10 @@
 
     private async Task ClearProtectionAsync()
     {
-        if (await Dialogs.ShowMessageBoxAsync(
+        if (!await GuardedConfirmDialog.AskAsync(Dialogs,
                 "Clear protection from accidental deletion?",
                 $"{Target.Name} can then be moved and deleted by anyone Active Directory allows to. This needs a recent sign-in and is recorded.",
-                yesText: "Clear protection", cancelText: "Cancel") != true)
+                "Clear protection", "admin"))
         {
             return;
         }

@@ -283,10 +283,10 @@ else
     {
         var generation = _generation;
         if (Permissions is not { } permissions || Busy || !await EnsureRecentSignInAsync(required: true) || generation != _generation ||
-            await Dialogs.ShowMessageBoxAsync(
+            !await GuardedConfirmDialog.AskAsync(Dialogs,
                 $"Take back {delegation.Label.ToLowerInvariant()}?",
                 $"{delegation.Trustee.Name} loses {(delegation.Entries.Count == 1 ? "this permission" : $"these {delegation.Entries.Count} permissions")} on this OU and everything in it. Permissions they have elsewhere, or through other groups, stay.",
-                yesText: "Take back", cancelText: "Cancel") != true || generation != _generation || Busy)
+                "Take back", "admin") || !await ConfirmAgainAsync(stepUp: true) || generation != _generation || Busy)
         {
             return;
         }

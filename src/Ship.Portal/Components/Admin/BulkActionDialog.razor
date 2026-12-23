@@ -360,9 +360,9 @@
 
         // Deleting is the one bulk action that isn't simply undone here: one more, explicit yes.
         if (_plan.Action == AdminBulkAction.Delete &&
-            await Dialogs.ShowMessageBoxAsync("Delete these accounts?",
+            !await GuardedConfirmDialog.AskAsync(Dialogs, "Delete these accounts?",
                 $"{ChangeCount} {(ChangeCount == 1 ? "account is" : "accounts are")} deleted now. You can restore them from the Deleted page while the AD Recycle Bin keeps them.",
-                yesText: $"Delete {ChangeCount}", cancelText: "Cancel") != true)
+                $"Delete {ChangeCount}", "admin"))
         {
             return;
         }

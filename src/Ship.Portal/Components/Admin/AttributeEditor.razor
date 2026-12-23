@@ -297,7 +297,8 @@ else
             { x => x.Drafts, drafts },
             { x => x.ObjectName, _sheet?.Target.Name ?? "this object" },
         }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
-        if (await dialog.Result is not { Canceled: false } || !await EnsureRecentSignInAsync(drafts.Any(draft => draft.Attribute.NeedsRecentSignIn)))
+        if (await dialog.Result is not { Canceled: false } || !await EnsureRecentSignInAsync(drafts.Any(draft => draft.Attribute.NeedsRecentSignIn)) ||
+            !await ConfirmAgainAsync(stepUp: false))
         {
             return;
         }
@@ -312,8 +313,8 @@ else
             if (result.ErrorCode == AdminErrorCodes.SelfLockoutUnconfirmed && id == TargetId)
             {
                 // Saving could lock the admin out of their own account: the broker says why, and only a confirmation saves it.
-                if (await Dialogs.ShowMessageBoxAsync("Save changes to your own account?", result.ErrorMessage ?? "This could lock you out of your own account.",
-                        yesText: "Save anyway", cancelText: "Cancel") != true || id != TargetId)
+                if (!await GuardedConfirmDialog.AskAsync(Dialogs, "Save changes to your own account?", result.ErrorMessage ?? "This could lock you out of your own account.",
+                        "Save anyway", "admin") || !await ConfirmAgainAsync(stepUp: true) || id != TargetId)
                 {
                     return;
                 }

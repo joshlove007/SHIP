@@ -151,7 +151,7 @@
         var current = _list?.Items.Select(item => item.Id).ToHashSet() ?? [];
         var picked = await PickAsync($"Add members to {GroupName}", "Add", [AdminObjectFilter.Member, AdminObjectFilter.User, AdminObjectFilter.Group, AdminObjectFilter.Computer, AdminObjectFilter.Contact],
             multiple: true, exclude: current.Append(GroupId).ToHashSet());
-        if (picked.Count == 0 || !await EnsureRecentSignInAsync(IsProtected || picked.Any(item => item.IsProtected)))
+        if (picked.Count == 0 || !await EnsureRecentSignInAsync(IsProtected || picked.Any(item => item.IsProtected)) || !await ConfirmAgainAsync(stepUp: false))
         {
             return;
         }
@@ -168,8 +168,8 @@
         }
 
         var names = removing.Count == 1 ? removing[0].Name : $"{removing.Count} members";
-        if (await Dialogs.ShowMessageBoxAsync("Remove from group?", $"{names} will be removed from {GroupName}. Their accounts aren't changed otherwise.", yesText: "Remove", cancelText: "Cancel") != true ||
-            !await EnsureRecentSignInAsync(IsProtected || removing.Any(item => item.IsProtected)))
+        if (!await GuardedConfirmDialog.AskAsync(Dialogs, "Remove from group?", $"{names} will be removed from {GroupName}. Their accounts aren't changed otherwise.", "Remove", "admin") ||
+            !await EnsureRecentSignInAsync(IsProtected || removing.Any(item => item.IsProtected)) || !await ConfirmAgainAsync(stepUp: false))
         {
             return;
         }

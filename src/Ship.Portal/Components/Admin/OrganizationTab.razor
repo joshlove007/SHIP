@@ -416,7 +416,8 @@ else
             { x => x.Drafts, drafts },
             { x => x.ObjectName, tab.Target.Name },
         }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
-        if (await dialog.Result is not { Canceled: false } || Tab != tab || !await EnsureRecentSignInAsync(drafts.Any(draft => draft.Attribute.NeedsRecentSignIn)))
+        if (await dialog.Result is not { Canceled: false } || Tab != tab || !await EnsureRecentSignInAsync(drafts.Any(draft => draft.Attribute.NeedsRecentSignIn)) ||
+            !await ConfirmAgainAsync(stepUp: false))
         {
             return;
         }
