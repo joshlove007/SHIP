@@ -226,6 +226,10 @@ Beyond:
       `surfaces=`; the three surface pages (`/dock/surface/...`) with their own handshake, `dock:resize`, `dock:open` and
       `dock:context`, built from My profile's cards and the user page's actions. Account and password pages start unticked
       for distinct DNS names without a Public Suffix List; an admin can still opt in (#364)
+- [x] Docked full app (Dock 1.3): per host "Everything works inside" (`Dock:Hosts[].FullApp`, opt-in; pairings an admin
+      made with the console and account pages turned on once by the broker, event 8010). Every page and action works in
+      such a host's frame, dangerous changes ask a code or password first, admins see a per-host security phrase there, and no
+      token or secret reaches the host's address bar. Needs the portal and the DC broker updated; live test below
 
 ## Known issues (from review)
 
@@ -308,6 +312,9 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 
 ## Live tests owed on the DC
 
+- [ ] Docked full app in HomePort: after upgrading the broker, event 8010 and "on" in Settings, Docking; every section,
+      BitLocker search, LAPS reveal, delete and bulk in the frame with the code prompt and security phrase; CSV download and
+      copy buttons; HomePort's address bar never shows a `t=`, `code=` or `returnUrl=`
 - [ ] Stale accounts: lastLogon read from every DC for users (computers stay approximate with more than one DC), the
       in-chain exclusion filter, bulk Delete with the Recycle Bin on; a scheduled Disable/Move run as LocalSystem (the exact
       userAccountControl swap, ModifyDN into MoveTo), cleanup.json owned like policy.json, the warning and report emails

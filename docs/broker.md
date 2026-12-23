@@ -2758,6 +2758,8 @@ Each host:
 | `Search` | `Pages` | What its search covers: `Pages` (SHIP's pages the person may open) or `PagesAndDirectory` (also users, groups and devices, as the signed-in person, for hosts allowed the console) |
 | `AllowConsole` | `false` | The admin console and the helpdesk may show there too (never beyond `Ship__Hosting__FrameScope=SelfService`). The pairing page starts with it ticked |
 | `AccountPages` | `false` | "Account and password pages": the pages that take a password (sign-in and its steps, change, forgotten and set password, registration) may show there too, and with `AllowConsole` also password resets for others, creating and copying users, kids' accounts and the Settings that don't change trust (below). Missing means `false`, so pairings made before it existed keep sending those pages to SHIP's own window. The pairing page starts with it ticked only for the exact same DNS host as SHIP over https (ports may differ; a trailing dot must match). Different DNS names, IP addresses and single-label hosts start unticked: without the Public Suffix List SHIP can't reliably tell whether different names share a site, even when they end alike. An admin can still opt in after checking the host. Approving a host that's already paired again starts from its current settings, this one included |
+| `FullApp` | `false` | "Everything works inside the portal", with `AllowConsole` and `AccountPages` (and `FrameScope=All`): every page and action of SHIP works there, including all of Settings, setup, Delegate control, BitLocker key search, imports, LAPS and BitLocker reveals, deleting, renaming, restoring and bulk changes, with a code or password asked before dangerous changes. The pairing page shows it once both of the others are ticked, unticked for a new host. When the broker starts after the update that added it, each pairing made on SHIP's pairing page (it has `PairedBy`) without it gets it written: `true` where the admin had allowed both (recorded, event 8010), otherwise `false`. Entries written by hand stay off |
+| `SecurityPhrase` | made up by the broker | With `FullApp`: three words SHIP shows SHIP admins on trust, setup, admin, profile and password pages inside that host, so a look-alike stands out. Made up when missing; change it in Settings, Docking (at most 100 characters). Never sent to a portal |
 | `PairedAt`, `PairedBy` | none | When and by whom. Information only |
 
 Without `AccountPages`, these always open in SHIP's own window: every page that takes a password, resetting someone
@@ -2779,14 +2781,17 @@ that host: each page's CSP lists only the hosts allowed it), with these on top o
   password pages (Dock 1.1 §12.2). Until then, or for any other host, it opens in SHIP's own window as before.
 - The portal's log records each such change with the host it was made in (event 8028).
 
-Whatever a host may do, these never show inside it: pairing (`/connect`), the setup wizard, "Wasn't me" links, Delegate
-control, importing users, BitLocker key search, the Microsoft sign-in endpoints (`/auth`, Microsoft refuses frames anyway)
-and the Settings that change trust: `Dock`, `Admin` (the admin group and `AllowedNetworks`), `EntraSignIn`,
-`OidcClients` (apps that sign in with SHIP), `Authenticator`, `AuditForwarding`, General (the site and its home portal address), `Notifications` (the portal address
-emails link to), the broker or Direct LDAP connection, and Import from PWM. LAPS passwords and BitLocker keys are only
-shown in SHIP's own window. Changing `AccountPages` in Settings, Docking is recorded with events 8026 and 8027 (besides
-8001). A section that breaks its rules (a hand edit, or `AccountPages` that isn't `true` or `false`) pairs nothing:
-framing only ever gets narrower.
+Without `FullApp` (or without both of the other two), these never show inside a host: the setup wizard, "Wasn't me"
+links, Delegate control, importing users, BitLocker key search, LAPS passwords and BitLocker keys, deleting, renaming and
+restoring objects, bulk changes, and the Settings that change trust: `Dock`, `Admin` (the admin group and
+`AllowedNetworks`), `EntraSignIn`, `OidcClients` (apps that sign in with SHIP), `Authenticator`, `AuditForwarding`, General
+(the site and its home portal address), `Notifications` (the portal address emails link to), the broker or Direct LDAP
+connection, and Import from PWM. With `FullApp` they do, and before each dangerous change there SHIP asks for a current
+authenticator code, or the password without an authenticator app, then checks the grant again and records it (event
+8028). Whatever a host may do, pairing (`/connect`) and the Microsoft sign-in and OpenID Connect endpoints (`/auth`,
+`/oidc`) never show inside it. Changing `AccountPages` in Settings, Docking is recorded with events 8026 and 8027, and
+`FullApp` with 8030 and 8031 (besides 8001). A section that breaks its rules (a hand edit, or `AccountPages` that isn't
+`true` or `false`) pairs nothing: framing only ever gets narrower.
 
 **Status reads** (`status`, Dock 1.2 §8.4): a host granted it may read a few facts about accounts from its own pages, in
 the person's browser, with their SHIP session (`/api/dock/v1/status`, see [integration-contract.md](integration-contract.md)).
@@ -3499,8 +3504,10 @@ an object's history or activity doesn't name it as a target.
 | 8007 | Error | At startup, settings in `policy.json` can't be read or break their rules; requests that need them may fail |
 | 8008 | Warning | The SMTP password wasn't sent because the Mail settings now name a different server or username than it was saved for. Enter it again |
 | 8009 | Error | Settings were saved, but a feature's own audit event for the change (such as 8410) couldn't be written |
+| 8010 | Information | At startup after an update, "Everything works inside the portal" was turned on for a Dock host an admin had paired with the console and the account and password pages: the host, the admin who paired it, and how to turn it off (once per host) |
+| 8011 | Warning | `policy.json` couldn't be written for that upgrade, so nothing changed; the next start tries again |
 | 8020 | Information | (Portal) An admin changed the site's look in Settings › General: which of the site name, tagline, accent color and home portal link changed, and the home portal link's origin now (never its path or query, which can hold a share token) |
-| 8021 | Information | (Portal) An admin paired a Dock host on SHIP's pairing page: its origin and name, the approved capabilities and surfaces, what its search covers, whether the console is allowed and whether the account and password pages are |
+| 8021 | Information | (Portal) An admin paired a Dock host on SHIP's pairing page: its origin and name, the approved capabilities and surfaces, what its search covers, whether the console is allowed, whether the account and password pages are, and whether everything works inside it |
 | 8022 | Information | (Portal) An admin unpaired a Dock host in Settings, Docking |
 | 8023 | Information | (Portal) Someone declined a Dock host's pairing request |
 | 8024 | Warning | (Portal) Pairing a Dock host was refused (not an admin, sign-in too old, Settings refused it), with the reason |
@@ -3508,6 +3515,8 @@ an object's history or activity doesn't name it as a target.
 | 8026 | Information | (Portal) An admin allowed a Dock host the account and password pages in Settings, Docking |
 | 8027 | Information | (Portal) An admin stopped a Dock host showing the account and password pages in Settings, Docking (or unpaired it there while it had them) |
 | 8028 | Information | (Portal) A sensitive change was made inside a home portal's frame: what, by whom, and the host's origin when known |
+| 8030 | Information | (Portal) An admin turned on "Everything works inside the portal" for a Dock host in Settings, Docking |
+| 8031 | Information | (Portal) An admin turned it off |
 | 8040 | Warning | A Dock status read couldn't read something for an account (its recovery and authenticator status); that part is left out of the answer |
 | **8100s** | | **Importing settings from PWM** |
 | 8101 | Information | An admin uploaded a PWM configuration in Settings (Import from PWM): how many SHIP settings it can set and how many PWM settings it can't import. Nothing is saved until the admin imports (event 8001) |
