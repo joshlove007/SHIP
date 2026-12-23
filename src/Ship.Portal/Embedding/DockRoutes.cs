@@ -11,6 +11,18 @@ internal static class DockRoutes
 
     public const string PairingAnswerPath = PairingPath + "/answer";
 
+    /// <summary>The page a host frames for each surface SHIP offers (Dock 1.1 §8.3): /dock/surface/account-profile and so on.</summary>
+    public const string SurfacePrefix = "/dock/surface/";
+
+    public static string SurfacePath(string surface) => SurfacePrefix + surface.Replace('.', '-');
+
+    /// <summary>The surface a page path is, or null.</summary>
+    public static string? SurfaceOf(string? path) =>
+        Ship.Core.Dock.DockProtocol.SurfaceNames.All.FirstOrDefault(name => string.Equals(SurfacePath(name), path?.TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Where a host's browser reads account status (Dock 1.1 §8.4), a public contract path.</summary>
+    public const string StatusPath = "/api/dock/v1/status";
+
     /// <summary>The approval form's fields besides the protocol's own parameters.</summary>
     public const string DecisionField = "decision";
 
@@ -21,6 +33,9 @@ internal static class DockRoutes
 
     /// <summary>One checkbox per capability the admin approves (its value is the token).</summary>
     public const string ApproveField = "approve";
+
+    /// <summary>One checkbox per surface the admin approves (its value is the surface name).</summary>
+    public const string SurfaceField = "surface";
 
     /// <summary>The pairing URL's optional list of browser features the host will delegate to the frame (Dock 1.1 §10).</summary>
     public const string PermissionsParameter = "permissions";

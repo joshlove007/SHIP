@@ -159,7 +159,7 @@ public class DockPortalTests
         // those planned parts (remove each from this list as it ships); then only the version and the site's name may differ.
         var example = JsonNode.Parse(File.ReadAllText(DockSchema.DocPath("example-dock-app.json")))!.AsObject();
         Assert.Empty(DockSchema.Validate(example));
-        string[] planned = ["surfaces", "status", "agent"];
+        string[] planned = ["agent"];
         foreach (var name in planned)
         {
             Assert.Null(manifest[name]);
@@ -377,9 +377,10 @@ public class DockPortalTests
         Assert.Equal($"'self' {Host} {Console}", FrameAncestorsOf(page));
     }
     internal static string PairingQuery(string origin = Host, string returnUri = Host + "/admin/tabs/dock-return", string state = "s7ate_value-123",
-        string capabilities = "theme navigate sections badge search shortcuts") =>
+        string capabilities = "theme navigate sections badge search shortcuts", string? surfaces = null) =>
         $"{DockRoutes.PairingPath}?dock=1&host_origin={Uri.EscapeDataString(origin)}&host_name=HomePort&return_uri={Uri.EscapeDataString(returnUri)}" +
-        $"&state={Uri.EscapeDataString(state)}&capabilities={Uri.EscapeDataString(capabilities)}";
+        $"&state={Uri.EscapeDataString(state)}&capabilities={Uri.EscapeDataString(capabilities)}" +
+        (surfaces is null ? string.Empty : $"&surfaces={Uri.EscapeDataString(surfaces)}");
 
     internal static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
     {
@@ -401,9 +402,12 @@ public class DockPortalTests
             new("return_uri", Hidden("return_uri")),
             new("state", Hidden("state")),
             new("capabilities", Hidden("capabilities")),
+            new("surfaces", Hidden("surfaces")),
             new(DockRoutes.DecisionField, decision),
         };
-        form.AddRange(approve.Select(token => token.StartsWith('+') ? new KeyValuePair<string, string>(token[1..], "on") : new(DockRoutes.ApproveField, token)));
+        form.AddRange(approve.Select(token => token.StartsWith('+') ? new KeyValuePair<string, string>(token[1..], "on")
+            : token.StartsWith("surface:", StringComparison.Ordinal) ? new(DockRoutes.SurfaceField, token["surface:".Length..])
+            : new(DockRoutes.ApproveField, token)));
         using var content = new FormUrlEncodedContent(form);
         return await browser.PostAsync(new Uri(DockRoutes.PairingAnswerPath, UriKind.Relative), content, Ct);
     }
@@ -481,6 +485,46 @@ public class DockPortalTests
     }
 
     [Fact]
+    public async Task Surfaces_and_status_are_approved_one_by_one_stored_and_returned_and_re_approval_starts_from_them()
+    {
+        var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        using var browser = await SignInAsync(portal);
+        var query = PairingQuery(capabilities: "theme surfaces status", surfaces: "admin.user made.up account.profile account.security");
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
+        using var answer = await AnswerAsync(browser, query, DockRoutes.Allow, "theme", "surfaces", "status", "surface:account.profile", "surface:admin.user",
+            "surface:made.up", "+console");
+
+        Assert.Contains("Share account status with HomePort", page, StringComparison.Ordinal);
+        Assert.Contains("Profile, on HomePort's account page", page, StringComparison.Ordinal);
+        Assert.Contains("User actions, in HomePort's user editor", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("value=\"made.up\"", page, StringComparison.Ordinal);
+        Assert.Equal($"{Host}/admin/tabs/dock-return?state=s7ate_value-123&result=allowed&capabilities=theme%20surfaces%20status&surfaces=account.profile%20admin.user",
+            answer.Headers.Location?.OriginalString);
+        var host = Assert.Single(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray())!;
+        Assert.Equal("""["theme","surfaces","status"]""", host["Capabilities"]!.ToJsonString());
+        Assert.Equal("""["account.profile","admin.user"]""", host["Surfaces"]!.ToJsonString());
+        var grant = Assert.Single(portal.Factory.Services.GetRequiredService<DockHosts>().Current);
+        Assert.Equal(["account.profile", "admin.user"], grant.Surfaces);
+
+        // Asked again: what's approved now starts ticked, the rest unticked.
+        var again = await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct);
+        Assert.Matches("id=\"ship-surface-account-profile\" name=\"surface\" value=\"account.profile\"\\s+checked", again);
+        Assert.Matches("id=\"ship-surface-admin-user\" name=\"surface\" value=\"admin.user\"\\s+checked", again);
+        Assert.DoesNotMatch("id=\"ship-surface-account-security\" name=\"surface\" value=\"account.security\"\\s+checked", again);
+
+        // Without the surfaces capability approved no surface is, and the return still says so.
+        using var narrower = await AnswerAsync(browser, query, DockRoutes.Allow, "theme", "surface:account.profile");
+        Assert.EndsWith("&capabilities=theme&surfaces=", narrower.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.Equal("[]", Assert.Single(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray())!["Surfaces"]!.ToJsonString());
+
+        // A host that doesn't ask for surfaces gets no surfaces parameter back.
+        using var plain = await AnswerAsync(browser, PairingQuery(capabilities: "theme"), DockRoutes.Allow, "theme");
+        Assert.EndsWith("&capabilities=theme", plain.Headers.Location?.OriginalString, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Cancel_sends_the_state_back_denied_and_pairs_nothing()
     {
         var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
@@ -555,6 +599,30 @@ public class DockPortalTests
         Assert.Null(DockPairingRequest.Read("0", "https://homepage.example.com", null, "https://homepage.example.com/cb", "s", null, out _));
         Assert.Null(DockPairingRequest.Read("1", "https://homepage.example.com", null, "https://homepage.example.com/cb", "with space", null, out _));
         Assert.NotNull(DockPairingRequest.Read("1", "http://192.168.1.10:3000", null, "http://192.168.1.10:3000/cb", "s", null, out _));
+
+        // Surfaces: only the ones SHIP offers, in its order, and only with the surfaces capability asked for.
+        var withSurfaces = DockPairingRequest.Read("1", Host, null, Host + "/cb", "s", "surfaces", out _)!.WithSurfaces("admin.user Account.Profile x account.profile");
+        Assert.Equal(["account.profile", "admin.user"], withSurfaces.Surfaces);
+        Assert.Empty(request.WithSurfaces("account.profile").Surfaces);
+        Assert.Equal($"{Host}/cb?state=s&result=allowed&capabilities=surfaces&surfaces=admin.user", withSurfaces.ReturnWith("allowed", ["surfaces"], ["admin.user"]));
+        Assert.Equal($"{Host}/cb?state=s&result=denied", withSurfaces.ReturnWith("denied"));
+        Assert.Contains("&surfaces=account.profile%20admin.user", withSurfaces.PagePath, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""["account.profile","admin.user"]""", true)]
+    [InlineData("""["account.profile","account.profile"]""", false)]
+    [InlineData("""["account.made-up"]""", false)]
+    public void A_hosts_surfaces_are_only_the_ones_SHIP_offers_each_once(string surfaces, bool valid)
+    {
+        var host = new Ship.Broker.Core.Dock.DockHost
+        {
+            Origin = Host,
+            Capabilities = ["surfaces"],
+            Surfaces = System.Text.Json.JsonSerializer.Deserialize<string[]>(surfaces)!,
+        };
+
+        Assert.Equal(valid, !host.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(host)).Any());
     }
 
     [Theory]

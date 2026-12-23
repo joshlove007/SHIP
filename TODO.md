@@ -198,6 +198,10 @@ Beyond:
       recovery codes are form posts with antiforgery (loading the codes page only looks, so a framed load can't use them
       up), and the Entra certificate is made only by Settings' Create certificate. Over https the session, second-step,
       Microsoft flow and antiforgery cookies are `__Host-` cookies, so sibling hosts can't toss them (one sign-out on upgrade)
+- [~] Dock 1.1 surfaces and status for SHIP 1.3 (stacked PRs): (a) the manifest lists `surfaces` and `status`, and
+      pairing approves each surface and `status` per host (`Dock:Hosts[].Surfaces`) and returns `surfaces=`; still to come:
+      (b) the status endpoint `/api/dock/v1/status`, (c) the surface pages with resize, context and open, (d) the theme
+      accent, the welcome `subject` notice (#341) and the first state messages with many hosts (#337)
 
 ## Known issues (from review)
 

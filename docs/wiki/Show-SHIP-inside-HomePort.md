@@ -32,6 +32,8 @@ It's off until you pair a portal.
    | Badge | A note on the tab | "Your password expires in 3 days", "Set up your security questions" |
    | Search | SHIP in HomePort's Ctrl+K | What people type there is sent to SHIP, which answers with names and links they may open |
    | Shortcuts | Ctrl+K inside SHIP opens HomePort's search | Only that the keys were pressed |
+   | Surfaces | Small SHIP pages on HomePort's own pages, each ticked on its own: **Profile** on HomePort's account page, **Password and security** there too, and **User actions** in HomePort's user editor (for SHIP admins, and only with the admin console allowed) | Only what the person signed in to SHIP may see there |
+   | Status | HomePort reads a few facts about accounts from SHIP, from the person's own browser: locked, disabled, password expiry, must change password, whether recovery and an authenticator are set up, about when they last signed in, protected | Their own, and the accounts they may manage in SHIP (only with the admin console allowed). Never addresses, phone numbers, answers or authenticator details |
 
    Untick anything you don't want. Two more choices are SHIP's own:
    - **Search the directory too:** users, groups and devices, for admins searching in HomePort. Off by default: search

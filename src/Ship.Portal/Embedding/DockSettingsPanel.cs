@@ -23,6 +23,9 @@ internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestor
                 host.Name.Length > 0 ? host.Name : host.Origin,
                 host.Origin,
                 $"Capabilities: {(host.Capabilities.Count == 0 ? "none" : string.Join(", ", host.Capabilities))}. " +
+                (host.Capabilities.Contains(Ship.Core.Dock.DockProtocol.Capabilities.Surfaces)
+                    ? $"Surfaces: {(host.Surfaces.Count == 0 ? "none" : string.Join(", ", host.Surfaces))}. "
+                    : string.Empty) +
                 $"Search covers {(host.DirectorySearch ? "pages and the directory" : "pages only")}. " +
                 $"Admin console: {(host.AllowConsole && ancestors.Scope == FrameScope.All ? "allowed" : "not allowed")}. " +
                 $"Account and password pages: {(host.AccountPages ? "allowed" : "not allowed, they open in SHIP's own window")}.",
