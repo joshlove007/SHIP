@@ -1,6 +1,6 @@
 namespace Ship.Channel;
 
-/// <summary>Operations for docking SHIP into a home portal (the Dock protocol, docs/dock/protocol.md).</summary>
+/// <summary>Operations for docking SHIP into a home portal (the Dock protocol, OwnWaters-Dock protocol.md).</summary>
 public static class DockOperations
 {
     /// <summary>No payload → <see cref="DockHostsResult"/>. Anonymous: the portal needs it for every framed page's CSP.</summary>

@@ -63,20 +63,22 @@ Counters start again at 0 when the portal restarts.
 
 ## Docking (contract version 2)
 
-SHIP implements **Dock protocol 1, revision 1.1.0** (wire version 1) as an app: a home portal that implements the
+SHIP implements **Dock protocol 1, revision 1.2.0** (wire version 1) as an app: a home portal that implements the
 protocol (a Dock host, for example HomePort) can show SHIP as one of its tabs. The protocol, the manifest schema and an
-illustrative example based on SHIP's manifest are in [dock/](dock/protocol.md), unchanged from the protocol's canonical
-copy.
+illustrative example based on SHIP's manifest live in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock); [dock/](dock/README.md)
+says which commit SHIP was built against.
 
-Of 1.1.0's additions, SHIP doesn't yet offer surfaces, status reads, the framed-password exception, the manifest's
-`agent` field or the theme `accent` (SHIP keeps its own accent). Its approval page doesn't yet show the browser
+Of the additions in 1.1.0 and 1.2.0, SHIP doesn't yet offer surfaces, status reads, badges without a frame (§8.5), the
+framed-password exception, the manifest's `agent` field or the theme `accent` (SHIP keeps its own accent). Its manifest
+says `hostGate: "refused"`: SHIP is never docked through a host's own gate. Its approval page doesn't yet show the browser
 `permissions` a 1.1 host sends, and its docked layout (§2.8) hides SHIP's own bars and follows the host's light or dark
-mode but doesn't yet use a transparent background or compact spacing. All are optional or SHOULDs, and coming, and two app rules are still open: an approval page that starts from a paired host's current approval on
+mode but doesn't yet use a transparent background or compact spacing. One 1.2.0 rule is also still open: answering `result=denied` to a pairing request that carries `gated=1` (§10.3).
+HomePort doesn't send it for SHIP, whose manifest refuses gated docking. All of these are coming, and two app rules are still open: an approval page that starts from a paired host's current approval on
 re-approval (#340), and the "signed in as" notice for a host's `subject` hint (#341).
 
 | Path | What it is | Signed in? |
 |---|---|---|
-| `/.well-known/dock-app.json` | SHIP's Dock manifest: static, public and the same for everyone (`application/json`, `Access-Control-Allow-Origin: *`, `Cache-Control: max-age=300`). It matches the illustrative [dock/example-dock-app.json](dock/example-dock-app.json) without the planned `surfaces`, `status` and `agent` fields and capabilities, and apart from `version` and `name` (the site name set in Settings) | No |
+| `/.well-known/dock-app.json` | SHIP's Dock manifest: static, public and the same for everyone (`application/json`, `Access-Control-Allow-Origin: *`, `Cache-Control: max-age=300`). It matches the illustrative [example-dock-app.json](https://github.com/joshlove007/OwnWaters-Dock/blob/main/example-dock-app.json) without the planned `surfaces`, `status`, `badges` and `agent` fields and capabilities, and apart from `version` and `name` (the site name set in Settings) | No |
 | `/connect/dock` | The pairing page a host opens top-level with the §10 parameters (`dock=1`, `host_origin`, `host_name`, `return_uri`, `state`, `capabilities`). A SHIP admin with a recent sign-in approves all or some capabilities; SHIP answers with a 303 to `return_uri` carrying `state`, `result` (`allowed`, `denied` or `error`) and the approved `capabilities`. Never framed | Yes, an admin |
 
 What a host may rely on besides the protocol itself:

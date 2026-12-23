@@ -1,6 +1,6 @@
 # Show SHIP inside HomePort
 
-SHIP can be a tab in a home portal. With **HomePort** (or any portal that speaks the [Dock protocol](../dock/protocol.md))
+SHIP can be a tab in a home portal. With **HomePort** (or any portal that speaks the [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock))
 it feels like one app: one top bar (the portal's), SHIP's sections in it, one Ctrl+K search, the portal's light or dark
 mode, deep links that survive a refresh, and a badge on the tab when a password expires soon. Other portals (Organizr,
 Homepage) can show SHIP in a frame too, with SHIP's own slim row of sections.
@@ -82,7 +82,7 @@ HomePort sets this up itself. For another portal, frame SHIP like this:
 ## Portals that don't speak Dock
 
 Organizr, Homepage and others can still show SHIP: add their origin with `Ship__Hosting__FrameAncestors__0` (see
-[deployment.md](../deployment.md)). SHIP then shows a slim row with its sections, search, the theme and your account
+[deployment.md](https://github.com/joshlove007/SHIP/blob/main/docs/deployment.md)). SHIP then shows a slim row with its sections, search, the theme and your account
 instead of its top bar. Password pages still open in their own window.
 
 ## Troubleshooting

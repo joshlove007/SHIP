@@ -2707,7 +2707,7 @@ Who sees what, and what can't go wrong:
 ### Dock: showing SHIP inside a home portal
 
 The home portals (Dock hosts, for example HomePort) that may show SHIP in one of their tabs, and what each may do there
-(the [Dock protocol](dock/protocol.md)). A host is normally added when its admin presses Connect and a SHIP admin approves
+(the [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock)). A host is normally added when its admin presses Connect and a SHIP admin approves
 it on SHIP's pairing page (`/connect/dock`); Settings, Docking lists them with **Unpair**. It lives here, not on the portal,
 so a change needs a SHIP admin with a recent sign-in and is recorded (event 8001), and a compromised portal can't add one by
 itself. The portal adds these origins to its CSP `frame-ancestors`, next to `Ship__Hosting__FrameAncestors`.
