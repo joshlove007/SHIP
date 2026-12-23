@@ -6,16 +6,17 @@ gets a signed token saying who they are. The app never sees a password.
 
 ## Status
 
-**Sign-in works; userinfo, sign-out and the profile claims are wired in the S7 slice.** It's being built in small steps:
+**Signing in, userinfo and sign-out work.** Back-channel logout isn't built yet. It's being built in small steps:
 
 | Step | What | State |
 |---|---|---|
 | S4 | The signing key on the broker, its rotation | **This release** |
 | | Discovery (`/.well-known/openid-configuration`) and the key set (`/oidc/jwks`) on the portal, the Settings panel with the key and its rotation buttons | **This release** |
 | S5 | The app registry: who may use which app, client secrets | **This release** |
-| | The ID token signing operation on the broker (no endpoint uses it yet) | **This release** |
+| | The ID token signing operation on the broker | **This release** |
 | S6 | Sign-in itself: `/oidc/authorize` and `/oidc/token` (code flow with PKCE) | **This release** |
-| S6, S7 | Userinfo, sign-out, and the profile, email and group claims | S7 |
+| S6, S7 | Userinfo, the profile picture, sign-out, and the profile, email and group claims | **This release** |
+| S8 | Back-channel logout | Later |
 
 Apps follow the suite's [sign-in profile](suite/sign-in-profile.md).
 
@@ -52,8 +53,7 @@ Once the issuer is set, apps find SHIP at `<issuer>/.well-known/openid-configura
 public, anonymous and readable from any site (CORS `*`), never framed, and cached briefly (5 minutes and 1 minute). The
 portal asks the broker for the keys at most once a minute; when the broker can't be reached it serves the last key set for
 up to an hour, then `503`, never an empty set. Both answer `404` while the provider is off, including when the broker's
-issuer and `Ship__Hosting__PublicUrl` differ by even a slash (Settings, Apps says so). The sign-in endpoints discovery
-names for userinfo and sign-out (`/oidc/userinfo`, `/oidc/logout`) are implemented in S7; back-channel logout is still not supported.
+issuer and `Ship__Hosting__PublicUrl` differ by even a slash (Settings, Apps says so).
 
 ## Signing in to an app
 
@@ -81,7 +81,54 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
   The answer has the ID token and an opaque access token for five minutes. Codes and
   access tokens live in the portal's memory only, so a restart means signing in again; SHIP runs as one instance.
 
-`/oidc/userinfo` takes that bearer token (GET or POST), caches claims for at most five minutes, and returns `sub` (objectGUID), scope-filtered profile/email/groups and SHIP roles, password expiry, recovery readiness and MFA enrollment. `email_verified` is false unless `OidcClients:EmailVerified` is explicitly opted into after independently verifying directory mail. `/oidc/picture` serves a separate short-lived capability for the profile photo. `/oidc/logout` verifies `id_token_hint` and only redirects to an exact registered `post_logout_redirect_uri`; an unhinted request doesn't sign out a current SHIP session.
+## What the app is told
+
+The ID token and userinfo carry the same claims, chosen by the granted scopes:
+
+| Scope | Claims |
+|---|---|
+| `openid` | `sub`, the account's objectGUID |
+| `profile` | `name`, `given_name`, `family_name`, `preferred_username` (sAMAccountName), `upn`, `ship_roles` (`admin`, `helpdesk`), `ship_pwd_expires_at` (a date, or `never`), `ship_recovery_ready`, `ship_mfa_enrolled`; `picture` in userinfo only |
+| `email` | `email`, `email_verified` |
+| `groups` | `groups`: those of the app's `GroupClaimFilter` the person is in, nested membership included |
+
+- A claim without a value is left out. `ship_recovery_ready` and `ship_mfa_enrolled` are also left out when SHIP can't tell.
+- If the profile, the roles or a group can't be read, the answer is `temporarily_unavailable`, never a token or userinfo
+  with those claims missing.
+- `email_verified` is `false` unless `OidcClients:EmailVerified` is on. Turn that on only if you check directory mail
+  addresses yourself: nobody verifies AD's `mail`.
+- An app gets the ID token back as `id_token_hint`, often in a URL, so a `groups` list too long for that (about 3 KB) is
+  sent in the ID token as an empty list with `_ship_groups_truncated: true`. Userinfo still has the whole list. Apps that
+  map groups from the ID token then map no role, as the sign-in profile says; keep `GroupClaimFilter` to the groups the
+  app needs.
+
+**Userinfo.** `GET` or `POST /oidc/userinfo` with the access token as `Authorization: Bearer`. It checks again that the
+account is enabled and in the app's groups, and reads the claims as they are then. A person who fails that gets
+`invalid_token`; something that can't be
+read gets `503`, never a refusal. The portal keeps an answer until the access token expires (five minutes), so a change
+shows at the next sign-in.
+
+**The portal can't choose who's read.** When the broker signs an ID token, and only after all of its checks, it also
+gives the portal a random proof for that person, app and scopes. It lasts seven minutes (the code's one and the access
+token's five), the broker holds only its hash, in memory, and userinfo reads nothing without it. The app never sees it.
+After the broker restarts, access tokens already given out answer `invalid_token` and the app signs in again.
+
+**The picture.** `picture` is an address at `/oidc/picture` with its own unguessable value, so an app's page can show it
+in an image tag, from another site too. It works while the access token does.
+
+## Signing out
+
+`/oidc/logout` (GET, or a form POST of at most 32 KB) takes `id_token_hint`, `client_id`, `post_logout_redirect_uri` and
+`state`. The broker checks that the hint is one SHIP signed for the app (an expired one is fine) and that the redirect URI
+is exactly one the app registered, before anything happens.
+
+- SHIP's session cookie doesn't come with another site's form post (`SameSite=Lax`), so a POST is only checked, and SHIP
+  goes on to the same request as a GET of its own, which has the cookie.
+- With a hint naming the person signed in to SHIP in this browser, SHIP ends that session and goes to the redirect URI,
+  with `state`. With nobody signed in there, it goes to the redirect URI too.
+- A hint naming someone else ends nothing and says so. Without a hint SHIP never ends a session: it says to sign out from
+  the account page, so another site can't sign people out.
+- Only SHIP's own session ends. Other apps keep theirs until they next check with SHIP (back-channel logout comes later).
 
 ## The signing key
 
@@ -104,8 +151,8 @@ operation builds the whole token itself: a fixed header (RS256, `JWT`, the curre
 settings, `sub` from its own session ticket (the account's objectGUID), `aud` from the app registry, and `amr`, `acr` and
 `auth_time` from how the person signed in. The portal names the app and passes on the app's `nonce`, `max_age` and
 `acr_values`, and a request with anything more (claims, a header, an issuer) is refused. The account must be allowed to
-use the app, and an app that requires a second factor gets one or nothing. Profile, email and group claims come with
-sign-in itself.
+use the app, and an app that requires a second factor gets one or nothing. Profile, email and group claims are read by the
+broker too, for the scopes the app may have.
 
 ## Rotating the key
 

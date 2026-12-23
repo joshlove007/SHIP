@@ -113,17 +113,17 @@ public class OidcPortalTests
     }
 
     [Theory]
-    [InlineData("GET", OidcEndpoints.UserInfoPath)]
-    [InlineData("GET", OidcEndpoints.EndSessionPath)]
-    public async Task The_sign_in_endpoints_are_declared_but_not_built_yet(string method, string path)
+    [InlineData(OidcEndpoints.UserInfoPath, HttpStatusCode.Unauthorized)]
+    [InlineData(OidcEndpoints.EndSessionPath, HttpStatusCode.OK)]
+    public async Task Userinfo_and_sign_out_are_never_framed(string path, HttpStatusCode status)
     {
         using var factory = new PortalFactory(("Ship:Hosting:PublicUrl", Issuer));
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
-        using var request = new HttpRequestMessage(new HttpMethod(method), new Uri(path, UriKind.Relative));
 
-        using var response = await client.SendAsync(request, Ct);
+        using var response = await client.GetAsync(new Uri(path, UriKind.Relative), Ct);
 
-        Assert.Equal(HttpStatusCode.NotImplemented, response.StatusCode);
+        Assert.Equal(status, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
         Assert.EndsWith("frame-ancestors 'none'", Assert.Single(response.Headers.GetValues("Content-Security-Policy")), StringComparison.Ordinal);
     }
 

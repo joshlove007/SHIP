@@ -147,7 +147,7 @@ internal static partial class OidcSignInEndpoints
         }
 
         var subject = Subject(token.IdToken);
-        var code = subject is null ? null : grants.IssueCode(expires => new OidcCodeGrant(clientId, redirectUri, challenge, token.IdToken, subject, scopes, expires));
+        var code = subject is null ? null : grants.IssueCode(expires => new OidcCodeGrant(clientId, redirectUri, challenge, token.IdToken, subject, scopes, expires, token.UserInfoProof));
         return code is null ? Back("temporarily_unavailable") : Redirect(redirectUri, iss, state, ("code", code));
     }
 
@@ -210,7 +210,7 @@ internal static partial class OidcSignInEndpoints
             return Error("invalid_grant");
         }
 
-        if (grants.IssueAccessToken(expires => new OidcAccessGrant(grant.ClientId, grant.Subject, grant.Scopes, expires)) is not { } accessToken)
+        if (grants.IssueAccessToken(expires => new OidcAccessGrant(grant.ClientId, grant.Subject, grant.Scopes, expires, grant.UserInfoProof)) is not { } accessToken)
         {
             return Error("temporarily_unavailable", StatusCodes.Status503ServiceUnavailable);
         }
@@ -260,16 +260,17 @@ internal static partial class OidcSignInEndpoints
 
         // RFC 9207: says which provider answered, so an app talking to several can't be tricked into mixing them up.
         parameters.Add(new("iss", issuer));
-        return OnToApp(QueryHelpers.AddQueryString(redirectUri, parameters));
+        return OnwardPage(QueryHelpers.AddQueryString(redirectUri, parameters), "Back to the app", "Taking you back to the app.");
     }
 
     /// <summary>
     /// The way back to the app: a page that goes on by itself, not a redirect, as Sign in with Microsoft does. This request is
     /// often the end of a redirect chain that started with the sign-in form's post, and browsers hold such a chain to the
     /// sign-in page's CSP form-action, which stays SHIP alone. So SHIP's CSP is never widened, not even for the app's own
-    /// address, which the broker checked exactly. No script: a refresh, and a link in case it doesn't go.
+    /// address, which the broker checked exactly. No script: a refresh, and a link in case it doesn't go. Sign-out also goes
+    /// on to itself this way, so the next request is SHIP's own and brings its cookie.
     /// </summary>
-    private static IResult OnToApp(string url)
+    internal static IResult OnwardPage(string url, string title, string message)
     {
         var encoded = System.Text.Encodings.Web.HtmlEncoder.Default.Encode(url);
         return Results.Content($$"""
@@ -281,10 +282,10 @@ internal static partial class OidcSignInEndpoints
                 <meta name="color-scheme" content="light dark" />
                 <meta name="referrer" content="no-referrer" />
                 <meta http-equiv="refresh" content="0;url={{encoded}}" />
-                <title>Back to the app</title>
+                <title>{{title}}</title>
             </head>
             <body>
-                <p>Taking you back to the app. If nothing happens, <a href="{{encoded}}">continue</a>.</p>
+                <p>{{message}} If nothing happens, <a href="{{encoded}}">continue</a>.</p>
             </body>
             </html>
             """, "text/html; charset=utf-8");

@@ -8,10 +8,19 @@ namespace Ship.Portal.Oidc;
 /// <param name="IdToken">The ID token the broker signed when the person was at SHIP.</param>
 /// <param name="Subject">Its <c>sub</c>.</param>
 /// <param name="CodeChallenge">The app's PKCE S256 challenge.</param>
-internal sealed record OidcCodeGrant(string ClientId, string RedirectUri, string CodeChallenge, string IdToken, string Subject, IReadOnlyList<string> Scopes, DateTimeOffset ExpiresAt);
+/// <param name="UserInfoProof">The broker's permission to read their userinfo, passed on to the access token.</param>
+internal sealed record OidcCodeGrant(
+    string ClientId, string RedirectUri, string CodeChallenge, string IdToken, string Subject, IReadOnlyList<string> Scopes, DateTimeOffset ExpiresAt,
+    string? UserInfoProof = null)
+{
+    public override string ToString() => $"{nameof(OidcCodeGrant)} {{ ClientId = {ClientId} }}";
+}
 
-/// <summary>What an access token stands for, for userinfo (the next step): the person and the app, for five minutes.</summary>
-internal sealed record OidcAccessGrant(string ClientId, string Subject, IReadOnlyList<string> Scopes, DateTimeOffset ExpiresAt);
+/// <summary>What an access token stands for, for userinfo: the person, the app and the broker's proof, for five minutes.</summary>
+internal sealed record OidcAccessGrant(string ClientId, string Subject, IReadOnlyList<string> Scopes, DateTimeOffset ExpiresAt, string? UserInfoProof = null)
+{
+    public override string ToString() => $"{nameof(OidcAccessGrant)} {{ ClientId = {ClientId} }}";
+}
 
 /// <summary>
 /// Authorization codes and access tokens, in the portal's memory only (SHIP runs as one instance; a restart drops them and
