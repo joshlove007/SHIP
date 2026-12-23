@@ -19,6 +19,10 @@
 
             <form method="post" action="@SecondFactorSignIn.PostPath" class="ship-auth-form">
                 <AntiforgeryToken />
+                @if (SurfaceReturn is { } surfaceReturn)
+                {
+                    <input type="hidden" name="returnUrl" value="@surfaceReturn" />
+                }
 
                 <label for="code">Code</label>
                 <input id="code" name="code" class="ship-auth-code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="64"
@@ -47,6 +51,8 @@
     public string? ReturnUrl { get; set; }
 
     private string SignInAgain => DockRoutes.WithSurfaceReturn(ShipAuthentication.SignInPath, ReturnUrl ?? _pending?.ReturnUrl);
+
+    private string? SurfaceReturn => DockRoutes.SafeSurfaceReturn(_pending?.ReturnUrl) ?? DockRoutes.SafeSurfaceReturn(ReturnUrl);
 
     protected override void OnInitialized()
     {

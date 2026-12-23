@@ -555,6 +555,37 @@ public class DockScriptTests
     }
 
     [Fact]
+    public void Popup_completion_and_finished_reload_keep_validated_card_fragments()
+    {
+        RunInNode(Page + """
+            const link = { dataset: { shipPopup: '/me', shipPopupKind: 'signin' } };
+            const reload = { hidden: false };
+            const frame = docked({ pathname: '/in-own-window', elements: { 'a[data-ship-popup]': link, '[data-ship-popup-reload]': reload } });
+            const clickReload = () => {
+              const target = Object.assign(new frame.context.Element(), { closest: (selector) => selector === '[data-ship-popup-reload]' ? reload : null });
+              frame.docListeners.click.forEach((handler) => handler({ button: 0, target }));
+            };
+            for (const card of ['questions', 'authenticator', 'push']) {
+              const path = `/dock/surface/account-security?view=1#${card}`;
+              link.dataset.shipPopup = path;
+              const sender = new BroadcastChannel('ship-dock-auth');
+              sender.postMessage({ ship: 'popup-done', kind: 'signin' });
+              sender.close();
+              assert.strictEqual(frame.location.assigned, path, 'the channel keeps the card');
+              frame.location.assigned = null;
+              clickReload();
+              assert.strictEqual(frame.location.assigned, path, 'Finished? Reload keeps the card');
+              assert.notStrictEqual(frame.store.getItem('ship-popup-finished'), null);
+            }
+            for (const invalid of ['//evil.example/#questions', '/a/..//evil.example/#questions', '/me#bad fragment', '/me#bad\\fragment']) {
+              link.dataset.shipPopup = invalid;
+              clickReload();
+              assert.strictEqual(frame.location.assigned, '/', 'invalid targets never navigate');
+            }
+            """);
+    }
+
+    [Fact]
     public void A_page_rendered_for_the_top_level_but_shown_inside_another_shows_only_open_in_a_new_tab()
     {
         RunInNode(Page + """

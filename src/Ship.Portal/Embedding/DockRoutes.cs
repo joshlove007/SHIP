@@ -22,10 +22,13 @@ internal static class DockRoutes
 
     /// <summary>The surface a local return URL names, including a card fragment; never an off-site address.</summary>
     public static string? SurfaceOfReturnUrl(string? target) =>
-        target is { Length: > 0 } && target[0] == '/' && !target.StartsWith("//", StringComparison.Ordinal) &&
-        !target.Contains('\\', StringComparison.Ordinal) && !target.Any(char.IsControl)
+        target is { Length: > 0 and <= 2048 } && target[0] == '/' && !target.StartsWith("//", StringComparison.Ordinal) &&
+        !target.Contains('\\', StringComparison.Ordinal) && !target.Any(c => char.IsControl(c) || c == ' ')
             ? SurfaceOf(target.Split('?', '#')[0])
             : null;
+
+    /// <summary>A safe surface return, or null; ordinary sign-in targets are not carried by an unprotected form field.</summary>
+    public static string? SafeSurfaceReturn(string? target) => SurfaceOfReturnUrl(target) is not null ? target : null;
 
     /// <summary>The card's return target: itself on the security surface, or its original anchor on My profile.</summary>
     public static string SecurityReturnTarget(string? surface, string card) =>

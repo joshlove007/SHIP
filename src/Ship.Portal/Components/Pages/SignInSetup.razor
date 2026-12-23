@@ -23,6 +23,10 @@
 
         <form method="post" action="@SecondFactorSignIn.PostPath" class="ship-auth-form">
             <AntiforgeryToken />
+            @if (SurfaceReturn is { } surfaceReturn)
+            {
+                <input type="hidden" name="returnUrl" value="@surfaceReturn" />
+            }
             @if (SecondFactorSignIn.ProtectFrameHost(HttpContext) is { } frameHost)
             {
                 <input type="hidden" name="@SecondFactorSignIn.FrameHostField" value="@frameHost" />
@@ -57,6 +61,8 @@
     public string? ReturnUrl { get; set; }
 
     private string SignInAgain => DockRoutes.WithSurfaceReturn(ShipAuthentication.SignInPath, ReturnUrl ?? _pending?.ReturnUrl);
+
+    private string? SurfaceReturn => DockRoutes.SafeSurfaceReturn(_pending?.ReturnUrl) ?? DockRoutes.SafeSurfaceReturn(ReturnUrl);
 
     protected override async Task OnInitializedAsync()
     {

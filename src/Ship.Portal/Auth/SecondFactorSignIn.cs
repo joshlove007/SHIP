@@ -160,11 +160,13 @@ internal static class SecondFactorSignIn
         Embedding.DockRoutes.WithSurfaceReturn($"{(setup ? SetupPath : CodePath)}?error={Uri.EscapeDataString(error)}", returnUrl);
 
     private static async Task<IResult> VerifyAsync(
-        [FromForm] string? code, [FromForm(Name = FrameHostField)] string? frameHost, HttpContext context, AuthenticatorClient authenticators, PasswordAttemptLimiter limiter, SessionActivity activity)
+        [FromForm] string? code, [FromForm(Name = FrameHostField)] string? frameHost, [FromForm] string? returnUrl,
+        HttpContext context, AuthenticatorClient authenticators, PasswordAttemptLimiter limiter, SessionActivity activity)
     {
         if (ReadPending(context) is not { } pending)
         {
-            return Results.LocalRedirect(ShipAuthentication.SignInPage(AuthenticatorErrorCodes.ChallengeExpired, "/"));
+            return Results.LocalRedirect(ShipAuthentication.SignInPage(AuthenticatorErrorCodes.ChallengeExpired,
+                Embedding.DockRoutes.SafeSurfaceReturn(returnUrl) ?? "/"));
         }
 
         // Checked before the broker sees the code: a sign-in that started before the account's sessions were ended (a password

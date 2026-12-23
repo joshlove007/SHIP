@@ -170,6 +170,74 @@ public partial class AuthenticatorPortalTests
         Assert.Equal("/signin?error=authenticator_challenge_expired", posted.Headers.Location?.OriginalString);
     }
 
+    [Theory]
+    [InlineData(false, "questions")]
+    [InlineData(true, "authenticator")]
+    public async Task An_expired_second_step_returns_to_the_surface_card_from_its_form_but_not_to_an_ordinary_or_unsafe_target(bool setup, string card)
+    {
+        await using var portal = await StartAsync(signIn: setup ? "RequiredForEveryone" : "Optional");
+        if (!setup)
+        {
+            Enroll();
+        }
+
+        const string surface = "/dock/surface/account-security";
+        var target = $"{surface}#{card}";
+        var step = setup ? "/signin/setup" : "/signin/code";
+        using var browser = portal.CreateBrowser();
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, target);
+        Assert.Equal($"{step}?returnUrl={Uri.EscapeDataString(target)}", signIn.Headers.Location?.OriginalString);
+        var form = await browser.GetStringAsync(new Uri(signIn.Headers.Location!.OriginalString, UriKind.Relative), TestContext.Current.CancellationToken);
+        var hidden = Regex.Match(StepForm(form), "name=\"returnUrl\" value=\"([^\"]*)\"");
+        Assert.True(hidden.Success);
+        Assert.Equal(target, WebUtility.HtmlDecode(hidden.Groups[1].Value));
+
+        // A fresh browser has its own antiforgery token but no pending sign-in cookie, as after expiry.
+        using var poster = portal.CreateBrowser();
+        var tokenPage = await poster.GetStringAsync(new Uri("/signin", UriKind.Relative), TestContext.Current.CancellationToken);
+        var token = PortalWithBroker.AntiforgeryToken(tokenPage);
+        async Task<HttpResponseMessage> PostAsync(string? value)
+        {
+            var fields = new Dictionary<string, string> { ["__RequestVerificationToken"] = token, ["code"] = "123456" };
+            if (value is not null)
+            {
+                fields["returnUrl"] = value;
+            }
+
+            using var content = new FormUrlEncodedContent(fields);
+            return await poster.PostAsync(new Uri("/auth/signin/code", UriKind.Relative), content, TestContext.Current.CancellationToken);
+        }
+
+        using var expired = await PostAsync(WebUtility.HtmlDecode(hidden.Groups[1].Value));
+        Assert.Equal($"/signin?error={AuthenticatorErrorCodes.ChallengeExpired}&returnUrl={Uri.EscapeDataString(target)}", expired.Headers.Location?.OriginalString);
+        foreach (var invalid in new[] { null, "/me#questions", "//evil.example", "/dock/surface/unknown#questions", $"{surface}\\evil", $"{surface}#bad fragment" })
+        {
+            using var refused = await PostAsync(invalid);
+            Assert.Equal($"/signin?error={AuthenticatorErrorCodes.ChallengeExpired}", refused.Headers.Location?.OriginalString);
+        }
+
+        // The ordinary target is still not put in either form (and the cookie remains authoritative while present).
+        using var ordinary = portal.CreateBrowser();
+        using var ordinarySignIn = await PortalWithBroker.PostSignInAsync(ordinary, "josh.lovelace", FakeDirectory.Password, "/me");
+        var ordinaryForm = await ordinary.GetStringAsync(new Uri(ordinarySignIn.Headers.Location!.OriginalString, UriKind.Relative), TestContext.Current.CancellationToken);
+        Assert.DoesNotMatch("name=\"returnUrl\"", StepForm(ordinaryForm));
+        using var cookie = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(ordinaryForm),
+            ["code"] = "wrong",
+            ["returnUrl"] = target,
+        });
+        using var stillPending = await ordinary.PostAsync(new Uri("/auth/signin/code", UriKind.Relative), cookie, TestContext.Current.CancellationToken);
+        Assert.Equal($"{step}?error={AuthenticatorErrorCodes.InvalidCode}", stillPending.Headers.Location?.OriginalString);
+    }
+
+    private static string StepForm(string html)
+    {
+        var match = Regex.Match(html, """<form\b[^>]*action="/auth/signin/code"[^>]*>(.*?)</form>""", RegexOptions.Singleline);
+        Assert.True(match.Success);
+        return match.Groups[1].Value;
+    }
+
     [Fact]
     public async Task When_one_is_required_signing_in_sets_it_up_and_shows_the_recovery_codes_once()
     {
