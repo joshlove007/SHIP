@@ -163,7 +163,13 @@ public sealed partial class DockStatusOperation(
     // Unknown (null) when which profile applies can't be decided, for example a profile's group can't be looked up.
     private async Task<bool?> RecoveryReadyAsync(RecoveryAccount account, CancellationToken cancellationToken)
     {
-        var match = await profiles.MatchAsync(account, cancellationToken);
+        var current = profiles.Policy;
+        if (!current.Enabled)
+        {
+            return false;
+        }
+
+        var match = await profiles.MatchAsync(account, current, cancellationToken);
         if (match.Profile is not { } profile)
         {
             if (match.Undecided)

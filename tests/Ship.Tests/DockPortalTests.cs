@@ -903,6 +903,27 @@ public class DockPortalTests
         Assert.Matches("^\\d{4}-\\d{2}-\\d{2}$", user["lastSignIn"]!.GetValue<string>());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Recovery_readiness_requires_the_global_switch_even_with_mail_and_a_recovery_email(bool enabled)
+    {
+        var policy = new Dictionary<string, string?>
+        {
+            ["Admin:Group"] = FakeDirectory.AdminGroup,
+            ["Dock:Hosts:0:Origin"] = Host,
+            ["Dock:Hosts:0:Capabilities:0"] = "status",
+            ["Recovery:Enabled"] = enabled ? "true" : "false",
+        };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy,
+            brokerServices: services => services.AddSingleton<Ship.Broker.Core.IBrokerMailer>(new FakeMailer()));
+        using var browser = await SignInAsync(portal);
+        using var response = await StatusAsync(browser, Host, "ids=self");
+        var user = Assert.Single(await UsersAsync(response))!.AsObject();
+
+        Assert.Equal(enabled, user["recoveryReady"]!.GetValue<bool>());
+    }
+
     [Fact]
     public async Task Others_status_needs_someone_who_manages_them_and_a_host_allowed_the_console_and_the_rest_is_absent()
     {
