@@ -421,7 +421,7 @@
     private async Task BulkAsync()
     {
         if (_catalog?.Bulk is not { Enabled: true } options || !_selection.CanAct || !CanActOnRows || _selection.Selected.Count is 0 || _selection.Selected.Count > options.MaxObjects ||
-            !await EnsureRecentSignInAsync(required: true))
+            await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(required: true))
         {
             return;
         }

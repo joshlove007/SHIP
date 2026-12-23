@@ -439,6 +439,36 @@ public class FramedAccountTests
     }
 
     [Fact]
+    public void Guarded_buttons_keep_no_filter_opacity_transform_or_blend_inside_a_frame()
+    {
+        // IntersectionObserver v2 reports a button with any of these as not visible, so the click guard would never let it through.
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(directory!.FullName, "Ship.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        var css = System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(Path.Combine(directory.FullName, "src", "Ship.Portal", "wwwroot", "app.css")), @"/\*.*?\*/", " ", System.Text.RegularExpressions.RegexOptions.Singleline);
+        var rules = System.Text.RegularExpressions.Regex.Matches(css, @"(?<selector>[^{}]+)\{(?<body>[^{}]*)\}")
+            .Select(match => (Selectors: match.Groups["selector"].Value.Split(',').Select(selector => System.Text.RegularExpressions.Regex.Replace(selector, @"\s+", " ").Trim()).ToList(),
+                Body: match.Groups["body"].Value))
+            .ToList();
+        const string Guarded = "html[data-ship-embed=\"framed\"] [data-guard]";
+        var reset = Assert.Single(rules, rule => rule.Selectors.Contains(Guarded + ":hover"));
+        foreach (var state in new[] { "", ":hover", ":focus", ":focus-visible", ":active" })
+        {
+            Assert.Contains(Guarded + state, reset.Selectors);
+        }
+
+        Assert.Contains("filter: none !important", reset.Body, StringComparison.Ordinal);
+        Assert.Contains("transform: none !important", reset.Body, StringComparison.Ordinal);
+        Assert.Contains("mix-blend-mode: normal !important", reset.Body, StringComparison.Ordinal);
+        Assert.Contains(rules, rule => rule.Selectors.Contains(Guarded + ":not(:disabled)") && rule.Body.Contains("opacity: 1 !important", StringComparison.Ordinal));
+        // Hover feedback in a frame comes from a shade, never one of the effects above.
+        Assert.All(rules.Where(rule => rule.Selectors.Any(selector => selector.StartsWith("html[data-ship-embed=\"framed\"]", StringComparison.Ordinal) && selector.Contains("[data-guard]", StringComparison.Ordinal)) && rule != reset),
+            rule => Assert.DoesNotMatch(@"(^|[;\s])(filter|transform|mix-blend-mode)\s*:(?!\s*(none|normal)\b)|opacity\s*:(?!\s*1\b)", rule.Body));
+    }
+    [Fact]
     public async Task The_authenticator_setup_form_carries_the_host_its_page_was_checked_against_into_the_audit()
     {
         await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(Policy));
@@ -565,6 +595,74 @@ public class FramedAccountTests
         Assert.False(OwnWindowDialog.SetsPasswordsHere(framed, checkedHost));
     }
 
+    [Fact]
+    public async Task Delete_rename_restore_and_bulk_changes_open_in_SHIPs_own_window_even_for_a_host_allowed_everything()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(Policy));
+        await portal.Factory.Services.GetRequiredService<DockHosts>().RefreshNowAsync();
+        await using var scope = portal.Factory.Services.CreateAsyncScope();
+        ((Microsoft.AspNetCore.Components.Routing.IHostEnvironmentNavigationManager)scope.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>())
+            .Initialize("http://localhost/", "http://localhost/admin/users");
+        var host = scope.ServiceProvider.GetRequiredService<FrameHost>();
+        Assert.True(host.Welcomed(Both));
+        var framed = new EmbedStart(true, ConsoleAllowed: true, AccountAllowed: true, AccountConsoleAllowed: true);
+        await using var renderer = new Microsoft.AspNetCore.Components.Web.HtmlRenderer(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<Microsoft.Extensions.Logging.ILoggerFactory>());
+
+        async Task<(Task<bool> Refused, string Html)> AskAsync(EmbedStart? embed, bool passwordForOthers) => await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var parameters = Microsoft.AspNetCore.Components.ParameterView.FromDictionary(new Dictionary<string, object?>
+            {
+                [nameof(RefusingHost.Embed)] = embed,
+                [nameof(RefusingHost.Host)] = host,
+                [nameof(RefusingHost.PasswordForOthers)] = passwordForOthers,
+            });
+            var rendered = await renderer.RenderComponentAsync<RefusingHost>(parameters);
+            return (RefusingHost.Last!, System.Net.WebUtility.HtmlDecode(rendered.ToHtmlString()));
+        });
+
+        var (ownWindow, html) = await AskAsync(framed, passwordForOthers: false);
+        var (password, _) = await AskAsync(framed, passwordForOthers: true);
+        var (topLevel, _) = await AskAsync(new EmbedStart(false), passwordForOthers: false);
+
+        Assert.Contains("this only works in SHIP's own window", html, StringComparison.Ordinal);
+        Assert.False(ownWindow.IsCompleted, "the action waits for the dialog and then stops");
+        Assert.False(await password, "another person's password stays in the frame of a host allowed both");
+        Assert.False(await topLevel);
+    }
+
+    /// <summary>Asks OwnWindowDialog.RefuseInFrameAsync, as the admin pages do before deleting, renaming, restoring or a bulk change.</summary>
+    private sealed class RefusingHost : Microsoft.AspNetCore.Components.ComponentBase
+    {
+        public static Task<bool>? Last { get; private set; }
+
+        [Microsoft.AspNetCore.Components.Inject]
+        private MudBlazor.IDialogService Dialogs { get; set; } = default!;
+
+        [Microsoft.AspNetCore.Components.Inject]
+        private Microsoft.AspNetCore.Components.NavigationManager Navigation { get; set; } = default!;
+
+        [Microsoft.AspNetCore.Components.Parameter]
+        public EmbedStart? Embed { get; set; }
+
+        [Microsoft.AspNetCore.Components.Parameter]
+        public FrameHost? Host { get; set; }
+
+        [Microsoft.AspNetCore.Components.Parameter]
+        public bool PasswordForOthers { get; set; }
+
+        protected override async Task OnInitializedAsync()
+        {
+            // Once the provider below has rendered and listens for dialogs.
+            await Task.Yield();
+            Last = OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation, Host, PasswordForOthers);
+        }
+
+        protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder)
+        {
+            builder.OpenComponent<MudBlazor.MudDialogProvider>(0);
+            builder.CloseComponent();
+        }
+    }
     [Fact]
     public async Task Pages_already_open_lose_what_a_host_was_allowed_once_the_pairing_changes()
     {

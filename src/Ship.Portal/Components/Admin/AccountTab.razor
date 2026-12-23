@@ -169,7 +169,7 @@ else
                 <MudIcon Icon="@Icons.Material.Outlined.EditNote" />
                 <span class="flex-grow-1">@(Changes.Count == 1 ? "1 change waiting" : $"{Changes.Count} changes waiting")</span>
                 <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="DiscardAsync">Discard</MudButton>
-                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || !CanSave)">
+                <MudButton data-guard="admin" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || !CanSave)">
                     @(_busy ? "Saving…" : "Review and save")
                 </MudButton>
             </div>
@@ -443,7 +443,7 @@ else
             { x => x.NeedsRecentSignIn, sensitive || tab.Target.IsProtected || tab.OwnAccount },
         }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
         if (await dialog.Result is not { Canceled: false } || _draft != draft || Tab != tab ||
-            !await EnsureRecentSignInAsync(sensitive || tab.Target.IsProtected || tab.OwnAccount))
+            !await EnsureRecentSignInAsync(sensitive || tab.Target.IsProtected || tab.OwnAccount) || !await ConfirmAgainAsync(stepUp: false))
         {
             return;
         }
@@ -471,8 +471,8 @@ else
             if (result.ErrorCode == AdminErrorCodes.SelfLockoutUnconfirmed && generation == _generation && id == TargetId)
             {
                 // Saving could lock the admin out of their own account: the broker says why, and only a confirmation saves it.
-                if (await Dialogs.ShowMessageBoxAsync("Save changes to your own account?", result.ErrorMessage ?? "This could lock you out of your own account.",
-                        yesText: "Save anyway", cancelText: "Cancel") != true || generation != _generation || id != TargetId)
+                if (!await GuardedConfirmDialog.AskAsync(Dialogs, "Save changes to your own account?", result.ErrorMessage ?? "This could lock you out of your own account.",
+                        "Save anyway", "admin") || !await ConfirmAgainAsync(stepUp: true) || generation != _generation || id != TargetId)
                 {
                     return;
                 }

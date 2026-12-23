@@ -1085,7 +1085,11 @@ else
         }
 
         var askedVersion = _formVersion;
-        if (!await EnsureRecentSignInAsync(kind == AdminNewObjectKind.User) || (kind == AdminNewObjectKind.User && !await StillSetsPasswordsHereAsync()) ||
+        // The broker also wants a recent sign-in for joining a protected group or adding protected members; in a frame, that's
+        // a step-up too.
+        var touchesProtected = AllGroups.Any(group => group.IsProtected) || (kind == AdminNewObjectKind.Group && _members.Any(member => member.IsProtected));
+        if (!await EnsureRecentSignInAsync(kind == AdminNewObjectKind.User || touchesProtected) || (kind == AdminNewObjectKind.User && !await StillSetsPasswordsHereAsync()) ||
+            !await ConfirmAgainAsync(stepUp: false) ||
             askedVersion != _formVersion || Options?.Parent?.Id != parent.Id || !OptionsAreCurrent(OptionsKey, kind, In))
         {
             return;

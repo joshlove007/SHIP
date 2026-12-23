@@ -749,6 +749,12 @@ else
         Guid? created = null;
         async Task<string?> SaveAsync(string? chosen, PasswordSettingsValues values)
         {
+            // The editor may have stayed open past the step-up window, or the host lost the console meanwhile.
+            if (!await ConfirmAgainAsync(stepUp: true))
+            {
+                return ShipText.ConfirmItsYouToSave;
+            }
+
             var result = await Admin.CreatePasswordPolicyAsync(user, chosen ?? name, values, CancellationToken.None);
             if (result.Value is { } value)
             {

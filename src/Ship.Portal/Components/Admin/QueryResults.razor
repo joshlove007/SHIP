@@ -357,7 +357,7 @@
 
     private async Task BulkAsync()
     {
-        if (Busy || !await EnsureRecentSignInAsync(required: true))
+        if (Busy || await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(required: true))
         {
             return;
         }

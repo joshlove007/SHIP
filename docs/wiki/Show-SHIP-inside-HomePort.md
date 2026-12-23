@@ -102,7 +102,8 @@ seeing SHIP's address:
 - The portal's log names the portal each such change was made in (event 8028).
 
 **Never in a frame, whatever you allow:** pairing, the setup wizard, the "Wasn't me" link from a security email, Delegate
-control, importing users, BitLocker key search, showing a LAPS password or a BitLocker key, Sign in with Microsoft
+control, importing users, BitLocker key search, showing a LAPS password or a BitLocker key, deleting, renaming or
+restoring objects, bulk changes, Sign in with Microsoft
 (Microsoft refuses frames anyway, so it stays a small window), and the Settings that decide who may do what: Docking,
 Directory admin (the admin group and allowed networks), Sign in with Microsoft, Authenticator app, Audit forwarding,
 General (the site and its home portal link), Notifications (the address emails link to), the broker or Direct LDAP
