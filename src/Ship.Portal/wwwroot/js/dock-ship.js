@@ -296,9 +296,19 @@
   const heightOf = (element) => (element && typeof element.getBoundingClientRect === 'function' ? element.getBoundingClientRect().height : 0);
   const contentHeight = () => {
     let height = heightOf(document.querySelector('[data-ship-surface-content]'));
-    const overlays = typeof document.querySelectorAll === 'function' ? document.querySelectorAll('.mud-dialog, .mud-popover-open') : [];
-    Array.prototype.forEach.call(overlays, (overlay) => {
-      height = Math.max(height, heightOf(overlay) + 32);
+    const all = (selector) => (typeof document.querySelectorAll === 'function' ? document.querySelectorAll(selector) : []);
+    // A dialog fits with a margin; one that already fills the frame (narrow frames make them full-screen) keeps the frame as
+    // it is, so its own height never feeds back into a bigger one.
+    const viewport = typeof window.innerHeight === 'number' ? window.innerHeight : 0;
+    Array.prototype.forEach.call(all('.mud-dialog'), (dialog) => {
+      const own = heightOf(dialog);
+      height = Math.max(height, own >= viewport - 1 ? viewport : own + 32);
+    });
+    // A menu fits down to its bottom edge, wherever it opens.
+    Array.prototype.forEach.call(all('.mud-popover-open'), (popover) => {
+      if (popover && typeof popover.getBoundingClientRect === 'function') {
+        height = Math.max(height, popover.getBoundingClientRect().bottom + (window.scrollY || 0) + 8);
+      }
     });
     if (tall) {
       height = Math.max(height, TALL);

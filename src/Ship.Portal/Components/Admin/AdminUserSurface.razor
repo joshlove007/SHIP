@@ -1,5 +1,6 @@
 @inherits AdminPageBase
 @using Ship.Core.Dock
+@inject Ship.Portal.Profile.EnrolledAuthenticators EnrolledAuthenticators
 
 @* The admin.user surface (Dock 1.1 §8.3): one user's status and actions inside a home portal's user editor. The user is
    the host's dock:context subject, a hint: it's read as the signed-in admin (S4U), through the same admin read as
@@ -20,7 +21,7 @@ else
     <div class="ship-surface-user">
         <MudText Typo="Typo.subtitle1" HtmlTag="h1">@user.Summary.DisplayName</MudText>
         <MudText Typo="Typo.body2" Class="mud-text-secondary">@user.Summary.UserPrincipalName</MudText>
-        <UserStatusChips Summary="user.Summary" Details="user" />
+        <UserStatusChips Summary="user.Summary" Details="user" AuthenticatorLost="@AuthenticatorLost(user)" />
         <dl class="ship-details mt-2">
             <dt>Password expires</dt>
             <dd>@ExpiryText(user)</dd>
@@ -57,7 +58,7 @@ else
                 <MudButton data-guard="account" Variant="Variant.Text" Color="@(user.Summary.Enabled ? Color.Error : Color.Primary)" Size="Size.Small"
                            StartIcon="@(user.Summary.Enabled ? Icons.Material.Outlined.Block : Icons.Material.Outlined.CheckCircle)"
                            Disabled="_busy" OnClick="() => SetEnabledAsync(!user.Summary.Enabled)">@(user.Summary.Enabled ? "Disable" : "Enable")</MudButton>
-                @if (user.AuthenticatorSet == true)
+                @if (user.AuthenticatorSet == true || AuthenticatorLost(user))
                 {
                     <MudButton data-guard="authenticator" Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Autorenew"
                                Disabled="_busy" OnClick="ResetAuthenticatorAsync">Reset authenticator app</MudButton>
@@ -79,6 +80,9 @@ else
     private Guid? _readId;
     private bool _loading = true;
     private bool _busy;
+
+    // As on the user page: the portal saw an authenticator the broker no longer has, so their sign-ins are refused until reset.
+    private bool AuthenticatorLost(AdminUserDetails user) => user.AuthenticatorSet == false && EnrolledAuthenticators.Contains(user.Summary.Sid);
 
     private static string PagePath(AdminUserDetails user) => $"/admin/users/{user.Summary.Id:D}";
 

@@ -35,6 +35,7 @@
             {
                 @* Otherwise SHIP's own window: frame.js opens it as a popup and loads this surface again when it's done. *@
                 <a class="ship-auth-button" href="@PopupSignIn" target="_blank" data-ship-popup="@SurfacePath" data-ship-popup-kind="signin">Sign in to @Branding.Current.SiteName</a>
+                <button type="button" class="ship-popup-close" data-ship-popup-reload hidden>Finished? Reload</button>
             }
         </div>
         break;

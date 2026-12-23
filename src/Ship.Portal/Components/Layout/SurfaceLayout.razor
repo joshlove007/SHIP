@@ -2,6 +2,8 @@
 @implements IDisposable
 @inject BrandingStore Branding
 @inject FrameHost FrameHost
+@inject AuthenticationStateProvider Authentication
+@inject NavigationManager Navigation
 
 @* A surface's page (Dock 1.1 §8.3), always the docked layout: no app bar or slim row, a transparent background and compact
    spacing, so it reads as part of the host's page. The host's light or dark choice applies in the browser (frame.js). *@
@@ -15,7 +17,6 @@
 <MudPopoverProvider />
 <MudDialogProvider />
 <MudSnackbarProvider />
-<SessionWatch />
 <SurfaceBridge />
 
 @* What dock-ship.js reads to tell whether the host's person is the one signed in here (as FramedBar's row on other pages). *@
@@ -44,6 +45,7 @@
     {
         var user = (await AuthenticationState).User;
         _signedIn = user.Identity?.IsAuthenticated == true;
+        Authentication.AuthenticationStateChanged += OnAuthenticationChanged;
         _person = _signedIn ? ShipClaims.DockPersonOf(user) : null;
         _accent = Branding.Current.AccentColor;
         FrameHost.Start(Embed);
@@ -56,5 +58,20 @@
         StateHasChanged();
     });
 
-    public void Dispose() => Branding.Changed -= OnBrandingChanged;
+    // A session that ends (signed out elsewhere, timed out) loads the surface again, which then asks to sign in in place,
+    // instead of the full sign-in page SessionWatch would go to.
+    private void OnAuthenticationChanged(Task<AuthenticationState> state) => _ = InvokeAsync(async () =>
+    {
+        if (_signedIn && (await state).User.Identity?.IsAuthenticated != true && RendererInfo.IsInteractive)
+        {
+            _signedIn = false;
+            Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+        }
+    });
+
+    public void Dispose()
+    {
+        Branding.Changed -= OnBrandingChanged;
+        Authentication.AuthenticationStateChanged -= OnAuthenticationChanged;
+    }
 }
