@@ -82,6 +82,8 @@ public partial class IntegrationContractTests : IDisposable
         Assert.Equal(issuer + "/oidc/userinfo", document["userinfo_endpoint"]!.GetValue<string>());
         Assert.Equal(issuer + "/oidc/logout", document["end_session_endpoint"]!.GetValue<string>());
         Assert.Equal(["code"], Strings("response_types_supported"));
+        Assert.Equal(["query"], Strings("response_modes_supported"));
+        Assert.True(document["authorization_response_iss_parameter_supported"]!.GetValue<bool>());
         Assert.Equal(["authorization_code"], Strings("grant_types_supported"));
         Assert.Equal(["public"], Strings("subject_types_supported"));
         Assert.Equal(["RS256"], Strings("id_token_signing_alg_values_supported"));

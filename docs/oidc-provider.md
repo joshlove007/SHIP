@@ -6,7 +6,7 @@ gets a signed token saying who they are. The app never sees a password.
 
 ## Status
 
-**Core only: sign-in arrives in a later release.** It's being built in small steps:
+**Sign-in works; userinfo, sign-out and the profile claims come next.** It's being built in small steps:
 
 | Step | What | State |
 |---|---|---|
@@ -14,7 +14,8 @@ gets a signed token saying who they are. The app never sees a password.
 | | Discovery (`/.well-known/openid-configuration`) and the key set (`/oidc/jwks`) on the portal, the Settings panel with the key and its rotation buttons | **This release** |
 | S5 | The app registry: who may use which app, client secrets | **This release** |
 | | The ID token signing operation on the broker (no endpoint uses it yet) | **This release** |
-| S6, S7 | Sign-in itself (authorize, token, userinfo, sign-out) and the profile, email and group claims | Later |
+| S6 | Sign-in itself: `/oidc/authorize` and `/oidc/token` (code flow with PKCE) | **This release** |
+| S6, S7 | Userinfo, sign-out, and the profile, email and group claims | Later |
 
 Apps follow the suite's [sign-in profile](suite/sign-in-profile.md).
 
@@ -52,8 +53,31 @@ public, anonymous and readable from any site (CORS `*`), never framed, and cache
 portal asks the broker for the keys at most once a minute; when the broker can't be reached it serves the last key set for
 up to an hour, then `503`, never an empty set. Both answer `404` while the provider is off, including when the broker's
 issuer and `Ship__Hosting__PublicUrl` differ by even a slash (Settings, Apps says so). The sign-in endpoints discovery
-names (`/oidc/authorize`, `/oidc/token`, `/oidc/userinfo`, `/oidc/logout`) answer `501` until sign-in arrives, and
-back-channel logout is listed as not supported yet.
+names for userinfo and sign-out (`/oidc/userinfo`, `/oidc/logout`) answer `501` until they arrive, and back-channel
+logout is listed as not supported yet.
+
+## Signing in to an app
+
+The authorization code flow with PKCE (S256 only), as the suite's sign-in profile describes:
+
+- **`/oidc/authorize`** (GET or a form POST) takes `response_type=code`, `client_id`, `redirect_uri`, `scope` (with
+  `openid`), `state`, `nonce` and `code_challenge` with `code_challenge_method=S256`, and optionally `prompt`, `max_age`,
+  `acr_values` and `id_token_hint`. The broker checks the app, that the redirect URI is exactly one it registered, the
+  scopes and the hint before anything else; until then nothing is ever sent to the redirect URI (a plain error page
+  instead). People who aren't signed in to SHIP sign in first and come back; `prompt=login`, a `max_age` that's run out or
+  an app that needs a second factor send them to sign in again once.
+- **`prompt=none`** (renewal) follows the profile's rules in order: no or a bad `id_token_hint` is `invalid_request`, no
+  SHIP session is `login_required`, someone else signed in to SHIP is `login_required`, a status that can't be read is
+  `temporarily_unavailable` (never a "no"), a person who may no longer use the app (deleted, disabled, expired, locked out,
+  not in its groups) is `access_denied`, a sign-in older than `max_age` is `login_required`, and `acr_values=mfa` without
+  a second factor is `interaction_required`.
+- The broker signs the ID token while the person is at SHIP; the portal keeps it behind a code that works once, within
+  60 seconds, and redirects with `code`, `state` and `iss` (RFC 9207).
+- **`/oidc/token`** takes `grant_type=authorization_code`, the code, the same redirect URI and the PKCE `code_verifier`,
+  with the client secret as HTTP Basic or `client_id` and `client_secret` in the form. The broker compares the secret's
+  hash in constant time; only a request with a live code reaches it. A wrong redirect URI or verifier uses the code up.
+  The answer has the ID token and an opaque access token for five minutes (for userinfo, which comes next). Codes and
+  access tokens live in the portal's memory only, so a restart means signing in again; SHIP runs as one instance.
 
 ## The signing key
 

@@ -7,8 +7,8 @@ using Ship.Portal.Settings;
 namespace Ship.Portal.Oidc;
 
 /// <summary>
-/// SHIP's OpenID Connect provider on the portal: the public discovery document and key set (JWKS), and the endpoints the
-/// next release fills in. The keys come from the broker (<see cref="OidcKeyCache"/>); the portal never holds a private key.
+/// SHIP's OpenID Connect provider on the portal: the public discovery document and key set (JWKS), the code flow
+/// (<see cref="OidcSignInEndpoints"/>), and the endpoints a later step fills in. The keys come from the broker (<see cref="OidcKeyCache"/>); the portal never holds a private key.
 /// The provider is on only when the broker has an issuer and it's exactly <c>Ship__Hosting__PublicUrl</c>.
 /// </summary>
 internal static partial class OidcEndpoints
@@ -33,6 +33,7 @@ internal static partial class OidcEndpoints
     {
         builder.Services.AddSingleton(new OidcIssuer(hosting.PublicUrl));
         builder.Services.AddSingleton<OidcKeyCache>();
+        builder.Services.AddSingleton<OidcGrants>();
         builder.Services.AddScoped<ISettingsPanel, OidcSettingsPanel>();
         builder.Services.AddScoped<ISettingsPanel, OidcClientsPanel>();
     }
@@ -41,7 +42,9 @@ internal static partial class OidcEndpoints
     {
         app.MapGet(DiscoveryPath, DiscoveryAsync);
         app.MapGet(JwksPath, JwksAsync);
-        foreach (var path in new[] { AuthorizePath, TokenPath, UserInfoPath, EndSessionPath })
+        app.MapMethods(AuthorizePath, [HttpMethods.Get, HttpMethods.Post], OidcSignInEndpoints.AuthorizeAsync);
+        app.MapPost(TokenPath, OidcSignInEndpoints.TokenAsync);
+        foreach (var path in new[] { UserInfoPath, EndSessionPath })
         {
             app.Map(path, NotYet);
         }
@@ -61,6 +64,8 @@ internal static partial class OidcEndpoints
             ["end_session_endpoint"] = issuer + EndSessionPath,
             ["jwks_uri"] = issuer + JwksPath,
             ["response_types_supported"] = Strings("code"),
+            ["response_modes_supported"] = Strings("query"),
+            ["authorization_response_iss_parameter_supported"] = true,
             ["grant_types_supported"] = Strings("authorization_code"),
             ["subject_types_supported"] = Strings("public"),
             ["id_token_signing_alg_values_supported"] = Strings("RS256"),
@@ -156,12 +161,12 @@ internal static partial class OidcEndpoints
         return Results.NotFound();
     }
 
-    // Sign-in itself comes with the next release (S6): the paths are declared now so apps can be set up against them.
+    // Userinfo and sign-out come with the next step: the paths are declared now so apps can be set up against them.
     private static IResult NotYet(HttpContext context)
     {
         context.Response.Headers.CacheControl = "no-store";
         return Results.Json(
-            new JsonObject { ["error"] = "temporarily_unavailable", ["error_description"] = "SHIP's sign-in for apps arrives in the next release." },
+            new JsonObject { ["error"] = "temporarily_unavailable", ["error_description"] = "This part of SHIP's sign-in for apps arrives in the next release." },
             statusCode: StatusCodes.Status501NotImplemented);
     }
 
