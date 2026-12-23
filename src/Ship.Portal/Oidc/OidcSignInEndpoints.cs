@@ -1,0 +1,440 @@
+using System.Buffers.Text;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Primitives;
+using Ship.Channel;
+using Ship.Portal.Auth;
+using Ship.Portal.Broker;
+
+namespace Ship.Portal.Oidc;
+
+/// <summary>
+/// The authorization code flow (S6): <c>/oidc/authorize</c>, where the person is at SHIP and the broker signs their ID
+/// token, and <c>/oidc/token</c>, where the app proves itself and swaps the code for it. Code flow with PKCE S256 only. The
+/// broker decides everything that matters (the app, its exact redirect URI, the hint, who may sign in, the token); the
+/// portal keeps the code for a minute and the access token for five.
+/// </summary>
+internal static partial class OidcSignInEndpoints
+{
+    private const int MaxStateLength = 1024;
+    private const int MaxFormBytes = 32 * 1024;
+
+    // How old a sign-in made for a request may be when max_age is shorter (max_age=0): the way back takes a moment. Half the
+    // 60 s skew apps allow (suite sign-in profile §2.2), leaving the rest for the code exchange and the app's clock.
+    private const long ReturnAllowanceSeconds = 30;
+
+    private const string NotThisSignIn = "That sign-in can't be used for this request, or too long passed after it. Start again from the app.";
+
+    [GeneratedRegex("^[A-Za-z0-9_-]{43}$")]
+    private static partial Regex Challenge();
+
+    [GeneratedRegex("^[A-Za-z0-9._~-]{43,128}$")]
+    private static partial Regex Verifier();
+
+    public static async Task<IResult> AuthorizeAsync(
+        HttpContext context, OidcIssuer issuer, BrokerClient broker, OidcGrants grants, OidcReauthentication reauthentication,
+        OidcKeyCache cache, ILogger<OidcKeyCache> logger)
+    {
+        NoStore(context);
+        // The same gate as discovery, so the response's iss is never one the broker doesn't sign with.
+        var (keys, status) = await OidcEndpoints.AgreedKeysAsync(issuer, cache, logger, context.RequestAborted);
+        if (keys is null || issuer.Value is not { } iss)
+        {
+            return status == StatusCodes.Status503ServiceUnavailable
+                ? Page(status, "SHIP can't check this sign-in right now. Try again in a moment.")
+                : Results.NotFound();
+        }
+
+        if (await ReadAsync(context) is not { } parameters)
+        {
+            return Page(StatusCodes.Status400BadRequest, "This sign-in request can't be read.");
+        }
+
+        string? One(string name) => parameters.TryGetValue(name, out var values) && values.Count == 1 && values[0] is { Length: > 0 } value ? value : null;
+        bool Repeated(string name) => parameters.TryGetValue(name, out var values) && values.Count > 1;
+
+        // Until the app and its redirect URI check out, nothing is ever sent to that address.
+        if (One("client_id") is not { } clientId || One("redirect_uri") is not { } redirectUri)
+        {
+            return Page(StatusCodes.Status400BadRequest, "This sign-in request doesn't say which app it's for, or where to go back to.");
+        }
+
+        var scopes = One("scope")?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
+        var hint = One("id_token_hint");
+        var check = await broker.CallAsync<OidcAuthorizeCheckResult>(OidcOperations.CheckAuthorize,
+            new OidcAuthorizeCheckRequest(clientId, redirectUri, scopes.Length == 0 ? ["openid"] : scopes, hint), context.RequestAborted);
+        var state = One("state") is { Length: <= MaxStateLength } givenState ? givenState : null;
+        IResult Back(string error, string? description = null) => Redirect(redirectUri, iss, state, ("error", error), ("error_description", description));
+        switch (check.ErrorCode)
+        {
+            case null:
+                break;
+            case OidcErrorCodes.InvalidScope:
+                return Back("invalid_scope", "Ask for openid and only the scopes this app may have.");
+            case OidcErrorCodes.InvalidHint:
+                return Back("invalid_request", "The id_token_hint isn't an ID token SHIP signed for this app.");
+            case OidcErrorCodes.UnknownClient or OidcErrorCodes.InvalidRedirectUri or BrokerErrorCodes.InvalidRequest:
+                return Page(StatusCodes.Status400BadRequest, "This app isn't registered with SHIP, or it asked to go back to an address it didn't register.");
+            case OidcErrorCodes.Unavailable or OidcErrorCodes.NotConfigured:
+                return Results.NotFound();
+            default:
+                return Page(StatusCodes.Status503ServiceUnavailable, "SHIP can't check this sign-in right now. Try again in a moment.");
+        }
+
+        // The redirect URI is the app's own from here on, so problems go back to it.
+        if (One("state") is { Length: > MaxStateLength } || Repeated("state") || Repeated("scope") || Repeated("nonce") || Repeated("prompt") ||
+            Repeated("code_challenge") || Repeated("max_age") || Repeated("acr_values") || Repeated("id_token_hint") || Repeated("response_type"))
+        {
+            return Back("invalid_request", "A parameter is too long or given twice.");
+        }
+
+        if (One("response_type") != "code")
+        {
+            return Back("unsupported_response_type", "Only the code flow is supported.");
+        }
+
+        if (parameters.ContainsKey("request") || parameters.ContainsKey("request_uri"))
+        {
+            return Back(parameters.ContainsKey("request") ? "request_not_supported" : "request_uri_not_supported");
+        }
+
+        if (scopes.Length == 0)
+        {
+            return Back("invalid_scope", "Ask for the openid scope.");
+        }
+
+        var prompts = One("prompt")?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
+        var nonce = One("nonce");
+        long? maxAge = One("max_age") is { } maxAgeText ? long.TryParse(maxAgeText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seconds) ? seconds : -1 : null;
+        string[] acr = One("acr_values")?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
+        if (nonce is not { Length: <= OidcIdTokenRequest.MaxNonceLength } || nonce.Any(char.IsControl) ||
+            One("code_challenge") is not { } challenge || !Challenge().IsMatch(challenge) || One("code_challenge_method") != "S256" ||
+            prompts.Any(prompt => prompt is not ("none" or "login" or "consent" or "select_account")) || (prompts.Contains("none") && prompts.Length > 1) ||
+            maxAge is < 0 || acr.Length > OidcIdTokenRequest.MaxAcrValues || (One("response_mode") is { } mode && mode != "query"))
+        {
+            return Back("invalid_request", "Send a nonce, a PKCE S256 code_challenge, and valid prompt, max_age and acr_values.");
+        }
+
+        // SHIP has no consent screen or account chooser, so it can't do what these ask (OpenID Connect Core §3.1.2.1).
+        if (prompts.Contains("consent"))
+        {
+            return Back("consent_required", "SHIP has no consent screen yet. Leave prompt=consent out.");
+        }
+
+        if (prompts.Contains("select_account"))
+        {
+            return Back("account_selection_required", "SHIP has no account chooser yet. Leave prompt=select_account out.");
+        }
+
+        var promptNone = prompts.Contains("none");
+        // Rule 1 of the suite profile's renewal: a silent request must say whose session it expects.
+        if (promptNone && hint is null)
+        {
+            return Back("invalid_request", "prompt=none needs an id_token_hint.");
+        }
+
+        // These ask for a new sign-in, however new the session already is.
+        var mustSignIn = prompts.Contains("login") || maxAge == 0;
+        var fingerprint = OidcReauthentication.Fingerprint(parameters);
+        // Back from signing in: never sent there again, whatever the parameter turns out to prove.
+        var returning = parameters.ContainsKey(OidcReauthentication.Parameter);
+        string SignInAgain() => ShipAuthentication.SignInPage(
+            AdminErrorCodes.ReauthenticationRequired, ReturnUrl(parameters, reauthentication.Ask(fingerprint)));
+
+        if (context.User.Identity?.IsAuthenticated != true)
+        {
+            return promptNone ? Back("login_required")
+                : Results.Redirect(mustSignIn ? SignInAgain() : $"{ShipAuthentication.SignInPath}?returnUrl={Uri.EscapeDataString(ReturnUrl(parameters, demand: null))}");
+        }
+
+        var proof = One(OidcReauthentication.Parameter) is { } demand ? reauthentication.Check(context.User, demand, fingerprint) : null;
+        if (mustSignIn && !promptNone && proof is null)
+        {
+            return returning ? Back("login_required", NotThisSignIn) : Results.Redirect(SignInAgain());
+        }
+
+        // Two separate bounds on how old the authentication may be. Where a new one is asked for, it's newer than the demand.
+        // And max_age holds as for any session, however long the person takes to come back (with room for the way back).
+        var recent = proof is not null && maxAge is { } asked ? Math.Max(asked, ReturnAllowanceSeconds) : maxAge;
+        var brokerMaxAge = proof is not null && mustSignIn ? Math.Min(proof.Age, recent ?? proof.Age) : recent;
+        var signed = await broker.CallAsync<OidcIdTokenResult>(OidcOperations.SignIdToken, new OidcIdTokenRequest(
+            ShipClaims.ToSessionRequest(context.User), clientId, redirectUri, scopes, nonce,
+            brokerMaxAge, acr.Length == 0 ? null : acr, hint), context.RequestAborted);
+        if (signed.Value is not { } token)
+        {
+            return signed.ErrorCode switch
+            {
+                BrokerErrorCodes.InvalidSession or OidcErrorCodes.LoginRequired or OidcErrorCodes.InteractionRequired when !promptNone && !returning =>
+                    Results.Redirect(SignInAgain()),
+                BrokerErrorCodes.InvalidSession or OidcErrorCodes.LoginRequired => Back("login_required", returning ? NotThisSignIn : null),
+                OidcErrorCodes.InteractionRequired => promptNone
+                    ? Back("interaction_required")
+                    : Back("access_denied", "This app needs a second factor. Set up an authenticator app in SHIP, then try again."),
+                OidcErrorCodes.AccessDenied => Back("access_denied"),
+                OidcErrorCodes.InvalidHint or BrokerErrorCodes.InvalidRequest => Back("invalid_request"),
+                OidcErrorCodes.InvalidScope => Back("invalid_scope"),
+                OidcErrorCodes.UnknownClient or OidcErrorCodes.InvalidRedirectUri =>
+                    Page(StatusCodes.Status400BadRequest, "This app isn't registered with SHIP, or it asked to go back to an address it didn't register."),
+                _ => Back("temporarily_unavailable"),
+            };
+        }
+
+        var (subject, tokenIssuer) = Claims(token.IdToken);
+        // The broker's issuer can change within the key cache's minute: never answer as one issuer with another's token.
+        if (tokenIssuer is not null && tokenIssuer != iss)
+        {
+            return Results.NotFound();
+        }
+
+        if (proof is not null && !reauthentication.Use(proof))
+        {
+            return Back("login_required");
+        }
+
+        var code = subject is null || tokenIssuer is null ? null
+            : grants.IssueCode(expires => new OidcCodeGrant(clientId, redirectUri, challenge, token.IdToken, subject, scopes, expires));
+        return code is null ? Back("temporarily_unavailable") : Redirect(redirectUri, iss, state, ("code", code));
+    }
+
+    public static async Task<IResult> TokenAsync(
+        HttpContext context, OidcIssuer issuer, BrokerClient broker, OidcGrants grants, OidcKeyCache cache, ILogger<OidcKeyCache> logger)
+    {
+        NoStore(context);
+        context.Response.Headers.Pragma = "no-cache";
+        var (keys, status) = await OidcEndpoints.AgreedKeysAsync(issuer, cache, logger, context.RequestAborted);
+        if (keys is null)
+        {
+            return status == StatusCodes.Status503ServiceUnavailable ? Error("temporarily_unavailable", status) : Results.NotFound();
+        }
+
+        if (await ReadFormAsync(context) is not { } form)
+        {
+            return Error("invalid_request");
+        }
+
+        string? One(string name) => form.TryGetValue(name, out var values) && values.Count == 1 && values[0] is { Length: > 0 } value ? value : null;
+        if (form.Keys.Any(key => form[key].Count > 1))
+        {
+            return Error("invalid_request");
+        }
+
+        if (One("grant_type") is not { } grantType)
+        {
+            return Error("invalid_request");
+        }
+
+        if (grantType != "authorization_code")
+        {
+            return Error("unsupported_grant_type");
+        }
+
+        var basic = Basic(context.Request.Headers.Authorization);
+        if ((basic is not null && (form.ContainsKey("client_secret") || (One("client_id") is { } formId && formId != basic.Value.ClientId))) ||
+            One("code") is not { } code || One("redirect_uri") is not { } redirectUri || One("code_verifier") is not { } verifier)
+        {
+            return Error("invalid_request");
+        }
+
+        if ((basic ?? (One("client_id") is { } id && One("client_secret") is { } secret ? (id, secret) : null)) is not { } client)
+        {
+            return InvalidClient(context, basic is not null);
+        }
+
+        // Only a live code reaches the broker, so the endpoint can't be used to make it hash secrets for anyone.
+        if (grants.FindCode(code) is null)
+        {
+            return Error("invalid_grant");
+        }
+
+        var authenticated = await broker.CallAsync<OidcClientAuthenticateResult>(OidcOperations.AuthenticateClient,
+            new OidcClientAuthenticateRequest(client.ClientId, client.Secret), context.RequestAborted);
+        if (authenticated.Value is null)
+        {
+            return authenticated.ErrorCode is OidcErrorCodes.InvalidClient or BrokerErrorCodes.InvalidRequest
+                ? InvalidClient(context, basic is not null)
+                : Error("temporarily_unavailable", StatusCodes.Status503ServiceUnavailable);
+        }
+
+        if (grants.TakeCode(code) is not { } grant || grant.ClientId != client.ClientId || grant.RedirectUri != redirectUri || !Verifier().IsMatch(verifier) ||
+            !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)))), Encoding.ASCII.GetBytes(grant.CodeChallenge)))
+        {
+            return Error("invalid_grant");
+        }
+
+        if (grants.IssueAccessToken(expires => new OidcAccessGrant(grant.ClientId, grant.Subject, grant.Scopes, expires)) is not { } accessToken)
+        {
+            return Error("temporarily_unavailable", StatusCodes.Status503ServiceUnavailable);
+        }
+
+        return Results.Json(new JsonObject
+        {
+            ["access_token"] = accessToken,
+            ["token_type"] = "Bearer",
+            ["expires_in"] = (long)OidcGrants.AccessTokenLifetime.TotalSeconds,
+            ["id_token"] = grant.IdToken,
+            ["scope"] = string.Join(' ', grant.Scopes),
+        });
+    }
+
+    private static async Task<Dictionary<string, StringValues>?> ReadAsync(HttpContext context)
+    {
+        if (HttpMethods.IsGet(context.Request.Method))
+        {
+            return context.Request.Query.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        }
+
+        return await ReadFormAsync(context) is { } form
+            ? form.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
+            : null;
+    }
+
+    // The posted form, or null when it isn't one or is over MaxFormBytes. Counted while it's read, as a chunked or
+    // streamed body has no Content-Length to go by.
+    private static async Task<IFormCollection?> ReadFormAsync(HttpContext context)
+    {
+        var request = context.Request;
+        if (!request.HasFormContentType || request.ContentLength > MaxFormBytes)
+        {
+            return null;
+        }
+
+        var body = new MemoryStream();
+        var buffer = new byte[4096];
+        int read;
+        while ((read = await request.Body.ReadAsync(buffer, context.RequestAborted)) > 0)
+        {
+            if (body.Length + read > MaxFormBytes)
+            {
+                return null;
+            }
+
+            body.Write(buffer, 0, read);
+        }
+
+        if (body.Length == 0)
+        {
+            return null;
+        }
+
+        body.Position = 0;
+        request.Body = body;
+        try
+        {
+            return await request.ReadFormAsync(context.RequestAborted);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+            return null;
+        }
+    }
+
+    // The request again as a GET on SHIP, to come back to after signing in.
+    private static string ReturnUrl(Dictionary<string, StringValues> parameters, string? demand)
+    {
+        var kept = parameters.Where(pair => !OidcReauthentication.IsParameter(pair.Key))
+            .SelectMany(pair => pair.Value.Select(value => new KeyValuePair<string, string?>(pair.Key, value)))
+            .Concat(demand is null ? [] : [new KeyValuePair<string, string?>(OidcReauthentication.Parameter, demand)]);
+        return OidcEndpoints.AuthorizePath + QueryString.Create(kept).Value;
+    }
+
+    private static IResult Redirect(string redirectUri, string issuer, string? state, params (string Name, string? Value)[] values)
+    {
+        var parameters = values.Where(value => value.Value is not null).Select(value => new KeyValuePair<string, string?>(value.Name, value.Value)).ToList();
+        if (state is not null)
+        {
+            parameters.Add(new("state", state));
+        }
+
+        // RFC 9207: says which provider answered, so an app talking to several can't be tricked into mixing them up.
+        parameters.Add(new("iss", issuer));
+        return OnToApp(QueryHelpers.AddQueryString(redirectUri, parameters));
+    }
+
+    /// <summary>
+    /// The way back to the app: a page that goes on by itself, not a redirect, as Sign in with Microsoft does. This request is
+    /// often the end of a redirect chain that started with the sign-in form's post, and browsers hold such a chain to the
+    /// sign-in page's CSP form-action, which stays SHIP alone. So SHIP's CSP is never widened, not even for the app's own
+    /// address, which the broker checked exactly. No script: a refresh, and a link in case it doesn't go.
+    /// </summary>
+    private static IResult OnToApp(string url)
+    {
+        var encoded = System.Text.Encodings.Web.HtmlEncoder.Default.Encode(url);
+        return Results.Content($$"""
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+                <meta charset="utf-8" />
+                <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+                <meta name="color-scheme" content="light dark" />
+                <meta name="referrer" content="no-referrer" />
+                <meta http-equiv="refresh" content="0;url={{encoded}}" />
+                <title>Back to the app</title>
+            </head>
+            <body>
+                <p>Taking you back to the app. If nothing happens, <a href="{{encoded}}">continue</a>.</p>
+            </body>
+            </html>
+            """, "text/html; charset=utf-8");
+    }
+
+    private static (string? Subject, string? Issuer) Claims(string idToken)
+    {
+        try
+        {
+            var claims = JsonNode.Parse(Base64Url.DecodeFromChars(idToken.Split('.')[1]));
+            return (claims?["sub"]?.GetValue<string>(), claims?["iss"]?.GetValue<string>());
+        }
+        catch (Exception ex) when (ex is FormatException or JsonException or InvalidOperationException or IndexOutOfRangeException)
+        {
+            return (null, null);
+        }
+    }
+
+    private static (string ClientId, string Secret)? Basic(StringValues header)
+    {
+        if (header.Count != 1 || header[0] is not { } value || !value.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        try
+        {
+            var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(value[6..].Trim()));
+            var colon = decoded.IndexOf(':', StringComparison.Ordinal);
+            // RFC 6749 §2.3.1: both parts are form-urlencoded before they're joined.
+            return colon > 0 ? (Uri.UnescapeDataString(decoded[..colon].Replace('+', ' ')), Uri.UnescapeDataString(decoded[(colon + 1)..].Replace('+', ' '))) : null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
+    private static IResult InvalidClient(HttpContext context, bool basic)
+    {
+        if (basic)
+        {
+            context.Response.Headers.WWWAuthenticate = "Basic realm=\"SHIP\"";
+        }
+
+        return Error("invalid_client", StatusCodes.Status401Unauthorized);
+    }
+
+    private static IResult Error(string error, int status = StatusCodes.Status400BadRequest) =>
+        Results.Json(new JsonObject { ["error"] = error }, statusCode: status);
+
+    private static IResult Page(int status, string message) => Results.Text(message, "text/plain; charset=utf-8", statusCode: status);
+
+    private static void NoStore(HttpContext context)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (context.Features.Get<Microsoft.AspNetCore.Diagnostics.IStatusCodePagesFeature>() is { } statusPages)
+        {
+            statusPages.Enabled = false;
+        }
+    }
+}

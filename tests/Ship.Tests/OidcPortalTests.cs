@@ -113,8 +113,6 @@ public class OidcPortalTests
     }
 
     [Theory]
-    [InlineData("GET", OidcEndpoints.AuthorizePath)]
-    [InlineData("POST", OidcEndpoints.TokenPath)]
     [InlineData("GET", OidcEndpoints.UserInfoPath)]
     [InlineData("GET", OidcEndpoints.EndSessionPath)]
     public async Task The_sign_in_endpoints_are_declared_but_not_built_yet(string method, string path)

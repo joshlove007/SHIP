@@ -640,10 +640,12 @@ public class OidcTests
         _time.Advance(TimeSpan.FromMilliseconds(500));
 
         var asked = await SignAsync(broker, password, acr: ["mfa"]);
-        var fresh = await SignAsync(broker, MfaSession(_time.GetUtcNow(), _time.GetUtcNow()), maxAge: 0, acr: ["mfa"]);
+        var thisSecond = await SignAsync(broker, MfaSession(_time.GetUtcNow(), _time.GetUtcNow()), maxAge: 0);
+        var fresh = await SignAsync(broker, MfaSession(_time.GetUtcNow(), _time.GetUtcNow()), maxAge: 1, acr: ["mfa"]);
         var staleFactor = await SignAsync(broker, MfaSession(_time.GetUtcNow(), _time.GetUtcNow() - TimeSpan.FromMinutes(10)), maxAge: 300, acr: ["mfa"]);
 
         Assert.Equal(OidcErrorCodes.InteractionRequired, asked.ErrorCode);
+        Assert.Equal(OidcErrorCodes.LoginRequired, thisSecond.ErrorCode);
         Assert.True(fresh.Success, fresh.ErrorMessage);
         var claims = JsonNode.Parse(Base64Url.DecodeFromChars(fresh.PayloadAs<OidcIdTokenResult>()!.IdToken.Split('.')[1]))!;
         Assert.Equal("mfa", claims["acr"]!.GetValue<string>());

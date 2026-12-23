@@ -7,8 +7,8 @@ using Ship.Portal.Settings;
 namespace Ship.Portal.Oidc;
 
 /// <summary>
-/// SHIP's OpenID Connect provider on the portal: the public discovery document and key set (JWKS), and the endpoints the
-/// next release fills in. The keys come from the broker (<see cref="OidcKeyCache"/>); the portal never holds a private key.
+/// SHIP's OpenID Connect provider on the portal: the public discovery document and key set (JWKS), the code flow
+/// (<see cref="OidcSignInEndpoints"/>), and the endpoints a later step fills in. The keys come from the broker (<see cref="OidcKeyCache"/>); the portal never holds a private key.
 /// The provider is on only when the broker has an issuer and it's exactly <c>Ship__Hosting__PublicUrl</c>.
 /// </summary>
 internal static partial class OidcEndpoints
@@ -33,6 +33,8 @@ internal static partial class OidcEndpoints
     {
         builder.Services.AddSingleton(new OidcIssuer(hosting.PublicUrl));
         builder.Services.AddSingleton<OidcKeyCache>();
+        builder.Services.AddSingleton<OidcGrants>();
+        builder.Services.AddSingleton<OidcReauthentication>();
         builder.Services.AddScoped<ISettingsPanel, OidcSettingsPanel>();
         builder.Services.AddScoped<ISettingsPanel, OidcClientsPanel>();
     }
@@ -41,7 +43,9 @@ internal static partial class OidcEndpoints
     {
         app.MapGet(DiscoveryPath, DiscoveryAsync);
         app.MapGet(JwksPath, JwksAsync);
-        foreach (var path in new[] { AuthorizePath, TokenPath, UserInfoPath, EndSessionPath })
+        app.MapMethods(AuthorizePath, [HttpMethods.Get, HttpMethods.Post], OidcSignInEndpoints.AuthorizeAsync);
+        app.MapPost(TokenPath, OidcSignInEndpoints.TokenAsync);
+        foreach (var path in new[] { UserInfoPath, EndSessionPath })
         {
             app.Map(path, NotYet);
         }
@@ -61,6 +65,8 @@ internal static partial class OidcEndpoints
             ["end_session_endpoint"] = issuer + EndSessionPath,
             ["jwks_uri"] = issuer + JwksPath,
             ["response_types_supported"] = Strings("code"),
+            ["response_modes_supported"] = Strings("query"),
+            ["authorization_response_iss_parameter_supported"] = true,
             ["grant_types_supported"] = Strings("authorization_code"),
             ["subject_types_supported"] = Strings("public"),
             ["id_token_signing_alg_values_supported"] = Strings("RS256"),
@@ -111,34 +117,50 @@ internal static partial class OidcEndpoints
 
         // Public metadata, read by apps' servers and by browsers on other sites alike (OpenID Connect Discovery §4).
         headers.AccessControlAllowOrigin = "*";
+        var (keys, status) = await AgreedKeysAsync(issuer, cache, logger, context.RequestAborted);
+        if (keys is null)
+        {
+            if (status != StatusCodes.Status503ServiceUnavailable)
+            {
+                return NotHere(headers);
+            }
+
+            // Never an empty key set: apps would drop the keys they have.
+            headers.CacheControl = "no-store";
+            headers.RetryAfter = "60";
+            return Results.StatusCode(status);
+        }
+
+        headers.CacheControl = cacheControl;
+        return Results.Text(build(keys).ToJsonString(), "application/json; charset=utf-8");
+    }
+
+    /// <summary>
+    /// The broker's keys while the provider is on: it has an issuer and it's exactly the portal's. Otherwise no keys and the
+    /// status to answer with: 404 while it's off, 503 while that can't be told. Every endpoint of the provider goes by this.
+    /// </summary>
+    internal static async Task<(OidcKeySet? Keys, int Status)> AgreedKeysAsync(
+        OidcIssuer issuer, OidcKeyCache cache, ILogger logger, CancellationToken cancellationToken)
+    {
         if (issuer.Problem is { } problem)
         {
             Report(issuer, logger, problem);
-            return NotHere(headers);
+            return (null, StatusCodes.Status404NotFound);
         }
 
-        var answer = await cache.GetAsync(context.RequestAborted);
+        var answer = await cache.GetAsync(cancellationToken);
         if (answer.Keys is not { } keys)
         {
-            if (answer.Off is null)
-            {
-                // Never an empty key set: apps would drop the keys they have.
-                headers.CacheControl = "no-store";
-                headers.RetryAfter = "60";
-                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-            }
-
-            return NotHere(headers);
+            return (null, answer.Off is null ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status404NotFound);
         }
 
         if (!string.Equals(keys.Issuer, issuer.Value, StringComparison.Ordinal))
         {
             Report(issuer, logger, $"the broker's issuer {keys.Issuer} isn't Ship__Hosting__PublicUrl ({issuer.Value})");
-            return NotHere(headers);
+            return (null, StatusCodes.Status404NotFound);
         }
 
-        headers.CacheControl = cacheControl;
-        return Results.Text(build(keys).ToJsonString(), "application/json; charset=utf-8");
+        return (keys, StatusCodes.Status200OK);
     }
 
     // Once per reason, not once per anonymous request.
@@ -156,16 +178,16 @@ internal static partial class OidcEndpoints
         return Results.NotFound();
     }
 
-    // Sign-in itself comes with the next release (S6): the paths are declared now so apps can be set up against them.
+    // Userinfo and sign-out come with the next step: the paths are declared now so apps can be set up against them.
     private static IResult NotYet(HttpContext context)
     {
         context.Response.Headers.CacheControl = "no-store";
         return Results.Json(
-            new JsonObject { ["error"] = "temporarily_unavailable", ["error_description"] = "SHIP's sign-in for apps arrives in the next release." },
+            new JsonObject { ["error"] = "temporarily_unavailable", ["error_description"] = "This part of SHIP's sign-in for apps arrives in the next release." },
             statusCode: StatusCodes.Status501NotImplemented);
     }
 
-    [LoggerMessage(EventId = 8441, Level = LogLevel.Warning, Message = "SHIP's OpenID Connect discovery and keys answer 404: {Reason}.")]
+    [LoggerMessage(EventId = 8441, Level = LogLevel.Warning, Message = "SHIP's OpenID Connect provider answers 404: {Reason}.")]
     private static partial void LogOff(ILogger logger, string reason);
 }
 

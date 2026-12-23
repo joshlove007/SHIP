@@ -13,9 +13,12 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.Oidc;
 using Ship.Channel;
 using Ship.Portal.Auth;
+using Ship.Portal.Oidc;
 using Ship.Portal.Settings;
 using Ship.Tests.Broker;
 
@@ -311,6 +314,74 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.Contains("name=\"reauth\" value=\"1\"", page, StringComparison.Ordinal);
         Assert.Equal("login", request["prompt"]);
         Assert.Equal("0", request["max_age"]);
+    }
+
+    [Fact]
+    public async Task Trying_Microsoft_again_for_an_apps_sign_in_still_makes_Microsoft_ask_again()
+    {
+        await using var portal = await StartAsync();
+        using var browser = portal.CreateBrowser();
+        const string returnUrl = "/oidc/authorize?client_id=homeport&ship_reauth=demand";
+        var request = Query(await StartSignInAsync(browser, returnUrl, reauth: true));
+
+        using var cancelled = await CallbackAsync(browser, $"?error=access_denied&state={request["state"]}");
+        var page = await browser.GetStringAsync(cancelled.Headers.Location, TestContext.Current.CancellationToken);
+
+        Assert.StartsWith("/signin?error=entra_cancelled&", cancelled.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        Assert.Contains("name=\"reauth\" value=\"1\"", page, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(5, true)]
+    [InlineData(300, false)]
+    public async Task A_Microsoft_sign_in_for_an_app_is_held_to_max_age_on_the_way_back(int secondsAway, bool code)
+    {
+        const string issuer = "https://ship.example.test";
+        const string callback = "https://home.example.test/auth/callback";
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var policy = FakeEntra.Policy();
+        policy["OidcClients:Issuer"] = issuer;
+        policy["OidcClients:Clients:0:ClientId"] = "homeport";
+        policy["OidcClients:Clients:0:Name"] = "HomePort";
+        policy["OidcClients:Clients:0:RedirectUris:0"] = callback;
+        policy["OidcClients:Clients:0:AllowedGroups:0"] = "everyone";
+        policy["OidcClients:Clients:0:ClientSecretHash"] = OidcClientSecrets.Hash("the-homeport-client-secret-for-tests-only-0123");
+        var factory = new PortalFactory(("Ship:Hosting:PublicUrl", issuer))
+        {
+            TestServices = services =>
+            {
+                services.AddSingleton<TimeProvider>(time);
+                services.AddHttpClient(EntraTokenClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => _server);
+            },
+        };
+        await using var portal = await PortalWithBroker.StartAsync(
+            portalTime: time, policy: policy, factory: factory,
+            brokerServices: services =>
+            {
+                services.AddSingleton<IEntraMetadata>(new EntraMetadata(_entra, time, NullLogger<EntraMetadata>.Instance));
+                services.AddSingleton<IOidcKeyStore>(new FakeOidcKeyStore());
+            });
+        portal.Directory.Replace(FakeDirectory.Josh with { ObjectGuid = Guid.NewGuid() });
+        _server.Certificate = portal.Factory.Services.GetRequiredService<EntraClientCertificate>().Create();
+        _server.ChangeClaims = claims => claims["auth_time"] = time.GetUtcNow().ToUnixTimeSeconds();
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+        var authorize = QueryHelpers.AddQueryString(OidcEndpoints.AuthorizePath, new Dictionary<string, string?>
+        {
+            ["response_type"] = "code", ["client_id"] = "homeport", ["redirect_uri"] = callback, ["scope"] = "openid", ["state"] = "s",
+            ["nonce"] = "n", ["code_challenge"] = new string('a', 43), ["code_challenge_method"] = "S256", ["max_age"] = "0",
+        });
+
+        using var first = await browser.GetAsync(new Uri(authorize, UriKind.Relative), ct);
+        var returnUrl = QueryHelpers.ParseQuery(first.Headers.Location!.OriginalString.Split('?', 2)[1])["returnUrl"].ToString();
+        var microsoft = await StartSignInAsync(browser, returnUrl, reauth: true);
+        using var signedIn = await CallbackAsync(browser, $"?code={_server.Authorize(microsoft)}&state={Query(microsoft)["state"]}");
+        Assert.Equal(returnUrl, signedIn.Headers.Location?.OriginalString);
+        time.Advance(TimeSpan.FromSeconds(secondsAway));
+        using var back = await browser.GetAsync(signedIn.Headers.Location, ct);
+
+        Assert.Equal(HttpStatusCode.OK, back.StatusCode);
+        Assert.Contains(code ? $"url={callback}?code=" : $"url={callback}?error=login_required&", await back.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
     }
 
     [Fact]

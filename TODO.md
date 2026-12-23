@@ -210,7 +210,10 @@ Beyond:
       required `AllowedGroups` or `everyone`, `GroupClaimFilter` with `groups`, one home portal), client secrets made by the
       broker and shown once (only the SHA-256 kept, other hashes refused), events 8410 to 8416. `oidc.idtoken.sign` builds and signs ID tokens itself from the
       broker's ticket and the registry, refusing any portal-supplied claim or header (8420 to 8422). Still to come: the
-      endpoints, the profile, email and group claims (S6, S7), and `OidcClients` in #343's never-framed Settings list
+      endpoints, the profile, email and group claims (S6, S7). S6 part 1: `/oidc/authorize` (PKCE S256, `prompt=none`
+      following the sign-in profile's renewal rules, `iss` in the response) and `/oidc/token` (client secret checked on the
+      broker in constant time, single-use 60 s codes, 5 min access tokens in portal memory), event 8423. Next: userinfo,
+      picture and sign-out, then the claims, and `OidcClients` in #343's never-framed Settings list
 - [~] Web hardening (#335): no GET changes anything. Starting Sign in with Microsoft and "I've saved them" after new
       recovery codes are form posts with antiforgery (loading the codes page only looks, so a framed load can't use them
       up), and the Entra certificate is made only by Settings' Create certificate. Over https the session, second-step,

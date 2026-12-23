@@ -13,6 +13,10 @@ namespace Ship.Broker.Core.Sessions;
 /// </param>
 /// <param name="ObjectGuid">The account's objectGUID when it signed in; null when unknown (an older ticket, or the lookup didn't say).</param>
 /// <param name="MfaAt">When the second factor was proven; null when none was (or Entra didn't say when).</param>
+/// <param name="FinishedAt">
+/// When a code from the authenticator app finished a sign-in whose first proof had just been made for it; null otherwise.
+/// Only the ID token's <c>auth_time</c> and <c>max_age</c> go by it (<see cref="AuthTime"/>).
+/// </param>
 public sealed record SessionTicket(
     string Sid,
     string SamAccountName,
@@ -22,10 +26,18 @@ public sealed record SessionTicket(
     DateTimeOffset? SignedInAt,
     IReadOnlyList<string> Amr,
     Guid? ObjectGuid = null,
-    DateTimeOffset? MfaAt = null)
+    DateTimeOffset? MfaAt = null,
+    DateTimeOffset? FinishedAt = null)
 {
     /// <summary>Whether a second factor was proven for this session.</summary>
     public bool HasMfa => Amr.Contains(Ship.Channel.AuthenticationMethodReferences.MultiFactor);
+
+    /// <summary>
+    /// When the whole sign-in finished, second step included, as apps are told it (<c>auth_time</c>). An old first proof (a
+    /// Microsoft single sign-on) stays old whatever follows it, and an unknown one stays unknown. SHIP's own recent sign-in
+    /// rules go by <see cref="SignedInAt"/>.
+    /// </summary>
+    public DateTimeOffset? AuthTime => SignedInAt is null ? null : FinishedAt ?? SignedInAt;
 
     /// <summary>
     /// Until when the session counts as a recent sign-in, for actions that need one: <see cref="SignedInAt"/> plus
