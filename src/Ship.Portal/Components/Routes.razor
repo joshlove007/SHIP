@@ -1,5 +1,5 @@
 <CascadingValue Value="new ThemeStart(DarkMode, ThemeChosen)" IsFixed="true">
-    <CascadingValue Value="new EmbedStart(Framed, ConsoleAllowed)" IsFixed="true">
+    <CascadingValue Value="new EmbedStart(Framed, ConsoleAllowed, AccountAllowed, AccountConsoleAllowed, HostOrigin)" IsFixed="true">
         <Router AppAssembly="typeof(Program).Assembly" NotFoundPage="typeof(Pages.NotFound)">
             <Found Context="routeData">
                 <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
@@ -26,7 +26,19 @@
     [Parameter]
     public bool Framed { get; set; }
 
-    /// <summary>True when the frame was opened on a console page the browser only shows to hosts allowed it.</summary>
+    /// <summary>True when the frame's page is one the browser only shows to hosts allowed the console.</summary>
     [Parameter]
     public bool ConsoleAllowed { get; set; }
+
+    /// <summary>True when the browser only shows the frame's page to hosts allowed the account and password pages.</summary>
+    [Parameter]
+    public bool AccountAllowed { get; set; }
+
+    /// <summary>True when the browser only shows the frame's page to hosts allowed both the console and the account pages.</summary>
+    [Parameter]
+    public bool AccountConsoleAllowed { get; set; }
+
+    /// <summary>The one host that can show the frame's page, when only one can (for the audit trail).</summary>
+    [Parameter]
+    public string? HostOrigin { get; set; }
 }

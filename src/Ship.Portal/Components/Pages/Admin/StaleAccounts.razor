@@ -12,8 +12,7 @@
     </ChildContent>
     <Actions>
         <MudButton Href="/settings/Cleanup" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Tune">Cleanup settings</MudButton>
-        <MudButton Href="@HygieneEndpoints.StaleUrl(Filter, HygieneEndpoints.StaleExportPath)" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
-                   Disabled="@(Result is null || _loading)" UserAttributes="@(new Dictionary<string, object?> { ["download"] = string.Empty })">Export CSV</MudButton>
+        <DownloadButton Url="@HygieneEndpoints.StaleUrl(Filter, HygieneEndpoints.StaleExportPath)" Disabled="@(Result is null || _loading)">Export CSV</DownloadButton>
     </Actions>
 </ShipPageHeader>
 
@@ -414,7 +413,7 @@ else
 
     private async Task ActAsync()
     {
-        if (Busy || Result is not { } result || _selected.Count == 0 || !await EnsureRecentSignInAsync(required: true))
+        if (Busy || Result is not { } result || _selected.Count == 0 || await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(required: true))
         {
             return;
         }

@@ -7,6 +7,9 @@
 @inject SessionActivity Activity
 @inject ISnackbar Snackbar
 @inject TimeProvider Time
+@inject FramedAuditor FramedAudit
+@inject FramedStepUp StepUp
+@inject IDialogService Dialogs
 
 <MudPaper Class="pa-6 ship-card" Outlined="true" id="questions">
     <div class="ship-card-header">
@@ -70,7 +73,7 @@
             }
             <div class="ship-form-actions">
                 <MudButton Variant="Variant.Text" OnClick="CancelEditing" Disabled="_saving">Cancel</MudButton>
-                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving">
+                <MudButton data-guard="questions" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving">
                     @if (_saving)
                     {
                         <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
@@ -116,6 +119,9 @@
 </MudPaper>
 
 @code {
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
     private const string CustomChoice = "\u0001custom";
 
     [Parameter, EditorRequired]
@@ -246,6 +252,12 @@
             return;
         }
 
+        // Inside a home portal's frame, a code from the authenticator app too (saving needs a recent sign-in).
+        if (!await StepUp.ConfirmAsync(User, Embed, Dialogs))
+        {
+            return;
+        }
+
         _saving = true;
         _error = null;
         try
@@ -257,6 +269,7 @@
                 _editing = false;
                 _drafts = [];
                 await StatusChanged.InvokeAsync(saved);
+                FramedAudit.Record(Embed, User, "saved their security questions");
                 Snackbar.Add("Your security questions were saved.", Severity.Success);
                 return;
             }

@@ -32,26 +32,26 @@ else
         </Sub>
         <Badges><UserStatusChips Summary="user.Summary" Details="user" AuthenticatorLost="@AuthenticatorLost(user)" /></Badges>
         <Actions>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockReset"
+            <MudButton data-guard="reset" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockReset"
                        Disabled="@(!CanAct || _busy)" OnClick="ResetPasswordAsync">Reset password</MudButton>
             @if (user.Summary.Enabled)
             {
-                <MudButton Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Block"
+                <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Block"
                            Disabled="@(!CanAct || _busy)" OnClick="() => SetEnabledAsync(false)">Disable</MudButton>
             }
             else
             {
-                <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.CheckCircle"
+                <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.CheckCircle"
                            Disabled="@(!CanAct || _busy)" OnClick="() => SetEnabledAsync(true)">Enable</MudButton>
             }
             @if (user.SecurityQuestionsSet == true)
             {
-                <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Quiz"
+                <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Quiz"
                            Disabled="@(!CanAct || _busy)" OnClick="ClearQuestionsAsync">Clear security questions</MudButton>
             }
             @if (user.AuthenticatorSet == true || AuthenticatorLost(user))
             {
-                <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Autorenew"
+                <MudButton data-guard="authenticator" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Autorenew"
                            Disabled="@(!CanAct || _busy)" OnClick="ResetAuthenticatorAsync">Reset authenticator app</MudButton>
             }
             <LifecycleMenu Target="AsObject(user)" User="user" IsCritical="user.IsCritical" Disabled="_busy" OnChanged="ReloadAsync" />
@@ -86,9 +86,9 @@ else
                         </dd>
                     </dl>
                     <div class="ship-lockout-actions mt-2">
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockOpen"
+                        <MudButton data-guard="account" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockOpen"
                                    Disabled="@(!CanAct || _busy)" OnClick="UnlockAsync">Unlock</MudButton>
-                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockReset"
+                        <MudButton data-guard="reset" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockReset"
                                    Disabled="@(!CanAct || _busy)" OnClick="ResetPasswordAsync">Reset and unlock…</MudButton>
                         @if (ObjectsOffered)
                         {
@@ -242,7 +242,7 @@ else
                                 <MudText Typo="Typo.h6" HtmlTag="h2">SHIP sessions</MudText>
                                 @if (UserSessions.Count > 0)
                                 {
-                                    <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Logout"
+                                    <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Error" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Logout"
                                                Disabled="@(!CanAct || _busy)" OnClick="SignOutSessionsAsync">Sign out all sessions</MudButton>
                                 }
                             </div>
@@ -411,17 +411,17 @@ else
     private async Task SignOutSessionsAsync()
     {
         if (User is not { } user || !await EnsureRecentSignInAsync(required: user.Summary.IsProtected) ||
-            await Dialogs.ShowMessageBoxAsync(
+            !await GuardedConfirmDialog.AskAsync(Dialogs,
                 "Sign out all sessions?",
                 string.Equals(user.Summary.Sid, _ownSid, StringComparison.OrdinalIgnoreCase)
                     ? "You'll be signed out of SHIP on every device, this one too, and will need to sign in again. Your password doesn't change."
                     : $"{user.Summary.DisplayName} will be signed out of SHIP on every device and will need to sign in again. Their password doesn't change.",
-                yesText: "Sign out all sessions", cancelText: "Cancel") != true)
+                "Sign out all sessions", "account") || !await ConfirmAgainAsync(stepUp: user.Summary.IsProtected))
         {
             return;
         }
 
-        await RunAsync(user.Summary.Id, principal => Admin.SignOutSessionsAsync(principal, user.Summary.Id, CancellationToken.None),
+        await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.SignOutSessionsAsync(principal, user.Summary.Id, CancellationToken.None), $"signed {user.Summary.SamAccountName} out of SHIP everywhere"),
             $"{user.Summary.DisplayName} is signed out of SHIP everywhere.");
     }
 
@@ -581,15 +581,15 @@ else
     private async Task ClearQuestionsAsync()
     {
         if (User is not { } user || !await EnsureRecentSignInAsync(required: true) ||
-            await Dialogs.ShowMessageBoxAsync(
+            !await GuardedConfirmDialog.AskAsync(Dialogs,
                 "Clear security questions?",
                 $"{user.Summary.DisplayName}'s security answers will be deleted. They won't be able to reset a forgotten password with security questions until they set them up again in My profile.",
-                yesText: "Clear", cancelText: "Cancel") != true)
+                "Clear", "account") || !await ConfirmAgainAsync(stepUp: true))
         {
             return;
         }
 
-        await RunAsync(user.Summary.Id, principal => Admin.ClearQuestionsAsync(principal, user.Summary.Id, CancellationToken.None),
+        await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.ClearQuestionsAsync(principal, user.Summary.Id, CancellationToken.None), $"cleared the security questions of {user.Summary.SamAccountName}"),
             $"{user.Summary.DisplayName}'s security questions were cleared.");
     }
 
@@ -598,15 +598,15 @@ else
     private async Task ResetAuthenticatorAsync()
     {
         if (User is not { } user || !await EnsureRecentSignInAsync(required: true) ||
-            await Dialogs.ShowMessageBoxAsync(
+            !await GuardedConfirmDialog.AskAsync(Dialogs,
                 "Reset authenticator app?",
                 $"{user.Summary.DisplayName}'s authenticator app and recovery codes will be removed, for example after a lost phone. They set up a new one in My profile, or while signing in if your organization requires one.",
-                yesText: "Reset", cancelText: "Cancel") != true)
+                "Reset", "authenticator") || !await ConfirmAgainAsync(stepUp: true))
         {
             return;
         }
 
-        await RunAsync(user.Summary.Id, principal => Admin.ResetAuthenticatorAsync(principal, user.Summary.Id, CancellationToken.None),
+        await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.ResetAuthenticatorAsync(principal, user.Summary.Id, CancellationToken.None), $"reset the authenticator app of {user.Summary.SamAccountName}"),
             $"{user.Summary.DisplayName}'s authenticator app was reset.");
     }
 

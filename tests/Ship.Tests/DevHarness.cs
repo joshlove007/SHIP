@@ -186,8 +186,14 @@ public class DevHarness
                 policy[$"Dock:Hosts:0:Capabilities:{i}"] = token;
             }
 
+            foreach (var (name, i) in Ship.Core.Dock.DockProtocol.SurfaceNames.All.Select((name, i) => (name, i)))
+            {
+                policy[$"Dock:Hosts:0:Surfaces:{i}"] = name;
+            }
+
             policy["Dock:Hosts:0:Search"] = "PagesAndDirectory";
             policy["Dock:Hosts:0:AllowConsole"] = "true";
+            policy["Dock:Hosts:0:AccountPages"] = "true";
         }
 
         using var push = new FakePush

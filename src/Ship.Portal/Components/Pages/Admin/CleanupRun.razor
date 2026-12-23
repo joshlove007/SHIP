@@ -10,8 +10,7 @@
         for review with the same checks as any bulk change.
     </ChildContent>
     <Actions>
-        <MudButton Href="@HygieneEndpoints.RunExportUrl(Id)" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
-                   Disabled="@(Run is null)" UserAttributes="@(new Dictionary<string, object?> { ["download"] = string.Empty })">Export CSV</MudButton>
+        <DownloadButton Url="@HygieneEndpoints.RunExportUrl(Id)" Disabled="@(Run is null)">Export CSV</DownloadButton>
     </Actions>
 </ShipPageHeader>
 
@@ -210,7 +209,7 @@ else
 
     private async Task ActAsync()
     {
-        if (_acting || _selected.Count == 0 || Run is not { } current || !await EnsureRecentSignInAsync(required: true))
+        if (_acting || _selected.Count == 0 || Run is not { } current || await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(required: true))
         {
             return;
         }

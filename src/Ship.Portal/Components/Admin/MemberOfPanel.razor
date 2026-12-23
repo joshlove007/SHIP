@@ -9,7 +9,7 @@
     @if (CanChange)
     {
         <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.GroupAdd" Disabled="@(_busy || _details is null)" OnClick="AddAsync">Add to groups</MudButton>
-        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.GroupRemove" Disabled="@(_busy || _selected.Count == 0)"
+        <MudButton data-guard="admin" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.GroupRemove" Disabled="@(_busy || _selected.Count == 0)"
                    OnClick="RemoveAsync">@(_selected.Count > 0 ? $"Remove from {_selected.Count}" : "Remove")</MudButton>
     }
 </div>
@@ -140,7 +140,7 @@
         var current = _details?.MemberOf.Select(link => link.Id).OfType<Guid>().ToHashSet() ?? [];
         current.Add(TargetId);
         var picked = await PickAsync($"Add {TargetName} to groups", "Add", [AdminObjectFilter.Group], multiple: true, exclude: current);
-        if (picked.Count == 0 || !await EnsureRecentSignInAsync(IsProtected || picked.Any(group => group.IsProtected)))
+        if (picked.Count == 0 || !await EnsureRecentSignInAsync(IsProtected || picked.Any(group => group.IsProtected)) || !await ConfirmAgainAsync(stepUp: false))
         {
             return;
         }
@@ -158,8 +158,8 @@
         }
 
         var names = removing.Count == 1 ? removing[0].Name : $"{removing.Count} groups";
-        if (await Dialogs.ShowMessageBoxAsync("Remove from groups?", $"{TargetName} will be removed from {names}.", yesText: "Remove", cancelText: "Cancel") != true ||
-            !await EnsureRecentSignInAsync(IsProtected))
+        if (!await GuardedConfirmDialog.AskAsync(Dialogs, "Remove from groups?", $"{TargetName} will be removed from {names}.", "Remove", "admin") ||
+            !await EnsureRecentSignInAsync(IsProtected) || !await ConfirmAgainAsync(stepUp: true))
         {
             return;
         }

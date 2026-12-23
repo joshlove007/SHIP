@@ -1,0 +1,31 @@
+@inject SignInRedirect Redirect
+@inject BrandingStore Branding
+
+@* Dock A18: when the home portal says someone else is signed in there, the page shows this instead (dock-ship.js sets
+   html[data-ship-other-person]; hidden otherwise). Only for a session whose ticket carries its objectGUID. *@
+<AuthorizeView>
+    <Authorized>
+        @if (ShipClaims.DockPersonOf(context.User) is not null)
+        {
+            <section class="ship-other-person" aria-labelledby="ship-other-person-title">
+                <MudText Typo="Typo.h4" id="ship-other-person-title" Class="mb-2">You're signed in to @Branding.Current.SiteName as @ShipClaims.DisplayNameOf(context.User)</MudText>
+                <MudText Class="mb-4">That isn't the person signed in to this portal. Switch account to use @Branding.Current.SiteName as yourself here.</MudText>
+                <form method="post" action="/auth/signout" class="ship-inline-form">
+                    <AntiforgeryToken />
+                    <input type="hidden" name="@SignInRedirect.FormField" value="@Redirect.PageId" />
+                    @if (SurfacePath is { } surface)
+                    {
+                        <input type="hidden" name="@ShipAuthentication.SurfaceReturnField" value="@surface" />
+                    }
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary">Switch account</MudButton>
+                </form>
+            </section>
+        }
+    </Authorized>
+</AuthorizeView>
+
+@code {
+    /// <summary>On a Dock surface: its path, so Switch account comes back to it and signs in from there.</summary>
+    [Parameter]
+    public string? SurfacePath { get; set; }
+}

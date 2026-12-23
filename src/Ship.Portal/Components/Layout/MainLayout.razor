@@ -4,6 +4,9 @@
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
 @inject SignInRedirect Redirect
+@inject FrameHost FrameHost
+@inject FrameAncestors Ancestors
+@inject DockHosts DockHosts
 
 @* The device's setting is followed only while the theme is System (nobody chose light or dark in the theme menu). *@
 <MudThemeProvider @ref="_themeProvider" Theme="ShipTheme.For(_branding.AccentColor)" IsDarkMode="_isDarkMode" IsDarkModeChanged="OnSystemDarkModeChangedAsync"
@@ -85,17 +88,24 @@
     }
     <MudMainContent>
         <main id="main" tabindex="-1">
-            <MudContainer MaxWidth="MaxWidth.Large" Class="py-8">
+            <MudContainer MaxWidth="MaxWidth.Large" Class="py-8 ship-main-container">
+                @if (Framed)
+                {
+                    <FramedOtherPerson />
+                }
                 @switch (FramedView)
                 {
                     case FramedPage.TopLevelOnly:
                         <FramedNotice CurrentPath="@CurrentPath" />
                         break;
                     case FramedPage.ConsoleCheck:
-                        <FramedNotice CurrentPath="@CurrentPath" ConsoleCheck="true" />
+                        <FramedNotice CurrentPath="@CurrentPath" Check="@FramedNotice.ConsoleCheck" Wait="FrameHost.Console && FrameHost.AccountPages" />
+                        break;
+                    case FramedPage.AccountConsoleCheck:
+                        <FramedNotice CurrentPath="@CurrentPath" Check="@FramedNotice.AccountConsoleCheck" Wait="FrameHost.AccountConsole" />
                         break;
                     case FramedPage.Password:
-                        <FramedPopupLauncher CurrentPath="@CurrentPath" />
+                        <FramedPopupLauncher CurrentPath="@CurrentPath" Wait="FrameHost.AccountPages" />
                         break;
                     default:
                         @Body
@@ -152,16 +162,19 @@
 
     private bool Framed => Embed?.Framed == true;
 
-    private enum FramedPage
+    internal enum FramedPage
     {
         Shown,
         TopLevelOnly,
         ConsoleCheck,
+        AccountConsoleCheck,
         Password,
     }
 
-    // In a frame: pages that always open in SHIP's own window (Settings, delegation...), console pages this frame hasn't been
-    // cleared for (the browser checks who the host is: FramedNotice), and pages that take a password (they open in a popup).
+    // In a frame, for a page reached inside the live page (no new load, so the CSP it was loaded with still applies): pages
+    // that always open in SHIP's own window (trust settings, delegation...), and pages this frame's CSP doesn't guarantee the
+    // host may show. Those offer SHIP's own window, and frame.js loads them again at once when the host is allowed them (the
+    // browser then checks that against the CSP). Pages that take a password otherwise open in a popup.
     private FramedPage FramedView
     {
         get
@@ -171,13 +184,39 @@
                 return FramedPage.Shown;
             }
 
-            var path = "/" + NavPath;
-            return FramePaths.IsTopLevelOnly(path) ? FramedPage.TopLevelOnly
-                : FramePaths.IsConsole(path) && Embed?.ConsoleAllowed != true ? FramedPage.ConsoleCheck
-                : FramePaths.TakesPassword(path) ? FramedPage.Password
-                : FramedPage.Shown;
+            return FramedViewOf("/" + NavPath, Still(Embed, Ancestors, FrameHost.Origin));
         }
     }
+
+    // What the frame's CSP let in when the page loaded, as far as the pairings still allow it: a host that lost the console or
+    // the account pages since loses them in pages already open too. That needs to know which host it is (the CSP named one,
+    // or its welcome did); until then the account pages count as not allowed, and the console as long as any host has it.
+    internal static EmbedStart? Still(EmbedStart? embed, FrameAncestors ancestors, string? knownHost)
+    {
+        if (embed is not { Framed: true } framed)
+        {
+            return embed;
+        }
+
+        var host = framed.HostOrigin ?? knownHost;
+        bool Allowed(IReadOnlyList<string> now, bool needsHost) =>
+            host is { } origin ? now.Contains(origin, StringComparer.Ordinal) : !needsHost && now.Count > 0;
+        return framed with
+        {
+            ConsoleAllowed = framed.ConsoleAllowed && Allowed(ancestors.ConsoleOrigins, needsHost: false),
+            AccountAllowed = framed.AccountAllowed && Allowed(ancestors.AccountOrigins, needsHost: true),
+            AccountConsoleAllowed = framed.AccountConsoleAllowed && Allowed(ancestors.AccountConsoleOrigins, needsHost: true),
+        };
+    }
+
+    internal static FramedPage FramedViewOf(string path, EmbedStart? embed) => FramePaths.ClassOf(path) switch
+    {
+        FrameClass.Never or FrameClass.TopLevel => FramedPage.TopLevelOnly,
+        FrameClass.Console when embed?.ConsoleAllowed != true => FramedPage.ConsoleCheck,
+        FrameClass.AccountConsole when embed?.AccountConsoleAllowed != true => FramedPage.AccountConsoleCheck,
+        FrameClass.Account when embed?.AccountAllowed != true => FramedPage.Password,
+        _ => FramedPage.Shown,
+    };
 
     private string CurrentPath => "/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('#')[0];
 
@@ -192,7 +231,14 @@
         _branding = Branding.Current;
         Branding.Changed += OnBrandingChanged;
         Navigation.LocationChanged += OnLocationChanged;
+        FrameHost.Start(Embed);
+        FrameHost.Changed += OnFrameHostChanged;
+        DockHosts.Changed += OnFrameHostChanged;
     }
+
+    // A Dock welcome named the host, or the pairings changed: what this frame may show is decided again (a host that lost
+    // the console or the account pages loses them in this page at once).
+    private void OnFrameHostChanged() => _ = InvokeAsync(StateHasChanged);
 
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => _ = InvokeAsync(StateHasChanged);
 
@@ -207,6 +253,8 @@
     {
         Branding.Changed -= OnBrandingChanged;
         Navigation.LocationChanged -= OnLocationChanged;
+        FrameHost.Changed -= OnFrameHostChanged;
+        DockHosts.Changed -= OnFrameHostChanged;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

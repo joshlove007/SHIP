@@ -1,28 +1,44 @@
-@* In a frame, instead of a page that always opens in SHIP's own window (Settings, delegation, BitLocker key search), or a
-   console page this frame hasn't been cleared for: a short note and "Open in a new tab". For a console page, frame.js
-   reloads it at once when the host is one allowed the console (the browser then checks that again through the CSP). *@
+@* In a frame, instead of a page that always opens in SHIP's own window (trust settings, delegation, BitLocker key search), or
+   a page this frame hasn't been cleared for (the admin console, or the pages that set someone else's password and most of
+   Settings): a short note and "Open in a new tab". For a page it may be cleared for, frame.js loads it again at once when the
+   host is one allowed it (the browser then checks that again through the CSP). *@
 
+<div class="@(Check is null ? null : Wait ? "ship-frame-decide ship-frame-wait" : "ship-frame-decide")">
 <AuthShell Title="This page opens in its own window">
     <Subtitle>
-        @(ConsoleCheck
+        @(Check is not null
             ? "This part of SHIP isn't shown inside this portal. Open it in its own tab instead."
             : "For your security, this part of SHIP only works in its own window, where you can see its address.")
     </Subtitle>
     <ChildContent>
         <a class="ship-auth-button ship-framed-open" href="@CurrentPath" target="_blank" rel="noopener">Open in a new tab</a>
-        @if (ConsoleCheck)
+        @if (Check is not null)
         {
-            <span hidden data-ship-console-check></span>
+            <span hidden data-ship-frame-check="@Check" data-ship-frame-page="@CurrentPath"></span>
         }
     </ChildContent>
 </AuthShell>
+</div>
 
 @code {
+    /// <summary>A console page: frame.js reloads it for a host allowed the console.</summary>
+    public const string ConsoleCheck = "console";
+
+    /// <summary>A page for hosts allowed both the console and the account pages.</summary>
+    public const string AccountConsoleCheck = "account-console";
+
+    /// <summary>A page that takes a password, for hosts allowed the account pages.</summary>
+    public const string AccountCheck = "account";
+
     /// <summary>This page's address (path and query).</summary>
     [Parameter, EditorRequired]
     public string CurrentPath { get; set; } = "/";
 
-    /// <summary>A console page: frame.js may find the host is allowed it after all.</summary>
+    /// <summary>What the host must be allowed for frame.js to load the page here after all; null for a page that never shows in a frame.</summary>
     [Parameter]
-    public bool ConsoleCheck { get; set; }
+    public string? Check { get; set; }
+
+    /// <summary>The host is known to be allowed the page: frame.js loads it again at once, so this only shows if that fails.</summary>
+    [Parameter]
+    public bool Wait { get; set; }
 }

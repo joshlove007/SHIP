@@ -16,6 +16,25 @@ public interface IAdminDirectory
     /// <summary>The user's details as <paramref name="admin"/> can read them, or null when there's no such user (or it's hidden).</summary>
     Task<AdminUserDetails?> GetUserAsync(DirectoryAccount admin, AdminTarget target, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The users among <paramref name="ids"/> (objectGUIDs) that <paramref name="reader"/> can read, in any order; the others are
+    /// left out. Active Directory reads them in one search, as the reader (S4U); the default reads them one by one.
+    /// </summary>
+    async Task<IReadOnlyList<AdminUserDetails>> GetUsersAsync(DirectoryAccount reader, IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var found = new List<AdminUserDetails>();
+        foreach (var id in ids.Distinct())
+        {
+            if (await GetUserAsync(reader, AdminTarget.FromGuid(id), cancellationToken) is { } user && user.Summary.Id == id)
+            {
+                found.Add(user);
+            }
+        }
+
+        return found;
+    }
+
     Task<AdminChangeOutcome> ResetPasswordAsync(
         DirectoryAccount admin, Guid user, string newPassword, bool mustChangeAtNextSignIn, bool unlock, CancellationToken cancellationToken);
 

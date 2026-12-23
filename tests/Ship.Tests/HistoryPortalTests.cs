@@ -32,7 +32,7 @@ public class HistoryPortalTests
 
         Assert.Contains("href=\"/admin/activity\"", page, StringComparison.Ordinal);
         Assert.Contains("Sign-in succeeded for josh.lovelace.", page, StringComparison.Ordinal);
-        Assert.Contains("href=\"/admin/activity/export?feature=signin&amp;actor=josh\"", page, StringComparison.Ordinal);
+        Assert.Contains("<form method=\"post\" action=\"/admin/activity/export?feature=signin&amp;actor=josh\"", page, StringComparison.Ordinal);
         Assert.Contains("Nothing SHIP did matches these filters.", nothing, StringComparison.Ordinal);
         Assert.Contains("This address has filters SHIP", invalid, StringComparison.Ordinal);
         Assert.Contains("This address has filters SHIP", farAway, StringComparison.Ordinal);
@@ -53,9 +53,9 @@ public class HistoryPortalTests
         using var browser = await SignInAsync(portal);
         var ct = TestContext.Current.CancellationToken;
 
-        using var response = await browser.GetAsync(new Uri("/admin/activity/export?outcome=refused", UriKind.Relative), ct);
+        using var response = await PortalWithBroker.PostDownloadAsync(browser, "/admin/activity/export?outcome=refused");
         var csv = await response.Content.ReadAsStringAsync(ct);
-        using var invalid = await browser.GetAsync(new Uri("/admin/activity/export?filter=(objectClass=*)", UriKind.Relative), ct);
+        using var invalid = await PortalWithBroker.PostDownloadAsync(browser, "/admin/activity/export?filter=(objectClass=*)");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("text/csv", response.Content.Headers.ContentType?.MediaType);
@@ -64,7 +64,27 @@ public class HistoryPortalTests
         Assert.Contains("\"4002\",\"Self-registration\",\"Refused or warned\",\"'=cmd|' /C calc'!A0\"", csv, StringComparison.Ordinal);
         Assert.Contains("\"'=HYPERLINK(\"\"http://evil\"\") refused.\"", csv, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
-        Assert.Contains(log.Records, record => record.EventId == 7501);
+        Assert.Single(log.Records, record => record.EventId == 7501);
+    }
+
+    [Fact]
+    public async Task Opening_a_download_address_or_posting_without_antiforgery_downloads_and_records_nothing()
+    {
+        // Another page can make a signed-in admin's browser GET any address (an image, a frame) or post a form to it.
+        var log = new FakeAuditLog(TimeProvider.System);
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy, brokerServices: log.Register);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+
+        using var opened = await browser.GetAsync(new Uri("/admin/activity/export?outcome=refused", UriKind.Relative), ct);
+        using var forged = await PortalWithBroker.PostDownloadAsync(browser, "/admin/activity/export?outcome=refused", token: string.Empty);
+        using var posted = await PortalWithBroker.PostDownloadAsync(browser, "/admin/activity/export?outcome=refused");
+
+        Assert.NotEqual("text/csv", opened.Content.Headers.ContentType?.MediaType);
+        Assert.False(opened.IsSuccessStatusCode && opened.Content.Headers.ContentDisposition is not null);
+        Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
+        Assert.Single(log.Records, record => record.EventId == 7501);
     }
 
     [Fact]

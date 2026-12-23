@@ -57,7 +57,7 @@ internal static class SecurityHeaders
     /// </summary>
     internal static bool IsSharedWithSameSite(string path) =>
         path.Equals(Ship.Core.Dock.DockProtocol.ManifestPath, StringComparison.OrdinalIgnoreCase) ||
-        path.StartsWith("/dock/", StringComparison.OrdinalIgnoreCase) ||
+        (path.StartsWith("/dock/", StringComparison.OrdinalIgnoreCase) && !path.StartsWith(DockRoutes.SurfacePrefix, StringComparison.OrdinalIgnoreCase)) ||
         path.Equals("/ship-logo.svg", StringComparison.OrdinalIgnoreCase) ||
         path.Equals(Settings.BrandingEndpoints.LogoPath, StringComparison.OrdinalIgnoreCase) ||
         path.StartsWith("/icons/", StringComparison.OrdinalIgnoreCase);
@@ -74,21 +74,25 @@ internal static class SecurityHeaders
         {
             var path = context.Request.Path.Value ?? "/";
             // A page a portal frames needs the current list of paired hosts, or the browser refuses it. So does a host's
-            // credential-free check of "/" (Dock §10: no Sec-Fetch-Dest), which ends on the sign-in button page.
-            var hostCheck = !context.Request.Headers.ContainsKey("Sec-Fetch-Dest") &&
-                (path == "/" || path.Equals(DockRoutes.LauncherPath, StringComparison.OrdinalIgnoreCase));
-            if (hostCheck)
+            // credential-free check of "/" (Dock §10: no Sec-Fetch-Dest), which ends on the sign-in button page. A
+            // surface probe may also omit fetch headers and needs its own grants, not a redirect to a different CSP.
+            var hostCheck = DockRoutes.SurfaceOf(path) is not null ||
+                (!context.Request.Headers.ContainsKey("Sec-Fetch-Dest") &&
+                 (path == "/" || path.Equals(DockRoutes.LauncherPath, StringComparison.OrdinalIgnoreCase)));
+            if (hostCheck || FramePaths.IsNested(context.Request))
             {
                 await ancestors.EnsureFreshAsync(context.RequestAborted);
             }
 
+            var decision = ancestors.DecideFor(context.Request);
+            context.Items[typeof(FrameDecision)] = decision;
             if (FramePaths.IsNested(context.Request))
             {
-                await ancestors.EnsureFreshAsync(context.RequestAborted);
-
-                // A page that takes a password is never framed (it would be refused): a frame gets the button that opens it
-                // in SHIP's own window instead.
-                if (HttpMethods.IsGet(context.Request.Method) && ancestors.AllowsFraming && FramePaths.TakesPassword(path))
+                // A page that takes a password shows in a frame only for a host allowed the account and password pages, and
+                // only once the frame said which host it's in (so its CSP names that host alone). Any other frame gets the
+                // button that opens it in SHIP's own window; frame.js comes back here at once when the host is allowed.
+                if (HttpMethods.IsGet(context.Request.Method) && ancestors.AllowsFraming && FramePaths.TakesPassword(path) &&
+                    !(decision.Hinted && decision.AccountAllowed))
                 {
                     var page = path + context.Request.QueryString.Value;
                     context.Response.Redirect($"{DockRoutes.LauncherPath}?{DockRoutes.LauncherPageParameter}={Uri.EscapeDataString(page)}");
@@ -105,7 +109,7 @@ internal static class SecurityHeaders
             }
 
             var headers = context.Response.Headers;
-            var csp = ancestors.ContentSecurityPolicyFor(path);
+            var csp = decision.ContentSecurityPolicy;
             // The approval page's form answers with a 303 to the host, and browsers hold redirects after a form post to
             // form-action too, so that one (already checked) origin is added there.
             if (path.StartsWith(DockRoutes.PairingPath, StringComparison.OrdinalIgnoreCase) &&

@@ -87,6 +87,31 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
         return WebUtility.HtmlDecode(TokenValue().Match(input).Groups[1].Value);
     }
 
+    /// <summary>
+    /// Downloads like an Export button: a form post to <paramref name="url"/> with the antiforgery token of a page this browser
+    /// loaded (or <paramref name="token"/>; an empty one leaves it out).
+    /// </summary>
+    public static async Task<HttpResponseMessage> PostDownloadAsync(HttpClient browser, string url, string? token = null)
+    {
+        token ??= AntiforgeryToken(await browser.GetStringAsync(new Uri("/me", UriKind.Relative)));
+        var fields = new Dictionary<string, string>();
+        if (token.Length > 0)
+        {
+            fields["__RequestVerificationToken"] = token;
+        }
+
+        using var content = new FormUrlEncodedContent(fields);
+        return await browser.PostAsync(new Uri(url, UriKind.Relative), content);
+    }
+
+    /// <summary><see cref="PostDownloadAsync"/>, for a download that must work: its text.</summary>
+    public static async Task<string> DownloadStringAsync(HttpClient browser, string url)
+    {
+        using var response = await PostDownloadAsync(browser, url);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsStringAsync();
+    }
+
     public async ValueTask DisposeAsync()
     {
         _brokerSocket.Abort();
@@ -196,6 +221,28 @@ public partial class SignInTests
         Assert.Equal(page, signedOutFrom);
         using var profile = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
         Assert.Equal(HttpStatusCode.Redirect, profile.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/dock/surface/account-security", "/dock/surface/account-security")]
+    [InlineData("/me", "/signin")]
+    [InlineData("//evil.example/dock/surface/account-security", "/signin")]
+    public async Task Switch_account_on_a_Dock_surface_signs_out_back_to_that_surface_only(string surface, string expected)
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        var home = await browser.GetStringAsync(new Uri("/", UriKind.Relative), ct);
+        using var content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(home),
+            [Ship.Portal.Auth.ShipAuthentication.SurfaceReturnField] = surface,
+        });
+
+        using var signOut = await browser.PostAsync(new Uri("/auth/signout", UriKind.Relative), content, ct);
+
+        Assert.Equal(expected, signOut.Headers.Location?.OriginalString);
     }
 
     [Theory]
@@ -370,7 +417,8 @@ public partial class SignInTests
         using var photo = await browser.GetAsync(new Uri("/me/photo", UriKind.Relative), ct);
 
         Assert.Contains("src=\"/me/photo\"", page, StringComparison.Ordinal);
-        Assert.True(page.Length < 40_000, $"page is {page.Length} characters");
+        // The photo alone would add over 53,000 characters.
+        Assert.True(page.Length < 45_000, $"page is {page.Length} characters");
         Assert.Equal("image/png", photo.Content.Headers.ContentType?.MediaType);
         Assert.Equal(40_000, (await photo.Content.ReadAsByteArrayAsync(ct)).Length);
         Assert.True(photo.Headers.CacheControl?.NoStore, "a shared URL must not be cached across users");

@@ -68,18 +68,44 @@ public class ShipScriptTests
     }
 
     [Fact]
-    public void A_download_clicks_a_temporary_link_instead_of_leaving_the_page()
+    public void A_download_posts_the_antiforgery_token_and_saves_the_file_without_leaving_the_page()
     {
         RunInNode(Page + """
-            context.window.ship.download('/admin/queries/export?link=abc');
-            const [link] = document.body.children;
-            assert.strictEqual(link.tag, 'a');
-            assert.strictEqual(link.href, '/admin/queries/export?link=abc');
-            assert.strictEqual(link.download, '');
-            assert.ok(link.clicked);
-            assert.ok(link.removed);
-            assert.strictEqual(window.location, undefined);
-            """);
+            const fetched = [];
+            context.FormData = class { constructor() { this.fields = []; } append(name, value) { this.fields.push(`${name}=${value}`); } };
+            context.URL = { createObjectURL: (blob) => `blob:${blob}`, revokeObjectURL: () => {} };
+            let answer;
+            context.fetch = async (url, options) => { fetched.push({ url, options }); return answer; };
+            const reply = (fields) => ({ ok: true, status: 200, type: 'basic', headers: { get: () => null }, blob: async () => 'file', text: async () => '', ...fields });
+            (async () => {
+              answer = reply({ headers: { get: (name) => name === 'Content-Disposition' ? "attachment; filename=users.csv; filename*=UTF-8''users-%C3%A9.csv" : null } });
+              const saved = await context.window.ship.download('/admin/queries/export?link=abc', '__RequestVerificationToken', 'token-1');
+              assert.ok(saved.ok);
+              assert.strictEqual(fetched[0].url, '/admin/queries/export?link=abc');
+              assert.strictEqual(fetched[0].options.method, 'POST');
+              assert.strictEqual(fetched[0].options.redirect, 'manual', 'the sign-in page is never saved as the file');
+              assert.strictEqual(fetched[0].options.body.fields.join('&'), '__RequestVerificationToken=token-1');
+              const [link] = document.body.children;
+              assert.strictEqual(link.href, 'blob:file');
+              assert.strictEqual(link.download, 'users-\u00e9.csv');
+              assert.ok(link.clicked && link.removed);
+
+              answer = reply({ ok: false, status: 404, text: async () => 'That download link has expired.\n' });
+              const expired = await context.window.ship.download('/admin/export?link=old', '__RequestVerificationToken', 'token-1');
+              assert.strictEqual(`${expired.ok} ${expired.status} ${expired.message}`, 'false 404 That download link has expired.');
+
+              answer = reply({ ok: false, status: 0, type: 'opaqueredirect' });
+              const signedOut = await context.window.ship.download('/admin/export?link=x', '__RequestVerificationToken', 'token-1');
+              assert.strictEqual(`${signedOut.ok} ${signedOut.status}`, 'false 401');
+
+              answer = reply({ blob: async () => { throw new Error('cut off'); } });
+              const cut = await context.window.ship.download('/admin/export?link=x', '__RequestVerificationToken', 'token-1');
+              assert.ok(!cut.ok && cut.message.includes('cut off'));
+              assert.strictEqual(document.body.children.length, 1, 'nothing saved for a failed download');
+              assert.strictEqual(window.location, undefined);
+              console.log('passed');
+            })().catch((error) => { console.error(error); process.exit(1); });
+            """, reportsItself: true);
     }
 
     [Fact]

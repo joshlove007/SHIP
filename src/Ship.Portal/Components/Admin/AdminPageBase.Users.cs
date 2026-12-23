@@ -25,15 +25,25 @@ public abstract partial class AdminPageBase
         }
 
         var (title, message, yes) = UserCommandPrompt(user.DisplayName, command);
-        return await Dialogs.ShowMessageBoxAsync(title, message, yesText: yes, cancelText: "Cancel") == true;
+        return await Common.GuardedConfirmDialog.AskAsync(Dialogs, title, message, yes, "account") &&
+               await ConfirmAgainAsync(stepUp: user.IsProtected);
     }
 
-    private protected Task<BrokerResult<AdminUserDetails>> RunUserCommandAsync(ClaimsPrincipal principal, Guid id, AdminUserCommand command) => command switch
+    private protected async Task<BrokerResult<AdminUserDetails>> RunUserCommandAsync(ClaimsPrincipal principal, Guid id, AdminUserCommand command)
     {
-        AdminUserCommand.Unlock => Admin.UnlockAsync(principal, id, CancellationToken.None),
-        AdminUserCommand.Enable => Admin.SetEnabledAsync(principal, id, true, CancellationToken.None),
-        _ => Admin.SetEnabledAsync(principal, id, false, CancellationToken.None),
-    };
+        var result = await (command switch
+        {
+            AdminUserCommand.Unlock => Admin.UnlockAsync(principal, id, CancellationToken.None),
+            AdminUserCommand.Enable => Admin.SetEnabledAsync(principal, id, true, CancellationToken.None),
+            _ => Admin.SetEnabledAsync(principal, id, false, CancellationToken.None),
+        });
+        if (result.Value is { } user)
+        {
+            await RecordFramedAsync($"{command switch { AdminUserCommand.Unlock => "unlocked", AdminUserCommand.Enable => "enabled", _ => "disabled" }} the account {user.Summary.SamAccountName}");
+        }
+
+        return result;
+    }
 
     private static (string Title, string Message, string Yes) UserCommandPrompt(string name, AdminUserCommand command) => command switch
     {
@@ -55,7 +65,7 @@ public abstract partial class AdminPageBase
     /// </summary>
     private protected async Task<ResetPasswordDialog.Outcome?> ShowResetPasswordAsync(AdminUserDetails user, PasswordPolicy? policy = null)
     {
-        if (await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(required: true))
+        if (await RefuseInFrameAsync(passwordForOthers: true) || !await EnsureRecentSignInAsync(required: true))
         {
             return null;
         }
@@ -68,6 +78,11 @@ public abstract partial class AdminPageBase
                 { x => x.User, user },
                 { x => x.Policy, policy },
                 { x => x.Principal, principal },
+                { x => x.StillAllowed, Frame?.Framed == true ? () => Common.OwnWindowDialog.SetsPasswordsHere(Frame, FrameHost) && StillShownHere : null },
+                // The dialog may stay open past the step-up window; the code is asked for again then, right before sending.
+                { x => x.Confirm, Frame?.Framed == true ? () => ConfirmStepUpAsync(principal) : null },
+                // Recorded when the password changes, not when the dialog closes (the page may be gone by then).
+                { x => x.Changed, () => RecordFramedAsync($"reset the password of {user.Summary.SamAccountName}") },
             },
             new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
         return await dialog.Result is { Canceled: false, Data: ResetPasswordDialog.Outcome outcome } ? outcome : null;

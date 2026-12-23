@@ -50,7 +50,8 @@ public class DockScriptTests
           const barElement = { dataset: Object.assign({ shipSignedIn: 'true', shipSections: '[]', shipCurrent: '', shipBadge: 'null', shipPath: pathname }, bar) };
           const document = {
             title: 'My profile · SHIP',
-            documentElement: { dataset: Object.assign(framed ? { shipEmbed: 'framed' } : {}, dataset) },
+            documentElement: { dataset: Object.assign(framed ? { shipEmbed: 'framed' } : {}, dataset),
+              style: { values: {}, setProperty(name, value) { this.values[name] = value; }, removeProperty(name) { delete this.values[name]; } } },
             querySelector: (selector) => selector === '[data-ship-framed-bar]' ? barElement : (elements[selector] || null),
             addEventListener: (type, handler) => { (docListeners[type] ||= []).push(handler); },
             body: { children: [], append(...nodes) { this.children.push(...nodes); } },
@@ -67,7 +68,7 @@ public class DockScriptTests
             Blazor: { navigateTo: (path) => window.blazor.push(path) },
           };
           window.parent = framed ? parent : window;
-          window.top = top || (framed ? {} : window);
+          window.top = top || (framed ? parent : window);
           window.self = window;
           class MutationObserver { constructor(callback) { this.callback = callback; observers.push(this); } observe() {} disconnect() {} }
           const observers = [];
@@ -89,7 +90,7 @@ public class DockScriptTests
         };
 
         const hosts = JSON.stringify([
-          { origin: 'https://homepage.example.com', capabilities: ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts'] },
+          { origin: 'https://homepage.example.com', capabilities: ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts', 'status'] },
           { origin: 'https://other.example.com', capabilities: ['theme'] },
         ]);
         const docked = (extra = {}) => makePage(Object.assign({ dataset: { shipDockHosts: hosts, shipConsoleOrigins: '[]', shipApp: JSON.stringify({ id: 'io.github.joshlove007.ship', name: 'SHIP', version: '1.0.0' }) } }, extra));
@@ -108,7 +109,7 @@ public class DockScriptTests
             assert.deepStrictEqual(hellos.map((hello) => hello.origin), ['https://homepage.example.com', 'https://other.example.com']);
             assert.deepStrictEqual(hellos[0].data, { dock: 1, type: 'dock:hello', supportedVersions: [1],
               app: { id: 'io.github.joshlove007.ship', name: 'SHIP', version: '1.0.0' },
-              capabilities: ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts'] });
+              capabilities: ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts', 'status'] });
             assert.deepStrictEqual(hellos[1].data.capabilities, ['theme'], 'each host is told only what SHIP approved for it');
             tick(500);
             assert.strictEqual(ofType(page, 'dock:hello').length, 4);
@@ -172,6 +173,112 @@ public class DockScriptTests
             assert.strictEqual(page.location.assigned, null, 'navigate was not granted');
             """);
     }
+
+    [Fact]
+    public void A_hosts_accent_colors_the_page_the_way_an_admins_accent_would_and_anything_else_leaves_SHIPs_own()
+    {
+        string[] accents = ["#ff8800", "#facc15", "#1d4ed8", "#0b1220", "#ffffff"];
+        static object Tokens(MudBlazor.Palette palette) => new { primary = Hex(palette.Primary), text = Hex(palette.PrimaryContrastText), secondary = Hex(palette.Secondary) };
+        var expected = System.Text.Json.JsonSerializer.Serialize(accents.ToDictionary(accent => accent, accent =>
+        {
+            var theme = Ship.Portal.Components.Layout.ShipTheme.For(accent);
+            return new { light = Tokens(theme.PaletteLight), dark = Tokens(theme.PaletteDark) };
+        }));
+
+        RunInNode(Page + $$"""
+            const expected = {{expected}};
+            const tokens = (style) => ({ primary: style['--mud-palette-primary'], text: style['--mud-palette-primary-text'], secondary: style['--mud-palette-secondary'] });
+            const page = docked();
+            const style = page.document.documentElement.style.values;
+            tick(0);
+            page.send(welcome(['theme'], { theme: { mode: 'dark', accent: '#ff8800' } }));
+            assert.deepStrictEqual(tokens(style), expected['#ff8800'].dark, 'welcome.theme.accent applies, shaded for dark mode');
+            assert.strictEqual(style['--mud-palette-primary-rgb'], style['--mud-palette-primary'].slice(1).match(/../g).map((part) => parseInt(part, 16)).join(','));
+            assert.match(style['--mud-palette-primary-hover'], /^rgba\(\d+,\d+,\d+,0\.06\)$/);
+            assert.strictEqual(style['--ship-action-start'], 'var(--mud-palette-primary)', 'main buttons take the accent gradient');
+            for (const accent of Object.keys(expected)) {
+              for (const mode of ['light', 'dark']) {
+                page.send({ dock: 1, type: 'dock:theme', mode, accent });
+                assert.deepStrictEqual(tokens(style), expected[accent][mode], `${accent} in ${mode} mode, as ShipTheme makes it`);
+              }
+            }
+
+            for (const accent of ['#FF8800', '#f80', 'orange', '#ff880000', ' #ff8800', 16746496, null, { accent: '#ff8800' }]) {
+              page.send({ dock: 1, type: 'dock:theme', mode: 'light', accent: '#ff8800' });
+              page.send({ dock: 1, type: 'dock:theme', mode: 'dark', accent });
+              assert.deepStrictEqual(style, {}, `${JSON.stringify(accent)} is ignored and SHIP's own accent comes back`);
+              assert.strictEqual(page.document.documentElement.dataset.shipHostTheme, 'dark', 'the mode still applies');
+            }
+
+            page.send({ dock: 1, type: 'dock:theme', mode: 'light', accent: '#ff8800' });
+            page.send({ dock: 1, type: 'dock:theme', mode: 'dark' });
+            assert.deepStrictEqual(style, {}, 'no accent: SHIP\'s own');
+
+            const ungranted = docked();
+            tick(0);
+            ungranted.send(welcome(['sections'], { theme: { mode: 'dark', accent: '#ff8800' } }));
+            ungranted.send({ dock: 1, type: 'dock:theme', mode: 'dark', accent: '#ff8800' });
+            assert.deepStrictEqual(ungranted.document.documentElement.style.values, {}, 'only with theme granted');
+            """);
+    }
+
+    [Fact]
+    public void A_host_naming_someone_else_gets_switch_account_instead_of_the_page_and_only_for_a_valid_subject_and_a_known_session()
+    {
+        RunInNode(Page + """
+            const me = '6f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b';
+            const other = '04030201-0605-0807-090a-0b0c0d0e0f10';
+            const sections = JSON.stringify([{ id: 'me', label: 'My profile', path: '/me', console: false }]);
+            const badge = JSON.stringify({ tone: 'warning', label: 'Your password expires in 3 days', reason: 'password-expiry' });
+            const start = (bar, subject) => {
+              const page = docked({ bar: Object.assign({ shipSections: sections, shipCurrent: 'me', shipBadge: badge }, bar) });
+              tick(0);
+              page.send(welcome(['sections', 'badge', 'search'], subject === undefined ? {} : { subject }));
+              return page;
+            };
+            const shown = (page) => page.document.documentElement.dataset.shipOtherPerson === undefined && ofType(page, 'dock:sections').pop().data.items.length === 1;
+
+            assert.ok(shown(start({ shipPerson: me }, { kind: 'user', id: me })), 'the same person: the page as usual');
+            assert.strictEqual(start({ shipPerson: me }, { kind: 'user', id: other, name: 'Ann' }).document.documentElement.dataset.shipOtherPerson, '1',
+              'fields SHIP doesn\'t know are ignored (§6)');
+
+            const someoneElse = start({ shipPerson: me }, { kind: 'user', id: other });
+            assert.strictEqual(someoneElse.document.documentElement.dataset.shipOtherPerson, '1');
+            assert.deepStrictEqual(ofType(someoneElse, 'dock:sections').pop().data.items, [], 'no sections of this account in the host');
+            assert.strictEqual(ofType(someoneElse, 'dock:badge').length, 0, 'nor its badge');
+            someoneElse.send({ dock: 1, type: 'dock:search', requestId: 'r1', query: 'ann' });
+            assert.deepStrictEqual(ofType(someoneElse, 'dock:results').map((m) => m.data.items), [[]], 'nor its search');
+
+            for (const subject of [{ kind: 'user', id: other.toUpperCase() }, { kind: 'user', id: `{${other}}` }, { kind: 'user', id: other.replace(/-/g, '') },
+                { kind: 'group', id: other }, { id: other }, [other], other, null]) {
+              assert.ok(shown(start({ shipPerson: me }, subject)), `${JSON.stringify(subject)} is no subject`);
+            }
+
+            assert.ok(shown(start({}, { kind: 'user', id: other })), 'a session from before the ticket carried the objectGUID: nothing to compare');
+            assert.ok(shown(start({ shipPerson: me })), 'no subject: nothing to compare');
+            """);
+    }
+
+    [Fact]
+    public void With_many_paired_hosts_the_first_location_and_sections_still_reach_the_host_once_the_hellos_used_up_the_rate()
+    {
+        RunInNode(Page + """
+            const many = JSON.stringify(Array.from({ length: 20 }, (_, i) => ({
+              origin: i === 0 ? 'https://homepage.example.com' : `https://host${i}.example.com`, capabilities: ['navigate', 'sections'] })));
+            const sections = JSON.stringify([{ id: 'me', label: 'My profile', path: '/me', console: false }]);
+            const page = docked({ dataset: { shipDockHosts: many, shipConsoleOrigins: '[]' }, bar: { shipSections: sections, shipCurrent: 'me' } });
+            tick(0);
+            tick(500);
+            tick(500);
+            assert.strictEqual(ofType(page, 'dock:hello').length, 60);
+            page.send(welcome(['navigate', 'sections']));
+            tick(300);
+            assert.deepStrictEqual(ofType(page, 'dock:location').map((m) => m.data.path), ['/me']);
+            assert.deepStrictEqual(ofType(page, 'dock:sections').map((m) => m.data.items.map((item) => item.id)), [['me']]);
+            """);
+    }
+
+    private static string Hex(MudBlazor.Utilities.MudColor color) => color.ToString(MudBlazor.Utilities.MudColorOutputFormats.Hex).ToLowerInvariant();
 
     [Fact]
     public void Navigation_from_the_host_only_goes_to_SHIP_pages_it_may_open_and_at_most_four_a_second()
@@ -258,7 +365,11 @@ public class DockScriptTests
               page.send(welcome(['search']));
               const calls = [];
               let answer;
-              page.window.shipFrame.connect({ invokeMethodAsync: (method, query, origin) => { calls.push([method, query, origin]); return new Promise((resolve) => { answer = resolve; }); } });
+              const told = [];
+              page.window.shipFrame.connect({ invokeMethodAsync: (method, query, origin) => {
+                if (method === 'HostWelcomed') { told.push(query); return Promise.resolve(); }
+                calls.push([method, query, origin]); return new Promise((resolve) => { answer = resolve; }); } });
+              assert.deepStrictEqual(told, ['https://homepage.example.com'], 'the live page learns the welcomed host, for its audit trail');
 
               page.send({ dock: 1, type: 'dock:search', requestId: 'bad id!', query: 'ann' });
               page.send({ dock: 1, type: 'dock:search', requestId: 'r1', query: 'x'.repeat(101) });
@@ -336,7 +447,7 @@ public class DockScriptTests
             const page = makePage({ elements, dataset: { shipDockHosts: '[]', shipConsoleOrigins: JSON.stringify(['https://homepage.example.com']) } });
             tick(100);
             assert.strictEqual(page.location.reloaded, 0);
-            elements['[data-ship-console-check]'] = {};
+            elements['[data-ship-frame-check]'] = { dataset: { shipFrameCheck: 'console', shipFramePage: '/me' } };
             page.changed();
             tick(50);
             assert.strictEqual(page.location.reloaded, 1, 'the browser checks the CSP again');
@@ -347,7 +458,7 @@ public class DockScriptTests
             const later = {};
             const known = makePage({ elements: later, dataset: { shipDockHosts: '[]', shipConsoleOrigins: JSON.stringify(['https://console.example.com']) } });
             known.location.ancestorOrigins = ['https://homepage.example.com'];
-            later['[data-ship-console-check]'] = {};
+            later['[data-ship-frame-check]'] = { dataset: { shipFrameCheck: 'console', shipFramePage: '/me' } };
             known.changed();
             tick(50);
             assert.strictEqual(known.location.reloaded, 0, 'a parent the browser names and that isn\'t allowed the console');
@@ -394,6 +505,15 @@ public class DockScriptTests
             docked({ pathname: '/in-own-window', session: { 'ship-popup-finished': String(now - 5000) },
               elements: { 'a[data-ship-popup][href]': link, '[data-ship-popup-cross-site]': crossSite } });
             assert.strictEqual(crossSite.hidden, false);
+
+            const live = {};
+            const late = docked({ pathname: '/dock/surface/account-profile', session: { 'ship-popup-finished': String(now - 5000) }, elements: live });
+            const lateNotice = { hidden: true };
+            live['a[data-ship-popup][href]'] = link;
+            live['[data-ship-popup-cross-site]'] = lateNotice;
+            late.changed();
+            tick(50);
+            assert.strictEqual(lateNotice.hidden, false, 'the live surface prompt sees the cross-site fallback too');
 
             // On a portal on another site no message arrives; "Finished? Reload" on the sign-in launcher counts.
             const reloadButton = { hidden: false };
@@ -445,6 +565,447 @@ public class DockScriptTests
             assert.strictEqual(notice.children[1].textContent, 'Open in a new tab');
             assert.strictEqual(notice.children[1].target, '_blank');
             assert.strictEqual(page.posted.length, 0, 'and it says nothing to the page around it');
+            """);
+    }
+
+    [Fact]
+    public void Sign_in_with_Microsoft_in_a_frame_posts_into_a_small_window_and_the_frame_carries_on_when_it_says_so()
+    {
+        RunInNode(Page + """
+            const elements = {};
+            const page = docked({ pathname: '/signin', elements });
+            const form = Object.assign(new page.context.Element(), {
+              dataset: { shipPopup: '/me', shipPopupKind: 'signin' }, attributes: {},
+              closest(selector) { return selector === 'form[data-ship-popup]' ? this : null; },
+              setAttribute(name, value) { this.attributes[name] = value; } });
+            const reload = { hidden: true };
+            elements['form[data-ship-popup]'] = form;
+            elements['[data-ship-popup-reload]'] = reload;
+            page.docListeners.submit.forEach((handler) => handler({ target: form }));
+            assert.deepStrictEqual(JSON.parse(JSON.stringify(page.window.opened)), [{ url: '', name: 'ship-popup', features: 'popup,width=520,height=760' }]);
+            assert.strictEqual(form.attributes.target, 'ship-popup');
+            assert.strictEqual(reload.hidden, false, 'Finished? Reload is available even when the popup cannot talk back');
+            const target = Object.assign(new page.context.Element(), { closest: (selector) => selector === '[data-ship-popup-reload]' ? reload : null });
+            page.docListeners.click.forEach((handler) => handler({ button: 0, target }));
+            assert.strictEqual(page.location.assigned, '/me');
+            assert.notStrictEqual(page.store.getItem('ship-popup-finished'), null);
+            page.location.assigned = null;
+            new BroadcastChannel('ship-dock-auth').postMessage({ ship: 'popup-done', kind: 'signin' });
+            assert.strictEqual(page.location.assigned, '/me', 'where sign-in was meant to lead');
+            """);
+    }
+
+    // A host allowed the account and password pages (homepage), and one that isn't (other).
+    private const string AccountHosts = """
+        const accountPage = (extra = {}) => makePage(Object.assign({}, extra, { dataset: Object.assign({
+          shipDockHosts: JSON.stringify([
+            { origin: 'https://homepage.example.com', capabilities: ['navigate', 'sections'] },
+            { origin: 'https://other.example.com', capabilities: ['navigate', 'sections'] }]),
+          shipConsoleOrigins: JSON.stringify(['https://homepage.example.com']),
+          shipAccountOrigins: JSON.stringify(['https://homepage.example.com']),
+          shipAccountConsoleOrigins: JSON.stringify(['https://homepage.example.com']),
+          shipApp: JSON.stringify({ id: 'io.github.joshlove007.ship', name: 'SHIP', version: '1.0.0' }) }, extra.dataset || {}) }));
+        const fromOther = { origin: 'https://other.example.com' };
+
+        """;
+
+    [Fact]
+    public void A_host_allowed_the_account_pages_may_open_change_password_and_nothing_else_that_takes_a_password()
+    {
+        RunInNode(Page + AccountHosts + """
+            const page = accountPage();
+            const frame = page.window.shipFrame;
+            assert.strictEqual(frame.refusesNavigation('/password', 'https://homepage.example.com'), false);
+            assert.strictEqual(frame.refusesNavigation('/password', 'https://other.example.com'), true);
+            assert.strictEqual(frame.refusesNavigation('/password'), true);
+            for (const path of ['/signin', '/signin/code', '/set-password?token=x', '/register', '/forgot', '/connect/dock', '/auth/signout', '/password?do=x', '/admin/new/user', '/settings/Mail']) {
+              assert.strictEqual(frame.refusesNavigation(path, 'https://homepage.example.com'), true, path);
+            }
+
+            tick(0);
+            page.send(welcome(['navigate']));
+            page.send({ dock: 1, type: 'dock:navigate', path: '/signin' });
+            assert.strictEqual(page.location.assigned, null, 'sign-in stays refused');
+            page.send({ dock: 1, type: 'dock:navigate', path: '/password' });
+            assert.strictEqual(page.location.assigned, '/password');
+
+            const other = accountPage();
+            tick(0);
+            other.send(welcome(['navigate']), fromOther);
+            other.send({ dock: 1, type: 'dock:navigate', path: '/password' }, fromOther);
+            assert.strictEqual(other.location.assigned, null, 'a host without the option keeps today\'s rule');
+            """);
+    }
+
+    [Fact]
+    public void A_password_page_offered_in_its_own_window_loads_itself_here_once_the_welcome_names_a_host_allowed_it()
+    {
+        RunInNode(Page + AccountHosts + """
+            const check = { '[data-ship-frame-check]': { dataset: { shipFrameCheck: 'account', shipFramePage: '/password' } } };
+            const page = accountPage({ pathname: '/in-own-window', search: '?page=%2Fpassword', elements: check, dataset: { shipFrameDeciding: '1' } });
+            const root = page.document.documentElement.dataset;
+            assert.ok(page.document.cookie.startsWith('ship-frame-host=; Path=/; Max-Age=0'), 'no host known yet: no hint');
+            assert.strictEqual(root.shipFrameDeciding, '1', 'the offer stays hidden while the host isn\'t known');
+            tick(0);
+            page.send(welcome(['sections']));
+            assert.strictEqual(page.document.cookie, 'ship-frame-host=https%3A%2F%2Fhomepage.example.com; Path=/; SameSite=Strict');
+            const secure = accountPage({ pathname: '/in-own-window', elements: check });
+            secure.location.protocol = 'https:';
+            tick(0);
+            secure.send(welcome(['sections']));
+            assert.strictEqual(secure.document.cookie, '__Host-ship-frame-host=https%3A%2F%2Fhomepage.example.com; Path=/; SameSite=Strict; Secure', 'over https only this exact host can set it');
+            assert.strictEqual(secure.location.replaced, '/password');
+            assert.strictEqual(page.location.replaced, '/password', 'the page itself, in place of the button page');
+            assert.strictEqual(root.shipFrameDeciding, '1');
+            assert.strictEqual(root.shipDocked, '1', 'part of the portal: its own ways out go');
+
+            const other = accountPage({ pathname: '/in-own-window', search: '?page=%2Fpassword', elements: check, dataset: { shipFrameDeciding: '1' } });
+            tick(0);
+            other.send(welcome(['sections']), fromOther);
+            assert.strictEqual(other.location.replaced, undefined, 'a host without the option gets the button, as before');
+            assert.strictEqual(other.document.documentElement.dataset.shipFrameDeciding, undefined, 'and sees it at once');
+            assert.strictEqual(other.document.documentElement.dataset.shipDocked, undefined);
+            assert.strictEqual(other.document.cookie, 'ship-frame-host=https%3A%2F%2Fother.example.com; Path=/; SameSite=Strict');
+
+            // A set-password link's token is in the fragment, and goes along.
+            const linked = accountPage({ pathname: '/in-own-window', search: '?page=%2Fset-password', hash: '#t=abc',
+              elements: { '[data-ship-frame-check]': { dataset: { shipFrameCheck: 'account', shipFramePage: '/set-password' } } } });
+            tick(0);
+            linked.send(welcome(['sections']));
+            assert.strictEqual(linked.location.replaced, '/set-password#t=abc');
+
+            // Firefox without a welcome: the host isn't known, so a password page never loads on a guess.
+            const unknown = accountPage({ pathname: '/in-own-window', elements: check });
+            tick(5000);
+            assert.strictEqual(unknown.location.replaced, undefined);
+            assert.strictEqual(unknown.location.reloaded, 0);
+
+            // Nested under another page: the hint would shut that page out, so there is none, and the button stays.
+            const nested = accountPage({ pathname: '/in-own-window', elements: check, top: {} });
+            tick(0);
+            nested.send(welcome(['sections']));
+            assert.ok(nested.document.cookie.startsWith('ship-frame-host=; Path=/; Max-Age=0'));
+            assert.strictEqual(nested.location.replaced, undefined);
+
+            // Without storage or cookies the page would come straight back to the button page: it stays there instead.
+            const noStorage = accountPage({ pathname: '/in-own-window', elements: check });
+            noStorage.window.sessionStorage = null;
+            tick(0);
+            noStorage.send(welcome(['sections']));
+            assert.strictEqual(noStorage.location.replaced, undefined);
+            const noCookies = accountPage({ pathname: '/in-own-window', elements: check, dataset: { shipFrameDeciding: '1' } });
+            Object.defineProperty(noCookies.document, 'cookie', { get: () => '', set: () => {} });
+            tick(0);
+            noCookies.send(welcome(['sections']));
+            assert.strictEqual(noCookies.location.replaced, undefined);
+            assert.strictEqual(noCookies.document.documentElement.dataset.shipFrameDeciding, undefined, 'the button shows at once');
+            """);
+    }
+
+    // click-guard.js in a framed page: one guarded button, the browser's IntersectionObserver, focus, and the tab's visibility.
+    private const string GuardPage = """
+        const fs = require('fs');
+        const vm = require('vm');
+        const assert = require('assert');
+        const dir = process.argv[2];
+        let now = 0;
+
+        const makeGuard = ({ framed = true, v2 = true, observer = true, signedIn = 'true' } = {}) => {
+          const listeners = {};
+          const observers = [];
+          const clicked = [];
+          class Element {
+            constructor(guard, dataset = {}) { this.guard = guard; this.dataset = dataset; this.attributes = {}; this.style = {}; this.hidden = false; this.textContent = ''; }
+            closest(selector) { return selector === '[data-guard]' && this.guard ? this : null; }
+            getBoundingClientRect() { return { bottom: 100, left: 20 }; }
+            setAttribute(name, value) { this.attributes[name] = value; }
+            // What the page's own repeat of the click does: an untrusted click through the same listeners.
+            click() { clicked.push(this); dispatch(this, false); }
+          }
+          const button = new Element(true, { guard: 'reset' });
+          const proof = new Element(true, { guard: 'password', guardProof: '' });
+          const other = new Element(false);
+          const appended = [];
+          const document = {
+            documentElement: { dataset: framed ? { shipEmbed: 'framed' } : {} },
+            visibilityState: 'visible',
+            focused: true,
+            hasFocus() { return this.focused; },
+            querySelectorAll: (selector) => selector === '[data-guard]' ? [button, proof] : [],
+            querySelector: (selector) => selector === '[data-ship-framed-bar]' ? { dataset: { shipSignedIn: signedIn } } : null,
+            addEventListener: (type, handler) => { (listeners['doc:' + type] ||= []).push(handler); },
+            createElement: () => new Element(false),
+            body: { append: (node) => appended.push(node) },
+          };
+          const window = { addEventListener: (type, handler, capture) => { (listeners[type] ||= []).push({ handler, capture }); } };
+          window.top = framed ? {} : window;
+          window.self = window;
+          class IntersectionObserver {
+            constructor(callback, options) { this.callback = callback; this.options = options; this.targets = []; observers.push(this); }
+            observe(target) { this.targets.push(target); }
+          }
+          class MutationObserver { observe() {} }
+          const context = {
+            window, document, Element, MutationObserver, Date: { now: () => now }, Math, WeakMap, WeakSet, Promise,
+            setTimeout: () => 0, clearTimeout: () => {},
+          };
+          if (observer) { context.IntersectionObserver = IntersectionObserver; }
+          if (observer && v2) { context.IntersectionObserverEntry = class { get isVisible() { return false; } }; }
+          const stepUps = [];
+          let answer = true;
+          window.shipFrame = { stepUp: () => { stepUps.push(now); return Promise.resolve(answer); } };
+          vm.createContext(context);
+          vm.runInContext(fs.readFileSync(`${dir}/click-guard.js`, 'utf8'), context);
+          const dispatch = (target, trusted) => {
+            const event = { target, isTrusted: trusted, prevented: false, stopped: false,
+              preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; } };
+            (listeners.click || []).forEach(({ handler }) => handler(event));
+            return !(event.prevented || event.stopped);
+          };
+          const click = (target = button, trusted = true) => dispatch(target, trusted);
+          const seen = (entry) => observers.forEach((o) => o.callback([button, proof].map((target) => Object.assign({ target }, entry))));
+          const tab = (state) => { document.visibilityState = state; (listeners['doc:visibilitychange'] || []).forEach((handler) => handler()); };
+          return { click, seen, tab, button, other, proof, document, observers, listeners, appended, stepUps, clicked,
+            answer: (value) => { answer = value; }, note: () => appended[0] };
+        };
+
+        """;
+
+    [Fact]
+    public void A_guarded_click_in_a_frame_needs_a_person_focus_and_half_a_second_of_the_button_in_plain_sight()
+    {
+        RunInNode(GuardPage + """
+            now = 0;
+            const page = makeGuard();
+            assert.strictEqual(JSON.stringify(page.observers[0].options), JSON.stringify({ trackVisibility: true, delay: 100, threshold: [0, 0.99, 1] }));
+            assert.ok(page.observers[0].targets.length === 2 && page.observers[0].targets[0] === page.button);
+            assert.ok(page.listeners.click[0].capture, 'before Blazor, in the capturing phase');
+
+            assert.strictEqual(page.click(), false, 'not yet seen');
+            const note = page.note();
+            assert.strictEqual(note.textContent, 'Click again to confirm');
+            assert.strictEqual(note.attributes.role, 'status');
+            assert.strictEqual(note.attributes['aria-live'], 'polite');
+            assert.strictEqual(note.className, 'ship-guard-note');
+            assert.strictEqual(note.hidden, false);
+
+            page.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            now = 400;
+            assert.strictEqual(page.click(), false, 'shown for less than half a second');
+            now = 500;
+            assert.strictEqual(page.click(), true, 'the second click, once it has been in sight long enough');
+            assert.strictEqual(note.hidden, true);
+            assert.strictEqual(page.click(page.button, false), false, 'a click a script made');
+            page.document.focused = false;
+            assert.strictEqual(page.click(), false, 'the page doesn\'t have the focus');
+            page.document.focused = true;
+            assert.strictEqual(page.click(page.other), true, 'buttons without data-guard are left alone');
+
+            // Clipped by the portal to part of the button: blocked however long it stays that way, even when nothing covers it.
+            page.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 0.01 });
+            now = 3000;
+            assert.strictEqual(page.click(), false, 'a sliver of the button');
+            page.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 0.98 });
+            now = 4000;
+            assert.strictEqual(page.click(), false, 'most of it is still not all of it');
+            page.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 0.995 });
+            now = 4499;
+            assert.strictEqual(page.click(), false, 'and the half second starts when it\'s whole');
+            now = 4500;
+            assert.strictEqual(page.click(), true, 'sub-pixel rounding still counts as whole');
+
+            // Covered by the portal (or faded, or transformed): blocked however long it stays that way.
+            page.seen({ isVisible: false, isIntersecting: true, intersectionRatio: 1 });
+            now = 5000;
+            assert.strictEqual(page.click(), false);
+            page.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            now = 5499;
+            assert.strictEqual(page.click(), false);
+            now = 5500;
+            assert.strictEqual(page.click(), true);
+
+            // The tab hidden and shown again counts afresh.
+            page.tab('hidden');
+            now = 6000;
+            assert.strictEqual(page.click(), false);
+            page.tab('visible');
+            now = 6400;
+            assert.strictEqual(page.click(), false, 'the page was just shown');
+            now = 6500;
+            assert.strictEqual(page.click(), true);
+            """);
+    }
+
+    [Fact]
+    public void Without_IntersectionObserver_v2_a_guarded_click_needs_the_button_on_screen_and_the_person_to_confirm_its_them()
+    {
+        RunInNode(GuardPage + """
+            (async () => {
+              now = 0;
+              const v1 = makeGuard({ v2: false });
+              v1.seen({ isIntersecting: true, intersectionRatio: 1 });
+              now = 499;
+              assert.strictEqual(v1.click(), false);
+              assert.strictEqual(v1.stepUps.length, 0, 'not even asked before it was on screen long enough');
+              now = 500;
+              assert.strictEqual(v1.click(), false, 'held until the person confirms');
+              assert.strictEqual(v1.note().textContent, 'Confirm it\'s you to go on');
+              assert.deepStrictEqual(v1.stepUps.slice(), [500]);
+              await new Promise((resolve) => setImmediate(resolve));
+              assert.strictEqual(v1.clicked.length, 1, 'confirmed: the click goes on, once');
+              assert.strictEqual(v1.clicked[0], v1.button);
+              assert.strictEqual(v1.note().hidden, true);
+              assert.strictEqual(v1.click(v1.button, false), false, 'and the pass is gone after it');
+
+              v1.answer(false);
+              assert.strictEqual(v1.click(), false);
+              await new Promise((resolve) => setImmediate(resolve));
+              assert.strictEqual(v1.clicked.length, 1, 'cancelled: nothing happens');
+              assert.strictEqual(v1.note().textContent, 'Click again to confirm');
+
+              assert.strictEqual(v1.click(v1.proof), true, 'a form that proves who\'s there itself isn\'t asked again');
+              v1.seen({ isIntersecting: true, intersectionRatio: 0.5 });
+              now = 1500;
+              assert.strictEqual(v1.click(), false, 'half the button clipped away');
+              v1.seen({ isIntersecting: false, intersectionRatio: 0 });
+              now = 2000;
+              assert.strictEqual(v1.click(), false, 'scrolled out of sight');
+
+              now = 0;
+              const none = makeGuard({ observer: false });
+              now = 499;
+              assert.strictEqual(none.click(none.proof), false, 'with nothing to measure, from when it appeared');
+              now = 500;
+              assert.strictEqual(none.click(none.proof), true);
+              assert.strictEqual(none.click(), false);
+              assert.strictEqual(none.stepUps.length, 1);
+
+              now = 0;
+              const signedOut = makeGuard({ v2: false, signedIn: 'false' });
+              signedOut.seen({ isIntersecting: true, intersectionRatio: 1 });
+              now = 500;
+              assert.strictEqual(signedOut.click(), true, 'nobody signed in: registration\'s email code, for example, isn\'t held');
+              assert.strictEqual(signedOut.stepUps.length, 0);
+
+              now = 0;
+              const chromium = makeGuard();
+              chromium.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+              now = 500;
+              assert.strictEqual(chromium.click(), true, 'IntersectionObserver v2 keeps the normal rules');
+              assert.strictEqual(chromium.stepUps.length, 0);
+
+              const top = makeGuard({ framed: false });
+              assert.strictEqual(top.listeners.click, undefined, 'SHIP\'s own window loads no guard at all');
+              assert.strictEqual(top.click(), true);
+              console.log('passed');
+            })().catch((error) => { console.error(error); process.exit(1); });
+            """, reportsItself: true);
+    }
+    [Fact]
+    public void A_surface_says_hello_with_surfaces_and_theme_resizes_opens_SHIP_pages_in_the_tab_and_checks_its_context()
+    {
+        RunInNode(Page + """
+            let height = 180;
+            const content = { getBoundingClientRect: () => ({ height }) };
+            const surfaceHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['theme', 'surfaces'] }]);
+            const page = makePage({ pathname: '/dock/surface/admin-user', elements: { '[data-ship-surface-content]': content },
+              dataset: { shipDockHosts: surfaceHosts, shipSurface: 'admin.user', shipConsoleOrigins: '[]', shipApp: JSON.stringify({ id: 'io.github.joshlove007.ship', name: 'SHIP' }) } });
+            const contexts = [];
+            page.window.shipFrame.surfaceContext = (id) => contexts.push(id);
+            tick(0);
+            assert.deepStrictEqual(ofType(page, 'dock:hello')[0].data.capabilities, ['theme', 'surfaces']);
+            page.send(welcome(['surfaces', 'theme']));
+            tick(10);
+            assert.deepStrictEqual(ofType(page, 'dock:resize').map((m) => m.data.height), [180], 'its height right after welcome');
+            assert.strictEqual(ofType(page, 'dock:location').length, 0, 'no location or sections from a surface');
+            assert.strictEqual(ofType(page, 'dock:sections').length, 0);
+
+            // Content changes: whole pixels, only when it changed, at most 10 a second with the latest going out after.
+            for (let i = 1; i <= 15; i += 1) { height = 180 + i + 0.4; page.changed(); tick(60); }
+            const heights = ofType(page, 'dock:resize').map((m) => m.data.height);
+            assert.ok(heights.every((h) => Number.isInteger(h)));
+            assert.ok(heights.length <= 11, 'at most 10 a second after the first');
+            tick(1000);
+            assert.strictEqual(ofType(page, 'dock:resize').map((m) => m.data.height).pop(), 196);
+
+            // Context: only for this surface, a lower-case objectGUID subject; a subject of the wrong type drops the message.
+            page.send({ dock: 1, type: 'dock:context', surface: 'admin.user', subject: { kind: 'user', id: '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11' } });
+            page.send({ dock: 1, type: 'dock:context', surface: 'admin.user', subject: { kind: 'user', id: '6F1C0D9E-6F0C-4A7E-9A59-1F2D6E8C9B11' } });
+            page.send({ dock: 1, type: 'dock:context', surface: 'admin.user', subject: 'x' });
+            page.send({ dock: 1, type: 'dock:context', surface: 'account.profile', subject: { kind: 'user', id: '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11' } });
+            page.send({ dock: 1, type: 'dock:context', surface: 'admin.user' });
+            page.send({ dock: 1, type: 'dock:context', surface: 'admin.user', subject: { kind: 'user', id: '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11' } }, { origin: 'https://other.example.com' });
+            assert.deepStrictEqual(contexts, ['6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11', null], 'the same subject twice is passed on once');
+
+            // Links: SHIP pages through dock:open (2 a second), pages a host can't send the frame to at the top level.
+            const click = (href, attributes = {}) => {
+              const link = Object.assign(new page.context.Element(), {
+                getAttribute: (name) => (name === 'href' ? href : attributes[name] ?? null),
+                hasAttribute: (name) => name in attributes,
+              });
+              link.closest = () => link;
+              const event = { target: link, button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+              page.docListeners.click.forEach((handler) => handler(event));
+              return event.defaultPrevented;
+            };
+            assert.strictEqual(click('/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?tab=groups#x'), true);
+            assert.deepStrictEqual(ofType(page, 'dock:open').map((m) => m.data), [{ dock: 1, type: 'dock:open', path: '/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?tab=groups' }]);
+            click('/me');
+            click('/people');
+            assert.strictEqual(ofType(page, 'dock:open').length, 2, 'at most two a second');
+            assert.strictEqual(click('/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?do=reset'), true);
+            assert.strictEqual(click('/password'), true);
+            assert.deepStrictEqual(page.window.opened.map((o) => o.url), ['/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?do=reset', '/password']);
+            assert.strictEqual(click('/signin', { 'data-ship-surface-stay': '', 'data-ship-surface-tall': '' }), false, 'the frame\'s own sign-in goes ahead');
+            tick(1000);
+            assert.strictEqual(ofType(page, 'dock:resize').map((m) => m.data.height).pop(), 640, 'with room for it');
+            assert.strictEqual(click('/x', { target: '_blank' }), false);
+            assert.strictEqual(click('https://elsewhere.example/'), false);
+
+            // Docked for someone else, a surface shows that account nothing either (A18).
+            const other = makePage({ pathname: '/dock/surface/account-profile', bar: { shipPerson: '11111111-1111-1111-1111-111111111111' },
+              dataset: { shipDockHosts: surfaceHosts, shipSurface: 'account.profile', shipConsoleOrigins: '[]', shipApp: '{}' } });
+            tick(0);
+            other.send(welcome(['surfaces'], { subject: { kind: 'user', id: '22222222-2222-2222-2222-222222222222' } }));
+            assert.strictEqual(other.document.documentElement.dataset.shipOtherPerson, '1');
+            """);
+    }
+
+    [Fact]
+    public void A_surface_refuses_a_welcome_without_surfaces_and_waits_for_a_rate_limited_tall_resize_before_sign_in()
+    {
+        RunInNode(Page + """
+            let height = 180;
+            const content = { getBoundingClientRect: () => ({ height }) };
+            const surfaceHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['theme', 'surfaces'] }]);
+            const page = makePage({ pathname: '/dock/surface/account-profile', elements: { '[data-ship-surface-content]': content },
+              dataset: { shipDockHosts: surfaceHosts, shipSurface: 'account.profile', shipConsoleOrigins: '[]', shipApp: '{}' } });
+            page.document.documentElement.dataset.shipDockPending = '1';
+            tick(0);
+            page.send(welcome(['theme']));
+            assert.strictEqual(page.document.documentElement.dataset.shipDockPending, '1', 'a theme-only welcome cannot pin the host');
+            assert.strictEqual(ofType(page, 'dock:resize').length, 0);
+            page.send(welcome(['surfaces', 'theme']));
+            assert.strictEqual(page.document.documentElement.dataset.shipDockPending, undefined);
+            assert.strictEqual(ofType(page, 'dock:resize').length, 1);
+
+            for (let i = 1; i < 10; i += 1) { height = 180 + i; page.changed(); tick(60); }
+            let clicked = 0;
+            const link = Object.assign(new page.context.Element(), {
+              getAttribute: (name) => name === 'href' ? '/signin?returnUrl=%2Fdock%2Fsurface%2Faccount-profile' : null,
+              hasAttribute: (name) => name === 'data-ship-surface-tall' || name === 'data-ship-surface-stay',
+              click() { clicked++; },
+            });
+            link.closest = () => link;
+            const event = { target: link, button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+            page.docListeners.click.forEach((handler) => handler(event));
+            assert.strictEqual(event.defaultPrevented, true, 'the rate limit holds back sign-in');
+            assert.strictEqual(clicked, 0);
+            tick(250);
+            assert.strictEqual(clicked, 0, 'the retry still waits for the rate limit');
+            tick(250);
+            assert.strictEqual(ofType(page, 'dock:resize').at(-1).data.height, 640);
+            assert.strictEqual(clicked, 1, 'navigation runs only after the tall resize went out');
             """);
     }
 

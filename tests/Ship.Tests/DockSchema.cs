@@ -4,13 +4,16 @@ using Json.Schema;
 
 namespace Ship.Tests.Hosting;
 
-/// <summary>The Dock manifest schema as published (docs/dock/dock-app.schema.json), for checking SHIP's manifest against it.</summary>
+/// <summary>
+/// The Dock manifest schema as published in OwnWaters-Dock, from the pinned test-data copy (TestData/OwnWatersDock, see its
+/// README), for checking SHIP's manifest against it.
+/// </summary>
 internal static class DockSchema
 {
     private static readonly Lazy<JsonSchema> Schema = new(() =>
         JsonSchema.FromText(File.ReadAllText(DocPath("dock-app.schema.json")), new BuildOptions { SchemaRegistry = new SchemaRegistry() }));
 
-    /// <summary>A file in docs/dock.</summary>
+    /// <summary>A file in the pinned OwnWaters-Dock test data.</summary>
     public static string DocPath(string name)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
@@ -19,7 +22,7 @@ internal static class DockSchema
             directory = directory.Parent;
         }
 
-        return Path.Combine(directory.FullName, "docs", "dock", name);
+        return Path.Combine(directory.FullName, "tests", "Ship.Tests", "TestData", "OwnWatersDock", name);
     }
 
     /// <summary>Where the manifest breaks the schema (empty when it's valid).</summary>

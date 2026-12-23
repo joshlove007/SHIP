@@ -621,7 +621,8 @@ public class AdminPortalTests
     {
         const string password = "V3ry-Secret-Laps!";
         const string recovery = "111111-222222-333333-444444-555555-666666-777777-888888";
-        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        var log = new FakeAuditLog(TimeProvider.System);
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy, brokerServices: log.Register);
         var now = DateTimeOffset.UtcNow;
         portal.Directory.SetWindowsLaps(FakeDirectory.WorkstationId, "Administrator", password, now.AddDays(-1), now.AddDays(29));
         portal.Directory.AddBitLockerKey(FakeDirectory.WorkstationId, Guid.Parse("1a2b3c4d-1111-2222-3333-444455556666"), now.AddDays(-30), recovery);
@@ -642,8 +643,11 @@ public class AdminPortalTests
         Assert.Contains("Windows LAPS", laps, StringComparison.Ordinal);
         Assert.Contains("1A2B3C4D-1111-2222-3333-444455556666", bitLocker, StringComparison.Ordinal);
         Assert.Contains("Show recovery key", bitLocker, StringComparison.Ordinal);
-        Assert.Contains("1A2B3C4D-1111-2222-3333-444455556666", found, StringComparison.Ordinal);
-        Assert.Contains($"href=\"/admin/objects/{FakeDirectory.WorkstationId:D}?tab=bitlocker\"", found, StringComparison.Ordinal);
+        // Each key ID search is recorded, so opening an address with one only fills it in: the search waits for Find.
+        Assert.Contains("Press Find to look up the recovery keys whose ID starts with 1A2B3C4D.", found, StringComparison.Ordinal);
+        Assert.Contains("value=\"1a2b3c4d\"", found, StringComparison.Ordinal);
+        Assert.DoesNotContain("1A2B3C4D-1111-2222-3333-444455556666", found, StringComparison.Ordinal);
+        Assert.DoesNotContain(log.Records, record => record.EventId == 7306);
         Assert.Contains("Enter the first 8 characters of the key ID", notAnId, StringComparison.Ordinal);
         Assert.Contains("never shows LAPS passwords of domain controllers", dc, StringComparison.Ordinal);
         Assert.DoesNotContain("Show password", dc, StringComparison.Ordinal);
