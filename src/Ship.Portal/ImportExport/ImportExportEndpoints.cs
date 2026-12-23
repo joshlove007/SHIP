@@ -9,6 +9,7 @@ using Microsoft.Net.Http.Headers;
 using Ship.Channel;
 using Ship.Portal.Broker;
 using Ship.Portal.Components.Common;
+using Ship.Portal.Hosting;
 
 namespace Ship.Portal.ImportExport;
 
@@ -29,7 +30,7 @@ internal static class ImportExportEndpoints
         builder.Services.AddSingleton<ExportLinks>();
     }
 
-    public static void MapShipImportExport(this WebApplication app) => app.MapGet(ExportPath, ExportAsync).RequireAuthorization();
+    public static void MapShipImportExport(this WebApplication app) => app.MapShipDownload(ExportPath, ExportAsync);
 
     public static string LinkUrl(string token) => ExportPath + new QueryBuilder { { "link", token } }.ToQueryString();
 

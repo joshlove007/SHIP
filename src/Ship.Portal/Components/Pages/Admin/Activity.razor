@@ -64,8 +64,7 @@ else
         <MudText Typo="Typo.body2" Class="mud-text-secondary" aria-live="polite">@CountText</MudText>
         @if (Result is not null)
         {
-            <MudButton Href="@ActivityEndpoints.Url(Filter, path: ActivityEndpoints.ExportPath)" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary"
-                       StartIcon="@Icons.Material.Outlined.Download" UserAttributes="@(new Dictionary<string, object?> { ["download"] = string.Empty })">Export CSV</MudButton>
+            <DownloadButton Url="@ActivityEndpoints.Url(Filter, path: ActivityEndpoints.ExportPath)" Size="Size.Small">Export CSV</DownloadButton>
         }
     </div>
 

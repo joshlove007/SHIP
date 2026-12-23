@@ -84,7 +84,7 @@ public class QueriesPortalTests
         Assert.Contains("crack the password offline", list, StringComparison.Ordinal);
         Assert.Contains("Bob Locked", run, StringComparison.Ordinal);
         Assert.DoesNotContain("Ann Example", run, StringComparison.Ordinal);
-        Assert.Contains("href=\"/admin/queries/export?query=locked-out-users\"", run, StringComparison.Ordinal);
+        Assert.Contains("<form method=\"post\" action=\"/admin/queries/export?query=locked-out-users\"", run, StringComparison.Ordinal);
         Assert.Contains(portal.Directory.QuerySearches, search => search.LdapFilter.Contains("lastLogonTimestamp<=", StringComparison.Ordinal));
         Assert.Contains("value=\"30\"", stale, StringComparison.Ordinal);
     }
@@ -97,10 +97,10 @@ public class QueriesPortalTests
         using var browser = await SignInAsync(portal);
         var ct = TestContext.Current.CancellationToken;
 
-        using var response = await browser.GetAsync(new Uri("/admin/queries/export?query=kerberoastable", UriKind.Relative), ct);
+        using var response = await PortalWithBroker.PostDownloadAsync(browser, "/admin/queries/export?query=kerberoastable");
         var csv = await response.Content.ReadAsStringAsync(ct);
         var custom = Link(portal, FakeDirectory.Josh.Sid, new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("sAMAccountName", AdminQueryOperator.Is, "svc.evil")]));
-        var customCsv = await browser.GetStringAsync(new Uri(custom, UriKind.Relative), ct);
+        var customCsv = await PortalWithBroker.DownloadStringAsync(browser, custom);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("text/csv", response.Content.Headers.ContentType?.MediaType);
@@ -123,7 +123,6 @@ public class QueriesPortalTests
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
         portal.Directory.AddQueryUser(1, "Long Query", "svc.long");
         using var browser = await SignInAsync(portal);
-        var ct = TestContext.Current.CancellationToken;
 
         // Far more than fits in a URL as the definition itself.
         var conditions = Enumerable.Range(0, 9)
@@ -135,9 +134,9 @@ public class QueriesPortalTests
         var again = Link(portal, FakeDirectory.Josh.Sid, conditions);
         var theirs = Link(portal, "S-1-5-21-100-200-300-9999", conditions);
 
-        var csv = await browser.GetStringAsync(new Uri(mine, UriKind.Relative), ct);
-        using var refused = await browser.GetAsync(new Uri(theirs, UriKind.Relative), ct);
-        using var unknown = await browser.GetAsync(new Uri(QueryEndpoints.LinkUrl("not-a-link"), UriKind.Relative), ct);
+        var csv = await PortalWithBroker.DownloadStringAsync(browser, mine);
+        using var refused = await PortalWithBroker.PostDownloadAsync(browser, theirs);
+        using var unknown = await PortalWithBroker.PostDownloadAsync(browser, QueryEndpoints.LinkUrl("not-a-link"));
 
         Assert.True(mine.Length < 200, mine);
         Assert.Equal(mine, again);
@@ -214,12 +213,11 @@ public class QueriesPortalTests
         await using var portal = await PortalWithBroker.StartAsync(policy: new Dictionary<string, string?>(AdminPolicy) { ["Queries:MaxResults"] = "100" });
         portal.Directory.AddBigGroup(150);
         using var browser = await SignInAsync(portal);
-        var ct = TestContext.Current.CancellationToken;
         var members = Link(portal, FakeDirectory.Josh.Sid, new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("name", AdminQueryOperator.StartsWith, "Member")]));
         var some = Link(portal, FakeDirectory.Josh.Sid, new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("name", AdminQueryOperator.StartsWith, "Member 1")]));
 
-        using var cut = await browser.GetAsync(new Uri(members, UriKind.Relative), ct);
-        using var whole = await browser.GetAsync(new Uri(some, UriKind.Relative), ct);
+        using var cut = await PortalWithBroker.PostDownloadAsync(browser, members);
+        using var whole = await PortalWithBroker.PostDownloadAsync(browser, some);
 
         Assert.EndsWith("-incomplete.csv", cut.Content.Headers.ContentDisposition?.FileName?.Trim('"'), StringComparison.Ordinal);
         Assert.DoesNotContain("incomplete", whole.Content.Headers.ContentDisposition?.FileName, StringComparison.Ordinal);
@@ -237,7 +235,7 @@ public class QueriesPortalTests
 
         using var browser = await SignInAsync(portal);
 
-        var csv = await browser.GetStringAsync(new Uri("/admin/queries/export?query=kerberoastable", UriKind.Relative), TestContext.Current.CancellationToken);
+        var csv = await PortalWithBroker.DownloadStringAsync(browser, "/admin/queries/export?query=kerberoastable");
 
         var lines = csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(41, lines.Length);
@@ -265,7 +263,7 @@ public class QueriesPortalTests
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
         using var browser = await SignInAsync(portal);
 
-        using var response = await browser.GetAsync(new Uri(path, UriKind.Relative), TestContext.Current.CancellationToken);
+        using var response = await PortalWithBroker.PostDownloadAsync(browser, path);
 
         Assert.Equal(status, response.StatusCode);
         Assert.Empty(portal.Directory.QuerySearches);
@@ -279,7 +277,7 @@ public class QueriesPortalTests
         var ct = TestContext.Current.CancellationToken;
 
         using var page = await browser.GetAsync(new Uri("/admin/queries", UriKind.Relative), ct);
-        using var export = await browser.GetAsync(new Uri("/admin/queries/export?query=disabled-users", UriKind.Relative), ct);
+        using var export = await PortalWithBroker.PostDownloadAsync(browser, "/admin/queries/export?query=disabled-users");
 
         Assert.Equal(HttpStatusCode.Forbidden, page.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, export.StatusCode);
@@ -296,7 +294,7 @@ public class QueriesPortalTests
         var ct = TestContext.Current.CancellationToken;
 
         var page = await browser.GetStringAsync(new Uri("/admin/queries", UriKind.Relative), ct);
-        using var export = await browser.GetAsync(new Uri("/admin/queries/export?query=disabled-users", UriKind.Relative), ct);
+        using var export = await PortalWithBroker.PostDownloadAsync(browser, "/admin/queries/export?query=disabled-users");
 
         Assert.DoesNotContain("href=\"/admin/queries\"", page, StringComparison.Ordinal);
         Assert.Contains("In direct LDAP mode the console manages users only", page, StringComparison.Ordinal);

@@ -63,20 +63,23 @@ Counters start again at 0 when the portal restarts.
 
 ## Docking (contract version 2)
 
-SHIP implements **Dock protocol 1, revision 1.1.0** (wire version 1) as an app: a home portal that implements the
+SHIP implements **Dock protocol 1, revision 1.2.0** (wire version 1) as an app: a home portal that implements the
 protocol (a Dock host, for example HomePort) can show SHIP as one of its tabs. The protocol, the manifest schema and an
-illustrative example based on SHIP's manifest are in [dock/](dock/protocol.md), unchanged from the protocol's canonical
-copy.
+illustrative example based on SHIP's manifest live in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock); [dock/](dock/README.md)
+says which commit SHIP was built against.
 
-Of 1.1.0's additions, SHIP offers the framed-password exception (§12.2, per host: "Account and password pages"), shows
-the browser `permissions` a 1.1 host sends on its approval page, starts re-approval from a paired host's current approval
-(§10.9), and docks with a transparent background and compact spacing (§2.8). It offers status reads (§8.4, below). It doesn't yet offer surfaces,
-the manifest's `agent` field or the theme `accent` (SHIP keeps its own accent); those are optional and coming, and one app
-rule is still open: the "signed in as" notice for a host's `subject` hint (#341).
+Of the additions in 1.1.0 and 1.2.0, SHIP offers the framed-password exception (§12.2, per host: "Account and password
+pages"), shows the browser `permissions` a 1.1 host sends on its approval page, starts re-approval from a paired host's
+current approval (§10.9), docks with a transparent background and compact spacing (§2.8), and offers status reads (§8.4,
+below). It doesn't yet offer surfaces, badges without a frame (§8.5), the manifest's `agent` field or the theme `accent`
+(SHIP keeps its own accent). Its manifest says `hostGate: "refused"`: SHIP is never docked through a host's own gate. One
+1.2.0 rule is also still open: answering `result=denied` to a pairing request that carries `gated=1` (§10.3). HomePort
+doesn't send it for SHIP, whose manifest refuses gated docking. All of these are coming, and one app rule is still open:
+the "signed in as" notice for a host's `subject` hint (#341).
 
 | Path | What it is | Signed in? |
 |---|---|---|
-| `/.well-known/dock-app.json` | SHIP's Dock manifest: static, public and the same for everyone (`application/json`, `Access-Control-Allow-Origin: *`, `Cache-Control: max-age=300`). It matches the illustrative [dock/example-dock-app.json](dock/example-dock-app.json) without the planned `surfaces` and `agent` fields and capabilities, and apart from `version` and `name` (the site name set in Settings) | No |
+| `/.well-known/dock-app.json` | SHIP's Dock manifest: static, public and the same for everyone (`application/json`, `Access-Control-Allow-Origin: *`, `Cache-Control: max-age=300`). It matches the illustrative [example-dock-app.json](https://github.com/joshlove007/OwnWaters-Dock/blob/main/example-dock-app.json) without the planned `surfaces`, `badges` and `agent` fields and capabilities, and apart from `version` and `name` (the site name set in Settings) | No |
 | `/api/dock/v1/status?ids=…` | Dock status reads (§8.4), the manifest's `status.path`, from a paired host's page in the person's browser. The preflight (`OPTIONS`) gets CORS headers (the exact origin, credentials, `GET`, `Dock-Request`, `Vary: Origin`) only for an exact paired origin granted `status` asking for `GET` with only `dock-request`. The `GET` needs `Dock-Request: 1` and `Sec-Fetch-Site: same-site` from such an origin (otherwise `400`), a SHIP session (otherwise `401`), and keeps to 30 a minute per session (`429` with `Retry-After`); every answer to a granted origin carries the CORS headers, and all are `Cache-Control: no-store`. `ids` is `self` or 1 to 100 lower-case objectGUIDs separated by commas; anything else, or another parameter, is `400`. `self` answers for anyone signed in; other accounts only for an admin, or the helpdesk for accounts it may act on, and only when the host may show the console; any other id is simply absent. The answer is `{ "users": [ … ] }` with only `id`, `locked`, `disabled`, `passwordExpiresAt` (RFC 3339 UTC or `"never"`), `mustChangePassword`, `recoveryReady`, `mfaEnrolled` (an authenticator app), `lastSignIn` (`YYYY-MM-DD`, from `lastLogonTimestamp`, approximate) and `protected`; a field SHIP couldn't read is left out | Yes |
 | `/connect/dock` | The pairing page a host opens top-level with the §10 parameters (`dock=1`, `host_origin`, `host_name`, `return_uri`, `state`, `capabilities`). A SHIP admin with a recent sign-in approves all or some capabilities; SHIP answers with a 303 to `return_uri` carrying `state`, `result` (`allowed`, `denied` or `error`) and the approved `capabilities`. For a host already paired the page starts from its current approval (§10.9): capabilities, directory search, the console and the account and password pages as stored, and anything newly asked for unticked; `denied` or `error` leave the pairing as it was. An optional `permissions` parameter (Dock 1.1) is shown to the admin as the features the frame will be allowed, and never sent back. Never framed | Yes, an admin |
 

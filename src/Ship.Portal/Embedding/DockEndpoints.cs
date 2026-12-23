@@ -64,7 +64,7 @@ internal static partial class DockEndpoints
     public static readonly IReadOnlyList<string> IconPaths = ["/dock/icon.svg", "/dock/icon-192.png"];
 
     /// <summary>
-    /// The manifest (§11, docs/dock/example-dock-app.json): static, public and the same for everyone, describing what SHIP can
+    /// The manifest (§11, OwnWaters-Dock example-dock-app.json): static, public and the same for everyone, describing what SHIP can
     /// offer, never who may use it. Only the name (Settings, General) and the release version depend on the installation.
     /// </summary>
     public static JsonObject BuildManifest(string siteName)
@@ -97,6 +97,8 @@ internal static partial class DockEndpoints
             ["sameSiteRequired"] = true,
             ["permissions"] = Strings([DockProtocol.Permissions.ClipboardWrite]),
             ["sandbox"] = Strings([DockProtocol.Sandbox.AllowDownloads, DockProtocol.Sandbox.AllowModals]),
+            // Dock 1.2 §13.7: SHIP is never docked through a host's own gate (absent means the same; said out loud).
+            ["hostGate"] = "refused",
         };
         manifest["capabilities"] = Strings(DockProtocol.Capabilities.All);
         manifest["sections"] = new JsonArray(
