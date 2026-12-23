@@ -3,7 +3,6 @@ using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.Operations;
-using Ship.Broker.Core.PasswordPolicies;
 using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Sessions;
 using Ship.Channel;
@@ -27,7 +26,6 @@ public sealed partial class DockStatusOperation(
     RecoveryProfiles profiles,
     RecoveryFlow flow,
     Authenticators authenticators,
-    PasswordSettingsObjects passwordSettings,
     ILogger<DockStatusOperation> logger) : IBrokerOperation
 {
     // The per-account reads with the broker's rights, at most this many at once.
@@ -62,10 +60,9 @@ public sealed partial class DockStatusOperation(
             users = input.Manage ? await ManagedAsync(input, reader, request.Operation, cancellationToken) : [];
         }
 
-        var lockout = users.Any(user => user.Summary.LockedOut) ? await LockoutDurationAsync(reader, cancellationToken) : null;
         var statuses = new DockAccountStatus[users.Count];
         await Parallel.ForEachAsync(Enumerable.Range(0, users.Count), new ParallelOptions { MaxDegreeOfParallelism = Parallelism, CancellationToken = cancellationToken },
-            async (index, token) => statuses[index] = await StatusAsync(reader, users[index], lockout, token));
+            async (index, token) => statuses[index] = await StatusAsync(users[index], token));
         return BrokerResponse.Ok(request.Id, new DockStatusResult(statuses));
     }
 
@@ -95,51 +92,9 @@ public sealed partial class DockStatusOperation(
         return managed;
     }
 
-    // The domain's lockout duration as the person reads it; null when it can't be read or lockouts last until an admin unlocks.
-    private async Task<TimeSpan?> LockoutDurationAsync(DirectoryAccount reader, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return (await passwordSettings.ReadDomainAsync(reader, cancellationToken))?.LockoutDuration;
-        }
-#pragma warning disable CA1031 // Only when a lockout ends is lost; the rest of the answer stands.
-        catch (Exception ex) when (ex is not OperationCanceledException)
-#pragma warning restore CA1031
-        {
-            LogUnreadable(logger, ex, reader.SamAccountName, "the domain's lockout duration");
-            return null;
-        }
-    }
-
-    // The domain's lockout duration for this locked account, unless a fine-grained password policy (msDS-ResultantPSO) applies
-    // or can't be ruled out: then when the lockout ends isn't known.
-    private async Task<TimeSpan?> LockoutForAsync(DirectoryAccount reader, AdminUserDetails user, TimeSpan? domain, CancellationToken cancellationToken)
-    {
-        var objects = passwordSettings.Objects;
-        if (!user.Summary.LockedOut || domain is not { } duration || duration <= TimeSpan.Zero || !objects.IsAvailable)
-        {
-            return null;
-        }
-
-        try
-        {
-            var entry = await objects.Directory.ReadAsync(
-                reader, AdminTarget.FromGuid(user.Summary.Id), objects.Rules.Without([PasswordSettingsText.Resultant]), 1, cancellationToken);
-            return entry is not null && entry.Text(PasswordSettingsText.Resultant) is null ? duration : null;
-        }
-#pragma warning disable CA1031 // Only when the lockout ends is lost.
-        catch (Exception ex) when (ex is not OperationCanceledException)
-#pragma warning restore CA1031
-        {
-            LogUnreadable(logger, ex, user.Summary.SamAccountName, "its fine-grained password policy");
-            return null;
-        }
-    }
-
-    private async Task<DockAccountStatus> StatusAsync(DirectoryAccount reader, AdminUserDetails user, TimeSpan? domainLockout, CancellationToken cancellationToken)
+    private async Task<DockAccountStatus> StatusAsync(AdminUserDetails user, CancellationToken cancellationToken)
     {
         var summary = user.Summary;
-        var lockout = await LockoutForAsync(reader, user, domainLockout, cancellationToken);
         RecoveryAccount? account = null;
         bool? recoveryReady = null;
         bool? mfaEnrolled = null;
@@ -166,7 +121,9 @@ public sealed partial class DockStatusOperation(
         return new DockAccountStatus(
             summary.Id,
             summary.LockedOut,
-            user.LockedOutSince is { } since && lockout is { } duration ? since + duration : null,
+            // When a lockout ends isn't given yet: a fine-grained password policy can set its own duration, and whether one
+            // applies can't be told reliably with the person's rights.
+            null,
             !summary.Enabled,
             user.PasswordNeverExpires ? null : user.PasswordExpires,
             user.PasswordNeverExpires,

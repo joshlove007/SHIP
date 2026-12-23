@@ -2763,8 +2763,8 @@ has `AllowConsole` (within `Ship__Hosting__FrameScope`) and the person is an adm
 the helpdesk (accounts in its scope it may act on, never protected ones). Those are read as the person (S4U) in one LDAP
 search, an OR of `objectGUID` matches. Whether each is protected (adminCount, or a protected group), ready for recovery
 (it has everything its recovery profile needs, as Forgotten passwords' **Check a user** decides) and has an authenticator
-app is read with the broker's rights, as the admin and helpdesk pages do; `lockedUntil` adds the domain's lockout
-duration to `lockoutTime`, and is left out when a fine-grained password policy applies to the account. Anything else is left out without an error, and what couldn't be read is left out of that
+app is read with the broker's rights, as the admin and helpdesk pages do. `lockedUntil` isn't given yet: a fine-grained
+password policy can set its own lockout duration, and whether one applies can't be told reliably with the person's rights. Anything else is left out without an error, and what couldn't be read is left out of that
 account's answer (event 8040).
 ### EntraSignIn: sign in with Microsoft
 
@@ -3404,7 +3404,7 @@ an object's history or activity doesn't name it as a target.
 | 8026 | Information | (Portal) An admin allowed a Dock host the account and password pages in Settings, Docking |
 | 8027 | Information | (Portal) An admin stopped a Dock host showing the account and password pages in Settings, Docking (or unpaired it there while it had them) |
 | 8028 | Information | (Portal) A sensitive change was made inside a home portal's frame: what, by whom, and the host's origin when known |
-| 8040 | Warning | A Dock status read couldn't read something for an account (its recovery and authenticator status, its fine-grained password policy, or the domain's lockout duration); that part is left out of the answer |
+| 8040 | Warning | A Dock status read couldn't read something for an account (its recovery and authenticator status); that part is left out of the answer |
 | **8100s** | | **Importing settings from PWM** |
 | 8101 | Information | An admin uploaded a PWM configuration in Settings (Import from PWM): how many SHIP settings it can set and how many PWM settings it can't import. Nothing is saved until the admin imports (event 8001) |
 | 8102 | Warning | A PWM import was refused, with the reason (not a PWM configuration, a DTD, sign-in too old) |
