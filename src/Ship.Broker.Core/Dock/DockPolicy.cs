@@ -71,6 +71,15 @@ public sealed class DockHost : IValidatableObject
     [Display(Name = "Account and password pages", Description = "Sign-in, password changes and the other pages that take a password, inside this portal. Only for a portal you run on the same site as SHIP, over https. With the admin console allowed too: password resets for others, new and copied users, family accounts and most Settings.", Order = 6)]
     public bool AccountPages { get; set; }
 
+    /// <summary>Opening a SHIP page in the browser goes to this portal's SHIP tab instead. At most one host has it. Default: off.</summary>
+    [Display(Name = "Always open SHIP inside this portal", Description = "Opening a SHIP page in a browser tab goes to SHIP's tab in this portal instead. Sign-in, password and Settings pages and pages opened from the portal or from SHIP stay in SHIP, and sign-in, password and security links from emails stay in SHIP. If the portal is down, add ?standalone=1 to a SHIP address to use SHIP by itself until you close the browser. Only one portal can have this on.", Order = 6)]
+    public bool OpenInside { get; set; }
+
+    /// <summary>SHIP's tab in the portal: a path on <see cref="Origin"/>, for <see cref="OpenInside"/>.</summary>
+    [Display(Name = "SHIP's tab in the portal", Description = "The path of SHIP's tab on the portal's address, for example /tab/SHIP (use your tab's name, with %20 for a space). Used with Always open SHIP inside this portal.", Order = 6)]
+    [MaxLength(DockTab.MaxLength)]
+    public string Tab { get; set; } = DockTab.Default;
+
     /// <summary>When it was paired (ISO 8601). Information only.</summary>
     [Display(Name = "Paired at", Order = 8)]
     [MaxLength(40)]
@@ -114,6 +123,12 @@ public sealed class DockHost : IValidatableObject
             yield return new ValidationResult("admin.user needs Allow the admin console too.", [nameof(Surfaces)]);
         }
 
+        if (!DockTab.IsValid(Tab))
+        {
+            yield return new ValidationResult(
+                "Use a path on the portal, like /tab/SHIP: it starts with one /, with no //, backslash, spaces, ? or #.", [nameof(Tab)]);
+        }
+
         if (PairedAt is not null && !DateTimeOffset.TryParse(PairedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _))
         {
             yield return new ValidationResult("Use a date and time like 2026-12-21T22:00:00Z.", [nameof(PairedAt)]);
@@ -155,6 +170,13 @@ public sealed class DockPolicy : IValidatableObject
             {
                 yield return new ValidationResult("This portal is listed twice.", [$"{nameof(Hosts)}[{i}].{nameof(DockHost.Origin)}"]);
             }
+        }
+
+        var opening = Enumerable.Range(0, Hosts.Count).Where(i => Hosts[i]?.OpenInside == true).Skip(1);
+        foreach (var i in opening)
+        {
+            yield return new ValidationResult(
+                "SHIP can always open inside only one portal: turn this off on the others first.", [$"{nameof(Hosts)}[{i}].{nameof(DockHost.OpenInside)}"]);
         }
     }
 }

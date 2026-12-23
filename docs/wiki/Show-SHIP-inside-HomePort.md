@@ -79,6 +79,37 @@ When a security card asks you to sign in again, it brings you back to that card 
 allowed the account and password pages, sign-in opens in SHIP's own window instead. Changing your password in place
 refreshes the password card's status and expiry.
 
+## Always open SHIP inside HomePort
+
+With this on, going to SHIP's own address (`https://ship.example.com/me`, a bookmark, a link to such a page) opens that page
+inside HomePort, so the two act like one app. Sign-in, password and security links from emails stay in SHIP. It's **off** until you turn it on: tick **Always open SHIP inside HomePort**
+on the pairing page, or later in **Settings, Docking**, under Paired portals. Only one portal can have it on, and each
+change is recorded (events 8031 and 8032 in the portal's log).
+
+SHIP also needs to know its tab's path in HomePort: `/tab/SHIP` unless you name the tab something else (use `%20` for a
+space). SHIP sends the browser to the portal's address followed by that path and `?at=` with the page, for example
+`https://homepage.example.com/tab/SHIP?at=%2Fme`. It can only ever go to the paired portal.
+
+**If HomePort is down**, add `?standalone=1` to a SHIP address (`https://ship.example.com/?standalone=1`). SHIP then stays
+by itself until you close the browser; `?standalone=0` ends that sooner.
+
+Only SHIP's everyday pages go: Home, My profile, People, My family, the helpdesk and the admin console (those two only
+when the portal may show the admin console). These stay at SHIP's own address:
+
+- sign-in and its steps, passwords, registration, setup, pairing, sign-in with SHIP (`/oidc`) and every Settings page, so
+  you can always turn this off;
+- pages that only open in SHIP's own window or need account and password pages (above), and quick actions such as a
+  password reset from the palette;
+- any address carrying something besides a page's own tabs, searches and filters, such as a link with a token or code;
+- links followed from HomePort or from SHIP itself (**Open in a new tab**, **Manage in SHIP**, the small sign-in
+  windows);
+- the page you land on right after signing in at SHIP's own address, Sign in with Microsoft included;
+- downloads, pictures, and anything that isn't a browser tab loading a page.
+
+Signed-out visitors go to HomePort too: it asks them to sign in as it normally does, then opens the page. If the same page
+is asked for again within a few seconds, SHIP shows it itself, so the two can't send the browser back and forth. An
+installed SHIP app opens HomePort as well.
+
 ## What stays in SHIP's own window
 
 Inside a frame you can't see SHIP's address, so a compromised portal could cover the frame with a look-alike or steer a
@@ -153,3 +184,7 @@ instead of its top bar. Password pages still open in their own window.
   moment and click again; if it never goes through, check that the portal doesn't put anything over SHIP's frame.
 - **Password pages still open in a small window.** The portal isn't allowed the account and password pages (Settings,
   Docking), or the browser hasn't said yet which portal it is (Firefox waits for the portal's Dock welcome).
+- **SHIP always jumps to HomePort and HomePort doesn't work.** Add `?standalone=1` to SHIP's address, then turn **Always
+  open SHIP inside this portal** off in Settings, Docking.
+- **HomePort opens, but not on SHIP's tab.** Check **SHIP's tab in the portal** in Settings, Docking against the tab's
+  address in HomePort.

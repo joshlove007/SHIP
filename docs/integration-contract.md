@@ -144,6 +144,14 @@ What a host may rely on besides the protocol itself:
   by client-side navigation inside a frame show "Open in a new tab" when the frame's CSP didn't cover them.
 - **Docked chrome:** once a host allowed the account and password pages welcomes a page, SHIP drops its own ways out of
   the dock ("Open in a new tab", its app tiles) and puts Sign out on My profile.
+- **Always open inside** (off unless an admin turns it on for one host, `OpenInside`): a browser tab loading one of SHIP's
+  everyday pages (Home, My profile, People, My family, helpdesk, admin console) is redirected to the host's origin followed
+  by its stored SHIP tab path (`Tab`, default `/tab/SHIP`) and `?at=` with the page's path and query, percent-encoded, plus
+  an empty fragment. The host opens that page in its SHIP tab (and should survive its own sign-in). It only happens for
+  pages the host may send the frame to, never with a query holding anything but the pages' own tabs, searches and filters,
+  never for a load whose `Referer` is the host or SHIP or the first one after signing in on SHIP, and not for the same page again within 15 seconds; `?standalone=1`
+  turns it off for the browser session. A `dock:welcome` value (`host.tab`, `host.tabPath`) never causes a redirect. A host
+  should link to SHIP's own address when it means SHIP by itself.
 - **Iframe:** the protocol's third-party sandbox set plus SHIP's `embed.sandbox` (`allow-downloads`, `allow-modals`), and
   `allow="clipboard-write"`. Dock 1.1 reserves `publickey-credentials-get` until a later revision defines passkeys in
   frames, so SHIP no longer asks for it.

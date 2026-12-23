@@ -164,9 +164,35 @@
                     </span>
                 </label>
 
+                <label class="ship-connect-cap" for="ship-open-inside">
+                    <input type="checkbox" id="ship-open-inside" name="@DockRoutes.OpenInsideField" checked="@(_current?.OpenInside == true)" />
+                    <span>
+                        <span class="ship-connect-cap-label">Always open SHIP inside @request.DisplayName</span>
+                        <span class="ship-auth-muted">
+                            Opening a SHIP page in a browser tab goes to SHIP's tab there instead, so the two feel like one
+                            app. Sign-in, password and Settings pages stay in SHIP, and sign-in, password and security links from
+                            emails stay in SHIP. If the portal is down, add ?standalone=1 to a SHIP address to use SHIP by
+                            itself until you close the browser. Only one portal can have this on.
+                            @if (!_sameSite)
+                            {
+                                <span> SHIP can't confirm this portal is on the same site, so people may not be able to sign in there.</span>
+                            }
+                        </span>
+                    </span>
+                </label>
+
+                <div class="ship-connect-sub ship-connect-tab">
+                    <label class="ship-connect-cap-label" for="ship-tab">SHIP's tab in @request.DisplayName</label>
+                    <span class="ship-auth-muted" id="ship-tab-hint">
+                        The path of the tab on @request.Origin. Change it if the tab isn't called SHIP.
+                    </span>
+                    <input type="text" id="ship-tab" name="@DockRoutes.TabField" value="@(_current?.Tab ?? DockTab.Default)" aria-describedby="ship-tab-hint"
+                           maxlength="@DockTab.MaxLength" pattern="@DockTab.HtmlPattern" spellcheck="false" autocomplete="off" />
+                </div>
+
                 <div class="ship-connect-buttons">
                     <button type="submit" name="@DockRoutes.DecisionField" value="@DockRoutes.Allow">Allow</button>
-                    <button type="submit" name="@DockRoutes.DecisionField" value="@DockRoutes.Deny" class="ship-connect-cancel">Cancel</button>
+                    <button type="submit" name="@DockRoutes.DecisionField" value="@DockRoutes.Deny" class="ship-connect-cancel" formnovalidate>Cancel</button>
                 </div>
             </form>
         }

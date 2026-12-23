@@ -226,6 +226,10 @@ Beyond:
       `surfaces=`; the three surface pages (`/dock/surface/...`) with their own handshake, `dock:resize`, `dock:open` and
       `dock:context`, built from My profile's cards and the user page's actions. Account and password pages start unticked
       for distinct DNS names without a Public Suffix List; an admin can still opt in (#364)
+- [x] "Always open SHIP inside <portal>" (`Dock:Hosts[].OpenInside` and `Tab`, off by default): top-level loads of app
+      pages go to the portal's SHIP tab; `?standalone=1` is the way out
+- [ ] Dock 1.3: prefill SHIP's tab from `dock:welcome`'s `host.tab` / `host.tabPath`. A hint only, shown to an admin to
+      confirm; it never turns the redirect on or changes it by itself
 
 ## Known issues (from review)
 

@@ -2758,7 +2758,28 @@ Each host:
 | `Search` | `Pages` | What its search covers: `Pages` (SHIP's pages the person may open) or `PagesAndDirectory` (also users, groups and devices, as the signed-in person, for hosts allowed the console) |
 | `AllowConsole` | `false` | The admin console and the helpdesk may show there too (never beyond `Ship__Hosting__FrameScope=SelfService`). The pairing page starts with it ticked |
 | `AccountPages` | `false` | "Account and password pages": the pages that take a password (sign-in and its steps, change, forgotten and set password, registration) may show there too, and with `AllowConsole` also password resets for others, creating and copying users, kids' accounts and the Settings that don't change trust (below). Missing means `false`, so pairings made before it existed keep sending those pages to SHIP's own window. The pairing page starts with it ticked only for the exact same DNS host as SHIP over https (ports may differ; a trailing dot must match). Different DNS names, IP addresses and single-label hosts start unticked: without the Public Suffix List SHIP can't reliably tell whether different names share a site, even when they end alike. An admin can still opt in after checking the host. Approving a host that's already paired again starts from its current settings, this one included |
+| `OpenInside` | `false` | "Always open SHIP inside this portal": a browser tab loading one of SHIP's app pages goes to this portal's SHIP tab instead (below). At most one host may have it, or the section is refused. Missing means `false` |
+| `Tab` | `/tab/SHIP` | SHIP's tab, as a path on `Origin`: one leading `/`, no `//`, backslash, space, `?` or `#`; percent-encode anything else (`%20`). At most 200 characters; anything else is refused |
 | `PairedAt`, `PairedBy` | none | When and by whom. Information only |
+
+With `OpenInside`, the portal answers a top-level page load (`GET` with `Sec-Fetch-Dest: document`, or the service
+worker's `empty` with `Sec-Fetch-Mode: navigate`) of Home, My profile, People, My family, the helpdesk or the admin
+console with a redirect to `{Origin}{Tab}?at={the page, percent-encoded}`. The target is only ever built from this entry.
+It isn't done for:
+
+- frames, fetches, other methods, files, and every other address (sign-in and its steps, passwords, setup, email links,
+  `/auth`, `/oidc`, `/.well-known`, `/connect`, `/api`, health, metrics, surfaces, Settings);
+- pages a host may not open in its frame (above), and the console and helpdesk without `AllowConsole` (or with
+  `Ship__Hosting__FrameScope=SelfService`);
+- a query with anything besides the app pages' own tabs, searches and filters, so no token, code, `state`,
+  `ship_reauth` or link secret reaches the portal's address (`#` fragments aren't carried over either);
+- a load whose `Referer` is the portal or SHIP itself (links on either, the small windows SHIP's frame opens);
+- the first app page within a minute of signing in on SHIP (the one-use `ship-signed-in-here` cookie; the way back from
+  Microsoft has no SHIP `Referer`);
+- the same page asked for again within 15 seconds (the `ship-opened-inside` cookie), so the two can't loop;
+- after `?standalone=1`, for the rest of the browser session (the `ship-standalone` cookie; `?standalone=0` ends it).
+
+Each change to it is recorded with events 8031 and 8032 (besides 8001).
 
 Without `AccountPages`, these always open in SHIP's own window: every page that takes a password, resetting someone
 else's password, creating or copying users, kids' accounts and Settings. With it, they show inside that host (and only
@@ -3508,6 +3529,8 @@ an object's history or activity doesn't name it as a target.
 | 8026 | Information | (Portal) An admin allowed a Dock host the account and password pages in Settings, Docking |
 | 8027 | Information | (Portal) An admin stopped a Dock host showing the account and password pages in Settings, Docking (or unpaired it there while it had them) |
 | 8028 | Information | (Portal) A sensitive change was made inside a home portal's frame: what, by whom, and the host's origin when known |
+| 8031 | Information | (Portal) An admin turned on "Always open SHIP inside" a Dock host, or changed its SHIP tab (pairing or Settings), with the host and tab |
+| 8032 | Information | (Portal) An admin turned off "Always open SHIP inside" a Dock host (or unpaired it, or moved it to another host) |
 | 8040 | Warning | A Dock status read couldn't read something for an account (its recovery and authenticator status); that part is left out of the answer |
 | **8100s** | | **Importing settings from PWM** |
 | 8101 | Information | An admin uploaded a PWM configuration in Settings (Import from PWM): how many SHIP settings it can set and how many PWM settings it can't import. Nothing is saved until the admin imports (event 8001) |

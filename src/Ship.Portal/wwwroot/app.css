@@ -5301,6 +5301,11 @@ html[data-ship-frame-deciding] .ship-frame-decide,
   margin-left: 1.75rem;
 }
 
+.ship-connect-tab {
+  display: grid;
+  gap: .125rem;
+}
+
 .ship-connect-buttons {
   display: flex;
   gap: .75rem;
