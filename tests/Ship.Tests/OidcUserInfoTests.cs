@@ -446,6 +446,23 @@ public class OidcUserInfoTests
     }
 
     [Fact]
+    public async Task A_sign_out_post_too_long_to_go_on_says_so_and_ends_nothing()
+    {
+        await using var portal = await PortalAsync();
+        using var browser = await SignedInAsync(portal);
+        var hint = (await TokensAsync(portal, browser))["id_token"]!.GetValue<string>();
+        using var crossSite = portal.Factory.CreateClient();
+        // Within the limit on state, but each character is nine in an address.
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string> { ["id_token_hint"] = hint, ["state"] = new string('€', 1024) });
+
+        using var response = await crossSite.PostAsync(new Uri(OidcEndpoints.EndSessionPath, UriKind.Relative), form, Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("too long", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.True(await IsSignedInAsync(browser));
+    }
+
+    [Fact]
     public async Task Sign_out_only_ends_the_session_the_app_means_and_only_says_so_when_it_looked()
     {
         await using var portal = await PortalAsync();

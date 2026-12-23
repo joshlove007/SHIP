@@ -65,6 +65,9 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
   scopes and the hint before anything else; until then nothing is ever sent to the redirect URI (a plain error page
   instead). People who aren't signed in to SHIP sign in first and come back; `prompt=login`, `max_age=0`, a `max_age`
   that's run out or an app that needs a second factor send them to sign in again, once per request.
+- **A form POST** from the app's site arrives without SHIP's session cookie (`SameSite=Lax`), so SHIP checks it, refuses
+  what it would refuse, and otherwise goes on to the same request as a GET of its own, with every parameter, before it
+  looks for a session. That GET must fit an 8,000-character address: a longer request is `invalid_request`.
 - **Signing in again** must really happen. SHIP puts a data-protected demand for that one request in the return address
   (`ship_reauth`), and only a sign-in finished with it marks its new session. An older session (even from the same
   second), a made-up or edited parameter, or one borrowed from another request or browser gets `login_required`, never a

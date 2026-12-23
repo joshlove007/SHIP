@@ -178,10 +178,12 @@ internal static class OidcUserInfoEndpoints
 
         if (posted)
         {
-            var again = QueryString.Create(parameters
+            var again = OidcEndpoints.EndSessionPath + QueryString.Create(parameters
                 .Where(pair => pair.Key is "id_token_hint" or "client_id" or "post_logout_redirect_uri" or "state")
-                .Select(pair => new KeyValuePair<string, string?>(pair.Key, pair.Value[0])));
-            return OidcSignInEndpoints.OnwardPage(context.Request.PathBase + OidcEndpoints.EndSessionPath + again.Value, "Signing out", "Signing you out of SHIP.");
+                .Select(pair => new KeyValuePair<string, string?>(pair.Key, pair.Value[0]))).Value;
+            return again.Length <= OidcSignInEndpoints.MaxOnwardUrlLength
+                ? OidcSignInEndpoints.OnwardPage(context.Request.PathBase + again, "Signing out", "Signing you out of SHIP.")
+                : Message("This sign-out request is too long. " + fromAccountPage, StatusCodes.Status400BadRequest);
         }
 
         var signedIn = context.User.Identity?.IsAuthenticated == true;

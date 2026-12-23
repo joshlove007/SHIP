@@ -20,6 +20,10 @@ namespace Ship.Portal.Oidc;
 /// </summary>
 internal static partial class OidcSignInEndpoints
 {
+    /// <summary>The longest address SHIP sends a post on to: with "GET " and the version it still fits the 8 KiB request line
+    /// that Kestrel, and common proxies, take.</summary>
+    internal const int MaxOnwardUrlLength = 8000;
+
     private const int MaxStateLength = 1024;
     private const int MaxFormBytes = 32 * 1024;
 
@@ -135,6 +139,17 @@ internal static partial class OidcSignInEndpoints
         if (promptNone && hint is null)
         {
             return Back("invalid_request", "prompt=none needs an id_token_hint.");
+        }
+
+        // SHIP's session cookie is SameSite=Lax, so another site's form post arrives without it. The post is checked like any
+        // request, then goes on as SHIP's own GET with the same parameters, which brings the cookie: only there is it decided
+        // who's signed in.
+        if (HttpMethods.IsPost(context.Request.Method))
+        {
+            var onward = AuthorizeUrl(parameters);
+            return onward.Length <= MaxOnwardUrlLength
+                ? OnwardPage(context.Request.PathBase + onward, "Signing in", "Continuing your sign-in.")
+                : Back("invalid_request", "The request is too long. Send shorter parameters.");
         }
 
         // These ask for a new sign-in, however new the session already is.
@@ -333,13 +348,12 @@ internal static partial class OidcSignInEndpoints
     }
 
     // The request again as a GET on SHIP, to come back to after signing in.
-    private static string ReturnUrl(Dictionary<string, StringValues> parameters, string? demand)
-    {
-        var kept = parameters.Where(pair => !OidcReauthentication.IsParameter(pair.Key))
-            .SelectMany(pair => pair.Value.Select(value => new KeyValuePair<string, string?>(pair.Key, value)))
-            .Concat(demand is null ? [] : [new KeyValuePair<string, string?>(OidcReauthentication.Parameter, demand)]);
-        return OidcEndpoints.AuthorizePath + QueryString.Create(kept).Value;
-    }
+    private static string ReturnUrl(Dictionary<string, StringValues> parameters, string? demand) =>
+        AuthorizeUrl(parameters.Where(pair => !OidcReauthentication.IsParameter(pair.Key))
+            .Concat(demand is null ? [] : [KeyValuePair.Create(OidcReauthentication.Parameter, new StringValues(demand))]));
+
+    private static string AuthorizeUrl(IEnumerable<KeyValuePair<string, StringValues>> parameters) =>
+        OidcEndpoints.AuthorizePath + QueryString.Create(parameters.SelectMany(pair => pair.Value.Select(value => KeyValuePair.Create(pair.Key, value)))).Value;
 
     private static IResult Redirect(string redirectUri, string issuer, string? state, params (string Name, string? Value)[] values)
     {
@@ -358,8 +372,8 @@ internal static partial class OidcSignInEndpoints
     /// The way back to the app: a page that goes on by itself, not a redirect, as Sign in with Microsoft does. This request is
     /// often the end of a redirect chain that started with the sign-in form's post, and browsers hold such a chain to the
     /// sign-in page's CSP form-action, which stays SHIP alone. So SHIP's CSP is never widened, not even for the app's own
-    /// address, which the broker checked exactly. No script: a refresh, and a link in case it doesn't go. Sign-out also goes
-    /// on to itself this way, so the next request is SHIP's own and brings its cookie.
+    /// address, which the broker checked exactly. No script: a refresh, and a link in case it doesn't go. An app's posts to
+    /// authorize and sign-out also go on to SHIP itself this way, so the next request is SHIP's own and brings its cookie.
     /// </summary>
     internal static IResult OnwardPage(string url, string title, string message)
     {
