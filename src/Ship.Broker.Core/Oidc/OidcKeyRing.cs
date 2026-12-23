@@ -2,6 +2,7 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ship.Channel;
@@ -45,6 +46,9 @@ public sealed class OidcKeyException : Exception
 /// </remarks>
 public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<OidcClientsPolicy> policy, TimeProvider time, ILogger<OidcKeyRing> logger) : IDisposable
 {
+    /// <summary>How long an ID token is valid. Retired keys stay published far longer (<c>RetiredKeyPeriod</c>).</summary>
+    public static readonly TimeSpan IdTokenLifetime = TimeSpan.FromMinutes(5);
+
     /// <summary>How long a load that failed is answered from memory before the store is tried again.</summary>
     private static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(30);
 
@@ -73,6 +77,27 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
             return [.. _entries.OrderBy(entry => entry.Status).Select(entry => Describe(entry, settings))];
         }
     }
+
+    /// <summary>
+    /// Signs <paramref name="payload"/> with the current key as a compact JWS. The header is always
+    /// <c>{"alg":"RS256","typ":"JWT","kid":...}</c>; nothing else can be put in it.
+    /// </summary>
+    /// <exception cref="OidcKeyException">The keys can't be read or made.</exception>
+    internal (string Token, string Kid) Sign(JsonObject payload)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        lock (_gate)
+        {
+            Load();
+            ThrowIfCoolingDown();
+            var current = _entries.Single(entry => entry.Status == OidcKeyStatus.Current);
+            var header = new JsonObject { ["alg"] = "RS256", ["typ"] = "JWT", ["kid"] = current.Kid };
+            var input = Encode(header) + "." + Encode(payload);
+            var signature = _open[current.Name].Key.SignData(Encoding.ASCII.GetBytes(input), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            return (input + "." + Base64Url.EncodeToString(signature), current.Kid);
+        }
+    }
+
 
     /// <summary>Makes the next key and publishes it straight away, so apps can pin it before <see cref="Switch"/>.</summary>
     /// <exception cref="OidcKeyException">A next key is already announced, the settings can't be used, or the key can't be made.</exception>
@@ -443,6 +468,8 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
             entry.Status == OidcKeyStatus.Next && settings is not null ? entry.AnnouncedAt + settings.KeyAnnouncePeriod : null,
             entry.Status == OidcKeyStatus.Retiring && settings is not null ? entry.RetiringSince + settings.RetiredKeyPeriod : null);
     }
+
+    private static string Encode(JsonObject json) => Base64Url.EncodeToString(Encoding.UTF8.GetBytes(json.ToJsonString()));
 
     private static List<Entry>? Parse(string text)
     {
