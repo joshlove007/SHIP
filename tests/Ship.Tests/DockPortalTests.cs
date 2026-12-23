@@ -405,6 +405,11 @@ public class DockPortalTests
             new("surfaces", Hidden("surfaces")),
             new(DockRoutes.DecisionField, decision),
         };
+        if (Hidden(DockRoutes.FullAppOfferedField) is { Length: > 0 } offered)
+        {
+            form.Add(new(DockRoutes.FullAppOfferedField, offered));
+        }
+
         form.AddRange(approve.Select(token => token.StartsWith('+') ? new KeyValuePair<string, string>(token[1..], "on")
             : token.StartsWith("surface:", StringComparison.Ordinal) ? new(DockRoutes.SurfaceField, token["surface:".Length..])
             : new(DockRoutes.ApproveField, token)));

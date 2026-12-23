@@ -155,6 +155,7 @@ internal static partial class DockEndpoints
         [FromForm(Name = DockRoutes.ConsoleField)] string? console,
         [FromForm(Name = DockRoutes.AccountField)] string? accountField,
         [FromForm(Name = DockRoutes.FullAppField)] string? fullAppField,
+        [FromForm(Name = DockRoutes.FullAppOfferedField)] string? fullAppOffered,
         [FromForm(Name = DockRoutes.DirectoryField)] string? directory,
         HttpContext context,
         AdminClient admin,
@@ -201,7 +202,7 @@ internal static partial class DockEndpoints
             : [];
         var directorySearch = directory == "on" && approved.Contains(DockProtocol.Capabilities.Search);
         var accountPages = accountField == "on";
-        var fullApp = fullAppField == "on" && allowConsole && accountPages;
+        bool? fullApp = fullAppOffered == "on" ? fullAppField == "on" : null;
 
         // Asked of the broker now, never from a cache: an admin, signed in recently, from an allowed network. The page says
         // why when it isn't (and offers to sign in again when that's what's missing).
@@ -229,8 +230,8 @@ internal static partial class DockEndpoints
         }
 
         LogPaired(logger, account, request.Origin, request.DisplayName, approved.Count == 0 ? "none" : string.Join(' ', approved),
-            approvedSurfaces.Count == 0 ? "none" : string.Join(' ', approvedSurfaces), directorySearch ? "pages and directory" : "pages", allowConsole, accountPages, fullApp);
-        return SeeOther(request.ReturnWith(DockProtocol.Pairing.Allowed, approved, approvedSurfaces, fullApp && ancestors.Scope == FrameScope.All));
+            approvedSurfaces.Count == 0 ? "none" : string.Join(' ', approvedSurfaces), directorySearch ? "pages and directory" : "pages", allowConsole, accountPages, outcome.FullApp);
+        return SeeOther(request.ReturnWith(DockProtocol.Pairing.Allowed, approved, approvedSurfaces, outcome.FullApp && ancestors.Scope == FrameScope.All));
     }
 
     // A tiny page of its own (no layout, no live connection): frame.js tells the frame that opened this popup, then closes it.

@@ -377,6 +377,23 @@ public class DockFullAppTests
         }
     }
 
+    [Theory]
+    // A portal updated before its broker offers nothing the broker's upgrade could later override.
+    [InlineData("AccountPages", false)]
+    [InlineData("FullApp", true)]
+    public void Everything_works_inside_is_offered_only_by_a_broker_that_knows_it(string lastSetting, bool offered)
+    {
+        var hosts = new SettingField
+        {
+            Key = "Hosts",
+            Label = "Paired portals",
+            Kind = SettingKind.GroupList,
+            Fields = [new SettingField { Key = lastSetting, Label = lastSetting, Kind = SettingKind.Toggle }],
+        };
+
+        Assert.Equal(offered, DockPairing.OffersFullApp(new SettingsSection("Dock", "Docking", null, 77, "v1", [hosts], [])));
+    }
+
     [Fact]
     public void Turning_everything_on_or_off_in_Docking_settings_is_noticed_for_its_own_audit_event()
     {

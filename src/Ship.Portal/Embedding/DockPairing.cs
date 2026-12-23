@@ -21,12 +21,20 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
     /// <summary>The outcome: saved, or the broker's error code, or what Settings said was wrong.</summary>
     /// <param name="Removed">For an unpairing: the host was there and is gone now (false when it wasn't paired any more).</param>
     /// <param name="RemovedAccountPages">For an unpairing: what was removed had the account and password pages.</param>
-    public sealed record Outcome(bool Saved, string? ErrorCode = null, string? Problem = null, bool Removed = false, bool RemovedAccountPages = false);
+    public sealed record Outcome(bool Saved, string? ErrorCode = null, string? Problem = null, bool Removed = false, bool RemovedAccountPages = false)
+    {
+        /// <summary>For a pairing: everything works inside the host now.</summary>
+        public bool FullApp { get; init; }
+    }
 
     /// <summary>Adds the host (or replaces its earlier pairing) with exactly what the admin approved.</summary>
-    public Task<Outcome> PairAsync(
+    /// <param name="fullApp">
+    /// The admin's "Everything works inside" choice, or null when the page couldn't offer it (a broker that doesn't know it):
+    /// then what's stored stays.
+    /// </param>
+    public async Task<Outcome> PairAsync(
         ClaimsPrincipal user, DockPairingRequest request, IReadOnlyList<string> approved, IReadOnlyList<string> surfaces, bool directorySearch, bool allowConsole,
-        bool accountPages, CancellationToken cancellationToken, bool fullApp = false)
+        bool accountPages, CancellationToken cancellationToken, bool? fullApp = null)
     {
         ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(request);
@@ -43,15 +51,20 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
             ["PairedAt"] = time.GetUtcNow().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
             ["PairedBy"] = user.Identity?.Name,
         };
-        // Only written when on: the broker writes it as off otherwise, and an older broker doesn't know it.
-        if (fullApp && allowConsole && accountPages)
+        // Written even when off, so the broker's upgrade never turns it on over the admin's choice. Not offered means a broker
+        // that may not know it, and refuses settings it doesn't know.
+        if (fullApp is { } chosen)
         {
-            entry["FullApp"] = true;
+            entry["FullApp"] = chosen && allowConsole && accountPages;
         }
-        return ChangeAsync(user, list =>
+
+        var everything = false;
+        var outcome = await ChangeAsync(user, list =>
         {
-            // Re-approval keeps the portal's security phrase.
-            var phrase = list.Where(host => IsOrigin(host, request.Origin)).Select(host => Field(host, "SecurityPhrase")).FirstOrDefault(value => value is not null)?.DeepClone();
+            // Re-approval keeps the portal's security phrase, and "Everything works inside" when it wasn't offered.
+            var earlier = list.FirstOrDefault(host => IsOrigin(host, request.Origin));
+            var phrase = earlier is null ? null : Field(earlier, "SecurityPhrase")?.DeepClone();
+            var kept = earlier is null ? null : Field(earlier, "FullApp")?.DeepClone();
             list.RemoveAll(host => IsOrigin(host, request.Origin));
             // A copy each time: a retry after a conflict builds a new list.
             var added = (JsonObject)entry.DeepClone();
@@ -60,9 +73,16 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
                 added["SecurityPhrase"] = phrase;
             }
 
+            if (fullApp is null && kept is not null)
+            {
+                added["FullApp"] = kept;
+            }
+
+            everything = allowConsole && accountPages && Field(added, "FullApp") is JsonValue flag && flag.GetValueKind() == JsonValueKind.True;
             list.Add(added);
             return true;
         }, cancellationToken);
+        return outcome with { FullApp = outcome.Saved && everything };
     }
 
     /// <summary>What a paired host may do now, as stored in the policy.</summary>
@@ -80,18 +100,19 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
     /// section can't be read, so the caller can't tell whether the host is paired; Approval is null when it isn't. Anything
     /// but a JSON true is off, and only capabilities written as text count.
     /// </summary>
-    public async Task<(bool Read, Approval? Approval)> CurrentAsync(ClaimsPrincipal user, string origin, CancellationToken cancellationToken)
+    public async Task<(bool Read, Approval? Approval, bool OffersFullApp)> CurrentAsync(ClaimsPrincipal user, string origin, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(user);
         var read = await settings.GetAsync(user, Section, cancellationToken);
         if (read.Value?.Details.FirstOrDefault(section => section.Key == Section) is not { CanSave: true } section)
         {
-            return (false, null);
+            return (false, null, false);
         }
 
+        var offers = OffersFullApp(section);
         if (Current(section).FirstOrDefault(host => IsOrigin(host, origin)) is not { } entry)
         {
-            return (true, null);
+            return (true, null, offers);
         }
 
         static bool IsTrue(JsonNode? node) => node is JsonValue value && value.GetValueKind() == JsonValueKind.True;
@@ -105,8 +126,20 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
         {
             Surfaces = Texts(Field(entry, "Surfaces")),
             FullApp = IsTrue(Field(entry, "FullApp")),
-        });
+        }, offers);
     }
+
+    /// <summary>
+    /// Whether the broker knows "Everything works inside" (it describes the setting). A portal updated before its broker
+    /// doesn't offer it, so there's no choice the broker's later upgrade could override.
+    /// </summary>
+    internal async Task<bool> OffersFullAppAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        (await settings.GetAsync(user, Section, cancellationToken)).Value?.Details.FirstOrDefault(section => section.Key == Section) is { } section &&
+        OffersFullApp(section);
+
+    internal static bool OffersFullApp(SettingsSection section) =>
+        section.Fields.FirstOrDefault(field => string.Equals(field.Key, HostsKey, StringComparison.OrdinalIgnoreCase))?.Fields?
+            .Any(field => string.Equals(field.Key, "FullApp", StringComparison.OrdinalIgnoreCase)) == true;
 
     /// <summary>
     /// Removes the host; saved (with nothing to do) when it wasn't paired. Says what the saved attempt removed (a retry after

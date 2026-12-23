@@ -138,8 +138,7 @@
                         <span class="ship-connect-cap-label">Also allow the admin console in @request.DisplayName</span>
                         <span class="ship-auth-muted">
                             The directory admin console and the helpdesk, for people who may use them. LAPS and BitLocker keys,
-                            delegation, imports and the Settings that decide who may do what open in SHIP's own window, unless
-                            everything works inside @request.DisplayName (below).
+                            delegation, imports and the Settings that decide who may do what open in SHIP's own window@(_offersFullApp ? $", unless everything works inside {request.DisplayName} (below)." : ".")
                             @if (Ancestors.Scope == FrameScope.SelfService)
                             {
                                 <span> This container's FrameScope=SelfService keeps the console in SHIP's own window anyway.</span>
@@ -156,8 +155,7 @@
                             Signing in, changing a password and the other pages that take a password, inside the portal. With the
                             admin console too: password resets for others, new and copied users, family accounts and most Settings.
                             SHIP guards their buttons against hidden clicks and asks for an authenticator code before the most
-                            sensitive changes there. Pairing, first-run setup and "Wasn't me" links never show inside a portal,
-                            unless everything works inside it (below).
+                            sensitive changes there. Pairing, first-run setup and "Wasn't me" links never show inside a portal@(_offersFullApp ? ", though the last two do where everything works inside it (below)." : ".")
                             @if (_current is null && !_accountPagesByDefault)
                             {
                                 <span> It starts off because this portal isn't using https or SHIP can't confirm it's on its own site.</span>
@@ -166,19 +164,24 @@
                     </span>
                 </label>
 
-                @* Shown only with both of the above ticked; never ticked for a portal that didn't have it. *@
-                <label class="ship-connect-cap ship-connect-full" for="ship-full">
-                    <input type="checkbox" id="ship-full" name="@DockRoutes.FullAppField" checked="@(_current?.FullApp == true)" />
-                    <span>
-                        <span class="ship-connect-cap-label">Everything works inside @request.DisplayName</span>
-                        <span class="ship-auth-muted">
-                            SHIP never sends people to its own window: the Settings that decide who may do what, delegation, LAPS
-                            and BitLocker keys, deleting, bulk changes, imports and setup work inside the portal too. SHIP asks for
-                            an authenticator code, or the password, before each of those dangerous changes. Pairing and Microsoft
-                            sign-in still open on their own. Only for a portal you run yourself and trust as much as SHIP.
+                @* Offered only when the broker knows it; shown only with both of the above ticked, and never ticked for a portal
+                   that didn't have it. *@
+                @if (_offersFullApp)
+                {
+                    <input type="hidden" name="@DockRoutes.FullAppOfferedField" value="on" />
+                    <label class="ship-connect-cap ship-connect-sub ship-connect-full" for="ship-full">
+                        <input type="checkbox" id="ship-full" name="@DockRoutes.FullAppField" checked="@(_current?.FullApp == true)" />
+                        <span>
+                            <span class="ship-connect-cap-label">Everything works inside @request.DisplayName</span>
+                            <span class="ship-auth-muted">
+                                SHIP never sends people to its own window: the Settings that decide who may do what, delegation, LAPS
+                                and BitLocker keys, deleting, bulk changes, imports and setup work inside the portal too. SHIP asks for
+                                an authenticator code, or the password, before each of those dangerous changes. Pairing and Microsoft
+                                sign-in still open on their own. Only for a portal you run yourself and trust as much as SHIP.
+                            </span>
                         </span>
-                    </span>
-                </label>
+                    </label>
+                }
 
                 <div class="ship-connect-buttons">
                     <button type="submit" name="@DockRoutes.DecisionField" value="@DockRoutes.Allow">Allow</button>
@@ -230,6 +233,7 @@
 
     // A host already paired: what it may do now, which the form starts from (Dock §10.9). Null for a first pairing.
     private DockPairing.Approval? _current;
+    private bool _offersFullApp;
     private string _appHost = string.Empty;
 
     protected override async Task OnInitializedAsync()
@@ -277,7 +281,7 @@
 
         // Re-approval starts from the host's current approval, never from the defaults, so Allow can't quietly widen it.
         // Not knowing whether it's paired is never "it isn't".
-        var (known, current) = await Pairing.CurrentAsync(user, request.Origin, CancellationToken.None);
+        var (known, current, offersFullApp) = await Pairing.CurrentAsync(user, request.Origin, CancellationToken.None);
         if (!known)
         {
             _refusal = "SHIP couldn't read which portals are paired now, so it can't show this safely. Try again in a moment, or check Settings, Docking.";
@@ -285,6 +289,7 @@
         }
 
         _current = current;
+        _offersFullApp = offersFullApp;
     }
 
     // A feature the host will delegate to the frame, in words; one SHIP doesn't know is shown as it came (as text).
