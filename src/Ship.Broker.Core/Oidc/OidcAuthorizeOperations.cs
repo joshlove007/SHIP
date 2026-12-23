@@ -42,7 +42,8 @@ internal static class OidcAuthorizeRules
     /// <summary>
     /// The <c>sub</c> of <paramref name="hint"/> when it's an RS256 ID token this provider signed (with a key it still publishes)
     /// for <paramref name="issuer"/> and with <paramref name="clientId"/> in its <c>aud</c>; null when it isn't. Its lifetime
-    /// doesn't matter: a hint is usually an expired token (suite sign-in profile §2.7, rule 1).
+    /// doesn't matter: a hint is usually an expired token (suite sign-in profile §2.7, rule 1). Anything malformed (bad
+    /// base64url, JSON, a string that isn't valid UTF-16) is just "not a hint".
     /// </summary>
     /// <exception cref="OidcKeyException">The keys can't be read, so no one can tell.</exception>
     public static string? HintSubject(OidcKeyRing keys, string issuer, string clientId, string hint)
@@ -70,7 +71,7 @@ internal static class OidcAuthorizeRules
 
             return keys.Verify(kid.GetString()!, Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]), Base64Url.DecodeFromChars(parts[2])) ? subject : null;
         }
-        catch (Exception ex) when (ex is FormatException or JsonException or ArgumentException or CryptographicException)
+        catch (Exception ex) when (ex is FormatException or JsonException or ArgumentException or CryptographicException or InvalidOperationException)
         {
             return null;
         }

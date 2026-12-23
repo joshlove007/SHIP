@@ -433,6 +433,10 @@ public class OidcTests
         var forged = hint[..^4] + (hint.EndsWith("AAAA", StringComparison.Ordinal) ? "BBBB" : "AAAA");
 
         Assert.Equal(OidcErrorCodes.InvalidHint, (await SignAsync(broker, session, hint: forged)).ErrorCode);
+        // A header whose alg is a lone surrogate: not valid UTF-16, so not a hint (never an error).
+        var surrogate = Base64Url.EncodeToString(Encoding.UTF8.GetBytes("{\"alg\":\"\\ud800\",\"kid\":\"x\"}")) + hint[hint.IndexOf('.', StringComparison.Ordinal)..];
+        Assert.Equal(OidcErrorCodes.InvalidHint, (await SignAsync(broker, session, hint: surrogate)).ErrorCode);
+        Assert.Equal(OidcErrorCodes.InvalidHint, (await broker.SendAsync(_time, OidcOperations.CheckAuthorize, new OidcAuthorizeCheckRequest("homeport", Callback, ["openid"], surrogate))).ErrorCode);
         Assert.Equal(OidcErrorCodes.InvalidHint, (await SignAsync(broker, new SessionRequest("t2.none.x", TestBroker.PortalSession), hint: forged)).ErrorCode);
         Assert.Equal(BrokerErrorCodes.InvalidSession, (await SignAsync(broker, new SessionRequest("t2.none.x", TestBroker.PortalSession), hint: hint)).ErrorCode);
         _time.Advance(TimeSpan.FromHours(1));
