@@ -1,13 +1,16 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.RegularExpressions;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Ship.Broker.Core.Oidc;
 using Ship.Tests.Broker;
 
 namespace Ship.Tests.Hosting;
 
 /// <summary>
-/// What other apps may rely on (docs/integration-contract.md, contract version 2): the public paths, the health endpoints
+/// What other apps may rely on (docs/integration-contract.md, contract version 3): the public paths, the health endpoints
 /// and the metric names and labels. Every value is written out here, not read from SHIP's code, so a rename fails a test
 /// instead of quietly breaking a home portal, a monitor or a dashboard. Changes are additive; a rename keeps the old name
 /// for one release.
@@ -26,6 +29,7 @@ public partial class IntegrationContractTests : IDisposable
         "`/forgot`", "`/forgot-username`", "`/password`", "`/register`", "`/me`", "`/signin`", "`/healthz`", "`/healthz/ready`",
         "`ship_broker_connected`", "`ship_active_sessions`", "`ship_sign_ins_total`", "`ship_recoveries_total`", "`ship_recovery_resets_total`",
         "`/.well-known/dock-app.json`", "`/connect/dock`", "Dock protocol 1, revision 1.2.1",
+        "`/.well-known/openid-configuration`", "`/oidc/jwks`",
     ];
 
     private readonly TempDirectory _folder = new();
@@ -51,6 +55,43 @@ public partial class IntegrationContractTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task OpenID_Connect_discovery_says_what_the_provider_offers_and_where()
+    {
+        const string issuer = "https://ship.example.test";
+        await using var portal = await PortalWithBroker.StartAsync(
+            policy: new Dictionary<string, string?> { ["OidcClients:Issuer"] = issuer },
+            brokerServices: services => services.AddSingleton<IOidcKeyStore>(new FakeOidcKeyStore()),
+            factory: new PortalFactory(("Ship:Hosting:PublicUrl", issuer)));
+        using var client = portal.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+
+        using var response = await client.GetAsync(new Uri("/.well-known/openid-configuration", UriKind.Relative), TestContext.Current.CancellationToken);
+        var document = JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!.AsObject();
+        string[] Strings(string name) => [.. document[name]!.AsArray().Select(value => value!.GetValue<string>())];
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("*", Assert.Single(response.Headers.GetValues("Access-Control-Allow-Origin")));
+        Assert.Equal("public, max-age=300", response.Headers.CacheControl?.ToString());
+        Assert.Equal(issuer, document["issuer"]!.GetValue<string>());
+        Assert.Equal(issuer + "/oidc/jwks", document["jwks_uri"]!.GetValue<string>());
+        Assert.Equal(issuer + "/oidc/authorize", document["authorization_endpoint"]!.GetValue<string>());
+        Assert.Equal(issuer + "/oidc/token", document["token_endpoint"]!.GetValue<string>());
+        Assert.Equal(issuer + "/oidc/userinfo", document["userinfo_endpoint"]!.GetValue<string>());
+        Assert.Equal(issuer + "/oidc/logout", document["end_session_endpoint"]!.GetValue<string>());
+        Assert.Equal(["code"], Strings("response_types_supported"));
+        Assert.Equal(["authorization_code"], Strings("grant_types_supported"));
+        Assert.Equal(["public"], Strings("subject_types_supported"));
+        Assert.Equal(["RS256"], Strings("id_token_signing_alg_values_supported"));
+        Assert.Equal(["S256"], Strings("code_challenge_methods_supported"));
+        Assert.Equal(["client_secret_basic", "client_secret_post"], Strings("token_endpoint_auth_methods_supported"));
+        Assert.Equal(["openid", "profile", "email", "groups"], Strings("scopes_supported"));
+        Assert.Equal(["mfa", "pwd"], Strings("acr_values_supported"));
+        Assert.Subset(Strings("claims_supported").ToHashSet(), new HashSet<string> { "sub", "auth_time", "acr", "amr", "groups", "_ship_groups_truncated", "email_verified", "ship_roles" });
+        Assert.False(document["backchannel_logout_supported"]!.GetValue<bool>());
+        Assert.False(document["backchannel_logout_session_supported"]!.GetValue<bool>());
     }
 
     [Fact]
@@ -137,7 +178,7 @@ public partial class IntegrationContractTests : IDisposable
 
         var contract = File.ReadAllText(Path.Combine(directory.FullName, "docs", "integration-contract.md"));
 
-        Assert.Contains("Contract version 2", contract, StringComparison.Ordinal);
+        Assert.Contains("Contract version 3", contract, StringComparison.Ordinal);
         foreach (var item in DocumentedNames)
         {
             Assert.Contains(item, contract, StringComparison.Ordinal);

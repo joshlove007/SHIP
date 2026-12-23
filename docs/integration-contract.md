@@ -1,6 +1,6 @@
 # Integration contract
 
-Contract version 2 (version 1 plus docking; nothing was removed or renamed)
+Contract version 3 (version 2 plus OpenID Connect discovery and keys; nothing was removed or renamed)
 
 What other apps (a home portal, a dashboard, an uptime monitor, a Prometheus server) may rely on when they work with SHIP.
 SHIP works fully on its own: nothing here needs another app, and SHIP never calls one. Anything not listed here (other
@@ -147,6 +147,21 @@ What a host may rely on besides the protocol itself:
 - **Iframe:** the protocol's third-party sandbox set plus SHIP's `embed.sandbox` (`allow-downloads`, `allow-modals`), and
   `allow="clipboard-write"`. Dock 1.1 reserves `publickey-credentials-get` until a later revision defines passkeys in
   frames, so SHIP no longer asks for it.
+
+## Sign-in provider: discovery and keys (contract version 3)
+
+SHIP is becoming an OpenID Connect provider for other apps ([oidc-provider.md](oidc-provider.md)). This version publishes
+where it is and its signing keys; sign-in itself (the authorization, token, userinfo and sign-out endpoints) arrives in a
+later release. Both paths are anonymous `GET`s on SHIP's own address, answer `application/json` with
+`Access-Control-Allow-Origin: *` and `Cross-Origin-Resource-Policy: cross-origin`, are never framed, and need no session.
+They answer `404` while the provider is off (no `OidcClients:Issuer` on the broker, an issuer that isn't exactly
+`Ship__Hosting__PublicUrl`, or direct LDAP mode), and `503` when the broker can't be reached and the portal has no key set
+from the last hour. Neither ever answers an empty key set.
+
+| Path | What it is | Cached |
+|---|---|---|
+| `/.well-known/openid-configuration` | Discovery (OpenID Connect Discovery 1.0): `issuer` is `Ship__Hosting__PublicUrl` exactly; `jwks_uri`; the authorization, token, userinfo and end-session endpoints at `/oidc/authorize`, `/oidc/token`, `/oidc/userinfo` and `/oidc/logout` (`501` until sign-in arrives); `response_types_supported` `["code"]`, `grant_types_supported` `["authorization_code"]`, `subject_types_supported` `["public"]`, `id_token_signing_alg_values_supported` `["RS256"]`, `code_challenge_methods_supported` `["S256"]`, `token_endpoint_auth_methods_supported` `["client_secret_basic","client_secret_post"]`, `scopes_supported` `["openid","profile","email","groups"]`, `acr_values_supported` `["mfa","pwd"]`, `claims_supported`, and `backchannel_logout_supported` and `backchannel_logout_session_supported` `false` for now | `max-age=300` |
+| `/oidc/jwks` | The signing keys (RFC 7517): every published RSA key (`use` `sig`, `alg` `RS256`), the current one first, plus an announced next key and replaced keys still in use. Each `kid` is the key's RFC 7638 thumbprint, which is what an app pins. The portal reads them from the broker at most once a minute | `max-age=60` |
 
 ## Signing in (suite profile)
 

@@ -92,7 +92,8 @@
         _newItem = null;
         _pickerVersion++;
         var values = Values;
-        if (string.IsNullOrEmpty(value) || values.Contains(value, StringComparer.OrdinalIgnoreCase))
+        var comparer = Field.Editor == SettingEditorKind.ExactText ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+        if (string.IsNullOrEmpty(value) || values.Contains(value, comparer))
         {
             return Task.CompletedTask;
         }

@@ -25,6 +25,7 @@ public sealed partial class SettingsService : IDisposable
     private readonly IReadOnlyList<ISettingsAction> _actions;
     private readonly IReadOnlyList<ISettingsCheck> _checks;
     private readonly IReadOnlyList<ISettingsNotice> _notices;
+    private readonly IReadOnlyList<ISettingsSaved> _saved;
     private readonly ILogger<SettingsService> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly IDisposable _watch;
@@ -37,6 +38,7 @@ public sealed partial class SettingsService : IDisposable
         IEnumerable<ISettingsAction> actions,
         IEnumerable<ISettingsCheck> checks,
         IEnumerable<ISettingsNotice> notices,
+        IEnumerable<ISettingsSaved> saved,
         ILogger<SettingsService> logger)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -55,6 +57,7 @@ public sealed partial class SettingsService : IDisposable
         _actions = [.. actions];
         _checks = [.. checks];
         _notices = [.. notices];
+        _saved = [.. saved];
         _logger = logger;
 
         // A file that couldn't be read at all is the host's to report (it decides whether that's worth stopping for).
@@ -288,6 +291,7 @@ public sealed partial class SettingsService : IDisposable
             if (changes.Length > 0)
             {
                 LogChanged(_logger, name, section.Name, changes);
+                Report(new SettingsChange(section.Name, policy, admin) { Previous = before });
             }
 
             return BrokerResponse.Ok(request.Id, new SettingsUpdateResult(DescribeSection(section, _document.Snapshot()), []));
@@ -381,6 +385,7 @@ public sealed partial class SettingsService : IDisposable
                 _document.Apply(document, text);
                 _reportedProblem = null;
                 LogChanged(_logger, admin.Account.SamAccountName, section.Name, "reset to defaults");
+                Report(new SettingsChange(section.Name, defaults, admin) { Previous = before });
             }
 
             return BrokerResponse.Ok(request.Id, new SettingsUpdateResult(DescribeSection(section, _document.Snapshot()), []));
@@ -558,6 +563,22 @@ public sealed partial class SettingsService : IDisposable
     {
         _watch.Dispose();
         _gate.Dispose();
+    }
+
+    // The change is saved; a feature's own audit event failing must not make it look as if it wasn't.
+    private void Report(SettingsChange change)
+    {
+        foreach (var saved in _saved.Where(saved => string.Equals(saved.Section, change.Section, StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                saved.Saved(change);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                LogReportFailed(_logger, ex, change.Section);
+            }
+        }
     }
 
     private void OnFileChanged()
@@ -992,6 +1013,9 @@ public sealed partial class SettingsService : IDisposable
 
     [LoggerMessage(EventId = 8004, Level = LogLevel.Information, Message = "{File} was changed outside Settings; the new settings apply now.")]
     private static partial void LogReloaded(ILogger logger, string file);
+
+    [LoggerMessage(EventId = 8009, Level = LogLevel.Error, Message = "Settings in {Section} were saved, but the section's own audit event couldn't be written.")]
+    private static partial void LogReportFailed(ILogger logger, Exception exception, string section);
 
     [LoggerMessage(EventId = 8007, Level = LogLevel.Error, Message = "{File} has problems, so requests that need those settings may fail until it's fixed: {Problems}")]
     private static partial void LogStartupProblems(ILogger logger, string file, string problems);
