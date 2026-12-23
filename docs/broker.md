@@ -2782,8 +2782,8 @@ How it's protected:
 ### OidcClients: sign in with SHIP for other apps
 
 SHIP as an OpenID Connect provider, so other apps (HomePort, Grafana, Portainer) can sign people in with their directory
-accounts. **Core only for now:** this release has the signing key and its rotation; the apps, discovery and sign-in itself
-arrive over the next releases ([oidc-provider.md](oidc-provider.md)). **Broker mode only:** in direct LDAP mode the issuer
+accounts. **Core only for now:** this release has the signing key, its rotation, and discovery and the key set on the
+portal; the app registry and sign-in itself arrive over the next releases ([oidc-provider.md](oidc-provider.md)). **Broker mode only:** in direct LDAP mode the issuer
 can't be set (event 8414) and Settings says why.
 
 | Setting | Default | Meaning |
