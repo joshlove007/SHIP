@@ -1425,13 +1425,24 @@ answer, "This link can't be used", which names nobody. The page shares the sign-
 |---|---|---|
 | `PersistentKey` | `true` | Keep the key session tickets are signed with in a file, so restarting or upgrading the broker doesn't sign anyone out. `false` keeps it in the broker's memory only (every restart signs everyone out) and removes the file. Read when the service starts, so restart it after changing this. Not shown in Settings |
 
-The broker signs every session ticket with a key only it has. (The reset tokens of Forgot password and registration's
-email proofs are signed with keys derived from it and a value that changes at every start: they work once, and which
-ones were used is only kept in memory, so they still end when the broker restarts.) It's kept in `ticket-key.bin` in
+The broker signs every session ticket with a key only it has. It's kept in `ticket-key.bin` in
 `C:\ProgramData\SHIP Broker`, encrypted with DPAPI for this machine plus SHIP's own entropy and readable only by SYSTEM and
 Administrators, like `secure-link-key.bin`. In direct LDAP mode it's `ticket-key.bin` in the portal's key folder, readable
 only by the app. The file holds the **current** key, which signs new tickets, and after a rotation the **previous** one,
 which still verifies the tickets it signed until they expire (8 hours at most).
+
+**Reset tokens and registration email proofs.** Forgot password's reset tokens (10 minutes) and registration's email
+proofs (30 minutes) are signed with keys derived from it, so they survive a restart too, and each still works once: the
+ones used are listed until they expire in `reset-tokens-used.bin` and `registration-proofs-used.bin` next to it (DPAPI,
+SYSTEM and Administrators only; in direct LDAP mode in the portal's key folder, readable only by the app). The lists hold
+only a hash of each token's ID and its expiry, at most 10,000 each. Checking and marking a token is one step under a lock
+(`<list>.lock`, which goes away again), and each list is replaced in one step. Nothing is ever taken as unused when it
+can't be known: a list that can't be opened refuses those tokens until it can (event 5235); one that can't be decrypted
+(for example the data folder was restored on other hardware) or isn't such a list is started again and refuses every token
+issued before that moment (5236), and so is one that went missing after tokens were issued (5239, or 5240 when a new token is
+issued first; each list is made before the first token is issued); a use that can't be saved is refused (5237); and a full list refuses new uses until
+older ones expire (5238). In each case the person asks for a new code. A host that keeps no such lists (the tests) mixes a
+value that changes at every start into these keys instead, so there they still end at a restart.
 
 **Rotating the key.** From PowerShell opened with **Run as administrator** on the DC:
 
@@ -2726,7 +2737,8 @@ Each host:
 |---|---|---|
 | `Origin` | (required) | The portal's origin only, lowercase, like `https://homepage.example.com`: https, or plain http only to a private or loopback IPv4 address; nothing after the host name. Never an IPv6 literal (a CSP can't name one) |
 | `Name` | none | What the portal calls itself. Information only |
-| `Capabilities` | `[]` | What it may do: any of `theme`, `navigate`, `sections`, `badge`, `search`, `shortcuts`, `status`. Anything else is refused; anything not listed is ignored at runtime |
+| `Capabilities` | `[]` | What it may do: any of `theme`, `navigate`, `sections`, `badge`, `search`, `shortcuts`, `surfaces` (Dock 1.1: SHIP's small pages on the portal's own pages) and `status` (Dock 1.2: account status reads). Anything else is refused; anything not listed is ignored at runtime |
+| `Surfaces` | `[]` | With `surfaces`, which of SHIP's surfaces it may show: `account.profile` (the person's profile and photo, on its account page), `account.security` (their password, authenticator, security questions and recovery, on its account page) and `admin.user` (a user's status and actions, in its user editor; only with `AllowConsole` too, or the section is refused). Anything else is refused. Missing means none |
 | `Search` | `Pages` | What its search covers: `Pages` (SHIP's pages the person may open) or `PagesAndDirectory` (also users, groups and devices, as the signed-in person, for hosts allowed the console) |
 | `AllowConsole` | `false` | The admin console and the helpdesk may show there too (never beyond `Ship__Hosting__FrameScope=SelfService`). The pairing page starts with it ticked |
 | `AccountPages` | `false` | "Account and password pages": the pages that take a password (sign-in and its steps, change, forgotten and set password, registration) may show there too, and with `AllowConsole` also password resets for others, creating and copying users, kids' accounts and the Settings that don't change trust (below). Missing means `false`, so pairings made before it existed keep sending those pages to SHIP's own window. The pairing page starts with it ticked only for an https host on SHIP's own site (same parent domain), and unticked for anything else. Approving a host that's already paired again starts from its current settings, this one included |
@@ -3119,7 +3131,7 @@ an object's history or activity doesn't name it as a target.
 | 5114 | Information | A registrant confirmed their recovery email |
 | 5115 | Warning | A registrant's code was refused (wrong, expired, used up, or for another address or browser session) |
 | 5116 | Warning | A registrant asked for or entered a code while registration, `Registration:VerifyRecoveryEmail` or mail is off |
-| **5200s** | | **Signed-in sessions and "Wasn't me" links** (5210 to 5221 are written by the portal to its own log, `docker logs ship`; 5230 to 5234, the session ticket key, by the broker, or by the portal in direct LDAP mode) |
+| **5200s** | | **Signed-in sessions and "Wasn't me" links** (5210 to 5221 are written by the portal to its own log, `docker logs ship`; 5230 to 5240, the session ticket key and the used reset token and email proof lists, by the broker, or by the portal in direct LDAP mode) |
 | 5200 | Warning | An admin signed a user out of SHIP everywhere (the portal ends the sessions) |
 | 5201 | Critical | Someone used a "Wasn't me" link: the account's owner says they didn't make a change. SHIP signs it out everywhere; check the account |
 | 5202 | Warning | A "Wasn't me" link was refused, with the reason (damaged or not from this broker, expired, already used, links off). Never the link itself |
@@ -3133,6 +3145,12 @@ an object's history or activity doesn't name it as a target.
 | 5232 | Error | `ticket-key.bin` can't be decrypted or isn't a key file: it was renamed to `ticket-key.bin.bad-<date>-<time>` and a new key made, so everyone signs in again |
 | 5233 | Error | `ticket-key.bin` can't be opened (permissions, another program holds it), with the exception. It's left alone; a broker that has the key keeps using it, one that's starting signs nobody in until it can be read. Written once until it can |
 | 5234 | Warning | Session tickets are signed with a key kept in memory only, so a restart signs everyone out, with why: `Sessions:PersistentKey` is `false` (and whether `ticket-key.bin` was removed), or `policy.json` couldn't be used when the service started |
+| 5235 | Error | `reset-tokens-used.bin` or `registration-proofs-used.bin` can't be opened (permissions, another program holds it), with the exception: reset tokens or registration email proofs are refused until it can |
+| 5236 | Error | A list of used reset tokens or registration email proofs can't be decrypted or isn't such a list, so it was started again: every token issued until then is refused |
+| 5237 | Error | A list of used reset tokens or registration email proofs couldn't be saved, with the exception, so the token being used was refused |
+| 5238 | Warning | A reset token or registration email proof was refused because 10,000 used ones are remembered already |
+| 5239 | Error | A list of used reset tokens or registration email proofs is missing although tokens were issued (it was deleted), so it was started again: every token issued until then is refused |
+| 5240 | Warning | A list of used reset tokens or registration email proofs was made because there was none, before a token was issued: the first one since this version, or the list was lost, and then every token issued before is refused |
 | 5210 | Information | A user signed out one of their other sessions (portal) |
 | 5211 | Information | A user signed out everywhere else, with how many sessions ended (portal) |
 | 5212 | Information | A password change ended the account's other sessions (portal) |
@@ -3400,7 +3418,7 @@ an object's history or activity doesn't name it as a target.
 | 8007 | Error | At startup, settings in `policy.json` can't be read or break their rules; requests that need them may fail |
 | 8008 | Warning | The SMTP password wasn't sent because the Mail settings now name a different server or username than it was saved for. Enter it again |
 | 8020 | Information | (Portal) An admin changed the site's look in Settings › General: which of the site name, tagline, accent color and home portal link changed, and the home portal link's origin now (never its path or query, which can hold a share token) |
-| 8021 | Information | (Portal) An admin paired a Dock host on SHIP's pairing page: its origin and name, the approved capabilities, what its search covers, whether the console is allowed and whether the account and password pages are |
+| 8021 | Information | (Portal) An admin paired a Dock host on SHIP's pairing page: its origin and name, the approved capabilities and surfaces, what its search covers, whether the console is allowed and whether the account and password pages are |
 | 8022 | Information | (Portal) An admin unpaired a Dock host in Settings, Docking |
 | 8023 | Information | (Portal) Someone declined a Dock host's pairing request |
 | 8024 | Warning | (Portal) Pairing a Dock host was refused (not an admin, sign-in too old, Settings refused it), with the reason |

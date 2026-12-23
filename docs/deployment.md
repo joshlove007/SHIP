@@ -42,7 +42,7 @@ The container runs as a non-root user (uid `1654`), so the `config` folder must 
 Recreating the container for an update, or restarting it or the broker, doesn't sign anyone out: the portal keeps its
 cookie keys and the list of sessions in `config`, and the broker keeps the key it signs sessions with in `ticket-key.bin`
 on the DC (in direct LDAP mode, `config/keys/ticket-key.bin`). Only the upgrade to the first version that keeps that key
-signs everyone out, once. See [Sessions](broker.md#sessions-the-session-ticket-key) for rotating it.
+signs everyone out, once. A Forgot password reset or a registration under way keeps working across a restart too. See [Sessions](broker.md#sessions-the-session-ticket-key) for rotating it.
 
 To limit the admin console to your own network (`Admin:AllowedNetworks` in Settings), SHIP has to know exactly which
 proxy to believe: publish the website port on the NAS only (`"127.0.0.1:8091:8080"` instead of `"8091:8080"`), open SHIP

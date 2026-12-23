@@ -53,4 +53,8 @@ public sealed record DockHostsResult(IReadOnlyList<DockHostGrant> Hosts);
 /// Whether it may show the pages that take a password (sign-in, change, forgot, register, set) and, with
 /// <paramref name="AllowConsole"/>, the admin pages that set someone else's password and most of Settings. Missing means false.
 /// </param>
-public sealed record DockHostGrant(string Origin, string Name, IReadOnlyList<string> Capabilities, bool DirectorySearch, bool AllowConsole, bool AccountPages = false);
+public sealed record DockHostGrant(string Origin, string Name, IReadOnlyList<string> Capabilities, bool DirectorySearch, bool AllowConsole, bool AccountPages = false)
+{
+    /// <summary>The surfaces SHIP approved for it (Dock 1.1 §8.3), which count only with the <c>surfaces</c> capability. Missing means none.</summary>
+    public IReadOnlyList<string> Surfaces { get; init; } = [];
+}

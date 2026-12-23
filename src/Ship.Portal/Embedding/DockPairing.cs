@@ -25,16 +25,18 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
 
     /// <summary>Adds the host (or replaces its earlier pairing) with exactly what the admin approved.</summary>
     public Task<Outcome> PairAsync(
-        ClaimsPrincipal user, DockPairingRequest request, IReadOnlyList<string> approved, bool directorySearch, bool allowConsole, bool accountPages,
-        CancellationToken cancellationToken)
+        ClaimsPrincipal user, DockPairingRequest request, IReadOnlyList<string> approved, IReadOnlyList<string> surfaces, bool directorySearch, bool allowConsole,
+        bool accountPages, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(surfaces);
         var entry = new JsonObject
         {
             ["Origin"] = request.Origin,
             ["Name"] = request.Name.Length > 0 ? request.Name : null,
             ["Capabilities"] = new JsonArray([.. approved.Select(token => (JsonNode)JsonValue.Create(token))]),
+            ["Surfaces"] = new JsonArray([.. surfaces.Select(name => (JsonNode)JsonValue.Create(name))]),
             ["Search"] = directorySearch ? "PagesAndDirectory" : "Pages",
             ["AllowConsole"] = allowConsole,
             ["AccountPages"] = accountPages,
@@ -51,7 +53,11 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
     }
 
     /// <summary>What a paired host may do now, as stored in the policy.</summary>
-    public sealed record Approval(IReadOnlyList<string> Capabilities, bool DirectorySearch, bool AllowConsole, bool AccountPages);
+    public sealed record Approval(IReadOnlyList<string> Capabilities, bool DirectorySearch, bool AllowConsole, bool AccountPages)
+    {
+        /// <summary>The surfaces approved for it (Dock 1.1 §8.3).</summary>
+        public IReadOnlyList<string> Surfaces { get; init; } = [];
+    }
 
     /// <summary>
     /// The host's current approval, read now (as the admin) for re-approval in place (Dock §10.9): Read is false when the
@@ -73,12 +79,16 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
         }
 
         static bool IsTrue(JsonNode? node) => node is JsonValue value && value.GetValueKind() == JsonValueKind.True;
-        IReadOnlyList<string> capabilities = Field(entry, "Capabilities") is JsonArray list
+        static IReadOnlyList<string> Texts(JsonNode? node) => node is JsonArray list
             ? [.. list.OfType<JsonValue>().Where(value => value.GetValueKind() == JsonValueKind.String).Select(value => value.GetValue<string>())]
             : [];
+        var capabilities = Texts(Field(entry, "Capabilities"));
         var search = Field(entry, "Search") is JsonValue scope && scope.TryGetValue<string>(out var text) &&
                      string.Equals(text, "PagesAndDirectory", StringComparison.OrdinalIgnoreCase);
-        return (true, new Approval(capabilities, search, IsTrue(Field(entry, "AllowConsole")), IsTrue(Field(entry, "AccountPages"))));
+        return (true, new Approval(capabilities, search, IsTrue(Field(entry, "AllowConsole")), IsTrue(Field(entry, "AccountPages")))
+        {
+            Surfaces = Texts(Field(entry, "Surfaces")),
+        });
     }
 
     /// <summary>
