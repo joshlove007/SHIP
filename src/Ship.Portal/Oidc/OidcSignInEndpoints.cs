@@ -20,6 +20,10 @@ namespace Ship.Portal.Oidc;
 /// </summary>
 internal static partial class OidcSignInEndpoints
 {
+    /// <summary>The longest address SHIP sends a post on to: with "GET " and the version it still fits the 8 KiB request line
+    /// that Kestrel, and common proxies, take.</summary>
+    internal const int MaxOnwardUrlLength = 8000;
+
     private const int MaxStateLength = 1024;
     private const int MaxFormBytes = 32 * 1024;
 
@@ -137,6 +141,17 @@ internal static partial class OidcSignInEndpoints
             return Back("invalid_request", "prompt=none needs an id_token_hint.");
         }
 
+        // SHIP's session cookie is SameSite=Lax, so another site's form post arrives without it. The post is checked like any
+        // request, then goes on as SHIP's own GET with the same parameters, which brings the cookie: only there is it decided
+        // who's signed in.
+        if (HttpMethods.IsPost(context.Request.Method))
+        {
+            var onward = AuthorizeUrl(parameters);
+            return onward.Length <= MaxOnwardUrlLength
+                ? OnwardPage(context.Request.PathBase + onward, "Signing in", "Continuing your sign-in.")
+                : Back("invalid_request", "The request is too long. Send shorter parameters.");
+        }
+
         // These ask for a new sign-in, however new the session already is.
         var mustSignIn = prompts.Contains("login") || maxAge == 0;
         var fingerprint = OidcReauthentication.Fingerprint(parameters);
@@ -196,7 +211,7 @@ internal static partial class OidcSignInEndpoints
         }
 
         var code = subject is null || tokenIssuer is null ? null
-            : grants.IssueCode(expires => new OidcCodeGrant(clientId, redirectUri, challenge, token.IdToken, subject, scopes, expires));
+            : grants.IssueCode(expires => new OidcCodeGrant(clientId, redirectUri, challenge, token.IdToken, subject, scopes, expires, token.UserInfoProof));
         return code is null ? Back("temporarily_unavailable") : Redirect(redirectUri, iss, state, ("code", code));
     }
 
@@ -265,7 +280,7 @@ internal static partial class OidcSignInEndpoints
             return Error("invalid_grant");
         }
 
-        if (grants.IssueAccessToken(expires => new OidcAccessGrant(grant.ClientId, grant.Subject, grant.Scopes, expires)) is not { } accessToken)
+        if (grants.IssueAccessToken(expires => new OidcAccessGrant(grant.ClientId, grant.Subject, grant.Scopes, expires, grant.UserInfoProof)) is not { } accessToken)
         {
             return Error("temporarily_unavailable", StatusCodes.Status503ServiceUnavailable);
         }
@@ -293,8 +308,8 @@ internal static partial class OidcSignInEndpoints
     }
 
     // The posted form, or null when it isn't one or is over MaxFormBytes. Counted while it's read, as a chunked or
-    // streamed body has no Content-Length to go by.
-    private static async Task<IFormCollection?> ReadFormAsync(HttpContext context)
+    // streamed body has no Content-Length to go by. Sign-out reads its posts the same way.
+    internal static async Task<IFormCollection?> ReadFormAsync(HttpContext context)
     {
         var request = context.Request;
         if (!request.HasFormContentType || request.ContentLength > MaxFormBytes)
@@ -333,13 +348,12 @@ internal static partial class OidcSignInEndpoints
     }
 
     // The request again as a GET on SHIP, to come back to after signing in.
-    private static string ReturnUrl(Dictionary<string, StringValues> parameters, string? demand)
-    {
-        var kept = parameters.Where(pair => !OidcReauthentication.IsParameter(pair.Key))
-            .SelectMany(pair => pair.Value.Select(value => new KeyValuePair<string, string?>(pair.Key, value)))
-            .Concat(demand is null ? [] : [new KeyValuePair<string, string?>(OidcReauthentication.Parameter, demand)]);
-        return OidcEndpoints.AuthorizePath + QueryString.Create(kept).Value;
-    }
+    private static string ReturnUrl(Dictionary<string, StringValues> parameters, string? demand) =>
+        AuthorizeUrl(parameters.Where(pair => !OidcReauthentication.IsParameter(pair.Key))
+            .Concat(demand is null ? [] : [KeyValuePair.Create(OidcReauthentication.Parameter, new StringValues(demand))]));
+
+    private static string AuthorizeUrl(IEnumerable<KeyValuePair<string, StringValues>> parameters) =>
+        OidcEndpoints.AuthorizePath + QueryString.Create(parameters.SelectMany(pair => pair.Value.Select(value => KeyValuePair.Create(pair.Key, value)))).Value;
 
     private static IResult Redirect(string redirectUri, string issuer, string? state, params (string Name, string? Value)[] values)
     {
@@ -351,16 +365,17 @@ internal static partial class OidcSignInEndpoints
 
         // RFC 9207: says which provider answered, so an app talking to several can't be tricked into mixing them up.
         parameters.Add(new("iss", issuer));
-        return OnToApp(QueryHelpers.AddQueryString(redirectUri, parameters));
+        return OnwardPage(QueryHelpers.AddQueryString(redirectUri, parameters), "Back to the app", "Taking you back to the app.");
     }
 
     /// <summary>
     /// The way back to the app: a page that goes on by itself, not a redirect, as Sign in with Microsoft does. This request is
     /// often the end of a redirect chain that started with the sign-in form's post, and browsers hold such a chain to the
     /// sign-in page's CSP form-action, which stays SHIP alone. So SHIP's CSP is never widened, not even for the app's own
-    /// address, which the broker checked exactly. No script: a refresh, and a link in case it doesn't go.
+    /// address, which the broker checked exactly. No script: a refresh, and a link in case it doesn't go. An app's posts to
+    /// authorize and sign-out also go on to SHIP itself this way, so the next request is SHIP's own and brings its cookie.
     /// </summary>
-    private static IResult OnToApp(string url)
+    internal static IResult OnwardPage(string url, string title, string message)
     {
         var encoded = System.Text.Encodings.Web.HtmlEncoder.Default.Encode(url);
         return Results.Content($$"""
@@ -372,10 +387,10 @@ internal static partial class OidcSignInEndpoints
                 <meta name="color-scheme" content="light dark" />
                 <meta name="referrer" content="no-referrer" />
                 <meta http-equiv="refresh" content="0;url={{encoded}}" />
-                <title>Back to the app</title>
+                <title>{{title}}</title>
             </head>
             <body>
-                <p>Taking you back to the app. If nothing happens, <a href="{{encoded}}">continue</a>.</p>
+                <p>{{message}} If nothing happens, <a href="{{encoded}}">continue</a>.</p>
             </body>
             </html>
             """, "text/html; charset=utf-8");

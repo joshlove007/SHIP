@@ -8,7 +8,7 @@ namespace Ship.Portal.Oidc;
 
 /// <summary>
 /// SHIP's OpenID Connect provider on the portal: the public discovery document and key set (JWKS), the code flow
-/// (<see cref="OidcSignInEndpoints"/>), and the endpoints a later step fills in. The keys come from the broker (<see cref="OidcKeyCache"/>); the portal never holds a private key.
+/// (<see cref="OidcSignInEndpoints"/>), and userinfo and sign-out (<see cref="OidcUserInfoEndpoints"/>). The keys come from the broker (<see cref="OidcKeyCache"/>); the portal never holds a private key.
 /// The provider is on only when the broker has an issuer and it's exactly <c>Ship__Hosting__PublicUrl</c>.
 /// </summary>
 internal static partial class OidcEndpoints
@@ -20,10 +20,10 @@ internal static partial class OidcEndpoints
     public const string UserInfoPath = "/oidc/userinfo";
     public const string EndSessionPath = "/oidc/logout";
 
-    /// <summary>The claims SHIP's tokens will carry (S6, S7), as discovery lists them.</summary>
+    /// <summary>The claims SHIP's ID tokens and userinfo carry (<c>picture</c> in userinfo alone), as discovery lists them.</summary>
     public static readonly IReadOnlyList<string> Claims =
     [
-        "iss", "sub", "aud", "exp", "iat", "auth_time", "nonce", "acr", "amr", "azp", "sid",
+        "iss", "sub", "aud", "exp", "iat", "auth_time", "nonce", "acr", "amr",
         "name", "given_name", "family_name", "preferred_username", "upn", "picture",
         "email", "email_verified", "groups", "_ship_groups_truncated",
         "ship_roles", "ship_pwd_expires_at", "ship_recovery_ready", "ship_mfa_enrolled",
@@ -35,6 +35,7 @@ internal static partial class OidcEndpoints
         builder.Services.AddSingleton<OidcKeyCache>();
         builder.Services.AddSingleton<OidcGrants>();
         builder.Services.AddSingleton<OidcReauthentication>();
+        builder.Services.AddShipOidcUserInfo();
         builder.Services.AddScoped<ISettingsPanel, OidcSettingsPanel>();
         builder.Services.AddScoped<ISettingsPanel, OidcClientsPanel>();
     }
@@ -45,10 +46,7 @@ internal static partial class OidcEndpoints
         app.MapGet(JwksPath, JwksAsync);
         app.MapMethods(AuthorizePath, [HttpMethods.Get, HttpMethods.Post], OidcSignInEndpoints.AuthorizeAsync);
         app.MapPost(TokenPath, OidcSignInEndpoints.TokenAsync);
-        foreach (var path in new[] { UserInfoPath, EndSessionPath })
-        {
-            app.Map(path, NotYet);
-        }
+        app.MapShipOidcUserInfo();
     }
 
     /// <summary>The discovery document for <paramref name="issuer"/> (OpenID Connect Discovery 1.0 §3), as built so far.</summary>
@@ -75,6 +73,9 @@ internal static partial class OidcEndpoints
             ["scopes_supported"] = Strings("openid", "profile", "email", "groups"),
             ["claims_supported"] = Strings(Claims),
             ["acr_values_supported"] = Strings("mfa", "pwd"),
+            // Both default to true when left out.
+            ["request_parameter_supported"] = false,
+            ["request_uri_parameter_supported"] = false,
             // TODO(S8): true once back-channel logout is built.
             ["backchannel_logout_supported"] = false,
             ["backchannel_logout_session_supported"] = false,
@@ -176,15 +177,6 @@ internal static partial class OidcEndpoints
     {
         headers.CacheControl = "no-store";
         return Results.NotFound();
-    }
-
-    // Userinfo and sign-out come with the next step: the paths are declared now so apps can be set up against them.
-    private static IResult NotYet(HttpContext context)
-    {
-        context.Response.Headers.CacheControl = "no-store";
-        return Results.Json(
-            new JsonObject { ["error"] = "temporarily_unavailable", ["error_description"] = "This part of SHIP's sign-in for apps arrives in the next release." },
-            statusCode: StatusCodes.Status501NotImplemented);
     }
 
     [LoggerMessage(EventId = 8441, Level = LogLevel.Warning, Message = "SHIP's OpenID Connect provider answers 404: {Reason}.")]

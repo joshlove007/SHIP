@@ -2868,9 +2868,8 @@ How it's protected:
 ### OidcClients: sign in with SHIP for other apps
 
 SHIP as an OpenID Connect provider, so other apps (HomePort, Grafana, Portainer) can sign people in with their directory
-accounts. **Core only for now:** this release has the signing key, its rotation, discovery and the key set on the portal,
-and the app registry; sign-in itself arrives in a later release ([oidc-provider.md](oidc-provider.md)). **Broker mode
-only:** in direct LDAP mode the issuer
+accounts: the signing key and its rotation, the app registry, sign-in, userinfo and sign-out
+([oidc-provider.md](oidc-provider.md)). **Broker mode only:** in direct LDAP mode the issuer
 can't be set (event 8414) and Settings says why.
 
 | Setting | Default | Meaning |
@@ -2878,7 +2877,8 @@ can't be set (event 8414) and Settings says why.
 | `Issuer` | none (off) | SHIP's address as apps know it, exactly the portal's `Ship__Hosting__PublicUrl`, like `https://ship.example.com`: https (http only to `localhost`, `127.0.0.1` or `[::1]`), lowercase, no default port, nothing after the host name, not even a slash. The broker signs for this issuer only. The provider stays off, and no key is made, until it's set |
 | `Clients` | `[]` | The registered apps (at most 50), each written as below. Settings, Apps edits them; **New secret** under the list makes each app's secret |
 | `KeyAnnouncePeriod` | `7.00:00:00` | After **Prepare next key**, how long the next key is published before **Switch now** is allowed, so apps that pin keys can add it (1 minute to 90 days) |
-| `RetiredKeyPeriod` | `1.00:00:00` | After **Switch now**, how long the replaced key stays published so tokens it signed can still be checked (1 hour to 30 days). The ID tokens SHIP will sign live 5 minutes |
+| `RetiredKeyPeriod` | `1.00:00:00` | After **Switch now**, how long the replaced key stays published so tokens it signed can still be checked (1 hour to 30 days). The ID tokens SHIP signs live 5 minutes |
+| `EmailVerified` | `false` | Tell apps that directory email addresses are verified (`email_verified`). Turn it on only if you check them yourself |
 
 Each app:
 
@@ -2922,7 +2922,13 @@ redirect URI and scopes (checked against the registration exactly), `nonce`, `ma
 password logon happens, so the broker reads the account's state each time, as for a Microsoft sign-in: an expired or
 locked-out account gets nothing, a password that must be changed sends the person to sign in again, and a state that can't
 be read is never a yes. The account must be in the app's `AllowedGroups` (a membership that can't be read is never a "no", and never a "yes" either), and
-`RequireMfa` or `acr_values=mfa` needs a second factor. Tokens live 5 minutes. Events 8420 to 8422.
+`RequireMfa` or `acr_values=mfa` needs a second factor. The claims of the granted scopes are read then too
+([oidc-provider.md](oidc-provider.md#what-the-app-is-told)). Tokens live 5 minutes. Events 8420 to 8428.
+
+**Userinfo** (`oidc.userinfo`) reads nothing on the portal's word alone: with each ID token the broker issues a random
+proof for that person, app and scopes, keeps only its hash, in memory, for 7 minutes (at most 20 a person), and refuses a userinfo request
+without it (event 8425). A broker restart forgets them, so apps sign in again. It then reads the account and the app's
+groups as they are now. Sign-out (`oidc.logout`) only checks the app's hint and exact sign-out redirect URI.
 
 **When something's wrong** nothing falls back to a weaker key: an `oidc-keys.json` that can't be read or is damaged is
 left alone and nothing is signed until it's fixed (event 8405; delete it to start over with a new key, and apps pin the
@@ -3583,11 +3589,15 @@ an object's history or activity doesn't name it as a target.
 | 8416 | Information | An admin was shown a new client secret, once |
 | 8420 | Information | The broker signed an ID token for an account to an app, with the key's `kid` |
 | 8421 | Warning | No ID token was signed for an account to an app, with why (no such app or no secret, the account expired or locked out, its password must be changed, not in its allowed groups, account state, membership or objectGUID unreadable, sign-in older than `max_age`, no second factor, the key can't be used) |
-| 8422 | Warning | The account, its state or a group in `AllowedGroups` couldn't be read; nothing is signed, unless only a group couldn't be read and another allowed group confirmed the person |
+| 8422 | Warning | The account, its state or a group couldn't be read (one in `AllowedGroups`, `GroupClaimFilter`, or the admin or helpdesk groups); nothing is signed or sent to the app, unless another allowed group confirmed the person |
 | 8423 | Warning | The token endpoint refused an app's client secret (never the secret) |
-| 8424 | Warning | A group in an app's `AllowedGroups` wasn't found, or more than one group has that name, so nothing was signed (`temporarily_unavailable`, never a definite no) unless another of its groups confirmed the person |
+| 8424 | Warning | A group an app's sign-in depends on (in `AllowedGroups`, `GroupClaimFilter`, or the admin or helpdesk groups) wasn't found, or more than one group has that name, so nothing was sent to the app (`temporarily_unavailable`, never a definite no) unless another allowed group confirmed the person |
+| 8425 | Warning | Userinfo was refused: the broker issued no sign-in for that person, app and scopes, or it expired (also expected just after a broker restart) |
+| 8426 | Warning | The claims of an account couldn't be read (the profile, a role or group), so nothing was sent to the app |
+| 8427 | Warning | Recovery readiness or authenticator enrolment couldn't be read, so the app isn't told it |
+| 8428 | Warning | An ID token was too long to come back as `id_token_hint`, so the groups (and if need be the profile and email claims) were left out of it; userinfo has them |
 | 8440 | Warning | (Portal) The signing keys couldn't be read from the broker, with why; the last key set read is served for at most an hour. Once per outage |
-| 8441 | Warning | (Portal) The provider (discovery, key set, sign-in) answers 404, with why (`Ship__Hosting__PublicUrl` not set or not a valid issuer, or the broker's issuer differs from it). Once per reason |
+| 8441 | Warning | (Portal) The provider (discovery, key set, sign-in, userinfo, sign-out) answers 404, with why (`Ship__Hosting__PublicUrl` not set or not a valid issuer, or the broker's issuer differs from it). Once per reason |
 | **9000s** | | **People search** |
 | 9001 | Debug | Someone searched for people, with how many they found (never the search text). Not written to the Application log, which only gets Information and above |
 | 9002 | Information | Someone opened a person's card, naming the person by objectGUID |

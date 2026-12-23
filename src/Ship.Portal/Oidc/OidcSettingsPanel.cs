@@ -43,7 +43,7 @@ internal sealed class OidcSettingsPanel(BrokerClient broker, ClientAddress addre
         }
         else
         {
-            items.Add(new SettingsInfoItem("Discovery", keys.Issuer + OidcEndpoints.DiscoveryPath, "What apps are set up with. Sign-in itself arrives in the next release."));
+            items.Add(new SettingsInfoItem("Discovery", keys.Issuer + OidcEndpoints.DiscoveryPath, "What apps are set up with."));
             items.Add(new SettingsInfoItem("Key set (JWKS)", keys.Issuer + OidcEndpoints.JwksPath));
         }
 

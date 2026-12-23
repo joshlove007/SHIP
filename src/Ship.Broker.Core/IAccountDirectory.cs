@@ -14,6 +14,9 @@ public interface IAccountDirectory
 
     Task<DirectoryAccount?> FindBySidAsync(string sid, CancellationToken cancellationToken);
 
+    /// <summary>The account with this objectGUID, or null when not found. Direct LDAP mode has no OIDC provider.</summary>
+    Task<DirectoryAccount?> FindByObjectGuidAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult<DirectoryAccount?>(null);
+
     Task<PasswordCheckOutcome> CheckPasswordAsync(DirectoryAccount account, string password, CancellationToken cancellationToken);
 
     /// <summary>Reads the account's own entry while acting as that user, so the directory's permissions apply.</summary>
