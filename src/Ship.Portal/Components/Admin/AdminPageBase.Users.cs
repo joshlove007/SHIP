@@ -78,7 +78,7 @@ public abstract partial class AdminPageBase
                 { x => x.User, user },
                 { x => x.Policy, policy },
                 { x => x.Principal, principal },
-                { x => x.StillAllowed, Frame?.Framed == true ? () => Common.OwnWindowDialog.SetsPasswordsHere(Frame, FrameHost) : null },
+                { x => x.StillAllowed, Frame?.Framed == true ? () => Common.OwnWindowDialog.SetsPasswordsHere(Frame, FrameHost) && StillShownHere : null },
                 // The dialog may stay open past the step-up window; the code is asked for again then, right before sending.
                 { x => x.Confirm, Frame?.Framed == true ? () => ConfirmStepUpAsync(principal) : null },
                 // Recorded when the password changes, not when the dialog closes (the page may be gone by then).

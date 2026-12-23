@@ -4,6 +4,7 @@
 @inject FrameHost FrameHost
 @inject AuthenticationStateProvider Authentication
 @inject NavigationManager Navigation
+@inject SignInRedirect Redirect
 
 @* A surface's page (Dock 1.1 §8.3), always the docked layout: no app bar or slim row, a transparent background and compact
    spacing, so it reads as part of the host's page. The host's light or dark choice applies in the browser (frame.js). *@
@@ -65,7 +66,8 @@
         if (_signedIn && (await state).User.Identity?.IsAuthenticated != true && RendererInfo.IsInteractive)
         {
             _signedIn = false;
-            Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+            // Through SignInRedirect, which leaves a page alone that signed out with its own button (that answer comes back here).
+            Redirect.Go(ShipAuthentication.SafeReturnUrl("/" + Navigation.ToBaseRelativePath(Navigation.Uri)));
         }
     });
 

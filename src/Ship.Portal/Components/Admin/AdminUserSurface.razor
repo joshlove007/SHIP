@@ -1,6 +1,7 @@
 @inherits AdminPageBase
 @using Ship.Core.Dock
 @inject Ship.Portal.Profile.EnrolledAuthenticators EnrolledAuthenticators
+@inject FrameAncestors Ancestors
 
 @* The admin.user surface (Dock 1.1 §8.3): one user's status and actions inside a home portal's user editor. The user is
    the host's dock:context subject, a hint: it's read as the signed-in admin (S4U), through the same admin read as
@@ -83,6 +84,10 @@ else
 
     // As on the user page: the portal saw an authenticator the broker no longer has, so their sign-ins are refused until reset.
     private bool AuthenticatorLost(AdminUserDetails user) => user.AuthenticatorSet == false && EnrolledAuthenticators.Contains(user.Summary.Sid);
+
+    // The welcoming host still has this surface (a grant removed while a dialog is open stops the change).
+    private protected override bool StillShownHere =>
+        FrameHost.WelcomedOrigin is { } origin && Ancestors.SurfaceOrigins(DockProtocol.SurfaceNames.AdminUser).Contains(origin, StringComparer.Ordinal);
 
     private static string PagePath(AdminUserDetails user) => $"/admin/users/{user.Summary.Id:D}";
 
@@ -178,6 +183,11 @@ else
 
     private async Task RunAsync(Guid target, Func<System.Security.Claims.ClaimsPrincipal, Task<BrokerResult<AdminUserDetails>>> action, string success)
     {
+        if (!StillShownHere)
+        {
+            return;
+        }
+
         _busy = true;
         try
         {
