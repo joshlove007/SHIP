@@ -23,6 +23,10 @@
 
         <form method="post" action="@SecondFactorSignIn.PostPath" class="ship-auth-form">
             <AntiforgeryToken />
+            @if (SecondFactorSignIn.ProtectFrameHost(HttpContext) is { } frameHost)
+            {
+                <input type="hidden" name="@SecondFactorSignIn.FrameHostField" value="@frameHost" />
+            }
 
             <label for="code">Code from the app</label>
             <input id="code" name="code" class="ship-auth-code" autocomplete="one-time-code" inputmode="numeric" autocapitalize="none" spellcheck="false" maxlength="16"

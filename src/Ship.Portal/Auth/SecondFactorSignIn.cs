@@ -121,10 +121,45 @@ internal static class SecondFactorSignIn
         }
     }
 
+    /// <summary>The setup form's field with the host its page was framed by (<see cref="ProtectFrameHost"/>).</summary>
+    public const string FrameHostField = "frameHost";
+    private const string FrameHostPurpose = "Ship.Portal.SecondFactor.FrameHost.v1";
+
+    /// <summary>
+    /// For the setup form shown in a frame: the host the page's CSP named (the one the browser checked), protected, so the
+    /// post that saves the authenticator can record where it was done (event 8028). Null outside a frame or when no single
+    /// host was named.
+    /// </summary>
+    public static string? ProtectFrameHost(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return Embedding.FramePaths.IsNested(context.Request) && context.Items[typeof(Embedding.FrameDecision)] is Embedding.FrameDecision { HostOrigin: { } origin }
+            ? FrameHostProtector(context).Protect(origin, MaxLifetime)
+            : null;
+    }
+
+    /// <summary>The host <see cref="ProtectFrameHost"/> put in the form, or null when it's missing, expired or not SHIP's.</summary>
+    internal static string? FrameHostOf(HttpContext context, string? value)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length > 2048)
+        {
+            return null;
+        }
+
+        try
+        {
+            return FrameHostProtector(context).Unprotect(value);
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
+    }
+
     public static string PageWithError(bool setup, string error) => $"{(setup ? SetupPath : CodePath)}?error={Uri.EscapeDataString(error)}";
 
     private static async Task<IResult> VerifyAsync(
-        [FromForm] string? code, HttpContext context, AuthenticatorClient authenticators, PasswordAttemptLimiter limiter, SessionActivity activity)
+        [FromForm] string? code, [FromForm(Name = FrameHostField)] string? frameHost, HttpContext context, AuthenticatorClient authenticators, PasswordAttemptLimiter limiter, SessionActivity activity)
     {
         if (ReadPending(context) is not { } pending)
         {
@@ -153,6 +188,11 @@ internal static class SecondFactorSignIn
         var result = await authenticators.SignInVerifyAsync(pending.Challenge, pending.PortalSessionId, code.Trim(), context.Connection.RemoteIpAddress?.ToString(), context.RequestAborted);
         if (result.Value is { } signIn)
         {
+            if (pending.Setup)
+            {
+                context.RequestServices.GetRequiredService<Embedding.FramedAuditor>().Record(context, FrameHostOf(context, frameHost), pending.Account, "set up an authenticator app while signing in");
+            }
+
             return await FinishAsync(context, signIn, pending.PortalSessionId, pending.ReturnUrl, SignInMethods.Known(pending.Method), pending.ProvedAt ?? DateTimeOffset.MinValue);
         }
 
@@ -164,6 +204,9 @@ internal static class SecondFactorSignIn
 
         return Results.LocalRedirect(PageWithError(pending.Setup, result.ErrorCode ?? BrokerErrorCodes.BrokerError));
     }
+
+    private static ITimeLimitedDataProtector FrameHostProtector(HttpContext context) =>
+        context.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector(FrameHostPurpose).ToTimeLimitedDataProtector();
 
     private static ITimeLimitedDataProtector Protector(HttpContext context) =>
         context.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector(ProtectorPurpose).ToTimeLimitedDataProtector();

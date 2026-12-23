@@ -439,6 +439,45 @@ public class FramedAccountTests
     }
 
     [Fact]
+    public async Task The_authenticator_setup_form_carries_the_host_its_page_was_checked_against_into_the_audit()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(Policy));
+        using var scope = portal.Factory.Services.CreateScope();
+        var collector = new Microsoft.Extensions.Logging.Testing.FakeLogCollector();
+        var auditor = new FramedAuditor(scope.ServiceProvider.GetRequiredService<FrameHost>(), new Microsoft.Extensions.Logging.Testing.FakeLogger<FramedAuditor>(collector));
+        Microsoft.AspNetCore.Http.HttpContext Request(string dest, FrameDecision? decision = null)
+        {
+            var context = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            context.Request.Headers["Sec-Fetch-Dest"] = dest;
+            if (decision is not null)
+            {
+                context.Items[typeof(FrameDecision)] = decision;
+            }
+
+            return context;
+        }
+
+        var field = Ship.Portal.Auth.SecondFactorSignIn.ProtectFrameHost(Request("iframe", new FrameDecision("frame-ancestors " + Account, AccountAllowed: true, HostOrigin: Account, Hinted: true)));
+        var unnamed = Ship.Portal.Auth.SecondFactorSignIn.ProtectFrameHost(Request("iframe", new FrameDecision("frame-ancestors " + Account + " " + Console)));
+        var topLevel = Ship.Portal.Auth.SecondFactorSignIn.ProtectFrameHost(Request("document", new FrameDecision("frame-ancestors 'none'", HostOrigin: Account)));
+        var post = Request("iframe");
+        var host = Ship.Portal.Auth.SecondFactorSignIn.FrameHostOf(post, field);
+        auditor.Record(post, host, "ann.example", "set up an authenticator app while signing in");
+        auditor.Record(post, Ship.Portal.Auth.SecondFactorSignIn.FrameHostOf(post, Account), "cy.example", "set up an authenticator app while signing in");
+        auditor.Record(Request("document"), host, "bob.example", "set up an authenticator app while signing in");
+
+        Assert.NotNull(field);
+        Assert.DoesNotContain(Account, field, StringComparison.Ordinal);
+        Assert.Null(unnamed);
+        Assert.Null(topLevel);
+        Assert.Equal(Account, host);
+        var entries = collector.GetSnapshot().Where(record => record.Id.Id == 8028).Select(record => record.Message).ToList();
+        Assert.Equal(2, entries.Count);
+        Assert.Contains($"ann.example made a sensitive change inside a home portal's frame: set up an authenticator app while signing in, in {Account}.", entries[0], StringComparison.Ordinal);
+        Assert.Contains("cy.example", entries[1], StringComparison.Ordinal);
+        Assert.Contains("a home portal not known yet", entries[1], StringComparison.Ordinal);
+    }
+    [Fact]
     public async Task Unpairing_says_what_it_removed_so_the_audit_follows_the_real_change()
     {
         var file = new InMemoryPolicyFile(Policy);
