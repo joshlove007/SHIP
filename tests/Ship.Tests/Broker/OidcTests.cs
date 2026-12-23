@@ -408,6 +408,7 @@ public class OidcTests
     {
         _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid });
         _directory.GroupMembers["Family"] = [FakeDirectory.Josh.Sid];
+        _directory.GroupSids["Family"] = "S-1-5-21-100-200-300-2001";
         var broker = NewBroker();
         var session = await broker.SignInAsync(_time);
         Assert.True((await SaveAppsAsync(broker, session, $"[ {client ?? HomePort} ]")).Saved);
@@ -424,6 +425,77 @@ public class OidcTests
         IBrokerRequestHandler broker, SessionRequest session, string clientId = "homeport", long? maxAge = null, IReadOnlyList<string>? acr = null,
         string? hint = null, string redirectUri = Callback, IReadOnlyList<string>? scopes = null) =>
         broker.SendAsync(_time, OidcOperations.SignIdToken, new OidcIdTokenRequest(session, clientId, redirectUri, scopes ?? ["openid"], "nonce-123", maxAge, acr, hint));
+
+    [Fact]
+    public async Task A_session_that_doesnt_record_whose_it_is_signs_in_again_for_a_hint_and_is_never_judged()
+    {
+        var (broker, session) = await SignerAsync();
+        var hint = (await SignAsync(broker, session)).PayloadAs<OidcIdTokenResult>()!.IdToken;
+        var tickets = _services!.GetRequiredService<Ship.Broker.Core.Sessions.SessionTicketService>();
+        // Issued for an account lookup that didn't give the objectGUID, like an older t1 ticket.
+        var (ticket, _, _) = tickets.Issue(FakeDirectory.Josh with { ObjectGuid = null }, TestBroker.PortalSession, "password");
+        var unrecorded = new SessionRequest(ticket, TestBroker.PortalSession);
+        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid, IsEnabled = false });
+
+        Assert.Equal(OidcErrorCodes.LoginRequired, (await SignAsync(broker, unrecorded, hint: hint)).ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("unreadable")]
+    public async Task A_group_that_cant_be_resolved_is_never_a_no_unless_another_group_says_yes(string trouble)
+    {
+        var app = HomePort.Replace("[ \"Family\" ]", "[ \"Family\", \"Gone\" ]", StringComparison.Ordinal);
+        var (broker, session) = await SignerAsync(app);
+        _directory.GroupMembers["Family"].Clear();
+        // "missing" is what AD answers for a name no group has, and for one two groups share (the lookup wants exactly one).
+        if (trouble == "unreadable")
+        {
+            _directory.GroupSids["Gone"] = "S-1-5-21-100-200-300-2002";
+            _directory.FailGroupLookups = true;
+        }
+
+        Assert.Equal(OidcErrorCodes.TemporarilyUnavailable, (await SignAsync(broker, session)).ErrorCode);
+
+        // A group that does resolve and has the person settles it, whatever the other one says.
+        _directory.GroupMembers["Family"].Add(FakeDirectory.Josh.Sid);
+        Assert.True((await SignAsync(broker, session)).Success);
+
+        // Every group resolves and none has the person: a definite no.
+        _directory.FailGroupLookups = false;
+        _directory.GroupSids["Gone"] = "S-1-5-21-100-200-300-2002";
+        _directory.GroupMembers["Family"].Clear();
+        Assert.Equal(OidcErrorCodes.AccessDenied, (await SignAsync(broker, session)).ErrorCode);
+    }
+
+    [Fact]
+    public async Task An_account_status_that_cant_be_read_is_never_a_no()
+    {
+        var (broker, session) = await SignerAsync();
+        var hint = (await SignAsync(broker, session)).PayloadAs<OidcIdTokenResult>()!.IdToken;
+        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid, IsEnabled = false, StatusUnreadable = true });
+
+        Assert.Equal(OidcErrorCodes.TemporarilyUnavailable, (await SignAsync(broker, session, hint: hint)).ErrorCode);
+        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid, IsEnabled = false });
+        Assert.Equal(OidcErrorCodes.AccessDenied, (await SignAsync(broker, session, hint: hint)).ErrorCode);
+    }
+
+    [Fact]
+    public async Task A_hint_signed_with_a_retired_key_stops_working_when_the_key_retires_without_anyone_listing_keys()
+    {
+        var (broker, session) = await SignerAsync();
+        var hint = (await SignAsync(broker, session)).PayloadAs<OidcIdTokenResult>()!.IdToken;
+        Assert.True((await ChangeAsync(broker, OidcOperations.PrepareNextKey, session)).Success);
+        _time.Advance(TimeSpan.FromDays(7));
+        session = await broker.SignInAsync(_time);
+        Assert.True((await ChangeAsync(broker, OidcOperations.SwitchKey, session)).Success);
+        Assert.True((await SignAsync(broker, session, hint: hint)).Success, "the replaced key still verifies while it's published");
+
+        _time.Advance(TimeSpan.FromHours(24));
+        session = await broker.SignInAsync(_time);
+
+        Assert.Equal(OidcErrorCodes.InvalidHint, (await SignAsync(broker, session, hint: hint)).ErrorCode);
+    }
 
     [Fact]
     public async Task Signing_follows_the_renewal_rules_in_order_for_a_hint()

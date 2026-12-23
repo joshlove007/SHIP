@@ -32,8 +32,8 @@
 
   // Dock protocol §9: a path on SHIP itself. 1 to 2,048 characters starting with one /, nothing at or below a space, no
   // DEL or backslash, and it must resolve to this origin (the parser drops tabs and newlines, so /\t/evil.example would
-  // otherwise become //evil.example). Returns the resolved pathname and query, or null.
-  const localPath = (path) => {
+  // otherwise become //evil.example). Returns the resolved pathname and query, or null; a popup return can keep its fragment.
+  const localPath = (path, withFragment = false) => {
     if (typeof path !== 'string' || path.length < 1 || path.length > 2048 || path[0] !== '/' || path[1] === '/' || path[1] === '\\' ||
         /[\u0000-\u0020\u007f\\]/.test(path)) {
       return null;
@@ -42,7 +42,8 @@
     try {
       const url = new URL(path, location.origin);
       // After dot segments collapse (/a/..//x.example), a path starting with // would be another host to the next parser.
-      return url.origin === location.origin && !url.pathname.startsWith('//') ? `${url.pathname}${url.search}` : null;
+      const hash = withFragment && path.includes('#') ? path.slice(path.indexOf('#')) : '';
+      return url.origin === location.origin && !url.pathname.startsWith('//') ? `${url.pathname}${url.search}${hash}` : null;
     } catch {
       return null;
     }
@@ -53,7 +54,7 @@
   // allowed the account and password pages may open the change password page (never sign-in, sign-up or a set-password link).
   const PASSWORD_AREAS = ['/signin', '/password', '/forgot', '/register', '/set-password'];
   const HOST_PASSWORD_AREAS = ['/password'];
-  const TOP_LEVEL_AREAS = ['/settings', '/setup', '/secure-account', '/admin/computers/bitlocker', '/connect', '/auth', '/admin/new', '/admin/import', '/admin/family'];
+  const TOP_LEVEL_AREAS = ['/settings', '/setup', '/secure-account', '/admin/computers/bitlocker', '/connect', '/auth', '/oidc', '/.well-known/openid-configuration', '/admin/new', '/admin/import', '/admin/family'];
   const under = (path, area) => path === area || path.startsWith(`${area}/`);
   const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []);
   const accountOrigins = strings(parse(root.dataset.shipAccountOrigins, []));
@@ -586,7 +587,8 @@
       store && store.setItem(FINISHED, String(Date.now()));
     }
 
-    location.assign(link && localPath(link.dataset.shipPopup) ? localPath(link.dataset.shipPopup) : '/');
+    const target = link && localPath(link.dataset.shipPopup, true);
+    location.assign(target || '/');
   };
 
   // A page's own fragment goes along to the popup (a set-password link carries its token there), on the new-tab fallback too.

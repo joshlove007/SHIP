@@ -96,7 +96,8 @@ else
                             {
                                 @if (way.Href is { } href)
                                 {
-                                    <MudButton Href="@href" Variant="Variant.Text" Color="Color.Primary" Size="Size.Small">@action</MudButton>
+                                    <MudButton Href="@href" Variant="Variant.Text" Color="Color.Primary" Size="Size.Small"
+                                               UserAttributes="@(Surface is null ? null : new Dictionary<string, object?> { ["data-ship-surface-stay"] = string.Empty })">@action</MudButton>
                                 }
                                 else
                                 {
@@ -212,28 +213,31 @@ else
                     <dt>Expires</dt>
                     <dd>@ExpiryText</dd>
                 </dl>
-                @PasswordBody
+                @if (ChangingPassword)
+                {
+                    <ChangePassword OnChanged="RefreshAfterPasswordChangeAsync" />
+                }
             </MudPaper>
         </MudItem>
 
         @if (QuestionsStatus is { Enabled: true } questions)
         {
             <MudItem xs="12" md="6">
-                <SecurityQuestionsCard Status="questions" StatusChanged="status => QuestionsStatus = status" User="_user" />
+                <SecurityQuestionsCard Status="questions" StatusChanged="status => QuestionsStatus = status" User="_user" ReturnTarget="@DockRoutes.SecurityReturnTarget(Surface, "questions")" />
             </MudItem>
         }
 
         @if (AuthenticatorStatus is { Enabled: true } authenticator)
         {
             <MudItem xs="12" md="6">
-                <AuthenticatorCard Status="authenticator" StatusChanged="status => AuthenticatorStatus = status" User="_user" />
+                <AuthenticatorCard Status="authenticator" StatusChanged="status => AuthenticatorStatus = status" User="_user" ReturnTarget="@DockRoutes.SecurityReturnTarget(Surface, "authenticator")" />
             </MudItem>
         }
 
         @if (PushStatus is { Enabled: true } push)
         {
             <MudItem xs="12" md="6">
-                <PushChannelCard Status="push" StatusChanged="status => PushStatus = status" User="_user" />
+                <PushChannelCard Status="push" StatusChanged="status => PushStatus = status" User="_user" ReturnTarget="@DockRoutes.SecurityReturnTarget(Surface, "push")" />
             </MudItem>
         }
         }
@@ -303,9 +307,9 @@ else
     [Parameter]
     public RenderFragment? PasswordAction { get; set; }
 
-    /// <summary>On the security surface: what shows under the password details (the change form, when it's open).</summary>
+    /// <summary>On the security surface: whether the in-place change password form is open.</summary>
     [Parameter]
-    public RenderFragment? PasswordBody { get; set; }
+    public bool ChangingPassword { get; set; }
 
     private enum Part
     {
@@ -419,7 +423,7 @@ else
             {
                 ways.Add(new("Security questions", questions.IsSet, questions.PromptToSetUp && !questions.IsSet,
                     questions.IsSet ? $"{questions.Questions.Count} questions only you know the answers to." : "Questions only you know the answers to.",
-                    questions.IsSet ? null : "Set up", "/me#questions"));
+                    questions.IsSet ? null : "Set up", DockRoutes.SecurityReturnTarget(Surface, "questions")));
             }
 
             if (AuthenticatorStatus is { Enabled: true } authenticator)
@@ -428,14 +432,14 @@ else
                 ways.Add(new("Authenticator app", ready, authenticator.Required && !ready,
                     ready ? $"A code from your phone. {authenticator.RecoveryCodesLeft} recovery codes left for when it isn't at hand."
                           : authenticator.Required ? "Your organization requires one for your account." : "A code from an app on your phone.",
-                    ready ? null : "Set up", "/me#authenticator"));
+                    ready ? null : "Set up", DockRoutes.SecurityReturnTarget(Surface, "authenticator")));
             }
 
             if (PushStatus is { Enabled: true } push)
             {
                 ways.Add(push.Current is { } current
-                    ? new("Push notifications", true, false, $"{current.Name} ({current.Shown}), confirmed.", null, "/me#push")
-                    : new("Push notifications", false, false, "A code on your phone through a push service.", "Set up", "/me#push"));
+                    ? new("Push notifications", true, false, $"{current.Name} ({current.Shown}), confirmed.", null, DockRoutes.SecurityReturnTarget(Surface, "push"))
+                    : new("Push notifications", false, false, "A code on your phone through a push service.", "Set up", DockRoutes.SecurityReturnTarget(Surface, "push")));
             }
 
             return ways;
@@ -543,6 +547,8 @@ else
 
         return false;
     }
+
+    private async Task RefreshAfterPasswordChangeAsync() => await LoadProfileAsync();
 
     private string? CurrentValue(string attribute) => attribute switch
     {

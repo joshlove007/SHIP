@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
@@ -30,6 +31,7 @@ public sealed partial class OidcIdTokenOperation(
     SessionTicketService tickets,
     IAccountDirectory people,
     IAdminDirectory directory,
+    IRecoveryDirectory groupLookup,
     IEntraDirectory accounts,
     TimeProvider time,
     ILogger<OidcIdTokenOperation> logger) : IBrokerOperation
@@ -83,10 +85,12 @@ public sealed partial class OidcIdTokenOperation(
             return SessionResolver.InvalidSession(request);
         }
 
-        // Rule 3: someone else is signed in to SHIP in this browser. Their account isn't looked at for this app.
-        if (hintSubject is not null && ticket.ObjectGuid is { } ticketGuid && !string.Equals(ticketGuid.ToString("D"), hintSubject, StringComparison.OrdinalIgnoreCase))
+        // Rule 3: someone else is signed in to SHIP in this browser. Their account isn't looked at for this app. An older
+        // ticket that doesn't record the objectGUID can't show it's the hint's person, so it signs in again: never judged.
+        if (hintSubject is not null && (ticket.ObjectGuid is not { } ticketGuid || !string.Equals(ticketGuid.ToString("D"), hintSubject, StringComparison.OrdinalIgnoreCase)))
         {
-            return Refuse(request, OidcErrorCodes.LoginRequired, null, client.ClientId, "someone other than the hint's subject is signed in");
+            return Refuse(request, OidcErrorCodes.LoginRequired, null, client.ClientId,
+                ticket.ObjectGuid is null ? "the session doesn't say whose it is, so it can't be matched to the hint" : "someone other than the hint's subject is signed in");
         }
 
         // Rules 4 and 5: the account as the directory says now. A lookup that fails is never a "no"; one that finds nothing is.
@@ -99,6 +103,12 @@ public sealed partial class OidcIdTokenOperation(
         {
             LogMembershipUnknown(logger, ex, ticket.SamAccountName, "the account");
             return Refuse(request, OidcErrorCodes.TemporarilyUnavailable, null, client.ClientId, "the account couldn't be read");
+        }
+
+        // A status that couldn't be read is never a "no": that would end every session of the person (§2.7, rule 4).
+        if (account is { StatusUnreadable: true })
+        {
+            return Refuse(request, OidcErrorCodes.TemporarilyUnavailable, account, client.ClientId, "the account's status couldn't be read");
         }
 
         if (account is null || !AccountPolicy.CanSignIn(account) ||
@@ -229,6 +239,14 @@ public sealed partial class OidcIdTokenOperation(
                 {
                     return true;
                 }
+
+                // The membership check also says "no" for a group it can't find (missing, or a name two groups share), which is
+                // the app's settings and not this person: only a group that resolves to exactly one group makes it a "no".
+                if (await groupLookup.FindGroupSidAsync(group, cancellationToken) is null)
+                {
+                    LogGroupUnresolved(logger, group, account.SamAccountName);
+                    unknown = true;
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -251,6 +269,9 @@ public sealed partial class OidcIdTokenOperation(
 
     [LoggerMessage(EventId = 8421, Level = LogLevel.Warning, Message = "No ID token for {Account} to the app {Client}: {Reason}.")]
     private static partial void LogRefused(ILogger logger, string account, string client, string reason);
+
+    [LoggerMessage(EventId = 8424, Level = LogLevel.Warning, Message = "The group '{Group}' in an app's AllowedGroups wasn't found (or more than one group has that name), so whether {Account} may use the app is unknown and nothing was signed.")]
+    private static partial void LogGroupUnresolved(ILogger logger, string group, string account);
 
     [LoggerMessage(EventId = 8422, Level = LogLevel.Warning, Message = "Whether {Account} may use an app couldn't be read ({Subject}), so no ID token was signed.")]
     private static partial void LogMembershipUnknown(ILogger logger, Exception exception, string account, string subject);
