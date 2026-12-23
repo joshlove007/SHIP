@@ -596,15 +596,31 @@
   }
 
   // Asked to sign in again right after a popup said it was done: on a portal on another site the browser keeps SHIP's
-  // session cookie out of the frame, so say so and offer SHIP in its own tab.
-  const finishedAt = memory() ? Number(memory().getItem(FINISHED)) : 0;
+  // session cookie out of the frame, so say so and offer SHIP in its own tab. Only for this page, which may render its
+  // sign-in prompt later (a Dock surface's live page): checked now and whenever the page changes, within the minute.
+  let finishedAt = memory() ? Number(memory().getItem(FINISHED)) : 0;
   if (finishedAt) {
     memory().removeItem(FINISHED);
+  }
+
+  const showCrossSite = () => {
+    if (!finishedAt) {
+      return;
+    }
+
+    if (Date.now() - finishedAt >= 60000) {
+      finishedAt = 0;
+      return;
+    }
+
+    const link = document.querySelector('a[data-ship-popup][href]');
     const crossSite = document.querySelector('[data-ship-popup-cross-site]');
-    if (crossSite && launcher && launcher.dataset.shipPopupKind === 'signin' && Date.now() - finishedAt < 60000) {
+    if (crossSite && link && link.dataset.shipPopupKind === 'signin') {
+      finishedAt = 0;
       crossSite.hidden = false;
     }
-  }
+  };
+  showCrossSite();
   try {
     const channel = new BroadcastChannel(AUTH_CHANNEL);
     channel.onmessage = (event) => {
@@ -679,4 +695,5 @@
   // A page reached inside the live page (no new load) shows its notice later.
   checkFrame();
   window.shipFrame.watch(checkFrame);
+  window.shipFrame.watch(showCrossSite);
 })();

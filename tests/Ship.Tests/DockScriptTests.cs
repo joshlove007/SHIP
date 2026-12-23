@@ -506,6 +506,15 @@ public class DockScriptTests
               elements: { 'a[data-ship-popup][href]': link, '[data-ship-popup-cross-site]': crossSite } });
             assert.strictEqual(crossSite.hidden, false);
 
+            const live = {};
+            const late = docked({ pathname: '/dock/surface/account-profile', session: { 'ship-popup-finished': String(now - 5000) }, elements: live });
+            const lateNotice = { hidden: true };
+            live['a[data-ship-popup][href]'] = link;
+            live['[data-ship-popup-cross-site]'] = lateNotice;
+            late.changed();
+            tick(50);
+            assert.strictEqual(lateNotice.hidden, false, 'the live surface prompt sees the cross-site fallback too');
+
             // On a portal on another site no message arrives; "Finished? Reload" on the sign-in launcher counts.
             const reloadButton = { hidden: false };
             const cross = docked({ pathname: '/in-own-window', elements: { 'a[data-ship-popup]': link, '[data-ship-popup-reload]': reloadButton } });
@@ -959,6 +968,44 @@ public class DockScriptTests
             tick(0);
             other.send(welcome(['surfaces'], { subject: { kind: 'user', id: '22222222-2222-2222-2222-222222222222' } }));
             assert.strictEqual(other.document.documentElement.dataset.shipOtherPerson, '1');
+            """);
+    }
+
+    [Fact]
+    public void A_surface_refuses_a_welcome_without_surfaces_and_waits_for_a_rate_limited_tall_resize_before_sign_in()
+    {
+        RunInNode(Page + """
+            let height = 180;
+            const content = { getBoundingClientRect: () => ({ height }) };
+            const surfaceHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['theme', 'surfaces'] }]);
+            const page = makePage({ pathname: '/dock/surface/account-profile', elements: { '[data-ship-surface-content]': content },
+              dataset: { shipDockHosts: surfaceHosts, shipSurface: 'account.profile', shipConsoleOrigins: '[]', shipApp: '{}' } });
+            page.document.documentElement.dataset.shipDockPending = '1';
+            tick(0);
+            page.send(welcome(['theme']));
+            assert.strictEqual(page.document.documentElement.dataset.shipDockPending, '1', 'a theme-only welcome cannot pin the host');
+            assert.strictEqual(ofType(page, 'dock:resize').length, 0);
+            page.send(welcome(['surfaces', 'theme']));
+            assert.strictEqual(page.document.documentElement.dataset.shipDockPending, undefined);
+            assert.strictEqual(ofType(page, 'dock:resize').length, 1);
+
+            for (let i = 1; i < 10; i += 1) { height = 180 + i; page.changed(); tick(60); }
+            let clicked = 0;
+            const link = Object.assign(new page.context.Element(), {
+              getAttribute: (name) => name === 'href' ? '/signin?returnUrl=%2Fdock%2Fsurface%2Faccount-profile' : null,
+              hasAttribute: (name) => name === 'data-ship-surface-tall' || name === 'data-ship-surface-stay',
+              click() { clicked++; },
+            });
+            link.closest = () => link;
+            const event = { target: link, button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+            page.docListeners.click.forEach((handler) => handler(event));
+            assert.strictEqual(event.defaultPrevented, true, 'the rate limit holds back sign-in');
+            assert.strictEqual(clicked, 0);
+            tick(250);
+            assert.strictEqual(clicked, 0, 'the retry still waits for the rate limit');
+            tick(250);
+            assert.strictEqual(ofType(page, 'dock:resize').at(-1).data.height, 640);
+            assert.strictEqual(clicked, 1, 'navigation runs only after the tall resize went out');
             """);
     }
 

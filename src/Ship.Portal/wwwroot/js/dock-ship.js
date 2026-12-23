@@ -237,7 +237,8 @@
     }
 
     const approved = hosts.find((candidate) => candidate.origin === origin);
-    if (!approved || !link.pin(origin, data.version)) {
+    if (!approved || (surface && (!approved.capabilities.includes(C.surfaces) || !data.granted.includes(C.surfaces))) ||
+        !link.pin(origin, data.version)) {
       return;
     }
 
@@ -293,6 +294,7 @@
   const TALL = 640;
   let lastHeight = null;
   let tall = false;
+  let pendingTall = null;
   const heightOf = (element) => (element && typeof element.getBoundingClientRect === 'function' ? element.getBoundingClientRect().height : 0);
   const contentHeight = () => {
     let height = heightOf(document.querySelector('[data-ship-surface-content]'));
@@ -318,13 +320,32 @@
   };
   const resize = () => {
     if (!surface || !host || !granted.has(C.surfaces)) {
-      return;
+      return false;
     }
 
     const height = contentHeight();
-    if (height !== lastHeight && send(T.resize, { height }, resize)) {
-      lastHeight = height;
+    if (height === lastHeight) {
+      return true;
     }
+
+    if (send(T.resize, { height }, resize)) {
+      lastHeight = height;
+      if (tall && height >= TALL && pendingTall) {
+        const anchor = pendingTall;
+        pendingTall = null;
+        if (typeof anchor.click === 'function') {
+          anchor.click();
+        } else {
+          const path = frame.localPath(anchor.getAttribute('href'));
+          if (path) {
+            location.assign(path);
+          }
+        }
+      }
+      return true;
+    }
+
+    return false;
   };
 
   if (surface) {
@@ -359,7 +380,11 @@
       if (link.hasAttribute('data-ship-surface-tall')) {
         tall = true;
         lastHeight = null;
-        resize();
+        if (host && granted.has(C.surfaces) && !resize()) {
+          pendingTall = link;
+          event.preventDefault();
+          return;
+        }
       }
 
       if (link.hasAttribute('data-ship-popup') || link.hasAttribute('data-ship-surface-stay') || link.hasAttribute('download') ||
