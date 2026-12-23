@@ -76,8 +76,8 @@ rules, never saved), and when the welcome's `subject` names someone other than t
 "You're signed in to SHIP as" with "Switch account" instead of the page (A18; a hint only, and only for a session whose
 ticket carries the objectGUID). It doesn't yet offer surfaces, badges without a frame (§8.5) or the manifest's `agent`
 field; those are optional and coming. Its manifest says `hostGate: "refused"`: SHIP is never docked through a host's own
-gate. One 1.2.0 rule is also still open: answering `result=denied` to a pairing request that carries `gated=1`
-(§10.3). HomePort doesn't send it for SHIP, whose manifest refuses gated docking.
+gate. A pairing request carrying `gated=1` (§10.3) is answered `result=denied` once the pairing changes in #353 merge;
+HomePort doesn't send it for SHIP, whose manifest refuses gated docking.
 
 | Path | What it is | Signed in? |
 |---|---|---|
@@ -108,7 +108,7 @@ What a host may rely on besides the protocol itself:
 - **Console:** the admin console and the helpdesk only for hosts allowed it at pairing, within `Ship__Hosting__FrameScope`.
   For hosts allowed both the console and the account and password pages, also password resets for others, creating and
   copying users, kids' accounts and the Settings sections that don't change trust. The setup wizard, Delegate control,
-  BitLocker key search, importing users, the "Wasn't me" link page, revealing LAPS or BitLocker secrets and the trust
+  BitLocker key search, importing users, the "Wasn't me" link page, revealing LAPS or BitLocker secrets, deleting, renaming or restoring objects, bulk changes and the trust
   Settings (Docking, Directory admin, Sign in with Microsoft, Authenticator app, Audit forwarding, General, Notifications,
   the broker or Direct LDAP connection, Import from PWM) always open in SHIP's own window.
 - **Inside a frame** sensitive buttons only take a click a person made, with the frame focused and the button in plain

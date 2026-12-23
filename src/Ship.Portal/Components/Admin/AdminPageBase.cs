@@ -46,9 +46,9 @@ public abstract partial class AdminPageBase : ComponentBase
     private Embedding.FramedAuditor FramedAudit { get; set; } = default!;
 
     /// <summary>
-    /// For actions that only work in SHIP's own window (LAPS and BitLocker secrets, and another person's password unless the
-    /// host is allowed both the console and the account and password pages): in a frame, says so and returns true, so the
-    /// caller stops.
+    /// For actions that only work in SHIP's own window (LAPS and BitLocker secrets; deleting, renaming and restoring objects,
+    /// and bulk changes; and another person's password unless the host is allowed both the console and the account and
+    /// password pages): in a frame, says so and returns true, so the caller stops.
     /// </summary>
     private protected Task<bool> RefuseInFrameAsync(bool passwordForOthers = false) =>
         Common.OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation, FrameHost, passwordForOthers);
@@ -280,7 +280,8 @@ public abstract partial class AdminPageBase : ComponentBase
             { x => x.Explanation, "Choose the OU or container to move to. Anything protected from accidental deletion stays where it is until that's cleared on its page." },
             { x => x.Exclude, items.Where(item => AdminObjectUi.IsContainer(item.Kind)).Select(item => item.Id).ToHashSet() },
         }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
-        if (await dialog.Result is not { Canceled: false, Data: AdminObjectSummary destination })
+        if (await dialog.Result is not { Canceled: false, Data: AdminObjectSummary destination } ||
+            !await ConfirmAgainAsync(stepUp: items.Any(item => item.IsProtected || AdminObjectUi.IsContainer(item.Kind))))
         {
             return false;
         }
@@ -289,7 +290,8 @@ public abstract partial class AdminPageBase : ComponentBase
         var result = await Admin.MoveAsync(principal, ids, destination.Id, confirmSelf: false, CancellationToken.None);
         if (result.ErrorCode == AdminLifecycleErrorCodes.SelfMoveUnconfirmed)
         {
-            if (await Dialogs.ShowMessageBoxAsync("Move your own account?", result.ErrorMessage ?? "This includes your own account.", yesText: "Move it anyway", cancelText: "Cancel") != true)
+            if (!await GuardedConfirmDialog.AskAsync(Dialogs, "Move your own account?", result.ErrorMessage ?? "This includes your own account.", "Move it anyway", "admin") ||
+                !await ConfirmAgainAsync(stepUp: true))
             {
                 return false;
             }
