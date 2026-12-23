@@ -70,7 +70,8 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
   SHIP session is `login_required`, someone else signed in to SHIP is `login_required`, a status that can't be read is
   `temporarily_unavailable` (never a "no"), a person who may no longer use the app (deleted, disabled, expired, locked out,
   not in its groups) is `access_denied`, a sign-in older than `max_age` is `login_required`, and `acr_values=mfa` without
-  a second factor is `interaction_required`.
+  a second factor is `interaction_required`. Use top-level navigation for renewal, not a hidden iframe: `/oidc` is never
+  framed, and its return page would be refused in an iframe. The suite profile does not require iframe-based renewal.
 - The broker signs the ID token while the person is at SHIP; the portal keeps it behind a code that works once, within
   60 seconds, and sends the browser back with `code`, `state` and `iss` (RFC 9207). It goes back through a small SHIP
   page that refreshes to the app's exact redirect URI rather than a redirect: browsers hold a redirect chain that started
