@@ -5286,3 +5286,44 @@ html[data-ship-unframed] body > :not(.ship-unframed-notice) {
   font: 1rem/1.5 system-ui, sans-serif;
   text-align: center;
 }
+
+/* A Dock surface (1.1 §8.3), always docked: transparent, compact, and only as tall as its content (dock:resize tells the
+   host). Cards keep their own backgrounds for contrast. */
+html[data-ship-surface],
+html[data-ship-surface] body {
+  background: transparent !important;
+  min-height: 0;
+  height: auto;
+}
+
+.ship-surface {
+  padding: 2px;
+}
+
+.ship-surface .ship-card,
+.ship-surface .ship-profile-hero {
+  padding: 1rem !important;
+}
+
+.ship-surface .ship-profile-hero {
+  margin-bottom: .75rem !important;
+}
+
+.ship-surface-wait {
+  min-height: 1px;
+}
+
+.ship-surface-signin,
+.ship-surface-user {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  align-items: flex-start;
+}
+
+.ship-surface-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  align-items: center;
+}

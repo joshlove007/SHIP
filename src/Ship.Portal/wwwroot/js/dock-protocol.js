@@ -17,6 +17,9 @@ window.shipDockProtocol = Object.freeze({
     badge: 'dock:badge',
     results: 'dock:results',
     shortcut: 'dock:shortcut',
+    resize: 'dock:resize',
+    open: 'dock:open',
+    context: 'dock:context',
   }),
   capabilities: Object.freeze({
     theme: 'theme',
@@ -25,6 +28,7 @@ window.shipDockProtocol = Object.freeze({
     badge: 'badge',
     search: 'search',
     shortcuts: 'shortcuts',
+    surfaces: 'surfaces',
   }),
   // Which capability a message type needs (hello and welcome need none).
   capabilityOf: Object.freeze({
@@ -36,7 +40,13 @@ window.shipDockProtocol = Object.freeze({
     'dock:search': 'search',
     'dock:results': 'search',
     'dock:shortcut': 'shortcuts',
+    'dock:resize': 'surfaces',
+    'dock:open': 'surfaces',
+    'dock:context': 'surfaces',
   }),
+  subjectKinds: Object.freeze(['user']),
+  // A subject id (§6): an objectGUID, lower case.
+  objectGuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
   themes: Object.freeze(['light', 'dark']),
   tones: Object.freeze(['info', 'warning', 'danger']),
   shortcutSearch: 'search',
@@ -54,6 +64,7 @@ window.shipDockProtocol = Object.freeze({
     results: 20,
     capabilities: 16,
     supportedVersions: 8,
+    resizeHeight: 100000,
   }),
   token: /^[a-z0-9][a-z0-9._-]{0,63}$/,
   requestId: /^[A-Za-z0-9_-]{1,32}$/,
@@ -66,6 +77,8 @@ window.shipDockProtocol = Object.freeze({
     shortcut: Object.freeze([2, 1000]),
     search: Object.freeze([4, 1000]),
     navigate: Object.freeze([4, 1000]),
+    resize: Object.freeze([10, 1000]),
+    open: Object.freeze([2, 1000]),
   }),
   helloRetriesMs: Object.freeze([0, 500, 1000]),
   noWelcomeMs: 1500,

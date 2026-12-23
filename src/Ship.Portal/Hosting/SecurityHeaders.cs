@@ -57,7 +57,7 @@ internal static class SecurityHeaders
     /// </summary>
     internal static bool IsSharedWithSameSite(string path) =>
         path.Equals(Ship.Core.Dock.DockProtocol.ManifestPath, StringComparison.OrdinalIgnoreCase) ||
-        path.StartsWith("/dock/", StringComparison.OrdinalIgnoreCase) ||
+        (path.StartsWith("/dock/", StringComparison.OrdinalIgnoreCase) && !path.StartsWith(DockRoutes.SurfacePrefix, StringComparison.OrdinalIgnoreCase)) ||
         path.Equals("/ship-logo.svg", StringComparison.OrdinalIgnoreCase) ||
         path.Equals(Settings.BrandingEndpoints.LogoPath, StringComparison.OrdinalIgnoreCase) ||
         path.StartsWith("/icons/", StringComparison.OrdinalIgnoreCase);

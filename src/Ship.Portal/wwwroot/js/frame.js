@@ -175,6 +175,14 @@
       Promise.resolve(bridge.invokeMethodAsync('HostWelcomed', hostOrigin)).catch(() => {});
     }
   };
+
+  // A surface's dock:context (Dock 1.1 §8.3), already checked by dock-ship.js: kept until the live page connects.
+  let context = null;
+  const tellContext = () => {
+    if (bridge && context) {
+      Promise.resolve(bridge.invokeMethodAsync('SurfaceContext', context.subject)).catch(() => {});
+    }
+  };
   const pairedOrigins = () => [...strings(parse(root.dataset.shipDockHosts, []).map((host) => host && host.origin)), ...strings(consoleOrigins), ...accountOrigins];
 
   // Tells the server which host this frame is in, for the pages it loads by itself (FrameAncestors.HostHintCookie): their
@@ -273,6 +281,7 @@
     connect: (owner) => {
       bridge = owner;
       tellHost();
+      tellContext();
     },
     disconnect: (owner) => {
       if (bridge === owner) {
@@ -388,6 +397,12 @@
 
       const items = await bridge.invokeMethodAsync('Search', query, origin);
       return Array.isArray(items) ? items : [];
+    },
+
+    // A surface's context from its host: the subject's objectGUID, or null.
+    surfaceContext: (subject) => {
+      context = { subject: typeof subject === 'string' ? subject : null };
+      tellContext();
     },
 
     // Set by the message layer: asked on Ctrl+K whether the host's palette takes it ('leave' to do nothing at all).

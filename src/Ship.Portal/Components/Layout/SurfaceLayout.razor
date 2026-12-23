@@ -1,0 +1,48 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject BrandingStore Branding
+@inject FrameHost FrameHost
+
+@* A surface's page (Dock 1.1 §8.3), always the docked layout: no app bar or slim row, a transparent background and compact
+   spacing, so it reads as part of the host's page. The host's light or dark choice applies in the browser (frame.js). *@
+<MudThemeProvider Theme="ShipTheme.For(_accent)" IsDarkMode="@(Theme?.Dark == true)" ObserveSystemDarkModeChange="false" />
+<MudThemeProvider Theme="ShipTheme.ForHost(_accent, dark: false)" IsDarkMode="false" ObserveSystemDarkModeChange="false" DefaultScrollbar="true" />
+<MudThemeProvider Theme="ShipTheme.ForHost(_accent, dark: true)" IsDarkMode="true" ObserveSystemDarkModeChange="false" DefaultScrollbar="true" />
+@if (_accent is not null)
+{
+    <style>@ShipTheme.AccentActionCss</style>
+}
+<MudPopoverProvider />
+<MudDialogProvider />
+<MudSnackbarProvider />
+<SessionWatch />
+<SurfaceBridge />
+
+<main id="main" class="ship-surface" data-ship-surface-content>
+    @Body
+</main>
+
+@code {
+    [CascadingParameter]
+    private ThemeStart? Theme { get; set; }
+
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
+    private string? _accent;
+
+    protected override void OnInitialized()
+    {
+        _accent = Branding.Current.AccentColor;
+        FrameHost.Start(Embed);
+        Branding.Changed += OnBrandingChanged;
+    }
+
+    private void OnBrandingChanged() => _ = InvokeAsync(() =>
+    {
+        _accent = Branding.Current.AccentColor;
+        StateHasChanged();
+    });
+
+    public void Dispose() => Branding.Changed -= OnBrandingChanged;
+}

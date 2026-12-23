@@ -72,14 +72,34 @@ Of 1.1.0's additions, SHIP offers the framed-password exception (§12.2, per hos
 the browser `permissions` a 1.1 host sends on its approval page, starts re-approval from a paired host's current approval
 (§10.9), and docks with a transparent background and compact spacing (§2.8). Its manifest lists the `surfaces`
 (`account.profile`, `account.security`, and `admin.user`, which takes a `user` subject), and its pairing page approves each
-per host (`admin.user` only with the admin console allowed too); the surface pages themselves are being added in the same
-release. It doesn't yet offer status reads, the manifest's `agent` field or the theme `accent` (SHIP keeps its own
+per host (`admin.user` only with the admin console allowed too). The surface pages are served at those paths: see
+Surfaces below. It doesn't yet offer status reads, the manifest's `agent` field or the theme `accent` (SHIP keeps its own
 accent), and one app rule is still open: the "signed in as" notice for a host's `subject` hint (#341).
 
 | Path | What it is | Signed in? |
 |---|---|---|
 | `/.well-known/dock-app.json` | SHIP's Dock manifest: static, public and the same for everyone (`application/json`, `Access-Control-Allow-Origin: *`, `Cache-Control: max-age=300`). It matches the illustrative [dock/example-dock-app.json](dock/example-dock-app.json) without the planned `status` and `agent` fields and the `status` capability, and apart from `version` and `name` (the site name set in Settings) | No |
 | `/connect/dock` | The pairing page a host opens top-level with the §10 parameters (`dock=1`, `host_origin`, `host_name`, `return_uri`, `state`, `capabilities`, and since 1.1 `surfaces`). A SHIP admin with a recent sign-in approves all or some capabilities, and each surface the host asked for (only with `surfaces` approved, and `admin.user` only with the admin console allowed); SHIP answers with a 303 to `return_uri` carrying `state`, `result` (`allowed`, `denied` or `error`), the approved `capabilities` and, when the host asked for the `surfaces` capability, the approved `surfaces` (possibly empty). For a host already paired the page starts from its current approval (§10.9): capabilities, surfaces, directory search, the console and the account and password pages as stored, and anything newly asked for unticked; `denied` or `error` leave the pairing as it was. An optional `permissions` parameter (Dock 1.1) is shown to the admin as the features the frame will be allowed, and never sent back. A request carrying `gated` (Dock 1.2 §10.3, `gated=1`) is answered `result=denied` at once, before any sign-in: SHIP is never docked through a host's own gate. Never framed | Yes, an admin |
+
+**Surfaces** (§8.3). Each surface page lists in its `frame-ancestors` only the paired hosts granted the `surfaces`
+capability and that surface (and, for `admin.user`, the admin console), and always renders the docked layout: no app bar
+or slim row, a transparent background, compact. It does its own handshake (`dock:hello` with `surfaces` and `theme` to the
+hosts granted it), then sends `dock:resize` with its content height in whole CSS pixels when that changes (at most 10 a
+second, dialogs included), and `dock:open` for links to SHIP's other pages (at most 2 a second); the pages a host can't
+send the docked tab to open at the top level instead. It shows nothing until a welcome from a host granted it arrives,
+and after 2 seconds without one its signed-out or neutral state. Without a SHIP session it shows "Sign in to SHIP": in
+the frame for a host with "Account and password pages" (judged from the welcome's origin), otherwise a button that opens
+sign-in in SHIP's own window.
+- `account.profile`: the person's photo and editable contact details, as on My profile.
+- `account.security`: their password (changed in place for a host with "Account and password pages", otherwise in SHIP's
+  own window) and when it expires, the ways to prove it's them, security questions, authenticator app and recovery codes.
+- `admin.user`: takes `dock:context`'s `subject` (`kind: "user"`, a lower-case objectGUID) as a hint, and reads it as
+  the signed-in SHIP admin through the same read as `/admin/users/{id}`. A subject they can't read, or that doesn't
+  exist, shows "Not available here", as does anyone who isn't a SHIP admin. It shows the user's status and unlock,
+  enable or disable, password reset, authenticator reset and Groups (which opens SHIP's tab), with the user page's rules,
+  click guard and step-up. Protected and system accounts are read-only, with "Manage in SHIP" opening their page in
+  SHIP's own window.
+- Opened in SHIP's own window, a surface page goes to the full page instead (`/me`, `/admin/users`).
 
 What a host may rely on besides the protocol itself:
 - **Paired hosts** are kept in the broker policy (`Dock` section), so pairing needs a SHIP admin and is audited. The CSP

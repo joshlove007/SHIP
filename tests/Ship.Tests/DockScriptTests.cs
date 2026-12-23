@@ -777,6 +777,69 @@ public class DockScriptTests
             })().catch((error) => { console.error(error); process.exit(1); });
             """, reportsItself: true);
     }
+    [Fact]
+    public void A_surface_says_hello_with_surfaces_and_theme_resizes_opens_SHIP_pages_in_the_tab_and_checks_its_context()
+    {
+        RunInNode(Page + """
+            let height = 180;
+            const content = { getBoundingClientRect: () => ({ height }) };
+            const surfaceHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['theme', 'surfaces'] }]);
+            const page = makePage({ pathname: '/dock/surface/admin-user', elements: { '[data-ship-surface-content]': content },
+              dataset: { shipDockHosts: surfaceHosts, shipSurface: 'admin.user', shipConsoleOrigins: '[]', shipApp: JSON.stringify({ id: 'io.github.joshlove007.ship', name: 'SHIP' }) } });
+            const contexts = [];
+            page.window.shipFrame.surfaceContext = (id) => contexts.push(id);
+            tick(0);
+            assert.deepStrictEqual(ofType(page, 'dock:hello')[0].data.capabilities, ['theme', 'surfaces']);
+            page.send(welcome(['surfaces', 'theme']));
+            tick(10);
+            assert.deepStrictEqual(ofType(page, 'dock:resize').map((m) => m.data.height), [180], 'its height right after welcome');
+            assert.strictEqual(ofType(page, 'dock:location').length, 0, 'no location or sections from a surface');
+            assert.strictEqual(ofType(page, 'dock:sections').length, 0);
+
+            // Content changes: whole pixels, only when it changed, at most 10 a second with the latest going out after.
+            for (let i = 1; i <= 15; i += 1) { height = 180 + i + 0.4; page.changed(); tick(60); }
+            const heights = ofType(page, 'dock:resize').map((m) => m.data.height);
+            assert.ok(heights.every((h) => Number.isInteger(h)));
+            assert.ok(heights.length <= 11, 'at most 10 a second after the first');
+            tick(1000);
+            assert.strictEqual(ofType(page, 'dock:resize').map((m) => m.data.height).pop(), 196);
+
+            // Context: only for this surface, a lower-case objectGUID subject; a subject of the wrong type drops the message.
+            page.send({ dock: 1, type: 'dock:context', surface: 'admin.user', subject: { kind: 'user', id: '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11' } });
+            page.send({ dock: 1, type: 'dock:context', surface: 'admin.user', subject: { kind: 'user', id: '6F1C0D9E-6F0C-4A7E-9A59-1F2D6E8C9B11' } });
+            page.send({ dock: 1, type: 'dock:context', surface: 'admin.user', subject: 'x' });
+            page.send({ dock: 1, type: 'dock:context', surface: 'account.profile', subject: { kind: 'user', id: '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11' } });
+            page.send({ dock: 1, type: 'dock:context', surface: 'admin.user' });
+            page.send({ dock: 1, type: 'dock:context', surface: 'admin.user', subject: { kind: 'user', id: '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11' } }, { origin: 'https://other.example.com' });
+            assert.deepStrictEqual(contexts, ['6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11', null], 'the same subject twice is passed on once');
+
+            // Links: SHIP pages through dock:open (2 a second), pages a host can't send the frame to at the top level.
+            const click = (href, attributes = {}) => {
+              const link = Object.assign(new page.context.Element(), {
+                getAttribute: (name) => (name === 'href' ? href : attributes[name] ?? null),
+                hasAttribute: (name) => name in attributes,
+              });
+              link.closest = () => link;
+              const event = { target: link, button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+              page.docListeners.click.forEach((handler) => handler(event));
+              return event.defaultPrevented;
+            };
+            assert.strictEqual(click('/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?tab=groups#x'), true);
+            assert.deepStrictEqual(ofType(page, 'dock:open').map((m) => m.data), [{ dock: 1, type: 'dock:open', path: '/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?tab=groups' }]);
+            click('/me');
+            click('/people');
+            assert.strictEqual(ofType(page, 'dock:open').length, 2, 'at most two a second');
+            assert.strictEqual(click('/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?do=reset'), true);
+            assert.strictEqual(click('/password'), true);
+            assert.deepStrictEqual(page.window.opened.map((o) => o.url), ['/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?do=reset', '/password']);
+            assert.strictEqual(click('/signin', { 'data-ship-surface-stay': '', 'data-ship-surface-tall': '' }), false, 'the frame\'s own sign-in goes ahead');
+            tick(1000);
+            assert.strictEqual(ofType(page, 'dock:resize').map((m) => m.data.height).pop(), 640, 'with room for it');
+            assert.strictEqual(click('/x', { target: '_blank' }), false);
+            assert.strictEqual(click('https://elsewhere.example/'), false);
+            """);
+    }
+
     private static void RunInNode(string script, bool reportsItself = false)
     {
         var node = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
