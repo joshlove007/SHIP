@@ -133,10 +133,7 @@ internal static class OidcUserInfoEndpoints
     private static void NoStore(HttpContext context)
     {
         context.Response.Headers.CacheControl = "no-store";
-        if (context.Features.Get<Microsoft.AspNetCore.Diagnostics.IStatusCodePagesFeature>() is { } statusPages)
-        {
-            statusPages.Enabled = false;
-        }
+        if (context.Features.Get<Microsoft.AspNetCore.Diagnostics.IStatusCodePagesFeature>() is { } statusPages) statusPages.Enabled = false;
     }
 }
 
@@ -151,10 +148,7 @@ internal sealed class OidcUserInfoCache(TimeProvider time)
     public Cached? Get(string token)
     {
         var key = Key(token);
-        if (_entries.TryGetValue(key, out var entry) && entry.ExpiresAt > time.GetUtcNow())
-        {
-            return entry;
-        }
+        if (_entries.TryGetValue(key, out var entry) && entry.ExpiresAt > time.GetUtcNow()) return entry;
         if (entry is not null) Remove(key, entry);
         return null;
     }
@@ -165,13 +159,7 @@ internal sealed class OidcUserInfoCache(TimeProvider time)
         {
             if (Get(token) is { } current) return current;
             Prune();
-            if (_entries.Count >= MaxEntries)
-            {
-                if (_entries.OrderBy(pair => pair.Value.ExpiresAt).FirstOrDefault() is { Key: { } oldest })
-                {
-                    Remove(oldest, _entries[oldest]);
-                }
-            }
+            if (_entries.Count >= MaxEntries && _entries.OrderBy(pair => pair.Value.ExpiresAt).FirstOrDefault() is { Key: { } oldest }) Remove(oldest, _entries[oldest]);
             var entry = new Cached(key, (JsonObject)result.Claims.DeepClone(), result.PhotoDataUrl, expires);
             _entries[key] = entry;
             return entry;
@@ -198,10 +186,7 @@ internal sealed class OidcUserInfoCache(TimeProvider time)
     }
     public Cached? PictureAccess(string picture)
     {
-        if (!_pictures.TryGetValue(Key(picture), out var key) || !_entries.TryGetValue(key, out var entry))
-        {
-            return null;
-        }
+        if (!_pictures.TryGetValue(Key(picture), out var key) || !_entries.TryGetValue(key, out var entry)) return null;
         if (entry.ExpiresAt <= time.GetUtcNow())
         {
             Remove(key, entry);
@@ -212,13 +197,7 @@ internal sealed class OidcUserInfoCache(TimeProvider time)
     private void Prune()
     {
         var now = time.GetUtcNow();
-        foreach (var (key, entry) in _entries)
-        {
-            if (entry.ExpiresAt <= now)
-            {
-                Remove(key, entry);
-            }
-        }
+        foreach (var (key, entry) in _entries) if (entry.ExpiresAt <= now) Remove(key, entry);
     }
     private void Remove(string key, Cached entry)
     {

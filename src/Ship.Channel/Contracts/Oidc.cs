@@ -168,7 +168,7 @@ public sealed record OidcIdTokenRequest(
 
 /// <summary>A signed ID token (a compact JWS).</summary>
 /// <param name="Kid">The key that signed it.</param>
-public sealed record OidcIdTokenResult(string IdToken, string Kid, DateTimeOffset ExpiresAt)
+public sealed record OidcIdTokenResult(string IdToken, string Kid, DateTimeOffset ExpiresAt, string? UserInfoProof = null, DateTimeOffset? UserInfoProofExpiresAt = null)
 {
     public override string ToString() => $"{nameof(OidcIdTokenResult)} {{ Kid = {Kid}, ExpiresAt = {ExpiresAt:u} }}";
 }

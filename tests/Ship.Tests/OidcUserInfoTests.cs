@@ -53,18 +53,20 @@ public class OidcUserInfoTests
         ["OidcClients:Clients:0:ClientSecretHash"] = OidcClientSecrets.Hash(Secret),
         ["Admin:Group"] = FakeDirectory.AdminGroup,
     };
-    private static async Task<PortalWithBroker> StartAsync(bool verified = false, FakeTimeProvider? time = null)
+    private static async Task<PortalWithBroker> StartAsync(bool verified = false, FakeTimeProvider? time = null, string[]? allowedGroups = null)
     {
-        var portal = await PortalWithBroker.StartAsync(portalTime: time, policy: Policy(verified),
+        var policy = Policy(verified);
+        if (allowedGroups is not null)
+        {
+            policy.Remove("OidcClients:Clients:0:AllowedGroups:0");
+            for (var i = 0; i < allowedGroups.Length; i++) policy[$"OidcClients:Clients:0:AllowedGroups:{i}"] = allowedGroups[i];
+        }
+        var portal = await PortalWithBroker.StartAsync(portalTime: time, policy: policy,
             factory: new PortalFactory(("Ship:Hosting:PublicUrl", Issuer))
             {
                 TestServices = services =>
                 {
-                    if (time is not null)
-                    {
-                        services.AddSingleton<TimeProvider>(time);
-                    }
-
+                    if (time is not null) services.AddSingleton<TimeProvider>(time);
                     services.AddShipOidcUserInfo();
                 },
             },
@@ -86,10 +88,7 @@ public class OidcUserInfoTests
             RequestAborted = Ct,
         };
         context.Response.Body = new MemoryStream();
-        if (token is not null)
-        {
-            context.Request.Headers.Authorization = "Bearer " + token;
-        }
+        if (token is not null) context.Request.Headers.Authorization = "Bearer " + token;
         return context;
     }
     private static async Task<(int Status, JsonNode? Body)> AnswerAsync(DefaultHttpContext context, IResult result)
@@ -200,6 +199,40 @@ public class OidcUserInfoTests
         var (_, cut) = await UserInfoAsync(Context(portal, failed));
         Assert.Empty(cut!["groups"]!.AsArray());
         Assert.True(cut["_ship_groups_truncated"]!.GetValue<bool>());
+    }
+    [Theory]
+    [InlineData("missing", null, OidcErrorCodes.TemporarilyUnavailable, 503)]
+    [InlineData("ambiguous", null, OidcErrorCodes.TemporarilyUnavailable, 503)]
+    [InlineData("lookup-fails", null, OidcErrorCodes.TemporarilyUnavailable, 503)]
+    [InlineData("resolved-nonmember", "S-1-5-21-100-200-300-9999", OidcErrorCodes.AccessDenied, 401)]
+    public async Task Userinfo_only_denies_an_allowed_group_when_its_name_resolves(string scenario, string? sid, string error, int status)
+    {
+        await using var portal = await StartAsync(allowedGroups: ["Denied", "Other"]);
+        portal.Directory.GroupSids["Other"] = "S-1-5-21-100-200-300-9998";
+        if (sid is not null) portal.Directory.GroupSids["Denied"] = sid;
+        if (scenario == "lookup-fails") portal.Directory.FailNextGroupLookups = 1;
+        var grants = portal.Factory.Services.GetRequiredService<OidcGrants>();
+        var token = grants.IssueAccessToken(expires => new OidcAccessGrant("homeport", Subject.ToString("D"), ["openid"], expires))!;
+        var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
+        var result = await broker.CallAsync<OidcUserInfoResult>(OidcUserInfoOperations.UserInfo,
+            new OidcUserInfoRequest("homeport", Subject.ToString("D"), ["openid"]), Ct);
+        Assert.Equal(error, result.ErrorCode);
+        if (scenario == "lookup-fails") portal.Directory.FailNextGroupLookups = 1;
+        var (http, body) = await UserInfoAsync(Context(portal, token));
+        Assert.Equal(status, http);
+        Assert.Equal(status == 503 ? "temporarily_unavailable" : "invalid_token", body!["error"]!.GetValue<string>());
+    }
+    [Fact]
+    public async Task One_confirmed_allowed_group_wins_even_after_an_unresolved_group()
+    {
+        await using var portal = await StartAsync(allowedGroups: ["Missing", "Member"]);
+        portal.Directory.GroupMembers["Member"] = [FakeDirectory.Josh.Sid];
+        var grants = portal.Factory.Services.GetRequiredService<OidcGrants>();
+        var token = grants.IssueAccessToken(expires => new OidcAccessGrant("homeport", Subject.ToString("D"), ["openid"], expires))!;
+        var (status, claims) = await UserInfoAsync(Context(portal, token));
+        Assert.Equal(200, status);
+        Assert.Equal(Subject.ToString("D"), claims!["sub"]!.GetValue<string>());
+        Assert.Equal(1, portal.Directory.GroupLookups);
     }
     [Fact]
     public async Task Logout_verifies_a_hint_and_an_exact_registered_uri_before_signing_out()

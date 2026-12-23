@@ -44,21 +44,12 @@ public sealed class OidcUserInfoOperation(
     /// <summary>Optional S7 wiring for the signed ID token: the broker owns every claim, as it does for userinfo.</summary>
     public async Task<bool> AddToTokenAsync(BrokerRequest request, JsonObject target, string clientId, string subject, IReadOnlyList<string> scopes, CancellationToken cancellationToken)
     {
-        if (!Guid.TryParseExact(subject, "D", out var id) || !scopes.Any(scope => scope is OidcScopes.Profile or OidcScopes.Email or OidcScopes.Groups))
-        {
-            return true;
-        }
+        if (!Guid.TryParseExact(subject, "D", out var id) || !scopes.Any(scope => scope is OidcScopes.Profile or OidcScopes.Email or OidcScopes.Groups)) return true;
         var response = await ReadAsync(request, new OidcUserInfoRequest(clientId, subject, scopes), id, cancellationToken);
-        if (!response.Success || response.PayloadAs<OidcUserInfoResult>() is not { } result)
-        {
-            return false;
-        }
+        if (!response.Success || response.PayloadAs<OidcUserInfoResult>() is not { } result) return false;
         foreach (var (name, value) in result.Claims)
         {
-            if (name != "sub")
-            {
-                target[name] = value?.DeepClone();
-            }
+            if (name != "sub") target[name] = value?.DeepClone();
         }
         return true;
     }
@@ -67,10 +58,7 @@ public sealed class OidcUserInfoOperation(
         if (OidcProvider.Refusal(request, store, policy, out var settings) is { } refusal) return refusal;
         if (settings!.Find(input.ClientId) is not { } client) return BrokerResponse.Fail(request.Id, OidcErrorCodes.UnknownClient, "This app isn't registered.");
         if (!input.Scopes.Contains(OidcScopes.OpenId, StringComparer.Ordinal) ||
-            input.Scopes.Any(scope => scope is null || !client.AllowedScopes.Contains(scope, StringComparer.Ordinal)))
-        {
-            return BrokerResponse.Fail(request.Id, OidcErrorCodes.InvalidScope, "This app may not ask for these scopes.");
-        }
+            input.Scopes.Any(scope => scope is null || !client.AllowedScopes.Contains(scope, StringComparer.Ordinal))) return BrokerResponse.Fail(request.Id, OidcErrorCodes.InvalidScope, "This app may not ask for these scopes.");
         var account = await accounts.FindByObjectGuidAsync(id, cancellationToken);
         if (account is null || account.ObjectGuid != id || !AccountPolicy.CanSignIn(account)) return BrokerResponse.Fail(request.Id, OidcErrorCodes.AccessDenied, "This account may no longer use SHIP.");
         var allowed = client.AllowsEveryone ? true : await InAnyAsync(account, client.AllowedGroups, cancellationToken);
@@ -143,6 +131,7 @@ public sealed class OidcUserInfoOperation(
             try
             {
                 if (await groups.IsMemberOfGroupAsync(account, name, cancellationToken)) return true;
+                if (string.IsNullOrWhiteSpace(await recovery.FindGroupSidAsync(name, cancellationToken))) unread = true;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
