@@ -106,6 +106,12 @@ public sealed class OidcClient : IValidatableObject
             yield return new ValidationResult("Give the app a name, as plain text on one line.", [nameof(Name)]);
         }
 
+        // An empty hash written by hand would otherwise read as "has a secret".
+        if (ClientSecretHash is { Length: 0 })
+        {
+            yield return new ValidationResult("Leave the hash out, or use New secret.", [nameof(ClientSecretHash)]);
+        }
+
         if (RedirectUris.Count == 0)
         {
             yield return new ValidationResult("Add the app's redirect URI.", [nameof(RedirectUris)]);

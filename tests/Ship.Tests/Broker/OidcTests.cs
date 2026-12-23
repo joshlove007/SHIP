@@ -358,6 +358,14 @@ public class OidcTests
     }
 
     [Fact]
+    public async Task An_empty_secret_hash_written_by_hand_makes_the_section_refused()
+    {
+        var file = new InMemoryPolicyFile($$"""{ "Admin": { "Group": "SHIP Admins" }, "OidcClients": { "Issuer": "{{Issuer}}", "Clients": [ {{HomePort.Replace("\"Name\"", "\"ClientSecretHash\": \"\", \"Name\"", StringComparison.Ordinal)}} ] } }""");
+
+        Assert.Equal(OidcErrorCodes.NotConfigured, (await NewBroker(file: file).SendAsync(_time, OidcOperations.GetKeys, null)).ErrorCode);
+    }
+
+    [Fact]
     public async Task A_secret_hash_can_only_be_one_ship_made()
     {
         var broker = NewBroker();

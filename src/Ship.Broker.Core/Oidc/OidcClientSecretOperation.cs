@@ -12,7 +12,8 @@ namespace Ship.Broker.Core.Oidc;
 /// <summary>
 /// <see cref="OidcOperations.NewClientSecret"/>: makes a new secret for a registered app and saves its hash through Settings
 /// (the same checks, conflict handling and event 8001 as any change, plus 8413), for an admin with a recent sign-in. The
-/// secret goes back to the portal this once; it's never logged or stored.
+/// secret goes back to the portal this once; it's never logged or stored. Like a settings save, it holds the directory write
+/// lock, so the admin can't lose their rights between being checked and the save.
 /// </summary>
 public sealed partial class OidcClientSecretOperation(
     IOidcKeyStore store,
@@ -20,7 +21,7 @@ public sealed partial class OidcClientSecretOperation(
     OidcClientSecrets secrets,
     AdminGate gate,
     SettingsService settings,
-    ILogger<OidcClientSecretOperation> logger) : IBrokerOperation
+    ILogger<OidcClientSecretOperation> logger) : IBrokerOperation, IDirectoryWriteOperation
 {
     private const int Attempts = 3;
 
