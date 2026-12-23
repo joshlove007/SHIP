@@ -2810,7 +2810,8 @@ then is deleted (event 8403). Only one key is announced at a time.
 
 **When something's wrong** nothing falls back to a weaker key: an `oidc-keys.json` that can't be read or is damaged is
 left alone and nothing is signed until it's fixed (event 8405; delete it to start over with a new key, and apps pin the
-new one). A key the file names but the key store doesn't have is dropped; if it was the current one, the announced key
+new one). So is a key whose thumbprint isn't the one the file lists. The broker tries again at most every 30 seconds after
+any such problem. A key the file names but the key store doesn't have at all is dropped; if it was the current one, the announced key
 takes over, or a new one is made (event 8404).
 
 ### AuditForwarding: sending audit events to syslog
@@ -3435,7 +3436,7 @@ an object's history or activity doesn't name it as a target.
 | 8402 | Information | An admin switched to the announced key (Switch now), with the new and old `kid` and until when the old one stays published |
 | 8403 | Information | A replaced key was retired: no longer published, and deleted from the key store |
 | 8404 | Error | A key `oidc-keys.json` names isn't in the key store any more (a rebuilt or restored DC), so it was dropped; if it was the current key, apps that pin keys must pin the new one |
-| 8405 | Error | Nothing is signed for apps: `oidc-keys.json` can't be read, is damaged or couldn't be saved, or a key couldn't be made or opened, with why. Written once until it works again; the broker tries again at most every 30 seconds |
+| 8405 | Error | Nothing is signed for apps: `oidc-keys.json` can't be read, is damaged or couldn't be saved, a key isn't the one it lists, or a key couldn't be made or opened, with why. Written once until it works again; the broker tries again at most every 30 seconds |
 | 8406 | Warning | A retired key couldn't be deleted from the key store; it's no longer published or used |
 | 8407 | Warning | A key change (Prepare next key, Switch now) was refused, with the admin and why (sign-in too old, too early to switch, a key already announced, the provider off) |
 | 8414 | Warning | An admin tried to set the issuer in direct LDAP mode, which refuses the provider |

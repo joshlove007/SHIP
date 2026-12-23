@@ -158,8 +158,40 @@ public class OidcTests
     }
 
     [Fact]
+    public async Task A_key_whose_thumbprint_isnt_the_one_listed_is_never_replaced()
+    {
+        var kid = Assert.Single((await KeysAsync(NewBroker(), _time)).Keys).Kid;
+        _store.State = _store.State!.Replace(kid, "not-" + kid, StringComparison.Ordinal);
+
+        var response = await NewBroker().SendAsync(_time, OidcOperations.GetKeys, null);
+
+        Assert.Equal(OidcErrorCodes.KeyUnavailable, response.ErrorCode);
+        Assert.Equal(1, _store.Created);
+        Assert.Contains("not-" + kid, _store.State, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Preparing_a_key_retires_replaced_ones_whose_time_is_up_first()
+    {
+        var broker = NewBroker();
+        await KeysAsync(broker, _time);
+        for (var i = 0; i < 8; i++)
+        {
+            var session = await broker.SignInAsync(_time);
+            Assert.True((await ChangeAsync(broker, OidcOperations.PrepareNextKey, session)).Success);
+            _time.Advance(TimeSpan.FromDays(7));
+            session = await broker.SignInAsync(_time);
+            Assert.True((await ChangeAsync(broker, OidcOperations.SwitchKey, session)).Success);
+        }
+
+        Assert.True(_store.Names.Count <= 2);
+    }
+
+    [Fact]
     public async Task A_key_list_that_cant_be_read_is_never_replaced_and_nothing_is_published()
     {
+        _store.State = """{ "version": 1, "keys": [] }""";
+        Assert.Equal(OidcErrorCodes.KeyUnavailable, (await NewBroker().SendAsync(_time, OidcOperations.GetKeys, null)).ErrorCode);
         _store.State = "{ not json";
         var damaged = await NewBroker().SendAsync(_time, OidcOperations.GetKeys, null);
         _store.State = null;

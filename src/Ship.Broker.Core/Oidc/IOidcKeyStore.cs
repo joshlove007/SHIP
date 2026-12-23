@@ -27,7 +27,10 @@ public interface IOidcKeyStore
     /// <summary>Creates a new RSA-3072 signing key whose private half can't be exported, and returns its name.</summary>
     string CreateKey();
 
-    /// <summary>The key with this name, or null when it doesn't exist (any more). The caller disposes it.</summary>
+    /// <summary>
+    /// The key with this name, or null when it doesn't exist (any more). Throws <see cref="CryptographicException"/> when it
+    /// can't be opened, or the name can't be one of this store's keys. The caller disposes it.
+    /// </summary>
     RSA? OpenKey(string name);
 
     /// <summary>Deletes the key with this name; nothing when it doesn't exist.</summary>

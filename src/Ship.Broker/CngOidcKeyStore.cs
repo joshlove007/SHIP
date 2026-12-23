@@ -27,7 +27,18 @@ internal sealed class CngOidcKeyStore(string statePath) : IOidcKeyStore
 
     public string StateLocation => statePath;
 
-    public string? ReadState() => File.Exists(statePath) ? File.ReadAllText(statePath) : null;
+    // Only a file that isn't there is "no state yet"; one that can't be read throws, so it's never replaced.
+    public string? ReadState()
+    {
+        try
+        {
+            return File.ReadAllText(statePath);
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+    }
 
     public void WriteState(string text) => StagedFile.Write(statePath, Encoding.UTF8.GetBytes(text), secure: BrokerDataDirectory.Protect);
 
@@ -47,7 +58,13 @@ internal sealed class CngOidcKeyStore(string statePath) : IOidcKeyStore
 
     public RSA? OpenKey(string name)
     {
-        if (!IsOurs(name) || !CngKey.Exists(name, Provider, CngKeyOpenOptions.MachineKey))
+        // A name this class never makes means a damaged list, which must never read as "the key is gone".
+        if (!IsOurs(name))
+        {
+            throw new CryptographicException($"'{name}' isn't the name of a SHIP signing key.");
+        }
+
+        if (!CngKey.Exists(name, Provider, CngKeyOpenOptions.MachineKey))
         {
             return null;
         }
