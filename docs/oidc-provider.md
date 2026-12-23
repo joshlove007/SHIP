@@ -69,9 +69,12 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
 - **Signing in again** must really happen. SHIP puts a data-protected demand for that one request in the return address
   (`ship_reauth`), and only a sign-in finished with it marks its new session. An older session (even from the same
   second), a made-up or edited parameter, or one borrowed from another request or browser gets `login_required`, never a
-  code. The new sign-in counts for that request however long its second step takes (up to 15 minutes), and once. So
-  reloading that address after the code was issued is `login_required` too. A demand from before the portal last started
-  proves nothing either.
+  code. The new sign-in serves that request once, so reloading that address after the code was issued is `login_required`
+  too. A demand from before the portal last started proves nothing either.
+- **`max_age` still holds on the way back.** The new authentication may be no older than `max_age`, or 30 seconds if
+  that's longer (`max_age=0`), when the person returns, however long the second step took before it finished. Coming back
+  later (a tab left open, Microsoft's "Stay signed in?" left waiting) is `login_required`: start again from the app.
+  `prompt=login` without `max_age` has 15 minutes.
 - **Sign in with Microsoft** needs Entra's optional [`auth_time` claim](entra.md) for this: without it SHIP can't tell
   when the person entered their credentials, so `prompt=login`, `max_age=0` (and any `max_age`) can't succeed for
   Microsoft sign-ins. While an app's demand is pending, the sign-in page has Microsoft ask again, also after a failed or

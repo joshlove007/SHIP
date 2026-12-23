@@ -23,6 +23,12 @@ internal static partial class OidcSignInEndpoints
     private const int MaxStateLength = 1024;
     private const int MaxFormBytes = 32 * 1024;
 
+    // How old a sign-in made for a request may be when max_age is shorter (max_age=0): the way back takes a moment. Half the
+    // 60 s skew apps allow (suite sign-in profile §2.2), leaving the rest for the code exchange and the app's clock.
+    private const long ReturnAllowanceSeconds = 30;
+
+    private const string NotThisSignIn = "That sign-in can't be used for this request, or too long passed after it. Start again from the app.";
+
     [GeneratedRegex("^[A-Za-z0-9_-]{43}$")]
     private static partial Regex Challenge();
 
@@ -148,14 +154,13 @@ internal static partial class OidcSignInEndpoints
         var proof = One(OidcReauthentication.Parameter) is { } demand ? reauthentication.Check(context.User, demand, fingerprint) : null;
         if (mustSignIn && !promptNone && proof is null)
         {
-            return returning ? Back("login_required") : Results.Redirect(SignInAgain());
+            return returning ? Back("login_required", NotThisSignIn) : Results.Redirect(SignInAgain());
         }
 
-        // The sign-in made for this request counts however long its second step took: no older one does.
-        var brokerMaxAge = proof is null ? maxAge
-            : mustSignIn ? proof.Age
-            : maxAge is { } limit ? Math.Max(limit, proof.Age)
-            : null;
+        // Two separate bounds on how old the authentication may be. Where a new one is asked for, it's newer than the demand.
+        // And max_age holds as for any session, however long the person takes to come back (with room for the way back).
+        var recent = proof is not null && maxAge is { } asked ? Math.Max(asked, ReturnAllowanceSeconds) : maxAge;
+        var brokerMaxAge = proof is not null && mustSignIn ? Math.Min(proof.Age, recent ?? proof.Age) : recent;
         var signed = await broker.CallAsync<OidcIdTokenResult>(OidcOperations.SignIdToken, new OidcIdTokenRequest(
             ShipClaims.ToSessionRequest(context.User), clientId, redirectUri, scopes, nonce,
             brokerMaxAge, acr.Length == 0 ? null : acr, hint), context.RequestAborted);
@@ -165,7 +170,7 @@ internal static partial class OidcSignInEndpoints
             {
                 BrokerErrorCodes.InvalidSession or OidcErrorCodes.LoginRequired or OidcErrorCodes.InteractionRequired when !promptNone && !returning =>
                     Results.Redirect(SignInAgain()),
-                BrokerErrorCodes.InvalidSession or OidcErrorCodes.LoginRequired => Back("login_required"),
+                BrokerErrorCodes.InvalidSession or OidcErrorCodes.LoginRequired => Back("login_required", returning ? NotThisSignIn : null),
                 OidcErrorCodes.InteractionRequired => promptNone
                     ? Back("interaction_required")
                     : Back("access_denied", "This app needs a second factor. Set up an authenticator app in SHIP, then try again."),
