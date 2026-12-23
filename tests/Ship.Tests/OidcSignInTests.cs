@@ -260,12 +260,42 @@ public class OidcSignInTests
 
         using var first = await GetAsync(browser, Authorize(demand));
         var returnUrl = await SignInToAsync(browser, SignInAgainTo(first));
-        time.Advance(TimeSpan.FromSeconds(45));
+        time.Advance(TimeSpan.FromSeconds(20));
         using var back = await GetAsync(browser, returnUrl);
         using var reused = await GetAsync(browser, returnUrl);
 
         Assert.True(Query(back).ContainsKey("code"));
         Assert.Equal("login_required", Query(reused)["error"]);
+    }
+
+    [Theory]
+    [InlineData("&max_age=0", 20, true)]
+    [InlineData("&max_age=0", 60, false)]
+    [InlineData("&max_age=60", 60, true)]
+    [InlineData("&max_age=60", 300, false)]
+    [InlineData("&prompt=login&max_age=60", 300, false)]
+    [InlineData("&prompt=login", 300, true)]
+    public async Task Coming_back_late_from_signing_in_again_is_held_to_max_age(string demand, int secondsAway, bool code)
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var portal = await StartAsync(time);
+        using var browser = await SignedInAsync(portal);
+        time.Advance(TimeSpan.FromMinutes(10));
+
+        using var first = await GetAsync(browser, Authorize(demand));
+        var returnUrl = await SignInToAsync(browser, SignInAgainTo(first));
+        time.Advance(TimeSpan.FromSeconds(secondsAway));
+        using var back = await GetAsync(browser, returnUrl);
+
+        // Back to the app either way, never round to the sign-in page again.
+        if (code)
+        {
+            Assert.True(Query(back).ContainsKey("code"));
+        }
+        else
+        {
+            Assert.Equal("login_required", Query(back)["error"]);
+        }
     }
 
     [Theory]
@@ -336,7 +366,7 @@ public class OidcSignInTests
 
         using var stale = await GetAsync(browser, Authorize("&max_age=60"));
         var returnUrl = await SignInToAsync(browser, SignInAgainTo(stale));
-        time.Advance(TimeSpan.FromMinutes(2));
+        time.Advance(TimeSpan.FromSeconds(45));
         using var back = await GetAsync(browser, returnUrl);
         using var mfa = await GetAsync(browser, Authorize("&prompt=login&acr_values=mfa"));
         using var stillNoMfa = await GetAsync(browser, await SignInToAsync(browser, SignInAgainTo(mfa)));
