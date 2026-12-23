@@ -2838,8 +2838,10 @@ then is deleted (event 8403). Only one key is announced at a time.
 later release): the header is always `{"alg":"RS256","typ":"JWT","kid":...}` with the current key, the issuer is
 `Issuer`, `sub` is the account's objectGUID from the broker's own session ticket, `aud` is a registered app with a secret,
 and `amr`, `acr` (`mfa` or `pwd`) and `auth_time` come from the ticket. The portal can only name the app and pass on its
-`nonce`, `max_age` and `acr_values`; a request carrying anything else, such as claims or a header, is refused. The account
-must be in the app's `AllowedGroups` (a membership that can't be read is never a "no", and never a "yes" either), and
+`nonce`, `max_age` and `acr_values`; a request carrying anything else, such as claims or a header, is refused. No
+password logon happens, so the broker reads the account's state each time, as for a Microsoft sign-in: an expired or
+locked-out account gets nothing, a password that must be changed sends the person to sign in again, and a state that can't
+be read is never a yes. The account must be in the app's `AllowedGroups` (a membership that can't be read is never a "no", and never a "yes" either), and
 `RequireMfa` or `acr_values=mfa` needs a second factor. Tokens live 5 minutes. Events 8420 to 8422.
 
 **When something's wrong** nothing falls back to a weaker key: an `oidc-keys.json` that can't be read or is damaged is
@@ -3482,7 +3484,7 @@ an object's history or activity doesn't name it as a target.
 | 8415 | Information | An admin changed the issuer |
 | 8416 | Information | An admin was shown a new client secret, once |
 | 8420 | Information | The broker signed an ID token for an account to an app, with the key's `kid` |
-| 8421 | Warning | No ID token was signed for an account to an app, with why (no such app or no secret, not in its allowed groups, membership or objectGUID unreadable, sign-in older than `max_age`, no second factor, the key can't be used) |
+| 8421 | Warning | No ID token was signed for an account to an app, with why (no such app or no secret, the account expired or locked out, its password must be changed, not in its allowed groups, account state, membership or objectGUID unreadable, sign-in older than `max_age`, no second factor, the key can't be used) |
 | 8422 | Warning | Whether an account may use an app couldn't be read (a group in `AllowedGroups`), so nothing was signed |
 | 8440 | Warning | (Portal) The signing keys couldn't be read from the broker, with why; the last key set read is served for at most an hour. Once per outage |
 | 8441 | Warning | (Portal) Discovery and the key set answer 404, with why (`Ship__Hosting__PublicUrl` not set or not a valid issuer, or the broker's issuer differs from it). Once per reason |

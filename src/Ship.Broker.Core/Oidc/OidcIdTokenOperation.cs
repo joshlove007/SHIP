@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Sessions;
 using Ship.Channel;
@@ -25,6 +26,7 @@ public sealed partial class OidcIdTokenOperation(
     OidcKeyRing keys,
     SessionResolver sessions,
     IAdminDirectory directory,
+    IEntraDirectory accounts,
     TimeProvider time,
     ILogger<OidcIdTokenOperation> logger) : IBrokerOperation
 {
@@ -68,6 +70,35 @@ public sealed partial class OidcIdTokenOperation(
             return Refuse(request, OidcErrorCodes.TemporarilyUnavailable, account, client.ClientId, "the account's objectGUID couldn't be read");
         }
 
+        // No password logon happens here, so what Windows would check at one (expiry, lockout, password) is read now, as
+        // for a Microsoft sign-in: a ticket outlives an account that expires or locks after it was issued.
+        var now = time.GetUtcNow();
+        EntraAccountState? state;
+        try
+        {
+            state = await accounts.GetAccountStateAsync(account, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogMembershipUnknown(logger, ex, account.SamAccountName, "account state");
+            state = null;
+        }
+
+        if (state is null)
+        {
+            return Refuse(request, OidcErrorCodes.TemporarilyUnavailable, account, client.ClientId, "the account's state (expiry, lockout, password) couldn't be read");
+        }
+
+        if ((state.AccountExpires is { } expiresAt && expiresAt <= now) || state.LockedOut)
+        {
+            return Refuse(request, OidcErrorCodes.AccessDenied, account, client.ClientId, state.LockedOut ? "the account is locked out" : "the account has expired");
+        }
+
+        if (state.PasswordExpired || state.MustChangePassword)
+        {
+            return Refuse(request, OidcErrorCodes.LoginRequired, account, client.ClientId, "the password must be changed first");
+        }
+
         if (!client.AllowsEveryone)
         {
             bool? allowed;
@@ -89,14 +120,15 @@ public sealed partial class OidcIdTokenOperation(
             }
         }
 
-        var now = time.GetUtcNow();
-        if (input.MaxAge is { } maxAge && (ticket.SignedInAt is not { } signedInAt || now - signedInAt > TimeSpan.FromSeconds(maxAge)))
+        // Tickets keep whole seconds, so ages are compared in whole seconds too: max_age=0 is met by a sign-in this second.
+        var nowSeconds = now.ToUnixTimeSeconds();
+        if (input.MaxAge is { } maxAge && (ticket.SignedInAt is not { } signedInAt || nowSeconds - signedInAt.ToUnixTimeSeconds() > maxAge))
         {
             return Refuse(request, OidcErrorCodes.LoginRequired, account, client.ClientId, "the sign-in is older than max_age");
         }
 
         var wantsMfa = client.RequireMfa || input.AcrValues?.Contains(AcrMfa, StringComparer.Ordinal) == true;
-        if (wantsMfa && (!ticket.HasMfa || (input.MaxAge is { } mfaAge && (ticket.MfaAt is not { } mfaAt || now - mfaAt > TimeSpan.FromSeconds(mfaAge)))))
+        if (wantsMfa && (!ticket.HasMfa || (input.MaxAge is { } mfaAge && (ticket.MfaAt is not { } mfaAt || nowSeconds - mfaAt.ToUnixTimeSeconds() > mfaAge))))
         {
             return Refuse(request, OidcErrorCodes.InteractionRequired, account, client.ClientId, "a second factor is needed and the session hasn't proved one");
         }

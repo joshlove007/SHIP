@@ -24,8 +24,10 @@ public class OidcTests
     private readonly FakeOidcKeyStore _store = new();
     private readonly InMemoryPolicyFile _file = new($$"""{ "Admin": { "Group": "SHIP Admins" }, "OidcClients": { "Issuer": "{{Issuer}}" } }""");
 
+    private IServiceProvider? _services;
+
     private IBrokerRequestHandler NewBroker(bool withStore = true, InMemoryPolicyFile? file = null) => TestBroker.Create(
-        _directory, _time, logs: _logs, policyFile: file ?? _file,
+        _directory, _time, logs: _logs, policyFile: file ?? _file, built: provider => _services = provider,
         services: services =>
         {
             if (withStore)
@@ -455,6 +457,46 @@ public class OidcTests
         Assert.Equal(OidcErrorCodes.InteractionRequired, (await SignAsync(broker, session)).ErrorCode);
         _time.Advance(TimeSpan.FromMinutes(2));
         Assert.Equal(OidcErrorCodes.LoginRequired, (await SignAsync(broker, session, maxAge: 60)).ErrorCode);
+    }
+
+    // A session for Josh that proved a second factor at mfaAt (an authenticator code), as the broker issues one.
+    private SessionRequest MfaSession(DateTimeOffset signedInAt, DateTimeOffset mfaAt)
+    {
+        var tickets = _services!.GetRequiredService<Ship.Broker.Core.Sessions.SessionTicketService>();
+        var account = FakeDirectory.Josh with { ObjectGuid = JoshGuid };
+        var (ticket, _, _) = tickets.Issue(account, TestBroker.PortalSession, "password", signedInAt, new Ship.Broker.Core.Sessions.SecondFactorProof(true, mfaAt));
+        return new SessionRequest(ticket, TestBroker.PortalSession);
+    }
+
+    [Fact]
+    public async Task A_second_factor_is_signed_as_acr_mfa_and_asked_for_by_acr_values_within_max_age()
+    {
+        var (broker, password) = await SignerAsync();
+        _time.Advance(TimeSpan.FromMilliseconds(500));
+
+        var asked = await SignAsync(broker, password, acr: ["mfa"]);
+        var fresh = await SignAsync(broker, MfaSession(_time.GetUtcNow(), _time.GetUtcNow()), maxAge: 0, acr: ["mfa"]);
+        var staleFactor = await SignAsync(broker, MfaSession(_time.GetUtcNow(), _time.GetUtcNow() - TimeSpan.FromMinutes(10)), maxAge: 300, acr: ["mfa"]);
+
+        Assert.Equal(OidcErrorCodes.InteractionRequired, asked.ErrorCode);
+        Assert.True(fresh.Success, fresh.ErrorMessage);
+        var claims = JsonNode.Parse(Base64Url.DecodeFromChars(fresh.PayloadAs<OidcIdTokenResult>()!.IdToken.Split('.')[1]))!;
+        Assert.Equal("mfa", claims["acr"]!.GetValue<string>());
+        Assert.Equal(["pwd", "otp", "mfa"], claims["amr"]!.AsArray().Select(value => value!.GetValue<string>()));
+        Assert.Equal(OidcErrorCodes.InteractionRequired, staleFactor.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Signing_reads_the_accounts_state_now_and_refuses_an_expired_or_unreadable_one()
+    {
+        var (broker, session) = await SignerAsync();
+
+        _directory.EntraStates[FakeDirectory.Josh.Sid] = FakeDirectory.OrdinaryState with { AccountExpires = _time.GetUtcNow() };
+        Assert.Equal(OidcErrorCodes.AccessDenied, (await SignAsync(broker, session)).ErrorCode);
+        _directory.EntraStates[FakeDirectory.Josh.Sid] = FakeDirectory.OrdinaryState with { MustChangePassword = true };
+        Assert.Equal(OidcErrorCodes.LoginRequired, (await SignAsync(broker, session)).ErrorCode);
+        _directory.EntraStates[FakeDirectory.Josh.Sid] = null;
+        Assert.Equal(OidcErrorCodes.TemporarilyUnavailable, (await SignAsync(broker, session)).ErrorCode);
     }
 
     [Theory]
