@@ -201,7 +201,8 @@ anything or says no:
 
 It doesn't try:
 
-- more than **once per browser session**, until someone signs in;
+- again **within 5 minutes** of trying in a tab (a hidden frame inside a portal doesn't count: its own limit is once a
+  minute);
 - after **signing out** of SHIP (the account pages, "Switch account", an app's sign-out through `/oidc/logout`, a
   "Wasn't me" link) or after someone ends the session (another device, an admin, a password reset), until they sign in by
   clicking. Sessions that just time out are tried again;
@@ -215,6 +216,11 @@ It doesn't try:
 
 To use another account, sign out: the page then waits for a click.
 
+**Why it didn't sign someone in** is in the portal's log, with Microsoft's error and `AADSTS` code.
+
+**With "Always open SHIP inside" a portal,** a signed-out tab asks Microsoft first and then moves into the portal, so it's
+signed in even where the browser keeps Microsoft's cookie from frames.
+
 **Inside a home portal.** A framed sign-in page or surface shows its button as usual while a hidden frame on it asks
 Microsoft. It needs the portal and SHIP on the same site (as signing in inside the frame does anyway) and a browser that
 sends Microsoft's cookies to a frame:
@@ -225,8 +231,10 @@ sends Microsoft's cookies to a frame:
 | Firefox | Works | No (Total Cookie Protection keeps Microsoft's cookies out): the button stays |
 | Safari | Works, subject to its tracking prevention | No: the button stays |
 
-The frame column is what the browsers' cookie rules say; SHIP's tests can't run real browsers against Microsoft. In a
-portal that isn't allowed the account and password pages, a second step (an authenticator code) waits for a click too.
+The frame column is what the browsers' cookie rules say; SHIP's tests can't run real browsers against Microsoft. Where the
+frame can't, have the portal [sign in with SHIP](oidc-provider.md#signing-in-to-an-app): signing in to the portal then
+signs in to SHIP too, in a tab of SHIP's own. In a portal that isn't allowed the account and password pages, a second step
+(an authenticator code) waits for a click too.
 
 While the setting is on, a framed sign-in page or surface adds `frame-src 'self' https://login.microsoftonline.com` to
 its Content-Security-Policy, and the last page of the hidden frame may be framed by the same hosts as SHIP.

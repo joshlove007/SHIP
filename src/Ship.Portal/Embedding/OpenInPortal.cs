@@ -87,6 +87,12 @@ internal static class OpenInPortal
                 return;
             }
 
+            // Signed out with "Sign people in automatically": try here first, then come back to this page and move.
+            if (await Auth.EntraSignInEndpoints.TrySilentFirstAsync(context, page))
+            {
+                return;
+            }
+
             var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(page)))[..16];
             if (context.Request.Cookies[RedirectedCookie] == key)
             {

@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.WebUtilities;
@@ -115,20 +117,39 @@ internal static partial class EntraSignInEndpoints
             : target;
     }
 
+    /// <summary>
+    /// For a direct visit about to move into a portal: signed out, ask Microsoft here first, where its cookie is this tab's
+    /// own. A browser may keep that cookie from a frame. True when the response was written.
+    /// </summary>
+    internal static async Task<bool> TrySilentFirstAsync(HttpContext context, string page)
+    {
+        // First, since it's what notices a session someone ended and marks the browser signed out.
+        if ((await context.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme)).Succeeded ||
+            SilentSignInMark.Blocks(context) || context.Request.Headers.ContainsKey("Sec-Purpose") ||
+            await BeginSilentAsync(context, page, page, onward: true) is not { } authorize)
+        {
+            return false;
+        }
+
+        await OidcSignInEndpoints.OnwardPage(authorize, "Signing in", "Checking whether you're signed in to Microsoft.").ExecuteAsync(context);
+        return true;
+    }
+
     private static async Task<IResult> StartSilentAsync(HttpContext context, string? returnUrl)
     {
         var request = context.Request;
         var target = ShipAuthentication.SafeReturnUrl(returnUrl);
-        // Only SHIP's own hidden frame: nobody else's page can start one.
+        // Only SHIP's own hidden frame: nobody else's page can start one. It leaves no "tried" mark (frame.js keeps to one a
+        // minute): a browser that keeps Microsoft's cookie from frames mustn't stop a tab of SHIP's own from signing in.
         return FramePaths.IsNested(request) && request.Headers["Sec-Fetch-Site"] == "same-origin" &&
                context.User.Identity?.IsAuthenticated != true && !SilentSignInMark.Blocks(context) && OidcReauthentication.DemandIn(target) is null &&
-               await BeginSilentAsync(context, target, ShipAuthentication.SignInPath) is { } authorize
+               await BeginSilentAsync(context, target, ShipAuthentication.SignInPath, mark: false) is { } authorize
             ? Results.Redirect(authorize)
             : Results.NoContent();
     }
 
     // The Microsoft address for an attempt, with its flow remembered; null when the setting is off.
-    private static async Task<string?> BeginSilentAsync(HttpContext context, string returnUrl, string fallback)
+    private static async Task<string?> BeginSilentAsync(HttpContext context, string returnUrl, string fallback, bool mark = true, bool onward = false)
     {
         var services = context.RequestServices;
         var settings = await services.GetRequiredService<EntraSignInClient>().GetSettingsAsync(context.RequestAborted);
@@ -137,8 +158,12 @@ internal static partial class EntraSignInEndpoints
             return null;
         }
 
-        var flow = new Flow(SilentStatePrefix + Random(), Random(), ShipAuthentication.NewPortalSessionId(), returnUrl, false, fallback);
-        SilentSignInMark.Try(context);
+        var flow = new Flow(SilentStatePrefix + Random(), Random(), ShipAuthentication.NewPortalSessionId(), returnUrl, false, fallback, onward);
+        if (mark)
+        {
+            SilentSignInMark.Try(context);
+        }
+
         context.Response.Headers.CacheControl = "no-store";
         return AuthorizeUrl(context, services.GetRequiredService<IDataProtectionProvider>(), services.GetRequiredService<IOptions<EntraSignInOptions>>().Value,
             tenantId, clientId, flow, SilentFlowCookie, new() { ["prompt"] = "none" });

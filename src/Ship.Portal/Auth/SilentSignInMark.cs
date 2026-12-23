@@ -2,7 +2,7 @@ namespace Ship.Portal.Auth;
 
 /// <summary>
 /// What this browser remembers so that SHIP doesn't sign it in without a click again (see
-/// <see cref="EntraSignInEndpoints.UseShipSilentSignIn"/>): that it was tried already (until the browser closes), or that
+/// <see cref="EntraSignInEndpoints.UseShipSilentSignIn"/>): that it was tried already (for a few minutes), or that
 /// someone signed out (until the next sign-in). The cookie grants nothing; it can only stop an attempt.
 /// </summary>
 internal static class SilentSignInMark
@@ -14,11 +14,18 @@ internal static class SilentSignInMark
     /// <summary>Set on a request whose sign-in was made without a click.</summary>
     internal const string SilentItem = "ship.silent.signin";
 
+    /// <summary>Set on a silent sign-in that continues into a portal, so it isn't kept at SHIP's own address.</summary>
+    internal const string OnwardItem = "ship.silent.onward";
+
     // For this request's own checks: the cookie just set isn't in it.
     private const string SignedOutItem = "ship.silent.out";
 
     // A silent sign-in the session doesn't survive must not start another at once.
     private static readonly TimeSpan LoopWindow = TimeSpan.FromMinutes(1);
+
+    // Short, not "until the browser closes": a browser that restores its session keeps those cookies for good, and the
+    // person may sign in to Microsoft after the first try.
+    private static readonly TimeSpan TriedLifetime = TimeSpan.FromMinutes(5);
 
     // As long as browsers keep any cookie.
     private static readonly TimeSpan SignedOutLifetime = TimeSpan.FromDays(400);
@@ -41,10 +48,10 @@ internal static class SilentSignInMark
 
     public static void Try(HttpContext context)
     {
-        // Never weakens a sign-out into something that ends with the browser.
+        // Never weakens a sign-out into something that runs out.
         if (!IsSignedOut(context))
         {
-            Set(context, Tried, null);
+            Set(context, Tried, TriedLifetime);
         }
     }
 
