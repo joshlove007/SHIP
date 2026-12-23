@@ -314,6 +314,21 @@ public sealed class EntraSignInPortalTests : IDisposable
     }
 
     [Fact]
+    public async Task Trying_Microsoft_again_for_an_apps_sign_in_still_makes_Microsoft_ask_again()
+    {
+        await using var portal = await StartAsync();
+        using var browser = portal.CreateBrowser();
+        const string returnUrl = "/oidc/authorize?client_id=homeport&ship_reauth=demand";
+        var request = Query(await StartSignInAsync(browser, returnUrl, reauth: true));
+
+        using var cancelled = await CallbackAsync(browser, $"?error=access_denied&state={request["state"]}");
+        var page = await browser.GetStringAsync(cancelled.Headers.Location, TestContext.Current.CancellationToken);
+
+        Assert.StartsWith("/signin?error=entra_cancelled&", cancelled.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        Assert.Contains("name=\"reauth\" value=\"1\"", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Only_admins_can_download_the_certificate_to_upload_to_Entra()
     {
         var policy = FakeEntra.Policy();

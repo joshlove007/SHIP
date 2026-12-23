@@ -70,7 +70,16 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
   (`ship_reauth`), and only a sign-in finished with it marks its new session. An older session (even from the same
   second), a made-up or edited parameter, or one borrowed from another request or browser gets `login_required`, never a
   code. The new sign-in counts for that request however long its second step takes (up to 15 minutes), and once. So
-  reloading that address after the code was issued is `login_required` too.
+  reloading that address after the code was issued is `login_required` too. A demand from before the portal last started
+  proves nothing either.
+- **Sign in with Microsoft** needs Entra's optional [`auth_time` claim](entra.md) for this: without it SHIP can't tell
+  when the person entered their credentials, so `prompt=login`, `max_age=0` (and any `max_age`) can't succeed for
+  Microsoft sign-ins. While an app's demand is pending, the sign-in page has Microsoft ask again, also after a failed or
+  cancelled attempt.
+- **`auth_time`** is when the whole sign-in finished: with a password and then an authenticator code (or setting one up),
+  when the code checked out. With Microsoft it's Entra's `auth_time`, moved to the code only when Microsoft had
+  authenticated within the 2 minutes before SHIP asked for the code, so an older single sign-on never looks new. It never
+  changes after that. SHIP's own recent sign-in rules still count from the password or Microsoft step.
 - **`prompt=consent` and `prompt=select_account`** are refused with `consent_required` and `account_selection_required`:
   SHIP has no consent screen or account chooser yet.
 - **`prompt=none`** (renewal) follows the profile's rules in order: no or a bad `id_token_hint` is `invalid_request`, no

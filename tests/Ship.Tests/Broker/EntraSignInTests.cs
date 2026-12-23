@@ -5,6 +5,7 @@ using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
 namespace Ship.Tests.Broker;
@@ -21,9 +22,10 @@ public class EntraSignInTests
     private readonly FakeAuthenticatorFiles _authenticators = new();
     private readonly FixedAuthenticatorKey _authenticatorKey = new(3);
     private IBrokerRequestHandler? _broker;
+    private SessionTicketService? _tickets;
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(
-        _directory, _time, policy: _policy, logs: _logs,
+        _directory, _time, policy: _policy, logs: _logs, built: provider => _tickets = provider.GetRequiredService<SessionTicketService>(),
         services: services =>
         {
             services.AddSingleton<IEntraMetadata>(new EntraMetadata(_entra, _time, NullLogger<EntraMetadata>.Instance));
@@ -457,6 +459,34 @@ public class EntraSignInTests
         Assert.NotEmpty(result.Ticket);
         Assert.Equal(["pwd"], result.Amr);
         Assert.Null(result.MfaAt);
+    }
+
+    // Microsoft authenticated just now (as when SHIP asked it to) or earlier (single sign-on), then the code took three minutes.
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    [InlineData(600, false)]
+    public async Task A_code_after_Microsoft_moves_auth_time_only_when_Microsoft_had_just_authenticated(int minutesBefore, bool moves)
+    {
+        _policy["Authenticator:Enabled"] = "true";
+        var josh = FakeDirectory.Josh.Sid;
+        var secret = Authenticators.NewSecret();
+        _authenticators.Files[josh] = ShipOtpFormat.Write(
+            new AuthenticatorRecord(secret, _time.GetUtcNow(), [], OtpFormat.Ship), josh, _authenticatorKey.Value.Span);
+        var proved = _time.GetUtcNow().AddMinutes(-minutesBefore);
+        var claims = Claims();
+        claims["auth_time"] = proved.ToUnixTimeSeconds();
+        var challenge = (await SignInAsync(claims)).PayloadAs<SignInResult>()!.SecondFactor!.Token;
+        _time.Advance(TimeSpan.FromMinutes(3));
+
+        var finished = await Broker.SendAsync(_time, AuthenticatorOperations.SignInVerify,
+            new AuthenticatorSignInRequest(challenge, PortalSession, Totp.Compute(secret, Totp.StepAt(_time.GetUtcNow()))));
+
+        var ticket = _tickets!.Validate(finished.PayloadAs<SignInResult>()!.Ticket, PortalSession)!;
+        Assert.Equal(moves ? _time.GetUtcNow() : proved, ticket.AuthTime);
+        // SHIP's own recent sign-in rules still go by when Microsoft authenticated.
+        Assert.Equal(proved, ticket.SignedInAt);
     }
 
     [Theory]

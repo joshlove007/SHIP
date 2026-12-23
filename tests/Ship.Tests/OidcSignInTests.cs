@@ -1,6 +1,7 @@
 using System.Buffers.Text;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -10,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Oidc;
+using Ship.Portal.Auth;
 using Ship.Portal.Oidc;
 using Ship.Tests.Broker;
 
@@ -373,10 +375,30 @@ public class OidcSignInTests
             ["code"] = Totp.Compute(secret, Totp.StepAt(time.GetUtcNow())),
         });
         using var verified = await browser.PostAsync(new Uri("/auth/signin/code", UriKind.Relative), content, Ct);
+        var finished = time.GetUtcNow().ToUnixTimeSeconds();
         time.Advance(TimeSpan.FromSeconds(5));
         using var back = await GetAsync(browser, verified.Headers.Location!.OriginalString);
+        using var app = portal.Factory.CreateClient();
+        using var token = await TokenAsync(app, Query(back)["code"], _verifier);
 
-        Assert.True(Query(back).ContainsKey("code"));
+        // The app checks now - auth_time against max_age, so auth_time is when the code finished the sign-in.
+        var idToken = JsonNode.Parse(await token.Content.ReadAsStringAsync(Ct))!["id_token"]!.GetValue<string>();
+        Assert.Equal(finished, JsonNode.Parse(Base64Url.DecodeFromChars(idToken.Split('.')[1]))!["auth_time"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public async Task A_sign_in_proof_from_before_the_portal_restarted_proves_nothing()
+    {
+        await using var portal = await StartAsync();
+        // The same keys and clock with nothing remembered, as after a restart.
+        var before = ActivatorUtilities.CreateInstance<OidcReauthentication>(portal.Factory.Services);
+        var after = ActivatorUtilities.CreateInstance<OidcReauthentication>(portal.Factory.Services);
+        var demand = before.Ask("request");
+        var user = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ShipClaims.SignedInFor, OidcReauthentication.DemandIn($"{OidcEndpoints.AuthorizePath}?{OidcReauthentication.Parameter}={demand}")!)]));
+
+        Assert.NotNull(before.Check(user, demand, "request"));
+        Assert.Null(after.Check(user, demand, "request"));
     }
 
     [Theory]

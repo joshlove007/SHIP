@@ -13,6 +13,13 @@ public sealed class SignInChallenges(TimeProvider timeProvider)
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
     public const int MaxAttempts = 5;
+
+    /// <summary>
+    /// A first proof this recent was made for this sign-in (a password always; a Microsoft one unless it was single sign-on),
+    /// so the code finishes it. Room for the way back from Microsoft and for clocks.
+    /// </summary>
+    public static readonly TimeSpan NewProof = TimeSpan.FromMinutes(2);
+
     internal const int MaxTracked = 100_000;
     private const string Prefix = "c1.";
 
@@ -21,8 +28,10 @@ public sealed class SignInChallenges(TimeProvider timeProvider)
 
     /// <summary>A waiting sign-in. <see cref="SetupSecret"/> is the new secret once a setup has started.</summary>
     /// <param name="ProvenMfa">The first proof already included a second factor the policy trusts (an Entra token whose amr says mfa).</param>
+    /// <param name="JustProven">The first proof was at most <see cref="NewProof"/> old when the sign-in started waiting.</param>
     public sealed record Pending(
-        string Sid, string SamAccountName, string Method, DateTimeOffset? SignedInAt, byte[] SessionHash, bool Setup, DateTimeOffset ExpiresAt, bool ProvenMfa = false)
+        string Sid, string SamAccountName, string Method, DateTimeOffset? SignedInAt, byte[] SessionHash, bool Setup, DateTimeOffset ExpiresAt, bool ProvenMfa = false,
+        bool JustProven = false)
     {
         public byte[]? SetupSecret { get; set; }
 
@@ -38,7 +47,9 @@ public sealed class SignInChallenges(TimeProvider timeProvider)
         ArgumentNullException.ThrowIfNull(account);
         var now = timeProvider.GetUtcNow();
         var token = Prefix + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
-        var pending = new Pending(account.Sid, account.SamAccountName, method, signedInAt, HashSession(portalSessionId), setup, now + Lifetime, provenMfa);
+        var pending = new Pending(
+            account.Sid, account.SamAccountName, method, signedInAt, HashSession(portalSessionId), setup, now + Lifetime, provenMfa,
+            JustProven: signedInAt is { } at && now - at <= NewProof);
         lock (_gate)
         {
             if (_pending.Count >= MaxTracked)

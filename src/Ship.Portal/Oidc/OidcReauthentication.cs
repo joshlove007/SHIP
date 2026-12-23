@@ -26,8 +26,11 @@ internal sealed class OidcReauthentication(IDataProtectionProvider protection, T
 
     private const int MaxUsed = 5_000;
 
-    private readonly ITimeLimitedDataProtector _protector =
-        protection.CreateProtector("Ship.Portal.Oidc.Reauthentication.v1").ToTimeLimitedDataProtector();
+    // The purpose is new with every start of the portal: which demands got a code is only remembered in memory, while the
+    // keys and sessions persist, so a demand from before a restart must not be readable.
+    private readonly ITimeLimitedDataProtector _protector = protection
+        .CreateProtector("Ship.Portal.Oidc.Reauthentication.v1", RandomNumberGenerator.GetHexString(32))
+        .ToTimeLimitedDataProtector();
 
     private readonly ConcurrentDictionary<string, DateTimeOffset> _used = new(StringComparer.Ordinal);
 

@@ -1495,7 +1495,9 @@ password or Microsoft sign-in, `otp` for a code from the authenticator app (or a
 second factor was proven, with when it was (`mfaAt`): a password and an authenticator code is `pwd otp mfa`, and a
 Microsoft sign-in that asked for MFA is `pwd mfa`, proven at its `auth_time`, as long as `Authenticator:TrustEntraMfa` trusts it (otherwise it's just `pwd`).
 The portal keeps these with the session for later features (step-up for framed pages, an OIDC provider's `amr`, `acr` and
-`auth_time`). Tickets issued by the version before (`t1.`) are still accepted for one release, as "no second factor known".
+`auth_time`). When a code from the authenticator app finishes a sign-in whose password (or Microsoft authentication) was
+at most 2 minutes old, the ticket also records that moment, which only the ID token's `auth_time` and `max_age` use.
+Tickets issued by the version before (`t1.`) are still accepted for one release, as "no second factor known".
 
 ### Admin: the directory admin console
 

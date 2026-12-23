@@ -182,7 +182,7 @@ public sealed partial class OidcIdTokenOperation(
         // request, which a ticket can't show (even one from this second): the portal signs the person in again and then asks
         // with the time since.
         var nowSeconds = now.ToUnixTimeSeconds();
-        if (input.MaxAge is { } maxAge && (maxAge == 0 || ticket.SignedInAt is not { } signedInAt || nowSeconds - signedInAt.ToUnixTimeSeconds() > maxAge))
+        if (input.MaxAge is { } maxAge && (maxAge == 0 || ticket.AuthTime is not { } signedInAt || nowSeconds - signedInAt.ToUnixTimeSeconds() > maxAge))
         {
             return Refuse(request, OidcErrorCodes.LoginRequired, account, client.ClientId, "the sign-in is older than max_age");
         }
@@ -205,7 +205,7 @@ public sealed partial class OidcIdTokenOperation(
             ["amr"] = new JsonArray([.. ticket.Amr.Select(method => (JsonNode)JsonValue.Create(method))]),
             ["acr"] = ticket.HasMfa ? AcrMfa : AcrPassword,
         };
-        if (ticket.SignedInAt is { } authTime)
+        if (ticket.AuthTime is { } authTime)
         {
             claims["auth_time"] = authTime.ToUnixTimeSeconds();
         }
