@@ -231,6 +231,57 @@ public partial class AuthenticatorPortalTests
         Assert.Equal($"{step}?error={AuthenticatorErrorCodes.InvalidCode}", stillPending.Headers.Location?.OriginalString);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_popup_second_step_keeps_its_fixed_completion_target_through_retry_and_expiry(bool setup)
+    {
+        await using var portal = await StartAsync(signIn: setup ? "RequiredForEveryone" : "Optional");
+        if (!setup)
+        {
+            Enroll();
+        }
+
+        const string target = "/auth/popup-done";
+        var step = setup ? "/signin/setup" : "/signin/code";
+        var query = $"?returnUrl={Uri.EscapeDataString(target)}";
+        using var browser = portal.CreateBrowser();
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, target);
+        Assert.Equal(step + query, signIn.Headers.Location?.OriginalString);
+        var form = await browser.GetStringAsync(new Uri(signIn.Headers.Location!.OriginalString, UriKind.Relative), TestContext.Current.CancellationToken);
+        var hidden = Regex.Match(StepForm(form), "name=\"returnUrl\" value=\"([^\"]*)\"");
+        Assert.True(hidden.Success);
+        Assert.Equal(target, WebUtility.HtmlDecode(hidden.Groups[1].Value));
+        Assert.Contains($"/signin{query}", WebUtility.HtmlDecode(form), StringComparison.Ordinal);
+        var withOrdinaryQuery = await browser.GetStringAsync(new Uri(step + "?returnUrl=%2Fme", UriKind.Relative), TestContext.Current.CancellationToken);
+        Assert.Contains($"/signin{query}", WebUtility.HtmlDecode(withOrdinaryQuery), StringComparison.Ordinal);
+
+        // The fixed popup target is also carried when the cookie is gone and the retry is from the step URL.
+        using var poster = portal.CreateBrowser();
+        var retry = await poster.GetStringAsync(new Uri(step + query, UriKind.Relative), TestContext.Current.CancellationToken);
+        Assert.Contains($"/signin{query}", WebUtility.HtmlDecode(retry), StringComparison.Ordinal);
+        var token = PortalWithBroker.AntiforgeryToken(await poster.GetStringAsync(new Uri("/signin", UriKind.Relative), TestContext.Current.CancellationToken));
+        async Task<HttpResponseMessage> PostAsync(string value)
+        {
+            using var content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token,
+                ["code"] = "123456",
+                ["returnUrl"] = value,
+            });
+            return await poster.PostAsync(new Uri("/auth/signin/code", UriKind.Relative), content, TestContext.Current.CancellationToken);
+        }
+
+        using var expired = await PostAsync(WebUtility.HtmlDecode(hidden.Groups[1].Value));
+        Assert.Equal($"/signin?error={AuthenticatorErrorCodes.ChallengeExpired}&returnUrl={Uri.EscapeDataString(target)}", expired.Headers.Location?.OriginalString);
+        foreach (var invalid in new[] { target + "?next=/me", target + "#x", "/auth/popup-done-other", "//evil.example/auth/popup-done" })
+        {
+            using var refused = await PostAsync(invalid);
+            Assert.Equal($"/signin?error={AuthenticatorErrorCodes.ChallengeExpired}", refused.Headers.Location?.OriginalString);
+        }
+        Assert.Equal(step + "?error=wrong&returnUrl=" + Uri.EscapeDataString(target), SecondFactorSignIn.PageWithError(setup, "wrong", target));
+    }
+
     private static string StepForm(string html)
     {
         var match = Regex.Match(html, """<form\b[^>]*action="/auth/signin/code"[^>]*>(.*?)</form>""", RegexOptions.Singleline);

@@ -27,8 +27,9 @@ internal static class DockRoutes
             ? SurfaceOf(target.Split('?', '#')[0])
             : null;
 
-    /// <summary>A safe surface return, or null; ordinary sign-in targets are not carried by an unprotected form field.</summary>
-    public static string? SafeSurfaceReturn(string? target) => SurfaceOfReturnUrl(target) is not null ? target : null;
+    /// <summary>A safe surface return or the fixed popup completion address; ordinary sign-in targets are not carried by an unprotected form field.</summary>
+    public static string? SafeSurfaceReturn(string? target) =>
+        string.Equals(target, PopupDonePath, StringComparison.Ordinal) || SurfaceOfReturnUrl(target) is not null ? target : null;
 
     /// <summary>The card's return target: itself on the security surface, or its original anchor on My profile.</summary>
     public static string SecurityReturnTarget(string? surface, string card) =>
@@ -38,9 +39,9 @@ internal static class DockRoutes
     public static string ReauthenticationUrl(string error, string target) =>
         $"{Auth.ShipAuthentication.SignInPath}?error={Uri.EscapeDataString(error)}&returnUrl={Uri.EscapeDataString(target)}";
 
-    /// <summary>Only a surface target is carried by the sign-in steps; ordinary sign-in keeps its existing paths.</summary>
+    /// <summary>Only a surface target or the fixed popup completion address is carried by the sign-in steps; ordinary sign-in keeps its existing paths.</summary>
     public static string WithSurfaceReturn(string path, string? target) =>
-        SurfaceOfReturnUrl(target) is not null
+        SafeSurfaceReturn(target) is not null
             ? $"{path}{(path.Contains('?', StringComparison.Ordinal) ? "&" : "?")}returnUrl={Uri.EscapeDataString(target!)}"
             : path;
 
@@ -57,7 +58,9 @@ internal static class DockRoutes
                 return null;
             }
 
-            return SurfaceOfReturnUrl(Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(page[end..])["returnUrl"].ToString());
+            return Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(page[end..]).TryGetValue("returnUrl", out var value)
+                ? SurfaceOfReturnUrl(value.ToString())
+                : null;
         }
 
         if (string.Equals(path, Auth.ShipAuthentication.SignInPath, StringComparison.OrdinalIgnoreCase) ||

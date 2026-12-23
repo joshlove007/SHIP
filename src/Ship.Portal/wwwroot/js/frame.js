@@ -54,7 +54,7 @@
   // allowed the account and password pages may open the change password page (never sign-in, sign-up or a set-password link).
   const PASSWORD_AREAS = ['/signin', '/password', '/forgot', '/register', '/set-password'];
   const HOST_PASSWORD_AREAS = ['/password'];
-  const TOP_LEVEL_AREAS = ['/settings', '/setup', '/secure-account', '/admin/computers/bitlocker', '/connect', '/auth', '/admin/new', '/admin/import', '/admin/family'];
+  const TOP_LEVEL_AREAS = ['/settings', '/setup', '/secure-account', '/admin/computers/bitlocker', '/connect', '/auth', '/oidc', '/.well-known/openid-configuration', '/admin/new', '/admin/import', '/admin/family'];
   const under = (path, area) => path === area || path.startsWith(`${area}/`);
   const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []);
   const accountOrigins = strings(parse(root.dataset.shipAccountOrigins, []));

@@ -165,6 +165,7 @@ internal static class SecondFactorSignIn
     {
         if (ReadPending(context) is not { } pending)
         {
+            // The fixed popup completion address is safe too: a retry must still tell the frame that opened this sign-in.
             return Results.LocalRedirect(ShipAuthentication.SignInPage(AuthenticatorErrorCodes.ChallengeExpired,
                 Embedding.DockRoutes.SafeSurfaceReturn(returnUrl) ?? "/"));
         }

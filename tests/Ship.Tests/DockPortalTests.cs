@@ -747,6 +747,8 @@ public class DockPortalTests
     [InlineData("/set-password?token=x", true)]
     [InlineData("/auth/signout", true)]
     [InlineData("/connect/dock?dock=1", true)]
+    [InlineData("/oidc/jwks", true)]
+    [InlineData("/.well-known/openid-configuration", true)]
     [InlineData("/settings/Mail", true)]
     [InlineData("/admin/objects/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11/delegate", true)]
     [InlineData("/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?do=reset", true)]

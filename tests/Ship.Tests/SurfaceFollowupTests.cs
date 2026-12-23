@@ -71,6 +71,26 @@ public class SurfaceFollowupTests
         Assert.Contains($"href=\"/signin?error={error}&returnUrl={Uri.EscapeDataString(DockRoutes.PopupDonePath)}&ship-popup=1\"", html, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("/signin?error=invalid_session")]
+    [InlineData("/signin?error=invalid_session&returnUrl=")]
+    public async Task A_framed_sign_in_launcher_with_no_return_target_still_renders(string path)
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(Policy(account: false)));
+        using var browser = portal.CreateBrowser();
+        using var denied = await FramedAsync(browser, path);
+        var launcher = denied.Headers.Location!.OriginalString;
+        Assert.Equal(HttpStatusCode.Redirect, denied.StatusCode);
+        Assert.StartsWith(DockRoutes.LauncherPath, launcher, StringComparison.Ordinal);
+
+        using var page = await FramedAsync(browser, launcher);
+        var html = WebUtility.HtmlDecode(await page.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.DoesNotContain("data-ship-surface=", html, StringComparison.Ordinal);
+        Assert.Contains("data-ship-popup=\"/\"", html, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/signin?error=invalid_session&returnUrl={Uri.EscapeDataString(DockRoutes.PopupDonePath)}&ship-popup=1\"", html, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Framed_sign_in_and_its_steps_report_the_surface_but_an_ordinary_sign_in_does_not()
     {

@@ -50,7 +50,7 @@
     [SupplyParameterFromQuery(Name = "returnUrl")]
     public string? ReturnUrl { get; set; }
 
-    private string SignInAgain => DockRoutes.WithSurfaceReturn(ShipAuthentication.SignInPath, ReturnUrl ?? _pending?.ReturnUrl);
+    private string SignInAgain => DockRoutes.WithSurfaceReturn(ShipAuthentication.SignInPath, SurfaceReturn);
 
     private string? SurfaceReturn => DockRoutes.SafeSurfaceReturn(_pending?.ReturnUrl) ?? DockRoutes.SafeSurfaceReturn(ReturnUrl);
 
