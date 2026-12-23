@@ -208,8 +208,9 @@ Beyond:
       broker's issuer is exactly `Ship__Hosting__PublicUrl`), the sign-in endpoints declared with 501, and the Signing key
       panel in Settings, Apps (events 8440, 8441). S5 app registry in `OidcClients:Clients` (exact https redirect URIs,
       required `AllowedGroups` or `everyone`, `GroupClaimFilter` with `groups`, one home portal), client secrets made by the
-      broker and shown once (only the SHA-256 kept, other hashes refused), events 8410 to 8416. Still to come: the ID token
-      signing operation, then the endpoints and claims (S6, S7)
+      broker and shown once (only the SHA-256 kept, other hashes refused), events 8410 to 8416. `oidc.idtoken.sign` builds and signs ID tokens itself from the
+      broker's ticket and the registry, refusing any portal-supplied claim or header (8420 to 8422). Still to come: the
+      endpoints, the profile, email and group claims (S6, S7), and `OidcClients` in #343's never-framed Settings list
 - [~] Web hardening (#335): no GET changes anything. Starting Sign in with Microsoft and "I've saved them" after new
       recovery codes are form posts with antiforgery (loading the codes page only looks, so a framed load can't use them
       up), and the Entra certificate is made only by Settings' Create certificate. Over https the session, second-step,

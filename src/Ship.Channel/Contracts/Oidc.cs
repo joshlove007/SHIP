@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Ship.Channel;
 
 /// <summary>
@@ -20,6 +22,13 @@ public static class OidcOperations
     /// its old one. The broker makes it, stores only its SHA-256 hash, and returns it this once. An admin with a recent sign-in.
     /// </summary>
     public const string NewClientSecret = "oidc.clients.secret";
+
+    /// <summary>
+    /// <see cref="OidcIdTokenRequest"/> → <see cref="OidcIdTokenResult"/>: an ID token for the session's account and an app. The
+    /// broker builds every claim and the header itself, from its own session ticket and the app's registration; the portal
+    /// can't supply any.
+    /// </summary>
+    public const string SignIdToken = "oidc.idtoken.sign";
 }
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to the OpenID Connect provider.</summary>
@@ -37,8 +46,20 @@ public static class OidcErrorCodes
     /// <summary>A key change that can't be made now, with why (no key announced, too early to switch, one already announced).</summary>
     public const string KeyChangeRefused = "oidc_key_change_refused";
 
-    /// <summary>No app is registered with that client ID.</summary>
+    /// <summary>No app is registered with that client ID (or, for signing, it has no secret yet).</summary>
     public const string UnknownClient = "oidc_unknown_client";
+
+    /// <summary>The account may not use this app, as read: not in its allowed groups.</summary>
+    public const string AccessDenied = "oidc_access_denied";
+
+    /// <summary>Whether the account may use the app couldn't be read (the directory, or its objectGUID). Never a "no".</summary>
+    public const string TemporarilyUnavailable = "oidc_temporarily_unavailable";
+
+    /// <summary>The sign-in is older than <c>max_age</c> allows: sign in again.</summary>
+    public const string LoginRequired = "oidc_login_required";
+
+    /// <summary>The app needs a second factor this session didn't prove (in time).</summary>
+    public const string InteractionRequired = "oidc_interaction_required";
 }
 
 /// <summary>Where a signing key is in its life.</summary>
@@ -87,4 +108,27 @@ public sealed record OidcClientSecretRequest(SessionRequest Session, string Clie
 public sealed record OidcClientSecretResult(string ClientId, string Secret)
 {
     public override string ToString() => $"{nameof(OidcClientSecretResult)} {{ ClientId = {ClientId} }}";
+}
+
+/// <summary>
+/// Payload of <see cref="OidcOperations.SignIdToken"/>: who (the session), for which app, and the request's own parameters.
+/// Anything else (claims, a header, an issuer, a lifetime) is refused, never ignored: the broker decides those.
+/// </summary>
+/// <param name="Nonce">The app's <c>nonce</c>, copied into the token.</param>
+/// <param name="MaxAge">The app's <c>max_age</c> in seconds, if it sent one.</param>
+/// <param name="AcrValues">The app's <c>acr_values</c>, if it sent any (<c>mfa</c> asks for a second factor).</param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record OidcIdTokenRequest(SessionRequest Session, string ClientId, string Nonce, long? MaxAge = null, IReadOnlyList<string>? AcrValues = null)
+{
+    public const int MaxNonceLength = 256;
+    public const int MaxAcrValues = 5;
+
+    public override string ToString() => $"{nameof(OidcIdTokenRequest)} {{ ClientId = {ClientId} }}";
+}
+
+/// <summary>A signed ID token (a compact JWS).</summary>
+/// <param name="Kid">The key that signed it.</param>
+public sealed record OidcIdTokenResult(string IdToken, string Kid, DateTimeOffset ExpiresAt)
+{
+    public override string ToString() => $"{nameof(OidcIdTokenResult)} {{ Kid = {Kid}, ExpiresAt = {ExpiresAt:u} }}";
 }

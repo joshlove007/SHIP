@@ -24,8 +24,10 @@ public class OidcTests
     private readonly FakeOidcKeyStore _store = new();
     private readonly InMemoryPolicyFile _file = new($$"""{ "Admin": { "Group": "SHIP Admins" }, "OidcClients": { "Issuer": "{{Issuer}}" } }""");
 
+    private IServiceProvider? _services;
+
     private IBrokerRequestHandler NewBroker(bool withStore = true, InMemoryPolicyFile? file = null) => TestBroker.Create(
-        _directory, _time, logs: _logs, policyFile: file ?? _file,
+        _directory, _time, logs: _logs, policyFile: file ?? _file, built: provider => _services = provider,
         services: services =>
         {
             if (withStore)
@@ -395,6 +397,130 @@ public class OidcTests
         Assert.Contains(saved.Errors, error => error.Field == "Clients[0].ClientSecretHash");
         Assert.Equal(OidcErrorCodes.UnknownClient, unknown.ErrorCode);
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
+    }
+
+    private static readonly Guid JoshGuid = Guid.Parse("6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11");
+
+    // A broker with HomePort registered (with a secret) and Josh's objectGUID known, and Josh signed in.
+    private async Task<(IBrokerRequestHandler Broker, SessionRequest Session)> SignerAsync(string? client = null)
+    {
+        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid });
+        _directory.GroupMembers["Family"] = [FakeDirectory.Josh.Sid];
+        var broker = NewBroker();
+        var session = await broker.SignInAsync(_time);
+        Assert.True((await SaveAppsAsync(broker, session, $"[ {client ?? HomePort} ]")).Saved);
+        var clientId = JsonNode.Parse(client ?? HomePort)!["ClientId"]!.GetValue<string>();
+        Assert.True((await broker.SendAsync(_time, OidcOperations.NewClientSecret, new OidcClientSecretRequest(session, clientId))).Success);
+        return (broker, session);
+    }
+
+    private Task<BrokerResponse> SignAsync(IBrokerRequestHandler broker, SessionRequest session, string clientId = "homeport", long? maxAge = null, IReadOnlyList<string>? acr = null) =>
+        broker.SendAsync(_time, OidcOperations.SignIdToken, new OidcIdTokenRequest(session, clientId, "nonce-123", maxAge, acr));
+
+    [Fact]
+    public async Task An_id_token_is_built_and_signed_by_the_broker_with_a_fixed_header()
+    {
+        var (broker, session) = await SignerAsync();
+
+        var response = await SignAsync(broker, session);
+
+        Assert.True(response.Success, response.ErrorMessage);
+        var token = response.PayloadAs<OidcIdTokenResult>()!;
+        var parts = token.IdToken.Split('.');
+        var key = Assert.Single((await KeysAsync(broker, _time)).Keys);
+        Assert.Equal($$"""{"alg":"RS256","typ":"JWT","kid":"{{key.Kid}}"}""", Encoding.UTF8.GetString(Base64Url.DecodeFromChars(parts[0])));
+        var claims = JsonNode.Parse(Base64Url.DecodeFromChars(parts[1]))!.AsObject();
+        Assert.Equal(Issuer, claims["iss"]!.GetValue<string>());
+        Assert.Equal(JoshGuid.ToString("D"), claims["sub"]!.GetValue<string>());
+        Assert.Equal("homeport", claims["aud"]!.GetValue<string>());
+        Assert.Equal("nonce-123", claims["nonce"]!.GetValue<string>());
+        Assert.Equal("pwd", claims["acr"]!.GetValue<string>());
+        Assert.Equal(["pwd"], claims["amr"]!.AsArray().Select(value => value!.GetValue<string>()));
+        Assert.Equal(300, claims["exp"]!.GetValue<long>() - claims["iat"]!.GetValue<long>());
+        using var rsa = RSA.Create(new RSAParameters { Modulus = Base64Url.DecodeFromChars(key.N), Exponent = Base64Url.DecodeFromChars(key.E) });
+        Assert.True(rsa.VerifyData(Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]), Base64Url.DecodeFromChars(parts[2]), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+        Assert.Contains(8420, EventIds);
+    }
+
+    [Theory]
+    [InlineData("claims")]
+    [InlineData("header")]
+    [InlineData("iss")]
+    [InlineData("exp")]
+    public async Task Signing_refuses_any_claim_or_header_the_portal_supplies(string extra)
+    {
+        var (broker, session) = await SignerAsync();
+        var payload = JsonSerializer.SerializeToNode(new OidcIdTokenRequest(session, "homeport", "nonce-123"), ChannelProtocol.JsonOptions)!.AsObject();
+        payload[extra] = extra is "claims" or "header" ? new JsonObject { ["sub"] = "someone-else", ["alg"] = "none" } : "https://evil.example";
+
+        var response = await broker.SendAsync(_time, OidcOperations.SignIdToken, payload);
+
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, response.ErrorCode);
+        Assert.DoesNotContain(8420, EventIds);
+    }
+
+    [Fact]
+    public async Task Signing_needs_a_registered_app_with_a_secret_that_the_account_may_use()
+    {
+        var (broker, session) = await SignerAsync();
+
+        Assert.Equal(OidcErrorCodes.UnknownClient, (await SignAsync(broker, session, "nobody")).ErrorCode);
+        _directory.GroupMembers["Family"].Clear();
+        Assert.Equal(OidcErrorCodes.AccessDenied, (await SignAsync(broker, session)).ErrorCode);
+        _directory.BeforeMembershipCheck = () => throw new InvalidOperationException("The server is not operational.");
+        Assert.Equal(OidcErrorCodes.TemporarilyUnavailable, (await SignAsync(broker, session)).ErrorCode);
+        Assert.Contains(8421, EventIds);
+    }
+
+    [Fact]
+    public async Task Signing_asks_for_a_new_sign_in_or_a_second_factor_when_the_app_needs_one()
+    {
+        var mfaApp = HomePort.Replace("\"Name\"", "\"RequireMfa\": true, \"Name\"", StringComparison.Ordinal);
+        var (broker, session) = await SignerAsync(mfaApp);
+
+        Assert.Equal(OidcErrorCodes.InteractionRequired, (await SignAsync(broker, session)).ErrorCode);
+        _time.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(OidcErrorCodes.LoginRequired, (await SignAsync(broker, session, maxAge: 60)).ErrorCode);
+    }
+
+    // A session for Josh that proved a second factor at mfaAt (an authenticator code), as the broker issues one.
+    private SessionRequest MfaSession(DateTimeOffset signedInAt, DateTimeOffset mfaAt)
+    {
+        var tickets = _services!.GetRequiredService<Ship.Broker.Core.Sessions.SessionTicketService>();
+        var account = FakeDirectory.Josh with { ObjectGuid = JoshGuid };
+        var (ticket, _, _) = tickets.Issue(account, TestBroker.PortalSession, "password", signedInAt, new Ship.Broker.Core.Sessions.SecondFactorProof(true, mfaAt));
+        return new SessionRequest(ticket, TestBroker.PortalSession);
+    }
+
+    [Fact]
+    public async Task A_second_factor_is_signed_as_acr_mfa_and_asked_for_by_acr_values_within_max_age()
+    {
+        var (broker, password) = await SignerAsync();
+        _time.Advance(TimeSpan.FromMilliseconds(500));
+
+        var asked = await SignAsync(broker, password, acr: ["mfa"]);
+        var fresh = await SignAsync(broker, MfaSession(_time.GetUtcNow(), _time.GetUtcNow()), maxAge: 0, acr: ["mfa"]);
+        var staleFactor = await SignAsync(broker, MfaSession(_time.GetUtcNow(), _time.GetUtcNow() - TimeSpan.FromMinutes(10)), maxAge: 300, acr: ["mfa"]);
+
+        Assert.Equal(OidcErrorCodes.InteractionRequired, asked.ErrorCode);
+        Assert.True(fresh.Success, fresh.ErrorMessage);
+        var claims = JsonNode.Parse(Base64Url.DecodeFromChars(fresh.PayloadAs<OidcIdTokenResult>()!.IdToken.Split('.')[1]))!;
+        Assert.Equal("mfa", claims["acr"]!.GetValue<string>());
+        Assert.Equal(["pwd", "otp", "mfa"], claims["amr"]!.AsArray().Select(value => value!.GetValue<string>()));
+        Assert.Equal(OidcErrorCodes.InteractionRequired, staleFactor.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Signing_reads_the_accounts_state_now_and_refuses_an_expired_or_unreadable_one()
+    {
+        var (broker, session) = await SignerAsync();
+
+        _directory.EntraStates[FakeDirectory.Josh.Sid] = FakeDirectory.OrdinaryState with { AccountExpires = _time.GetUtcNow() };
+        Assert.Equal(OidcErrorCodes.AccessDenied, (await SignAsync(broker, session)).ErrorCode);
+        _directory.EntraStates[FakeDirectory.Josh.Sid] = FakeDirectory.OrdinaryState with { MustChangePassword = true };
+        Assert.Equal(OidcErrorCodes.LoginRequired, (await SignAsync(broker, session)).ErrorCode);
+        _directory.EntraStates[FakeDirectory.Josh.Sid] = null;
+        Assert.Equal(OidcErrorCodes.TemporarilyUnavailable, (await SignAsync(broker, session)).ErrorCode);
     }
 
     [Theory]

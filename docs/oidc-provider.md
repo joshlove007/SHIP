@@ -13,7 +13,8 @@ gets a signed token saying who they are. The app never sees a password.
 | S4 | The signing key on the broker, its rotation | **This release** |
 | | Discovery (`/.well-known/openid-configuration`) and the key set (`/oidc/jwks`) on the portal, the Settings panel with the key and its rotation buttons | **This release** |
 | S5 | The app registry: who may use which app, client secrets | **This release** |
-| S6, S7 | Sign-in itself (authorize, token, userinfo, sign-out) and the claims | Later |
+| | The ID token signing operation on the broker (no endpoint uses it yet) | **This release** |
+| S6, S7 | Sign-in itself (authorize, token, userinfo, sign-out) and the profile, email and group claims | Later |
 
 Apps follow the suite's [sign-in profile](suite/sign-in-profile.md).
 
@@ -67,6 +68,16 @@ back-channel logout is listed as not supported yet.
   `kid`. A later version with several brokers (C40) adds each broker's key to the same list.
 - **No backup, on purpose.** A rebuilt DC makes a new key and apps pin it again, just as a reinstalled broker has to be
   paired again. Apps keep their own break-glass sign-in for that (sign-in profile §5).
+
+## What the broker signs
+
+The portal never gets the key, and it can't make the broker sign whatever it likes either. The broker's only signing
+operation builds the whole token itself: a fixed header (RS256, `JWT`, the current key's `kid`), the issuer from its own
+settings, `sub` from its own session ticket (the account's objectGUID), `aud` from the app registry, and `amr`, `acr` and
+`auth_time` from how the person signed in. The portal names the app and passes on the app's `nonce`, `max_age` and
+`acr_values`, and a request with anything more (claims, a header, an issuer) is refused. The account must be allowed to
+use the app, and an app that requires a second factor gets one or nothing. Profile, email and group claims come with
+sign-in itself.
 
 ## Rotating the key
 
