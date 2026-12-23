@@ -785,6 +785,7 @@ public class DockPortalTests
         using var limited = await StatusAsync(browser, Host, "ids=self");
         Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
         AssertCors(limited, Host);
+        Assert.Equal("Retry-After", Assert.Single(limited.Headers.GetValues("Access-Control-Expose-Headers")));
         Assert.True(int.Parse(Assert.Single(limited.Headers.GetValues("Retry-After")), System.Globalization.CultureInfo.InvariantCulture) > 0);
     }
 

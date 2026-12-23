@@ -105,8 +105,7 @@ public sealed partial class DockStatusOperation(
             {
                 recoveryReady = await RecoveryReadyAsync(account, cancellationToken);
                 // Authenticator settings that can't be used leave it unknown; only apps turned off mean none.
-                mfaEnrolled = authenticators.PolicyOrNull is not { } authenticatorPolicy ? null :
-                    authenticatorPolicy.Enabled && (await authenticators.ReadWithoutSecretAsync(account.Account, cancellationToken)).IsSet;
+                mfaEnrolled = await MfaEnrolledAsync(account, cancellationToken);
             }
             else
             {
@@ -138,6 +137,29 @@ public sealed partial class DockStatusOperation(
     }
 
     // Whether the account has everything its recovery profile needs, as "Check a user" in Settings decides it.
+    // Unknown (null) when the Authenticator settings can't be used or what's stored can't be read; false only when apps are off.
+    private async Task<bool?> MfaEnrolledAsync(RecoveryAccount account, CancellationToken cancellationToken)
+    {
+        if (authenticators.PolicyOrNull is not { } policy)
+        {
+            return null;
+        }
+
+        if (!policy.Enabled)
+        {
+            return false;
+        }
+
+        var read = await authenticators.ReadWithoutSecretAsync(account.Account, cancellationToken);
+        if (read.Unreadable)
+        {
+            LogUnreadable(logger, null, account.Account.SamAccountName, "its stored authenticator app");
+            return null;
+        }
+
+        return read.Record is not null;
+    }
+
     // Unknown (null) when which profile applies can't be decided, for example a profile's group can't be looked up.
     private async Task<bool?> RecoveryReadyAsync(RecoveryAccount account, CancellationToken cancellationToken)
     {

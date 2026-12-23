@@ -62,6 +62,8 @@ internal static partial class DockStatusEndpoints
         if (host is not null)
         {
             AddCors(response, host.Origin);
+            // So the host's script can read when to try again after a 429.
+            response.Headers.AccessControlExposeHeaders = "Retry-After";
         }
         else
         {
