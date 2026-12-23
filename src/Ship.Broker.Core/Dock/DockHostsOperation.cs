@@ -22,7 +22,8 @@ public sealed class DockHostsOperation(IOptionsMonitor<DockPolicy> policy) : IBr
                 host.Name ?? string.Empty,
                 host.Capabilities,
                 host.Search == DockSearchScope.PagesAndDirectory,
-                host.AllowConsole)),
+                host.AllowConsole,
+                host.AccountPages) { Surfaces = host.Surfaces }),
         ])));
     }
 }
@@ -34,6 +35,7 @@ internal static class DockServices
     {
         services.AddBrokerPolicy<DockPolicy>(policy, DockPolicy.SectionName);
         services.AddSingleton<IBrokerOperation, DockHostsOperation>();
+        services.AddSingleton<IBrokerOperation, DockStatusOperation>();
         return services;
     }
 }

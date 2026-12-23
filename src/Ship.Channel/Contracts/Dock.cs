@@ -1,11 +1,45 @@
 namespace Ship.Channel;
 
-/// <summary>Operations for docking SHIP into a home portal (the Dock protocol, docs/dock/protocol.md).</summary>
+/// <summary>Operations for docking SHIP into a home portal (the Dock protocol, OwnWaters-Dock protocol.md).</summary>
 public static class DockOperations
 {
     /// <summary>No payload → <see cref="DockHostsResult"/>. Anonymous: the portal needs it for every framed page's CSP.</summary>
     public const string GetHosts = "dock.hosts";
+
+    /// <summary>
+    /// <see cref="DockStatusRequest"/> → <see cref="DockStatusResult"/>: account status for a paired host's page (Dock status
+    /// reads), read as the signed-in person. Accounts they may not see or manage are left out, never refused.
+    /// </summary>
+    public const string Status = "dock.status";
 }
+
+/// <summary>Payload of <see cref="DockOperations.Status"/>.</summary>
+/// <param name="Self">The signed-in person's own account; <paramref name="Ids"/> is then empty.</param>
+/// <param name="Ids">Accounts by objectGUID, at most <see cref="DockStatusRequest.MaxIds"/>.</param>
+/// <param name="Manage">Whether the host asking may show the admin console (its pairing and the frame scope); without it only <paramref name="Self"/> answers.</param>
+public sealed record DockStatusRequest(SessionRequest Session, bool Self, IReadOnlyList<Guid> Ids, bool Manage)
+{
+    public const int MaxIds = 100;
+}
+
+/// <summary>The status of the accounts the person may see, in no particular order.</summary>
+public sealed record DockStatusResult(IReadOnlyList<DockAccountStatus> Users);
+
+/// <summary>One account's status, as the Dock protocol's status read returns it (§8.4). Null means unknown.</summary>
+/// <param name="PasswordNeverExpires">The password never expires (then <paramref name="PasswordExpiresAt"/> is null).</param>
+/// <param name="Protected">adminCount=1 or a member of a protected group: changes happen in SHIP itself.</param>
+public sealed record DockAccountStatus(
+    Guid Id,
+    bool Locked,
+    DateTimeOffset? LockedUntil,
+    bool Disabled,
+    DateTimeOffset? PasswordExpiresAt,
+    bool PasswordNeverExpires,
+    bool MustChangePassword,
+    bool? RecoveryReady,
+    bool? MfaEnrolled,
+    DateTimeOffset? LastSignIn,
+    bool Protected);
 
 /// <summary>The home portals (Dock hosts) paired with SHIP in the broker policy's <c>Dock</c> section.</summary>
 public sealed record DockHostsResult(IReadOnlyList<DockHostGrant> Hosts);
@@ -15,4 +49,12 @@ public sealed record DockHostsResult(IReadOnlyList<DockHostGrant> Hosts);
 /// <param name="Capabilities">The Dock capabilities SHIP approved for it.</param>
 /// <param name="DirectorySearch">Whether its search may cover the directory (users, groups, devices), not only SHIP's pages.</param>
 /// <param name="AllowConsole">Whether it may show the admin console (and the helpdesk), within <c>Ship__Hosting__FrameScope</c>.</param>
-public sealed record DockHostGrant(string Origin, string Name, IReadOnlyList<string> Capabilities, bool DirectorySearch, bool AllowConsole);
+/// <param name="AccountPages">
+/// Whether it may show the pages that take a password (sign-in, change, forgot, register, set) and, with
+/// <paramref name="AllowConsole"/>, the admin pages that set someone else's password and most of Settings. Missing means false.
+/// </param>
+public sealed record DockHostGrant(string Origin, string Name, IReadOnlyList<string> Capabilities, bool DirectorySearch, bool AllowConsole, bool AccountPages = false)
+{
+    /// <summary>The surfaces SHIP approved for it (Dock 1.1 §8.3), which count only with the <c>surfaces</c> capability. Missing means none.</summary>
+    public IReadOnlyList<string> Surfaces { get; init; } = [];
+}

@@ -29,6 +29,11 @@ internal static partial class DockEndpoints
         builder.Services.AddSingleton<DockHosts>();
         builder.Services.AddSingleton(services => new FrameAncestors(hosting, services.GetRequiredService<DockHosts>()));
         builder.Services.AddScoped<DockPairing>();
+        builder.Services.AddSingleton<DockStatusLimiter>();
+        builder.Services.AddScoped<FrameHost>();
+        builder.Services.AddScoped<FramedStepUp>();
+        builder.Services.AddScoped<FramedAuditor>();
+        builder.Services.AddScoped<DockSurfaceContext>();
         builder.Services.AddScoped<ISettingsPanel, DockSettingsPanel>();
     }
 
@@ -37,6 +42,7 @@ internal static partial class DockEndpoints
         app.MapGet(DockProtocol.ManifestPath, Manifest);
         app.MapPost(DockRoutes.PairingAnswerPath, AnswerAsync);
         app.MapGet(DockRoutes.PopupDonePath, PopupDone);
+        app.MapDockStatus();
     }
 
     /// <summary>Whether this page request is for a frame SHIP lets a host show, so it renders without its own top bar.</summary>
@@ -59,7 +65,7 @@ internal static partial class DockEndpoints
     public static readonly IReadOnlyList<string> IconPaths = ["/dock/icon.svg", "/dock/icon-192.png"];
 
     /// <summary>
-    /// The manifest (§11, docs/dock/example-dock-app.json): static, public and the same for everyone, describing what SHIP can
+    /// The manifest (§11, OwnWaters-Dock example-dock-app.json): static, public and the same for everyone, describing what SHIP can
     /// offer, never who may use it. Only the name (Settings, General) and the release version depend on the installation.
     /// </summary>
     public static JsonObject BuildManifest(string siteName)
@@ -92,6 +98,8 @@ internal static partial class DockEndpoints
             ["sameSiteRequired"] = true,
             ["permissions"] = Strings([DockProtocol.Permissions.ClipboardWrite]),
             ["sandbox"] = Strings([DockProtocol.Sandbox.AllowDownloads, DockProtocol.Sandbox.AllowModals]),
+            // Dock 1.2 §13.7: SHIP is never docked through a host's own gate (absent means the same; said out loud).
+            ["hostGate"] = "refused",
         };
         manifest["capabilities"] = Strings(DockProtocol.Capabilities.All);
         manifest["sections"] = new JsonArray(
@@ -111,6 +119,18 @@ internal static partial class DockEndpoints
             ["timeoutMs"] = SearchTimeoutMs,
             ["minQueryLength"] = Components.Layout.PaletteCatalog.MinSearchLength,
         };
+        manifest["surfaces"] = new JsonObject
+        {
+            [DockProtocol.SurfaceNames.AccountProfile] = new JsonObject { ["path"] = DockRoutes.SurfacePath(DockProtocol.SurfaceNames.AccountProfile), ["minHeight"] = 160 },
+            [DockProtocol.SurfaceNames.AccountSecurity] = new JsonObject { ["path"] = DockRoutes.SurfacePath(DockProtocol.SurfaceNames.AccountSecurity), ["minHeight"] = 160 },
+            [DockProtocol.SurfaceNames.AdminUser] = new JsonObject
+            {
+                ["path"] = DockRoutes.SurfacePath(DockProtocol.SurfaceNames.AdminUser),
+                ["minHeight"] = 200,
+                ["subjects"] = Strings([DockProtocol.SubjectKinds.User]),
+            },
+        };
+        manifest["status"] = new JsonObject { ["path"] = DockStatusEndpoints.Path };
         manifest["pairing"] = new JsonObject { ["url"] = DockRoutes.PairingPath };
         manifest["homepage"] = "https://github.com/joshlove007/SHIP";
         return manifest;
@@ -130,8 +150,10 @@ internal static partial class DockEndpoints
         [FromForm(Name = DockProtocol.Pairing.ReturnUri)] string? returnUri,
         [FromForm(Name = DockProtocol.Pairing.State)] string? state,
         [FromForm(Name = DockProtocol.Pairing.Capabilities)] string? capabilities,
+        [FromForm(Name = DockProtocol.Pairing.Surfaces)] string? surfaces,
         [FromForm(Name = DockRoutes.DecisionField)] string? decision,
         [FromForm(Name = DockRoutes.ConsoleField)] string? console,
+        [FromForm(Name = DockRoutes.AccountField)] string? accountField,
         [FromForm(Name = DockRoutes.DirectoryField)] string? directory,
         HttpContext context,
         AdminClient admin,
@@ -141,10 +163,12 @@ internal static partial class DockEndpoints
     {
         // The page can't be framed; an answer posted from a frame is refused too.
         if (FramePaths.IsNested(context.Request) ||
-            DockPairingRequest.Read(marker, origin, name, returnUri, state, capabilities, out _) is not { } request)
+            DockPairingRequest.Read(marker, origin, name, returnUri, state, capabilities, out _) is not { } read)
         {
             return Results.BadRequest();
         }
+
+        var request = read.WithSurfaces(surfaces);
 
         if (context.User.Identity?.IsAuthenticated != true)
         {
@@ -166,8 +190,15 @@ internal static partial class DockEndpoints
         // Only what was asked for and ticked; anything else in the form is ignored.
         var ticked = context.Request.Form[DockRoutes.ApproveField].Select(value => value ?? string.Empty).ToHashSet(StringComparer.Ordinal);
         IReadOnlyList<string> approved = [.. request.Capabilities.Where(ticked.Contains)];
-        var directorySearch = directory == "on" && approved.Contains(DockProtocol.Capabilities.Search);
+        // Surfaces count only with the surfaces capability approved, and only the ones the host asked for and the admin ticked;
+        // admin.user only with the admin console allowed too (SHIP never serves it to a host without the console).
+        var tickedSurfaces = context.Request.Form[DockRoutes.SurfaceField].Select(value => value ?? string.Empty).ToHashSet(StringComparer.Ordinal);
         var allowConsole = console == "on";
+        IReadOnlyList<string> approvedSurfaces = approved.Contains(DockProtocol.Capabilities.Surfaces)
+            ? [.. request.Surfaces.Where(tickedSurfaces.Contains).Where(surface => allowConsole || surface != DockProtocol.SurfaceNames.AdminUser)]
+            : [];
+        var directorySearch = directory == "on" && approved.Contains(DockProtocol.Capabilities.Search);
+        var accountPages = accountField == "on";
 
         // Asked of the broker now, never from a cache: an admin, signed in recently, from an allowed network. The page says
         // why when it isn't (and offers to sign in again when that's what's missing).
@@ -178,7 +209,7 @@ internal static partial class DockEndpoints
             return Results.LocalRedirect(request.PagePath);
         }
 
-        var outcome = await pairing.PairAsync(context.User, request, approved, directorySearch, allowConsole, context.RequestAborted);
+        var outcome = await pairing.PairAsync(context.User, request, approved, approvedSurfaces, directorySearch, allowConsole, accountPages, context.RequestAborted);
         if (!outcome.Saved)
         {
             LogRefused(logger, request.Origin, account, outcome.Problem ?? outcome.ErrorCode ?? BrokerErrorCodes.BrokerError);
@@ -195,8 +226,8 @@ internal static partial class DockEndpoints
         }
 
         LogPaired(logger, account, request.Origin, request.DisplayName, approved.Count == 0 ? "none" : string.Join(' ', approved),
-            directorySearch ? "pages and directory" : "pages", allowConsole);
-        return SeeOther(request.ReturnWith(DockProtocol.Pairing.Allowed, approved));
+            approvedSurfaces.Count == 0 ? "none" : string.Join(' ', approvedSurfaces), directorySearch ? "pages and directory" : "pages", allowConsole, accountPages);
+        return SeeOther(request.ReturnWith(DockProtocol.Pairing.Allowed, approved, approvedSurfaces));
     }
 
     // A tiny page of its own (no layout, no live connection): frame.js tells the frame that opened this popup, then closes it.
@@ -234,8 +265,16 @@ internal static partial class DockEndpoints
         }
     }
 
-    [LoggerMessage(EventId = 8021, Level = LogLevel.Information, Message = "{Admin} paired {Origin} ({Name}) as a Dock host: capabilities {Capabilities}, search covers {Search}, admin console {Console}.")]
-    private static partial void LogPaired(ILogger logger, string admin, string origin, string name, string capabilities, string search, bool console);
+    [LoggerMessage(EventId = 8021, Level = LogLevel.Information, Message = "{Admin} paired {Origin} ({Name}) as a Dock host: capabilities {Capabilities}, surfaces {Surfaces}, search covers {Search}, admin console {Console}, account and password pages {AccountPages}.")]
+    private static partial void LogPaired(ILogger logger, string admin, string origin, string name, string capabilities, string surfaces, string search, bool console, bool accountPages);
+
+    /// <summary>An admin let a paired Dock host show the account and password pages (in Settings, Docking).</summary>
+    [LoggerMessage(EventId = 8026, Level = LogLevel.Information, Message = "{Admin} allowed account and password pages in the Dock host {Origin}: sign-in and password pages can show inside it, and with the admin console allowed too, password resets for others and most Settings.")]
+    public static partial void LogAccountPagesAllowed(ILogger logger, string admin, string origin);
+
+    /// <summary>An admin stopped a Dock host showing the account and password pages (in Settings, Docking).</summary>
+    [LoggerMessage(EventId = 8027, Level = LogLevel.Information, Message = "{Admin} stopped account and password pages in the Dock host {Origin}: they open in SHIP's own window again.")]
+    public static partial void LogAccountPagesStopped(ILogger logger, string admin, string origin);
 
     /// <summary>An admin unpaired a Dock host in Settings.</summary>
     [LoggerMessage(EventId = 8022, Level = LogLevel.Information, Message = "{Admin} unpaired {Origin} as a Dock host: its Dock pairing and capabilities are removed.")]

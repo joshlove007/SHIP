@@ -329,6 +329,7 @@ public class SettingsPortalTests
         SetMember(page, "SettingsApi", services.GetRequiredService<SettingsClient>());
         SetMember(page, "Time", services.GetRequiredService<TimeProvider>());
         SetMember(page, "Panels", Array.Empty<ISettingsPanel>());
+        SetMember(page, "FramedAudit", services.GetRequiredService<Ship.Portal.Embedding.FramedAuditor>());
         var state = new Ship.Portal.Components.Settings.SettingsEditState { SearchAsync = (_, _, _) => Task.FromResult<IReadOnlyList<Ship.Channel.SettingsDirectoryEntry>>([]) };
         SetField(page, "_user", user);
         SetField(page, "_state", state);

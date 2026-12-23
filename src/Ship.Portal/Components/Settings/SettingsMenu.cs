@@ -74,6 +74,9 @@ public static class SettingsMenu
     /// <summary>The section's group heading.</summary>
     public static string GroupOf(string key) => Known.TryGetValue(key, out var known) ? known.Group : Advanced;
 
+    /// <summary>Every section key this menu knows.</summary>
+    internal static IEnumerable<string> KnownKeys => Known.Keys;
+
     /// <summary>The section's icon.</summary>
     public static string IconOf(string key) => Known.TryGetValue(key, out var known) ? known.Icon : Icons.Material.Outlined.Tune;
 

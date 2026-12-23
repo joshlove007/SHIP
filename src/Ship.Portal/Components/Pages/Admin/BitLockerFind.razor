@@ -23,11 +23,11 @@
 {
     <MudAlert Severity="Severity.Error" Class="mb-4">@_error</MudAlert>
 }
-else if (Results is { } results && ResultsFor == Normalized(Id))
+else if (_results is { } results && _resultsFor == Normalized(Id))
 {
     <MudPaper Outlined="true" Class="pa-6">
         <BitLockerKeyList Keys="results.Keys" RecentSignInUntil="results.RecentSignInUntil" ShowComputer="true"
-                          EmptyText="@($"No recovery key you can see has an ID starting with {ResultsFor}.")" />
+                          EmptyText="@($"No recovery key you can see has an ID starting with {_resultsFor}.")" />
         @if (results.Truncated)
         {
             <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">More keys match than SHIP lists. Enter the whole key ID to narrow it down.</MudText>
@@ -41,59 +41,64 @@ else if (_loading)
         <MudText>Searching…</MudText>
     </MudStack>
 }
+else if (Normalized(Id) is { } named)
+{
+    <MudText Typo="Typo.body2" Class="mud-text-secondary">Press Find to look up the recovery keys whose ID starts with @named.</MudText>
+}
 
 @code {
     [SupplyParameterFromQuery(Name = "id")]
     public string? Id { get; set; }
 
-    // Fetched while prerendering and handed over to the interactive session. Never the recovery passwords.
-    [PersistentState]
-    public AdminBitLockerKeyList? Results { get; set; }
-
-    [PersistentState]
-    public string? ResultsFor { get; set; }
-
+    // Never the recovery passwords: showing one is a separate click on a key.
+    private AdminBitLockerKeyList? _results;
+    private string? _resultsFor;
     private string? _input;
     private string? _inputError;
     private string? _error;
     private bool _loading;
     private int _generation;
-    private string? _requested;
+    private bool _addressRead;
+    private string? _address;
+    // What Find last looked up, so the address it then navigates to doesn't start over.
+    private string? _searched;
 
-    protected override void OnInitialized() => _input = Id;
-
-    protected override Task OnParametersSetAsync()
+    protected override void OnParametersSet()
     {
         var query = Normalized(Id);
-        if (query == _requested)
-        {
-            return Task.CompletedTask;
-        }
-
-        _input = Id;
-        if (_requested is null && query is not null && Results is not null && ResultsFor == query)
-        {
-            _requested = query;
-            return Task.CompletedTask;
-        }
-
-        return LoadAsync(query);
-    }
-
-    private async Task LoadAsync(string? query)
-    {
-        var generation = ++_generation;
-        _requested = query;
-        Results = null;
-        ResultsFor = null;
-        _error = null;
-        _inputError = Id is { Length: > 0 } && query is null ? KeyIdHelp : null;
-        _loading = query is not null;
-        if (query is null)
+        if (_addressRead && query == _address)
         {
             return;
         }
 
+        _addressRead = true;
+        _address = query;
+        if (query is not null && query == _searched)
+        {
+            return;
+        }
+
+        // Opening an address with a key ID (a link, a bookmark, back or forward) only fills it in. Each search is recorded
+        // (event 7306), and another page can make the browser open any address, so searching waits for Find.
+        _generation++;
+        _searched = null;
+        _input = Id;
+        _results = null;
+        _resultsFor = null;
+        _error = null;
+        _loading = false;
+        _inputError = Id is { Length: > 0 } && query is null ? KeyIdHelp : null;
+    }
+
+    private async Task LoadAsync(string query)
+    {
+        var generation = ++_generation;
+        _searched = query;
+        _results = null;
+        _resultsFor = null;
+        _error = null;
+        _inputError = null;
+        _loading = true;
         try
         {
             var user = await GetUserAsync();
@@ -105,8 +110,8 @@ else if (_loading)
 
             if (result.Value is { } value)
             {
-                Results = value;
-                ResultsFor = query;
+                _results = value;
+                _resultsFor = query;
             }
             else if (!TryHandleSessionError(user, result.ErrorCode))
             {
@@ -132,16 +137,14 @@ else if (_loading)
             return Task.CompletedTask;
         }
 
-        _inputError = null;
-        if (SearchesAgain(query, Id))
+        // Started before navigating, so the new address finds it under way rather than clearing it.
+        var search = LoadAsync(query);
+        if (!SearchesAgain(query, Id))
         {
-            // The same key as the address already has: navigating wouldn't change anything, so look it up again here
-            // (after a failed lookup this is the only way to retry).
-            return LoadAsync(query);
+            Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("id", query), replace: false);
         }
 
-        Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("id", query), replace: false);
-        return Task.CompletedTask;
+        return search;
     }
 
     /// <summary>Whether Find with <paramref name="query"/> repeats the lookup the address (<paramref name="currentId"/>) already names.</summary>

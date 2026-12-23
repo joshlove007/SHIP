@@ -9,6 +9,8 @@
 
 @inject ISnackbar Snackbar
 @inject TimeProvider Time
+@inject FramedStepUp StepUp
+@inject FramedAuditor FramedAudit
 
 <MudPaper Class="pa-6 ship-card" Outlined="true" id="authenticator">
     <div class="ship-card-header">
@@ -38,7 +40,7 @@
                               UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code", ["inputmode"] = "numeric", ["spellcheck"] = "false" })" />
                 <div class="ship-form-actions">
                     <MudButton Variant="Variant.Text" OnClick="Cancel" Disabled="_busy">Cancel</MudButton>
-                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">
+                    <MudButton data-guard="authenticator" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">
                         @if (_busy)
                         {
                             <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
@@ -95,10 +97,10 @@
                 }
 
                 <div class="ship-form-actions">
-                    <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Key" Disabled="_busy" OnClick="NewCodesAsync">New recovery codes</MudButton>
+                    <MudButton data-guard="recovery-codes" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Key" Disabled="_busy" OnClick="NewCodesAsync">New recovery codes</MudButton>
                     @if (!Status.Required)
                     {
-                        <MudButton Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Delete" Disabled="_busy" OnClick="RemoveAsync">Remove</MudButton>
+                        <MudButton data-guard="authenticator" Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Delete" Disabled="_busy" OnClick="RemoveAsync">Remove</MudButton>
                     }
                 </div>
             }
@@ -131,6 +133,10 @@
     [Parameter, EditorRequired]
     public ClaimsPrincipal User { get; set; } = default!;
 
+    // Inside a home portal's frame, removing the app or making new recovery codes also takes a fresh code from it.
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
     private Mode _mode;
     private AuthenticatorSetup? _setup;
     private IReadOnlyList<string>? _codes;
@@ -150,7 +156,8 @@
 
     private async Task BeginSetupAsync()
     {
-        if (!EnsureRecentSignIn())
+        // Setting up a new phone replaces the current app and its recovery codes: in a frame that takes a fresh code from it.
+        if (!EnsureRecentSignIn() || (Status.IsSet && !await StepUp.ConfirmAsync(User, Embed, Dialogs, fresh: true)))
         {
             return;
         }
@@ -197,6 +204,7 @@
             if (result.Value is { } saved)
             {
                 _setup = null;
+                FramedAudit.Record(Embed, User, "set up an authenticator app");
                 await ShowCodesAsync(saved);
                 Snackbar.Add("Your authenticator app is on.", Severity.Success);
             }
@@ -210,7 +218,8 @@
     private async Task NewCodesAsync()
     {
         if (!EnsureRecentSignIn() ||
-            await Dialogs.ShowMessageBoxAsync("Make new recovery codes?", "Your old recovery codes will stop working.", yesText: "Make new codes", cancelText: "Cancel") != true)
+            !await GuardedConfirmDialog.AskAsync(Dialogs, "Make new recovery codes?", "Your old recovery codes will stop working.", "Make new codes", "recovery-codes") ||
+            !await StepUp.ConfirmAsync(User, Embed, Dialogs, fresh: true))
         {
             return;
         }
@@ -220,6 +229,7 @@
             var result = await Authenticators.NewRecoveryCodesAsync(User, Client.Value, CancellationToken.None);
             if (result.Value is { } saved)
             {
+                FramedAudit.Record(Embed, User, "made new recovery codes");
                 await ShowCodesAsync(saved);
             }
             else
@@ -232,7 +242,8 @@
     private async Task RemoveAsync()
     {
         if (!EnsureRecentSignIn() ||
-            await Dialogs.ShowMessageBoxAsync("Remove your authenticator app?", "Signing in won't ask for a code any more, and your recovery codes stop working.", yesText: "Remove", cancelText: "Cancel") != true)
+            !await GuardedConfirmDialog.AskAsync(Dialogs, "Remove your authenticator app?", "Signing in won't ask for a code any more, and your recovery codes stop working.", "Remove", "authenticator") ||
+            !await StepUp.ConfirmAsync(User, Embed, Dialogs, fresh: true))
         {
             return;
         }
@@ -242,6 +253,7 @@
             var result = await Authenticators.RemoveAsync(User, Client.Value, CancellationToken.None);
             if (result.Value is { } status)
             {
+                FramedAudit.Record(Embed, User, "removed their authenticator app");
                 await StatusChanged.InvokeAsync(status);
                 Snackbar.Add("Your authenticator app was removed.", Severity.Success);
             }

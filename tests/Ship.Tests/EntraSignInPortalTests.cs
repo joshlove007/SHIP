@@ -110,6 +110,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.Contains("Sign in with Microsoft", page, StringComparison.Ordinal);
         Assert.Contains("<form method=\"post\" action=\"/auth/entra/start\"", page, StringComparison.Ordinal);
         Assert.DoesNotContain("name=\"reauth\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-ship-popup-reload", page, StringComparison.Ordinal);
         // The form's answer goes on to Microsoft by itself, so form-action stays SHIP alone.
         Assert.Contains("form-action 'self';", signInPage.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
 
@@ -131,6 +132,27 @@ public sealed class EntraSignInPortalTests : IDisposable
         var redeemed = Assert.Single(_server.TokenRequests);
         Assert.True(redeemed.ProofChecked, redeemed.Problem);
         Assert.False(redeemed.Form.ContainsKey("client_secret"));
+    }
+
+    [Fact]
+    public async Task A_framed_Microsoft_sign_in_offers_a_manual_reload_when_the_popup_cannot_tell_the_frame()
+    {
+        var policy = FakeEntra.Policy();
+        policy["Dock:Hosts:0:Origin"] = "https://homepage.example.com";
+        policy["Dock:Hosts:0:AccountPages"] = "true";
+        await using var portal = await StartAsync(policy);
+        await portal.Factory.Services.GetRequiredService<Ship.Portal.Embedding.DockHosts>().RefreshNowAsync();
+        using var browser = portal.CreateBrowser();
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/signin?returnUrl=%2Fme", UriKind.Relative));
+        request.Headers.Add("Sec-Fetch-Dest", "iframe");
+        request.Headers.Add("Sec-Fetch-Site", "same-origin");
+        request.Headers.Add("Cookie", "ship-frame-host=https%3A%2F%2Fhomepage.example.com");
+        using var response = await browser.SendAsync(request, TestContext.Current.CancellationToken);
+        var page = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("data-ship-popup-kind=\"signin\"", page, StringComparison.Ordinal);
+        Assert.Contains("data-ship-popup-reload hidden>Finished? Reload", page, StringComparison.Ordinal);
     }
 
     [Fact]

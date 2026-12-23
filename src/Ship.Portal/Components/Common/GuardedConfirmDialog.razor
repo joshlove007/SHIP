@@ -1,0 +1,39 @@
+@* A yes/no confirmation for a sensitive change. Like a MudBlazor message box, but its yes button is click guarded, so
+   inside a home portal's frame the final click is checked too, not only the one that opened the dialog. *@
+
+<MudDialog>
+    <DialogContent>
+        <MudText>@Message</MudText>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+        <MudButton data-guard="@Guard" Variant="Variant.Filled" Color="Color.Primary" OnClick="() => Dialog.Close(DialogResult.Ok(true))">@YesText</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public string Message { get; set; } = "";
+
+    [Parameter, EditorRequired]
+    public string YesText { get; set; } = "";
+
+    [Parameter]
+    public string Guard { get; set; } = "confirm";
+
+    /// <summary>Asks; true only when the yes button was chosen.</summary>
+    public static async Task<bool> AskAsync(IDialogService dialogs, string title, string message, string yesText, string guard)
+    {
+        var dialog = await dialogs.ShowAsync<GuardedConfirmDialog>(title, new DialogParameters<GuardedConfirmDialog>
+        {
+            { x => x.Message, message },
+            { x => x.YesText, yesText },
+            { x => x.Guard, guard },
+        });
+        var result = await dialog.Result;
+        return result is { Canceled: false };
+    }
+}

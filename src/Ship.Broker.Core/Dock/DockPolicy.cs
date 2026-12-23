@@ -21,7 +21,7 @@ public enum DockSearchScope
 /// <example>
 /// <code>
 /// { "Origin": "https://homepage.example.com", "Name": "HomePort", "Capabilities": [ "theme", "navigate", "sections" ],
-///   "Search": "Pages", "AllowConsole": false, "PairedAt": "2026-12-21T22:00:00Z", "PairedBy": "jane.admin" }
+///   "Search": "Pages", "AllowConsole": false, "AccountPages": false, "PairedAt": "2026-12-21T22:00:00Z", "PairedBy": "jane.admin" }
 /// </code>
 /// </example>
 public sealed class DockHost : IValidatableObject
@@ -37,29 +37,47 @@ public sealed class DockHost : IValidatableObject
     [MaxLength(DockProtocol.Limits.MaxNameLength)]
     public string? Name { get; set; }
 
-    /// <summary>The Dock capabilities SHIP allows this portal: theme, navigate, sections, badge, search, shortcuts.</summary>
-    [Display(Name = "Capabilities", Description = "Any of theme, navigate, sections, badge, search and shortcuts. Anything not listed is ignored.", Order = 3)]
+    /// <summary>The Dock capabilities SHIP allows this portal: theme, navigate, sections, badge, search, shortcuts, surfaces and status.</summary>
+    [Display(Name = "Capabilities", Description = "Any of theme, navigate, sections, badge, search, shortcuts, surfaces and status. Anything not listed is ignored.", Order = 3)]
     [MaxLength(DockProtocol.Limits.MaxCapabilities)]
     public IReadOnlyList<string> Capabilities { get; set; } = [];
+
+    /// <summary>
+    /// The surfaces this portal may show on its own pages (Dock 1.1 §8.3), with the <c>surfaces</c> capability: account.profile,
+    /// account.security and admin.user (that one only with <see cref="AllowConsole"/> too). Default: none.
+    /// </summary>
+    [Display(Name = "Surfaces", Description = "Any of account.profile, account.security and admin.user: small SHIP pages the portal shows on its own pages. They need the surfaces capability; admin.user also needs the admin console allowed.", Order = 7)]
+    [MaxLength(DockProtocol.Limits.MaxSurfaces)]
+    public IReadOnlyList<string> Surfaces { get; set; } = [];
 
     /// <summary>What its search covers, when search is allowed. Default: SHIP's pages only.</summary>
     [Display(Name = "Search covers", Description = "SHIP's pages only, or the directory too (users, groups and devices the person may see).", Order = 4)]
     public DockSearchScope Search { get; set; } = DockSearchScope.Pages;
 
     /// <summary>
-    /// Lets the portal show the admin console and the helpdesk too (never beyond Ship__Hosting__FrameScope). Resetting other
-    /// people's passwords, LAPS and BitLocker keys, delegation and Settings always open in their own window. Default: off.
+    /// Lets the portal show the admin console and the helpdesk too (never beyond Ship__Hosting__FrameScope). LAPS and BitLocker
+    /// keys, delegation, imports and Settings that change who may do what always open in their own window; resetting other
+    /// people's passwords and most of Settings only show there with <see cref="AccountPages"/> too. Default: off.
     /// </summary>
-    [Display(Name = "Allow the admin console", Description = "The admin console and the helpdesk inside this portal. Password resets for others, LAPS and BitLocker keys, delegation and Settings always open in their own window.", Order = 5)]
+    [Display(Name = "Allow the admin console", Description = "The admin console and the helpdesk inside this portal. LAPS and BitLocker keys, delegation, imports and the Settings that decide who may do what always open in their own window. Password resets for others and the other Settings need account and password pages too.", Order = 5)]
     public bool AllowConsole { get; set; }
 
+    /// <summary>
+    /// Lets the portal show the pages that take a password (sign-in, change password, forgotten password, registration, set
+    /// password) inside it. With <see cref="AllowConsole"/> too: password resets for others, new and copied users, family
+    /// accounts and the Settings that don't change who may do what. Pairing, first-run setup and "Wasn't me" links never
+    /// show in a frame. Missing means off, so existing pairings keep asking for passwords in SHIP's own window.
+    /// </summary>
+    [Display(Name = "Account and password pages", Description = "Sign-in, password changes and the other pages that take a password, inside this portal. Only for a portal you run on the same site as SHIP, over https. With the admin console allowed too: password resets for others, new and copied users, family accounts and most Settings.", Order = 6)]
+    public bool AccountPages { get; set; }
+
     /// <summary>When it was paired (ISO 8601). Information only.</summary>
-    [Display(Name = "Paired at", Order = 6)]
+    [Display(Name = "Paired at", Order = 8)]
     [MaxLength(40)]
     public string? PairedAt { get; set; }
 
     /// <summary>The admin who paired it. Information only.</summary>
-    [Display(Name = "Paired by", Order = 7)]
+    [Display(Name = "Paired by", Order = 9)]
     [MaxLength(256)]
     public string? PairedBy { get; set; }
 
@@ -82,6 +100,18 @@ public sealed class DockHost : IValidatableObject
         {
             yield return new ValidationResult(
                 $"Use each of {string.Join(", ", DockProtocol.Capabilities.All)} at most once.", [nameof(Capabilities)]);
+        }
+
+        if (Surfaces.Any(name => !DockProtocol.SurfaceNames.All.Contains(name)) ||
+            Surfaces.Distinct(StringComparer.Ordinal).Count() != Surfaces.Count)
+        {
+            yield return new ValidationResult(
+                $"Use each of {string.Join(", ", DockProtocol.SurfaceNames.All)} at most once.", [nameof(Surfaces)]);
+        }
+
+        if (Surfaces.Contains(DockProtocol.SurfaceNames.AdminUser) && !AllowConsole)
+        {
+            yield return new ValidationResult("admin.user needs Allow the admin console too.", [nameof(Surfaces)]);
         }
 
         if (PairedAt is not null && !DateTimeOffset.TryParse(PairedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _))

@@ -1,0 +1,232 @@
+@page "/dock/surface/account-profile"
+@page "/dock/surface/account-security"
+@page "/dock/surface/admin-user"
+@layout SurfaceLayout
+@implements IDisposable
+@using Ship.Core.Dock
+@inject NavigationManager Navigation
+@inject FrameHost FrameHost
+@inject FrameAncestors Ancestors
+@inject DockHosts Hosts
+@inject DockSurfaceContext Context
+@inject AdminClient Admin
+@inject BrandingStore Branding
+
+@* A Dock surface (1.1 §8.3): a small SHIP page a paired host shows inside one of its own pages. It shows nothing until a
+   welcome from a host granted this surface arrives (frame.js tells the live page), nobody's data without a SHIP session,
+   and for admin.user only what the signed-in admin may see of the subject the host named (dock:context, a hint). *@
+
+<ShipPageTitle Text="@Title" />
+
+@switch (State)
+{
+    case View.Waiting:
+        <div class="ship-surface-wait" aria-busy="true"></div>
+        break;
+    case View.SignIn:
+        <div class="ship-surface-signin">
+            <MudText Typo="Typo.body2">Sign in to @Branding.Current.SiteName to see this here.</MudText>
+            @if (FrameHost.AccountPages)
+            {
+                @* The host may show SHIP's sign-in (Account and password pages): in this frame, back here when done. *@
+                <a class="ship-auth-button" href="@InFrameSignIn" data-ship-surface-stay data-ship-surface-tall>Sign in to @Branding.Current.SiteName</a>
+            }
+            else
+            {
+                @* Otherwise SHIP's own window: frame.js opens it as a popup and loads this surface again when it's done. *@
+                <a class="ship-auth-button" href="@PopupSignIn" target="_blank" data-ship-popup="@SurfacePath" data-ship-popup-kind="signin">Sign in to @Branding.Current.SiteName</a>
+                <button type="button" class="ship-popup-close" data-ship-popup-reload hidden>Finished? Reload</button>
+                @* frame.js shows this when the surface still asks right after a finished popup: the browser keeps SHIP's sign-in
+                   out of a portal on another site, so reloading here can't help. *@
+                <div class="ship-auth-alert ship-auth-alert-info" role="status" data-ship-popup-cross-site hidden>
+                    Still asked to sign in? This portal is probably on a different site from @Branding.Current.SiteName, so your
+                    browser keeps @Branding.Current.SiteName's sign-in out of it.
+                    <a href="@FullPage" target="_blank" rel="noopener">Open @Branding.Current.SiteName in a new tab</a> instead.
+                </div>
+            }
+        </div>
+        break;
+    case View.Profile:
+        <MyProfile Surface="@DockProtocol.SurfaceNames.AccountProfile" />
+        break;
+    case View.Security:
+        <MyProfile Surface="@DockProtocol.SurfaceNames.AccountSecurity" PasswordAction="PasswordAction" PasswordBody="PasswordBody" />
+        break;
+    case View.AdminUser:
+        <CascadingValue Value="_capabilities">
+            <AdminUserSurface Id="Context.Subject!.Value" />
+        </CascadingValue>
+        break;
+    default:
+        <MudText Typo="Typo.body2" Class="mud-text-secondary ship-surface-none">Not available here.</MudText>
+        break;
+}
+
+@code {
+    /// <summary>How long a surface waits for a host's welcome before it shows its signed-out or neutral state.</summary>
+    internal static readonly TimeSpan NoWelcomeAfter = TimeSpan.FromSeconds(2);
+
+    internal enum View
+    {
+        Waiting,
+        SignIn,
+        Profile,
+        Security,
+        AdminUser,
+        NotAvailable,
+    }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string? _surface;
+    private bool _signedIn;
+    private bool _noWelcome;
+    private bool _changingPassword;
+    private AdminCapabilities? _capabilities;
+    private bool _capabilitiesRead;
+    private readonly CancellationTokenSource _gone = new();
+
+    // The full page a surface is part of, in SHIP's own window.
+    private string FullPage => _surface == DockProtocol.SurfaceNames.AdminUser ? "/admin/users" : "/me";
+
+    private string SurfacePath => _surface is null ? "/" : DockRoutes.SurfacePath(_surface);
+
+    private string InFrameSignIn => $"{ShipAuthentication.SignInPath}?returnUrl={Uri.EscapeDataString(SurfacePath)}";
+
+    private string PopupSignIn =>
+        $"{ShipAuthentication.SignInPath}?returnUrl={Uri.EscapeDataString(DockRoutes.PopupDonePath)}&{DockRoutes.PopupParameter}=1";
+
+    private string Title => _surface switch
+    {
+        DockProtocol.SurfaceNames.AccountProfile => "Profile",
+        DockProtocol.SurfaceNames.AccountSecurity => "Password and security",
+        _ => "User",
+    };
+
+    // Whether the host that welcomed this page may show this surface now (a host that lost it loses it in open pages too).
+    private bool Granted =>
+        _surface is { } surface && FrameHost.WelcomedOrigin is { } origin && Ancestors.SurfaceOrigins(surface).Contains(origin, StringComparer.Ordinal);
+
+    private View State => Decide(_surface, Granted, _noWelcome, _signedIn, Context.Received, Context.Subject, _capabilitiesRead ? _capabilities?.IsAdmin == true : null);
+
+    /// <summary>
+    /// What a surface shows: nothing until a welcome from a host granted it (then, after <see cref="NoWelcomeAfter"/>, the
+    /// signed-out or neutral state), the sign-in prompt without a session, and for admin.user a subject only to an admin.
+    /// </summary>
+    internal static View Decide(string? surface, bool granted, bool noWelcome, bool signedIn, bool contextReceived, Guid? subject, bool? admin)
+    {
+        if (!granted)
+        {
+            return !noWelcome ? View.Waiting : signedIn ? View.NotAvailable : View.SignIn;
+        }
+
+        if (!signedIn)
+        {
+            return View.SignIn;
+        }
+
+        return surface switch
+        {
+            DockProtocol.SurfaceNames.AccountProfile => View.Profile,
+            DockProtocol.SurfaceNames.AccountSecurity => View.Security,
+            DockProtocol.SurfaceNames.AdminUser when admin is null || (!contextReceived && !noWelcome) => View.Waiting,
+            DockProtocol.SurfaceNames.AdminUser when admin == true && subject is not null => View.AdminUser,
+            _ => View.NotAvailable,
+        };
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _surface = DockRoutes.SurfaceOf("/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0]);
+        if (Embed?.Framed != true)
+        {
+            // An explicit top-level document goes to the full page. A credential-free Dock probe sends no fetch headers:
+            // keep its surface-specific CSP and neutral page instead of redirecting through /me to /signin (whose CSP refuses frames).
+            if (string.Equals(HttpContext?.Request.Headers["Sec-Fetch-Dest"].ToString(), "document", StringComparison.OrdinalIgnoreCase))
+            {
+                Navigation.NavigateTo(FullPage, forceLoad: true);
+            }
+            return;
+        }
+
+        _signedIn = (await AuthenticationState).User.Identity?.IsAuthenticated == true;
+        FrameHost.Changed += OnChanged;
+        Hosts.Changed += OnChanged;
+        Context.Changed += OnChanged;
+        if (_signedIn && _surface == DockProtocol.SurfaceNames.AdminUser && RendererInfo.IsInteractive)
+        {
+            _capabilities = (await Admin.GetCapabilitiesAsync((await AuthenticationState).User, CancellationToken.None)).Value;
+            _capabilitiesRead = true;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || !RendererInfo.IsInteractive)
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.Delay(NoWelcomeAfter, _gone.Token);
+            _noWelcome = true;
+            StateHasChanged();
+        }
+        catch (TaskCanceledException)
+        {
+            // The page is gone.
+        }
+    }
+
+    // A host that loses this surface while it's open: the page loads again, which also ends any dialog or step-up still
+    // open on it, so nothing it started can go on (the reloaded page shows "Not available here").
+    private bool _wasGranted;
+
+    private void OnChanged() => _ = InvokeAsync(() =>
+    {
+        if (_wasGranted && !Granted && RendererInfo.IsInteractive)
+        {
+            Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+            return;
+        }
+
+        _wasGranted |= Granted;
+        StateHasChanged();
+    });
+
+    // In place for a host allowed the account and password pages (from its welcome), otherwise SHIP's own window.
+    private RenderFragment PasswordAction => __builder =>
+    {
+        if (FrameHost.AccountPages)
+        {
+            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Key"
+                       OnClick="() => _changingPassword = !_changingPassword">@(_changingPassword ? "Cancel" : "Change password")</MudButton>
+        }
+        else
+        {
+            <MudButton Href="@($"/password?{DockRoutes.PopupParameter}=1")" Target="_blank" Variant="Variant.Text" Color="Color.Primary" Size="Size.Small"
+                       StartIcon="@Icons.Material.Outlined.OpenInNew" UserAttributes="@PopupAttributes">Change password</MudButton>
+        }
+    };
+
+    private Dictionary<string, object?> PopupAttributes => new() { ["data-ship-popup"] = SurfacePath, ["data-ship-popup-kind"] = "page" };
+
+    private RenderFragment? PasswordBody => _changingPassword && FrameHost.AccountPages ? __builder => { <ChangePassword /> } : null;
+
+    public void Dispose()
+    {
+        _gone.Cancel();
+        _gone.Dispose();
+        FrameHost.Changed -= OnChanged;
+        Hosts.Changed -= OnChanged;
+        Context.Changed -= OnChanged;
+    }
+}

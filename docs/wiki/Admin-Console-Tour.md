@@ -61,7 +61,7 @@ password). The receipt lists exactly what was applied and shows a generated pass
 
 Groups show their members (large groups page through ranged membership) and their own groups. Computers have
 **LAPS** (Windows LAPS, encrypted or not, and legacy LAPS) and **BitLocker** tabs: every reveal is audited.
-**Find a BitLocker recovery key** on the Computers page takes the first 8 characters of a key ID.
+**Find a BitLocker recovery key** on the Computers page takes the first 8 characters of a key ID and searches when you press Find (each search is recorded).
 
 ### Browse
 

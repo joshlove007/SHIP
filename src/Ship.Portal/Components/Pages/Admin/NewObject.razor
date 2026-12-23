@@ -121,7 +121,7 @@ else
                         {
                             <span></span>
                         }
-                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || !CanContinue)"
+                        <MudButton data-guard="create" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || !CanContinue)"
                                    EndIcon="@(CurrentStep == Step.Review ? null : Icons.Material.Outlined.ArrowForward)">
                             @if (_busy)
                             {
@@ -1077,8 +1077,20 @@ else
 
     private async Task CreateAsync(AdminNewObjectKind kind)
     {
-        // Only into the destination the page shows: options still loading for another one have no container yet.
-        if (Options?.Parent is not { } parent || !OptionsAreCurrent(OptionsKey, kind, In) || !await EnsureRecentSignInAsync(kind == AdminNewObjectKind.User))
+        // Only into the destination the page shows: options still loading for another one have no container yet. A sign-in or
+        // code asked for below may take a while; if the form or its destination changed meanwhile, nothing is created.
+        if (Options?.Parent is not { } parent || !OptionsAreCurrent(OptionsKey, kind, In))
+        {
+            return;
+        }
+
+        var askedVersion = _formVersion;
+        // The broker also wants a recent sign-in for joining a protected group or adding protected members; in a frame, that's
+        // a step-up too.
+        var touchesProtected = AllGroups.Any(group => group.IsProtected) || (kind == AdminNewObjectKind.Group && _members.Any(member => member.IsProtected));
+        if (!await EnsureRecentSignInAsync(kind == AdminNewObjectKind.User || touchesProtected) || (kind == AdminNewObjectKind.User && !await StillSetsPasswordsHereAsync()) ||
+            !await ConfirmAgainAsync(stepUp: false) ||
+            askedVersion != _formVersion || Options?.Parent?.Id != parent.Id || !OptionsAreCurrent(OptionsKey, kind, In))
         {
             return;
         }
@@ -1110,6 +1122,12 @@ else
         {
             var user = await GetUserAsync();
             var result = await Admin.CreateAsync(user, request, CancellationToken.None);
+            // Recorded once it's created, whether or not this form still shows it.
+            if (result.Value is { } made)
+            {
+                await RecordFramedAsync($"created {made.Created.Name}");
+            }
+
             if (formVersion != _formVersion)
             {
                 // The admin moved on to another form; say what happened without touching the one in front of them.
