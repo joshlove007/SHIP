@@ -71,11 +71,13 @@ says which commit SHIP was built against.
 Of the additions in 1.1.0 and 1.2.0, SHIP offers the framed-password exception (§12.2, per host: "Account and password
 pages"), shows the browser `permissions` a 1.1 host sends on its approval page, starts re-approval from a paired host's
 current approval (§10.9), docks with a transparent background and compact spacing (§2.8), and offers status reads (§8.4,
-below). It doesn't yet offer surfaces, badges without a frame (§8.5), the manifest's `agent` field or the theme `accent`
-(SHIP keeps its own accent). Its manifest says `hostGate: "refused"`: SHIP is never docked through a host's own gate. One
-1.2.0 rule is also still open: answering `result=denied` to a pairing request that carries `gated=1` (§10.3). HomePort
-doesn't send it for SHIP, whose manifest refuses gated docking. All of these are coming, and one app rule is still open:
-the "signed in as" notice for a host's `subject` hint (#341).
+below). With `theme` granted it follows the host's `accent` on the page (validated, derived with SHIP's own contrast
+rules, never saved), and when the welcome's `subject` names someone other than the person signed in to SHIP, it shows
+"You're signed in to SHIP as" with "Switch account" instead of the page (A18; a hint only, and only for a session whose
+ticket carries the objectGUID). It doesn't yet offer surfaces, badges without a frame (§8.5) or the manifest's `agent`
+field; those are optional and coming. Its manifest says `hostGate: "refused"`: SHIP is never docked through a host's own
+gate. One 1.2.0 rule is also still open: answering `result=denied` to a pairing request that carries `gated=1`
+(§10.3). HomePort doesn't send it for SHIP, whose manifest refuses gated docking.
 
 | Path | What it is | Signed in? |
 |---|---|---|

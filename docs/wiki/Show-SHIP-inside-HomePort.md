@@ -2,7 +2,7 @@
 
 SHIP can be a tab in a home portal. With **HomePort** (or any portal that speaks the [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock))
 it feels like one app: one top bar (the portal's), SHIP's sections in it, one Ctrl+K search, the portal's light or dark
-mode, deep links that survive a refresh, and a badge on the tab when a password expires soon. Other portals (Organizr,
+mode and accent color, deep links that survive a refresh, and a badge on the tab when a password expires soon. Other portals (Organizr,
 Homepage) can show SHIP in a frame too, with SHIP's own slim row of sections.
 
 It's off until you pair a portal.
@@ -26,7 +26,7 @@ It's off until you pair a portal.
 
    | Capability | What it does | What SHIP shares |
    |---|---|---|
-   | Theme | SHIP follows HomePort's light or dark mode | Nothing |
+   | Theme | SHIP follows HomePort's light or dark mode and its accent color (on that page only; SHIP's own settings stay) | Nothing |
    | Navigate | HomePort's address follows the SHIP page, and HomePort can open SHIP pages | Which page is open (address and title) |
    | Sections | SHIP's sections in HomePort's bar | The sections the signed-in person may use |
    | Badge | A note on the tab | "Your password expires in 3 days", "Set up your security questions" |
@@ -55,6 +55,11 @@ for information.
 You can change both choices later per portal in **Settings, Docking** (under Paired portals: **Allow the admin console**
 and **Account and password pages**). Turning the account and password pages on or off is recorded (events 8026 and 8027
 in the portal's log). Portals paired before this choice existed start with it off.
+
+If HomePort's admin chose to tell SHIP which directory account is signed in to HomePort, and that's someone other than
+the person signed in to SHIP in the tab (a shared computer, say), SHIP shows **You're signed in to SHIP as** that person
+with **Switch account** instead of their pages, sections and search. Switch account signs out of SHIP and goes to sign-in.
+It's only a hint: SHIP never signs anyone in from it, and sessions signed in before this update don't take part.
 
 To unpair, open **Settings, Docking** in SHIP and choose **Unpair** next to the portal. HomePort then says SHIP no longer
 allows being shown there.

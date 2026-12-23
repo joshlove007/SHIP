@@ -50,7 +50,8 @@ public class DockScriptTests
           const barElement = { dataset: Object.assign({ shipSignedIn: 'true', shipSections: '[]', shipCurrent: '', shipBadge: 'null', shipPath: pathname }, bar) };
           const document = {
             title: 'My profile · SHIP',
-            documentElement: { dataset: Object.assign(framed ? { shipEmbed: 'framed' } : {}, dataset) },
+            documentElement: { dataset: Object.assign(framed ? { shipEmbed: 'framed' } : {}, dataset),
+              style: { values: {}, setProperty(name, value) { this.values[name] = value; }, removeProperty(name) { delete this.values[name]; } } },
             querySelector: (selector) => selector === '[data-ship-framed-bar]' ? barElement : (elements[selector] || null),
             addEventListener: (type, handler) => { (docListeners[type] ||= []).push(handler); },
             body: { children: [], append(...nodes) { this.children.push(...nodes); } },
@@ -89,7 +90,7 @@ public class DockScriptTests
         };
 
         const hosts = JSON.stringify([
-          { origin: 'https://homepage.example.com', capabilities: ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts'] },
+          { origin: 'https://homepage.example.com', capabilities: ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts', 'status'] },
           { origin: 'https://other.example.com', capabilities: ['theme'] },
         ]);
         const docked = (extra = {}) => makePage(Object.assign({ dataset: { shipDockHosts: hosts, shipConsoleOrigins: '[]', shipApp: JSON.stringify({ id: 'io.github.joshlove007.ship', name: 'SHIP', version: '1.0.0' }) } }, extra));
@@ -108,7 +109,7 @@ public class DockScriptTests
             assert.deepStrictEqual(hellos.map((hello) => hello.origin), ['https://homepage.example.com', 'https://other.example.com']);
             assert.deepStrictEqual(hellos[0].data, { dock: 1, type: 'dock:hello', supportedVersions: [1],
               app: { id: 'io.github.joshlove007.ship', name: 'SHIP', version: '1.0.0' },
-              capabilities: ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts'] });
+              capabilities: ['theme', 'navigate', 'sections', 'badge', 'search', 'shortcuts', 'status'] });
             assert.deepStrictEqual(hellos[1].data.capabilities, ['theme'], 'each host is told only what SHIP approved for it');
             tick(500);
             assert.strictEqual(ofType(page, 'dock:hello').length, 4);
@@ -172,6 +173,112 @@ public class DockScriptTests
             assert.strictEqual(page.location.assigned, null, 'navigate was not granted');
             """);
     }
+
+    [Fact]
+    public void A_hosts_accent_colors_the_page_the_way_an_admins_accent_would_and_anything_else_leaves_SHIPs_own()
+    {
+        string[] accents = ["#ff8800", "#facc15", "#1d4ed8", "#0b1220", "#ffffff"];
+        static object Tokens(MudBlazor.Palette palette) => new { primary = Hex(palette.Primary), text = Hex(palette.PrimaryContrastText), secondary = Hex(palette.Secondary) };
+        var expected = System.Text.Json.JsonSerializer.Serialize(accents.ToDictionary(accent => accent, accent =>
+        {
+            var theme = Ship.Portal.Components.Layout.ShipTheme.For(accent);
+            return new { light = Tokens(theme.PaletteLight), dark = Tokens(theme.PaletteDark) };
+        }));
+
+        RunInNode(Page + $$"""
+            const expected = {{expected}};
+            const tokens = (style) => ({ primary: style['--mud-palette-primary'], text: style['--mud-palette-primary-text'], secondary: style['--mud-palette-secondary'] });
+            const page = docked();
+            const style = page.document.documentElement.style.values;
+            tick(0);
+            page.send(welcome(['theme'], { theme: { mode: 'dark', accent: '#ff8800' } }));
+            assert.deepStrictEqual(tokens(style), expected['#ff8800'].dark, 'welcome.theme.accent applies, shaded for dark mode');
+            assert.strictEqual(style['--mud-palette-primary-rgb'], style['--mud-palette-primary'].slice(1).match(/../g).map((part) => parseInt(part, 16)).join(','));
+            assert.match(style['--mud-palette-primary-hover'], /^rgba\(\d+,\d+,\d+,0\.06\)$/);
+            assert.strictEqual(style['--ship-action-start'], 'var(--mud-palette-primary)', 'main buttons take the accent gradient');
+            for (const accent of Object.keys(expected)) {
+              for (const mode of ['light', 'dark']) {
+                page.send({ dock: 1, type: 'dock:theme', mode, accent });
+                assert.deepStrictEqual(tokens(style), expected[accent][mode], `${accent} in ${mode} mode, as ShipTheme makes it`);
+              }
+            }
+
+            for (const accent of ['#FF8800', '#f80', 'orange', '#ff880000', ' #ff8800', 16746496, null, { accent: '#ff8800' }]) {
+              page.send({ dock: 1, type: 'dock:theme', mode: 'light', accent: '#ff8800' });
+              page.send({ dock: 1, type: 'dock:theme', mode: 'dark', accent });
+              assert.deepStrictEqual(style, {}, `${JSON.stringify(accent)} is ignored and SHIP's own accent comes back`);
+              assert.strictEqual(page.document.documentElement.dataset.shipHostTheme, 'dark', 'the mode still applies');
+            }
+
+            page.send({ dock: 1, type: 'dock:theme', mode: 'light', accent: '#ff8800' });
+            page.send({ dock: 1, type: 'dock:theme', mode: 'dark' });
+            assert.deepStrictEqual(style, {}, 'no accent: SHIP\'s own');
+
+            const ungranted = docked();
+            tick(0);
+            ungranted.send(welcome(['sections'], { theme: { mode: 'dark', accent: '#ff8800' } }));
+            ungranted.send({ dock: 1, type: 'dock:theme', mode: 'dark', accent: '#ff8800' });
+            assert.deepStrictEqual(ungranted.document.documentElement.style.values, {}, 'only with theme granted');
+            """);
+    }
+
+    [Fact]
+    public void A_host_naming_someone_else_gets_switch_account_instead_of_the_page_and_only_for_a_valid_subject_and_a_known_session()
+    {
+        RunInNode(Page + """
+            const me = '6f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b';
+            const other = '04030201-0605-0807-090a-0b0c0d0e0f10';
+            const sections = JSON.stringify([{ id: 'me', label: 'My profile', path: '/me', console: false }]);
+            const badge = JSON.stringify({ tone: 'warning', label: 'Your password expires in 3 days', reason: 'password-expiry' });
+            const start = (bar, subject) => {
+              const page = docked({ bar: Object.assign({ shipSections: sections, shipCurrent: 'me', shipBadge: badge }, bar) });
+              tick(0);
+              page.send(welcome(['sections', 'badge', 'search'], subject === undefined ? {} : { subject }));
+              return page;
+            };
+            const shown = (page) => page.document.documentElement.dataset.shipOtherPerson === undefined && ofType(page, 'dock:sections').pop().data.items.length === 1;
+
+            assert.ok(shown(start({ shipPerson: me }, { kind: 'user', id: me })), 'the same person: the page as usual');
+            assert.strictEqual(start({ shipPerson: me }, { kind: 'user', id: other, name: 'Ann' }).document.documentElement.dataset.shipOtherPerson, '1',
+              'fields SHIP doesn\'t know are ignored (§6)');
+
+            const someoneElse = start({ shipPerson: me }, { kind: 'user', id: other });
+            assert.strictEqual(someoneElse.document.documentElement.dataset.shipOtherPerson, '1');
+            assert.deepStrictEqual(ofType(someoneElse, 'dock:sections').pop().data.items, [], 'no sections of this account in the host');
+            assert.strictEqual(ofType(someoneElse, 'dock:badge').length, 0, 'nor its badge');
+            someoneElse.send({ dock: 1, type: 'dock:search', requestId: 'r1', query: 'ann' });
+            assert.deepStrictEqual(ofType(someoneElse, 'dock:results').map((m) => m.data.items), [[]], 'nor its search');
+
+            for (const subject of [{ kind: 'user', id: other.toUpperCase() }, { kind: 'user', id: `{${other}}` }, { kind: 'user', id: other.replace(/-/g, '') },
+                { kind: 'group', id: other }, { id: other }, [other], other, null]) {
+              assert.ok(shown(start({ shipPerson: me }, subject)), `${JSON.stringify(subject)} is no subject`);
+            }
+
+            assert.ok(shown(start({}, { kind: 'user', id: other })), 'a session from before the ticket carried the objectGUID: nothing to compare');
+            assert.ok(shown(start({ shipPerson: me })), 'no subject: nothing to compare');
+            """);
+    }
+
+    [Fact]
+    public void With_many_paired_hosts_the_first_location_and_sections_still_reach_the_host_once_the_hellos_used_up_the_rate()
+    {
+        RunInNode(Page + """
+            const many = JSON.stringify(Array.from({ length: 20 }, (_, i) => ({
+              origin: i === 0 ? 'https://homepage.example.com' : `https://host${i}.example.com`, capabilities: ['navigate', 'sections'] })));
+            const sections = JSON.stringify([{ id: 'me', label: 'My profile', path: '/me', console: false }]);
+            const page = docked({ dataset: { shipDockHosts: many, shipConsoleOrigins: '[]' }, bar: { shipSections: sections, shipCurrent: 'me' } });
+            tick(0);
+            tick(500);
+            tick(500);
+            assert.strictEqual(ofType(page, 'dock:hello').length, 60);
+            page.send(welcome(['navigate', 'sections']));
+            tick(300);
+            assert.deepStrictEqual(ofType(page, 'dock:location').map((m) => m.data.path), ['/me']);
+            assert.deepStrictEqual(ofType(page, 'dock:sections').map((m) => m.data.items.map((item) => item.id)), [['me']]);
+            """);
+    }
+
+    private static string Hex(MudBlazor.Utilities.MudColor color) => color.ToString(MudBlazor.Utilities.MudColorOutputFormats.Hex).ToLowerInvariant();
 
     [Fact]
     public void Navigation_from_the_host_only_goes_to_SHIP_pages_it_may_open_and_at_most_four_a_second()

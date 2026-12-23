@@ -104,7 +104,9 @@ public sealed partial class DockStatusOperation(
             if (account is not null && string.Equals(account.Account.Sid, summary.Sid, StringComparison.OrdinalIgnoreCase))
             {
                 recoveryReady = await RecoveryReadyAsync(account, cancellationToken);
-                mfaEnrolled = authenticators.PolicyOrNull is { Enabled: true } && (await authenticators.ReadWithoutSecretAsync(account.Account, cancellationToken)).IsSet;
+                // Authenticator settings that can't be used leave it unknown; only apps turned off mean none.
+                mfaEnrolled = authenticators.PolicyOrNull is not { } authenticatorPolicy ? null :
+                    authenticatorPolicy.Enabled && (await authenticators.ReadWithoutSecretAsync(account.Account, cancellationToken)).IsSet;
             }
             else
             {
@@ -136,10 +138,18 @@ public sealed partial class DockStatusOperation(
     }
 
     // Whether the account has everything its recovery profile needs, as "Check a user" in Settings decides it.
-    private async Task<bool> RecoveryReadyAsync(RecoveryAccount account, CancellationToken cancellationToken)
+    // Unknown (null) when which profile applies can't be decided, for example a profile's group can't be looked up.
+    private async Task<bool?> RecoveryReadyAsync(RecoveryAccount account, CancellationToken cancellationToken)
     {
-        if ((await profiles.MatchAsync(account, cancellationToken)).Profile is not { } profile)
+        var match = await profiles.MatchAsync(account, cancellationToken);
+        if (match.Profile is not { } profile)
         {
+            if (match.Undecided)
+            {
+                LogUnreadable(logger, null, account.Account.SamAccountName, "which recovery profile applies");
+                return null;
+            }
+
             return false;
         }
 
@@ -151,5 +161,5 @@ public sealed partial class DockStatusOperation(
     }
 
     [LoggerMessage(EventId = 8040, Level = LogLevel.Warning, Message = "A Dock status read couldn't read {What} for {Account}; it's left out of the answer.")]
-    private static partial void LogUnreadable(ILogger logger, Exception exception, string account, string what);
+    private static partial void LogUnreadable(ILogger logger, Exception? exception, string account, string what);
 }
