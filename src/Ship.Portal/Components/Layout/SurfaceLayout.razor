@@ -23,7 +23,7 @@
 <div hidden data-ship-framed-bar data-ship-signed-in="@(_signedIn ? "true" : "false")" data-ship-person="@_person"></div>
 
 <main id="main" class="ship-surface" data-ship-surface-content>
-    <FramedOtherPerson />
+    <FramedOtherPerson SurfacePath="@("/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0])" />
     @Body
 </main>
 

@@ -199,6 +199,28 @@ public partial class SignInTests
     }
 
     [Theory]
+    [InlineData("/dock/surface/account-security", "/dock/surface/account-security")]
+    [InlineData("/me", "/signin")]
+    [InlineData("//evil.example/dock/surface/account-security", "/signin")]
+    public async Task Switch_account_on_a_Dock_surface_signs_out_back_to_that_surface_only(string surface, string expected)
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        var home = await browser.GetStringAsync(new Uri("/", UriKind.Relative), ct);
+        using var content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(home),
+            [Ship.Portal.Auth.ShipAuthentication.SurfaceReturnField] = surface,
+        });
+
+        using var signOut = await browser.PostAsync(new Uri("/auth/signout", UriKind.Relative), content, ct);
+
+        Assert.Equal(expected, signOut.Headers.Location?.OriginalString);
+    }
+
+    [Theory]
     [InlineData("https://localhost", "__Host-")]
     [InlineData("http://localhost", "")]
     public async Task Over_https_the_session_cookie_is_a_Host_cookie_and_the_plain_name_is_ignored(string address, string prefix)
