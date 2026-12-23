@@ -32,6 +32,7 @@ public sealed class DockHostsOperation(IOptionsMonitor<DockPolicy> policy) : IBr
                     Surfaces = host.Surfaces,
                     FullApp = full,
                     SecurityPhrase = full ? host.SecurityPhrase : null,
+                    ShowSecurityPhrase = host.ShowSecurityPhrase,
                     OpenInside = host.OpenInside,
                     Tab = host.Tab,
                 };

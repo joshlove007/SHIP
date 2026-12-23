@@ -316,17 +316,24 @@ public class DockFullAppTests
         Assert.Equal(full, (bool)host["FullApp"]!);
         var phrase = (string?)host["SecurityPhrase"];
         Assert.Equal(full, phrase is not null);
-        // Re-approval starts from what it has now, and keeps the security phrase.
+        // Re-approval starts from what it has now, and keeps the security phrase and whether it shows.
         Assert.Equal(full, again.Contains("id=\"ship-full\" name=\"full\" checked", StringComparison.Ordinal));
+        var edited = JsonNode.Parse(file.Read()!)!;
+        edited["Dock"]!["Hosts"]![0]!["ShowSecurityPhrase"] = false;
+        file.Edit(edited.ToJsonString());
         using var reapproved = await DockPortalTests.AnswerAsync(browser, query, DockRoutes.Allow, ticked);
-        Assert.Equal(phrase, (string?)Assert.Single(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray())!["SecurityPhrase"]);
+        var kept = Assert.Single(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray())!;
+        Assert.Equal(phrase, (string?)kept["SecurityPhrase"]);
+        Assert.False((bool)kept["ShowSecurityPhrase"]!);
     }
 
     [Fact]
     public async Task The_security_phrase_shows_only_after_the_welcome_to_admins_and_never_reaches_the_portal()
     {
         const string phrase = "otter lamp brick";
-        await using var portal = await StartAsync(Policy.Replace("\"FullApp\": true },", $"\"FullApp\": true, \"SecurityPhrase\": \"{phrase}\" }},", StringComparison.Ordinal));
+        var policy = Policy.Replace("\"FullApp\": true },", $"\"FullApp\": true, \"SecurityPhrase\": \"{phrase}\" }},", StringComparison.Ordinal);
+        var file = new InMemoryPolicyFile(policy);
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
         await portal.Factory.Services.GetRequiredService<DockHosts>().RefreshNowAsync();
         using var browser = await DockPortalTests.SignInAsync(portal);
         foreach (var path in new[] { "/me", "/settings/Dock", "/admin/users" })
@@ -360,7 +367,28 @@ public class DockFullAppTests
         Assert.Contains(phrase, cue, StringComparison.Ordinal);
         Assert.Contains(Full, cue, StringComparison.Ordinal);
         Assert.Contains("this portal", cue, StringComparison.Ordinal);
+
+        // Switched off for the portal: no banner at all, though everything still works there.
+        file.Edit(policy.Replace("\"FullApp\": true,", "\"FullApp\": true, \"ShowSecurityPhrase\": false,", StringComparison.Ordinal));
+        var hosts = portal.Factory.Services.GetRequiredService<DockHosts>();
+        for (var i = 0; i < 100 && hosts.Find(Full)!.ShowSecurityPhrase; i++)
+        {
+            await Task.Delay(50, Ct);
+            await hosts.RefreshNowAsync();
+        }
+
+        Assert.Contains(Full, portal.Factory.Services.GetRequiredService<FrameAncestors>().FullAppOrigins);
+        var hidden = await CueAsync();
+        Assert.DoesNotContain(phrase, hidden, StringComparison.Ordinal);
+        Assert.DoesNotContain("SHIP inside", hidden, StringComparison.Ordinal);
     }
+
+    // A broker from before the setting doesn't send it.
+    [Fact]
+    public void A_paired_host_without_the_banner_setting_shows_it() =>
+        Assert.True(JsonSerializer.Deserialize<DockHostGrant>(
+            """{ "origin": "https://full.example.com", "name": "", "capabilities": [], "directorySearch": false, "allowConsole": true }""",
+            ChannelProtocol.JsonOptions)!.ShowSecurityPhrase);
 
     /// <summary>The identity cue on Settings, Docking, as the signed-in admin sees it.</summary>
     private sealed class Signed : ComponentBase
@@ -692,5 +720,9 @@ public class DockFullAppTests
             Section($$"""[ { "Origin": "{{Full}}", "FullApp": false }, { "Origin": "{{Both}}", "FullApp": true } ]"""));
 
         Assert.Equal([(Full, false), (Both, true)], changes);
+        // The banner is on unless it says false, and removing a portal isn't turning it off.
+        Assert.Equal([(Full, false), (Console, false)], DockPairing.ShowSecurityPhraseChanges(
+            Section($$"""[ { "Origin": "{{Full}}" }, { "Origin": "{{Both}}", "ShowSecurityPhrase": true }, { "Origin": "{{Account}}" } ]"""),
+            Section($$"""[ { "Origin": "{{Full}}", "ShowSecurityPhrase": false }, { "Origin": "{{Both}}" }, { "Origin": "{{Console}}", "ShowSecurityPhrase": false } ]""")));
     }
 }

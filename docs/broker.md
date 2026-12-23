@@ -2760,6 +2760,7 @@ Each host:
 | `AccountPages` | `false` | "Account and password pages": the pages that take a password (sign-in and its steps, change, forgotten and set password, registration) may show there too, and with `AllowConsole` also password resets for others, creating and copying users, kids' accounts and the Settings that don't change trust (below). Missing means `false`, so pairings made before it existed keep sending those pages to SHIP's own window. The pairing page starts with it ticked only for the exact same DNS host as SHIP over https (ports may differ; a trailing dot must match). Different DNS names, IP addresses and single-label hosts start unticked: without the Public Suffix List SHIP can't reliably tell whether different names share a site, even when they end alike. An admin can still opt in after checking the host. Approving a host that's already paired again starts from its current settings, this one included |
 | `FullApp` | `false` | "Everything works inside the portal", with `AllowConsole` and `AccountPages` (and `FrameScope=All`): every page and action of SHIP works there, including all of Settings, setup, Delegate control, BitLocker key search, imports, LAPS and BitLocker reveals, deleting, renaming, restoring and bulk changes, with a code or password asked before dangerous changes. The pairing page shows it once both of the others are ticked, unticked for a new host; a broker without the setting isn't offered it. When the broker starts after the update that added it, each pairing made on SHIP's pairing page (it has `PairedBy`) without it gets it written: `true` where the admin had allowed both (recorded, event 8010), otherwise `false`. Entries written by hand stay off |
 | `SecurityPhrase` | made up by the broker | With `FullApp`: three words SHIP shows SHIP admins on trust, setup, admin, profile and password pages inside that host, so a look-alike stands out. Made up when missing, when the broker starts and after a hand edit; without one, everything doesn't work inside the host. Change it in Settings, Docking (at most 100 characters). Never sent to a portal |
+| `ShowSecurityPhrase` | `true` | "Show the security phrase inside the portal": the banner naming the portal, with the phrase, on those pages. `false` hides the whole banner inside that host (and its note on Settings, Docking); missing means `true` |
 | `OpenInside` | `false` | "Always open SHIP inside this portal": a browser tab loading one of SHIP's app pages goes to this portal's SHIP tab instead (below). At most one host may have it, or the section is refused. Missing means `false` |
 | `Tab` | `/tab/SHIP` | SHIP's tab, as a path on `Origin`: one leading `/`, no `//`, backslash, space, `?` or `#`; percent-encode anything else (`%20`). At most 200 characters; anything else is refused |
 | `PairedAt`, `PairedBy` | none | When and by whom. Information only |
@@ -2814,7 +2815,7 @@ authenticator code, or the password without an authenticator app, then checks th
 right before the change; changes the portal makes itself are authorized again then too) and records it (event
 8028). Whatever a host may do, pairing (`/connect`) and the Microsoft sign-in and OpenID Connect endpoints (`/auth`,
 `/oidc`) never show inside it. Changing `AccountPages` in Settings, Docking is recorded with events 8026 and 8027, and
-`FullApp` with 8033 and 8034 (besides 8001). A section that breaks its rules (a hand edit, or `AccountPages` that isn't
+`FullApp` with 8033 and 8034, `ShowSecurityPhrase` with 8035 and 8036 (besides 8001). A section that breaks its rules (a hand edit, or `AccountPages` that isn't
 `true` or `false`) pairs nothing: framing only ever gets narrower.
 
 **Status reads** (`status`, Dock 1.2 §8.4): a host granted it may read a few facts about accounts from its own pages, in
@@ -3549,6 +3550,8 @@ an object's history or activity doesn't name it as a target.
 | 8032 | Information | (Portal) An admin turned off "Always open SHIP inside" a Dock host (or unpaired it, or moved it to another host) |
 | 8033 | Information | (Portal) An admin turned on "Everything works inside the portal" for a Dock host in Settings, Docking |
 | 8034 | Information | (Portal) An admin turned it off |
+| 8035 | Information | (Portal) An admin turned on "Show the security phrase inside the portal" for a Dock host in Settings, Docking |
+| 8036 | Information | (Portal) An admin turned it off |
 | 8040 | Warning | A Dock status read couldn't read something for an account (its recovery and authenticator status); that part is left out of the answer |
 | **8100s** | | **Importing settings from PWM** |
 | 8101 | Information | An admin uploaded a PWM configuration in Settings (Import from PWM): how many SHIP settings it can set and how many PWM settings it can't import. Nothing is saved until the admin imports (event 8001) |

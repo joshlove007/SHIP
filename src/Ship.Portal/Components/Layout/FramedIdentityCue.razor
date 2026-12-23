@@ -6,9 +6,10 @@
 
 @* Dock 1.3 §12.2: an identity cue the home portal can't know, on trust and account-management pages inside a portal where
    everything works, so a look-alike stands out: the host SHIP is in (from its welcome) and its security phrase. Only for
-   SHIP admins (who can see the phrase in Settings, Docking), never dismissible, and never sent to the portal. *@
+   SHIP admins (who can see the phrase in Settings, Docking), never dismissible on the page, and never sent to the portal.
+   An admin can switch it off for a portal in Settings, Docking ("Show the security phrase inside the portal"). *@
 
-@if (_admin && FrameHost.FullApp && Hosts.Find(FrameHost.WelcomedOrigin) is { } host)
+@if (_admin && FrameHost.FullApp && Hosts.Find(FrameHost.WelcomedOrigin) is { ShowSecurityPhrase: true } host)
 {
     <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4 ship-identity-cue" Icon="@Icons.Material.Outlined.VerifiedUser"
               ContentAlignment="HorizontalAlignment.Start">

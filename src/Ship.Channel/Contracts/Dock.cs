@@ -70,6 +70,9 @@ public sealed record DockHostGrant(string Origin, string Name, IReadOnlyList<str
     /// </summary>
     public string? SecurityPhrase { get; init; }
 
+    /// <summary>Whether SHIP shows its banner with the phrase inside this host. Missing (a broker from before it) means true.</summary>
+    public bool ShowSecurityPhrase { get; init; } = true;
+
     /// <summary>Opening a SHIP page goes to this host's SHIP tab instead. Missing means false.</summary>
     public bool OpenInside { get; init; }
 

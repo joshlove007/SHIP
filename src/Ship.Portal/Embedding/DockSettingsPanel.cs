@@ -41,7 +41,9 @@ internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestor
                 $"Account and password pages: {(host.AccountPages ? "allowed" : "not allowed, they open in SHIP's own window")}." +
                 (offersFullApp ? $" Everything works inside {(host.Name.Length > 0 ? host.Name : host.Origin)}: {FullAppText(host)}" : string.Empty) +
                 (ancestors.FullAppOrigins.Contains(host.Origin, StringComparer.Ordinal) && host.SecurityPhrase is { } phrase
-                    ? $" Security phrase shown on trust pages there: \"{phrase}\" (change it under Paired portals above)."
+                    ? host.ShowSecurityPhrase
+                        ? $" Security phrase shown on trust pages there: \"{phrase}\" (change it under Paired portals above)."
+                        : " The security phrase banner is off there (turn it on with \"Show the security phrase inside the portal\" under Paired portals above)."
                     : string.Empty) +
                 (host.OpenInside
                     ? $" SHIP always opens inside it, at {host.Origin}{host.Tab} (add ?{OpenInPortal.StandaloneParameter}=1 to a SHIP address to use SHIP by itself)."
