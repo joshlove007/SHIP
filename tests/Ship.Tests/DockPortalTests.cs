@@ -485,6 +485,21 @@ public class DockPortalTests
     }
 
     [Fact]
+    public async Task The_pairing_page_explains_status_and_its_console_limit()
+    {
+        var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        using var browser = await SignInAsync(portal);
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(PairingQuery(capabilities: "status"), UriKind.Relative), Ct));
+
+        Assert.Contains("Read account status", page, StringComparison.Ordinal);
+        Assert.Contains("has an authenticator enrolled", page, StringComparison.Ordinal);
+        Assert.Contains("its last sign-in date", page, StringComparison.Ordinal);
+        Assert.Contains("Other people's status needs the admin console and permission to manage them.", page, StringComparison.Ordinal);
+        Assert.Contains("id=\"ship-cap-status\"", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Surfaces_are_approved_one_by_one_stored_and_returned_and_re_approval_starts_from_them()
     {
         var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");

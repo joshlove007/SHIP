@@ -28,7 +28,7 @@ public partial class IntegrationContractTests : IDisposable
     [
         "`/forgot`", "`/forgot-username`", "`/password`", "`/register`", "`/me`", "`/signin`", "`/healthz`", "`/healthz/ready`",
         "`ship_broker_connected`", "`ship_active_sessions`", "`ship_sign_ins_total`", "`ship_recoveries_total`", "`ship_recovery_resets_total`",
-        "`/.well-known/dock-app.json`", "`/connect/dock`", "Dock protocol 1, revision 1.2.0",
+        "`/.well-known/dock-app.json`", "`/connect/dock`", "Dock protocol 1, revision 1.2.1",
         "`/.well-known/openid-configuration`", "`/oidc/jwks`",
     ];
 
