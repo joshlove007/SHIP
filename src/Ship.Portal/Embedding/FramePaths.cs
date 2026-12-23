@@ -53,8 +53,11 @@ internal static class FramePaths
     /// <summary>The password pages a host allowed the account pages may navigate its frame to (never sign-in, sign-up or a set-password link).</summary>
     private static readonly string[] HostNavigablePasswordAreas = ["/password"];
 
-    /// <summary>Never in any frame, and never a host's navigation: pairing, and sign-in and sign-out endpoints (Microsoft refuses frames anyway).</summary>
-    private static readonly string[] NeverAreas = ["/auth", "/connect"];
+    /// <summary>
+    /// Never in any frame, and never a host's navigation: pairing, sign-in and sign-out endpoints (Microsoft refuses frames
+    /// anyway), and the OpenID Connect provider's discovery and endpoints.
+    /// </summary>
+    private static readonly string[] NeverAreas = ["/auth", "/connect", "/oidc", Oidc.OidcEndpoints.DiscoveryPath];
 
     private const string SettingsArea = "/settings";
 
@@ -151,7 +154,7 @@ internal static class FramePaths
 
     public static bool TakesPassword(string path) => IsUnder(path, PasswordAreas);
 
-    /// <summary>Pages no frame may show, not even SHIP's own: pairing and the sign-in endpoints.</summary>
+    /// <summary>Pages no frame may show, not even SHIP's own: pairing, the sign-in endpoints and the OpenID Connect provider.</summary>
     public static bool NeverFramed(string path) => ClassOf(path) == FrameClass.Never;
 
     /// <summary>

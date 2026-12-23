@@ -10,8 +10,8 @@ gets a signed token saying who they are. The app never sees a password.
 
 | Step | What | State |
 |---|---|---|
-| S4 | The signing key on the broker, its rotation | **This release** (no Settings buttons yet) |
-| | Discovery (`/.well-known/openid-configuration`) and the key set (`/oidc/jwks`) on the portal, the Settings panel with the key and its rotation buttons | Next |
+| S4 | The signing key on the broker, its rotation | **This release** |
+| | Discovery (`/.well-known/openid-configuration`) and the key set (`/oidc/jwks`) on the portal, the Settings panel with the key and its rotation buttons | **This release** |
 | S5 | The app registry: who may use which app, client secrets | Next |
 | S6, S7 | Sign-in itself (authorize, token, userinfo, sign-out) and the claims | Later |
 
@@ -31,6 +31,17 @@ written exactly as the portal's `Ship__Hosting__PublicUrl`, for example `https:/
 port, nothing after the host name. Apps compare the issuer exactly, character for character. Until it's set, the
 provider is off and no key is made.
 
+## Discovery and keys
+
+Once the issuer is set, apps find SHIP at `<issuer>/.well-known/openid-configuration` and its keys at `<issuer>/oidc/jwks`
+([integration-contract.md](integration-contract.md#sign-in-provider-discovery-and-keys-contract-version-3)). Both are
+public, anonymous and readable from any site (CORS `*`), never framed, and cached briefly (5 minutes and 1 minute). The
+portal asks the broker for the keys at most once a minute; when the broker can't be reached it serves the last key set for
+up to an hour, then `503`, never an empty set. Both answer `404` while the provider is off, including when the broker's
+issuer and `Ship__Hosting__PublicUrl` differ by even a slash (Settings, Apps says so). The sign-in endpoints discovery
+names (`/oidc/authorize`, `/oidc/token`, `/oidc/userinfo`, `/oidc/logout`) answer `501` until sign-in arrives, and
+back-channel logout is listed as not supported yet.
+
 ## The signing key
 
 - **Where:** an RSA-3072 key (RS256) in the DC's machine key store, created by the broker and non-exportable, like the
@@ -47,8 +58,7 @@ provider is off and no key is made.
 
 ## Rotating the key
 
-Two steps, each by an admin with a recent sign-in (the buttons come to Settings, Apps with the next step; the broker
-already has both operations):
+Two steps, each by an admin with a recent sign-in, under **Signing key** in Settings, Apps:
 
 1. **Prepare next key** makes a new key and publishes it next to the current one straight away. Settings shows its
    thumbprint: add it to every app that pins keys.

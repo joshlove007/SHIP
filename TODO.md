@@ -203,8 +203,11 @@ Beyond:
       store (non-exportable, `oidc-keys.json` says which is current), publishes it with `kid` = RFC 7638 thumbprint
       (`oidc.keys`), and rotates it in two steps (`oidc.keys.prepare`, `oidc.keys.switch` after `KeyAnnouncePeriod`, the old
       key kept for `RetiredKeyPeriod`). Off until `OidcClients:Issuer` is set; refused in direct LDAP mode; events 8400 to
-      8407 and 8414. Still to come: discovery and JWKS on the portal with the Settings panel, the client registry (S5), the
-      ID token signing operation, then the endpoints and claims (S6, S7)
+      8407 and 8414. On the portal: `/.well-known/openid-configuration` and `/oidc/jwks` (anonymous, CORS `*`, never
+      framed, keys read at most once a minute and the last set served for an hour when the broker is away, 404 unless the
+      broker's issuer is exactly `Ship__Hosting__PublicUrl`), the sign-in endpoints declared with 501, and the Signing key
+      panel in Settings, Apps (events 8440, 8441). Still to come: the client registry (S5), the ID token signing operation,
+      then the endpoints and claims (S6, S7)
 - [~] Web hardening (#335): no GET changes anything. Starting Sign in with Microsoft and "I've saved them" after new
       recovery codes are form posts with antiforgery (loading the codes page only looks, so a framed load can't use them
       up), and the Entra certificate is made only by Settings' Create certificate. Over https the session, second-step,

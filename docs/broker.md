@@ -2833,8 +2833,8 @@ How it's protected:
 ### OidcClients: sign in with SHIP for other apps
 
 SHIP as an OpenID Connect provider, so other apps (HomePort, Grafana, Portainer) can sign people in with their directory
-accounts. **Core only for now:** this release has the signing key and its rotation; the apps, discovery and sign-in itself
-arrive over the next releases ([oidc-provider.md](oidc-provider.md)). **Broker mode only:** in direct LDAP mode the issuer
+accounts. **Core only for now:** this release has the signing key, its rotation, and discovery and the key set on the
+portal; the app registry and sign-in itself arrive over the next releases ([oidc-provider.md](oidc-provider.md)). **Broker mode only:** in direct LDAP mode the issuer
 can't be set (event 8414) and Settings says why.
 
 | Setting | Default | Meaning |
@@ -2851,7 +2851,10 @@ secret). Each key's `kid` is its [RFC 7638](https://www.rfc-editor.org/rfc/rfc76
 apps pin. There's no backup, on purpose: a rebuilt DC makes a new key (event 8404) and apps that pin keys pin it again,
 just as a reinstalled broker has to be paired again.
 
-**Rotating it** takes two steps, each by an admin with a recent sign-in: **Prepare next key** publishes a new key next to
+The portal publishes the public keys at `/oidc/jwks` and discovery at `/.well-known/openid-configuration`, only while
+`Issuer` is exactly its `Ship__Hosting__PublicUrl`; Settings, Apps shows both addresses and the keys' thumbprints.
+
+**Rotating it** takes two steps in Settings, Apps, Signing key, each by an admin with a recent sign-in: **Prepare next key** publishes a new key next to
 the current one straight away (event 8401), and **Switch now**, allowed once it has been published for
 `KeyAnnouncePeriod`, makes it the one that signs (event 8402). The replaced key stays published for `RetiredKeyPeriod`,
 then is deleted (event 8403). Only one key is announced at a time.
@@ -3500,6 +3503,8 @@ an object's history or activity doesn't name it as a target.
 | 8406 | Warning | A retired key couldn't be deleted from the key store; it's no longer published or used |
 | 8407 | Warning | A key change (Prepare next key, Switch now) was refused, with the admin and why (sign-in too old, too early to switch, a key already announced, the provider off) |
 | 8414 | Warning | An admin tried to set the issuer in direct LDAP mode, which refuses the provider |
+| 8440 | Warning | (Portal) The signing keys couldn't be read from the broker, with why; the last key set read is served for at most an hour. Once per outage |
+| 8441 | Warning | (Portal) Discovery and the key set answer 404, with why (`Ship__Hosting__PublicUrl` not set or not a valid issuer, or the broker's issuer differs from it). Once per reason |
 | **9000s** | | **People search** |
 | 9001 | Debug | Someone searched for people, with how many they found (never the search text). Not written to the Application log, which only gets Information and above |
 | 9002 | Information | Someone opened a person's card, naming the person by objectGUID |
