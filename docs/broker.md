@@ -2888,7 +2888,7 @@ then is deleted (event 8403). Only one key is announced at a time.
 **What it signs.** Only ID tokens, and only ones it builds itself (`oidc.idtoken.sign`, which `/oidc/authorize` uses): the header is always `{"alg":"RS256","typ":"JWT","kid":...}` with the current key, the issuer is
 `Issuer`, `sub` is the account's objectGUID from the broker's own session ticket, `aud` is a registered app with a secret,
 and `amr`, `acr` (`mfa` or `pwd`) and `auth_time` come from the ticket. The portal can only name the app and pass on its
-redirect URI and scopes (checked against the registration exactly), `nonce`, `max_age`, `acr_values` and `id_token_hint`; a request carrying anything else, such as claims or a header, is refused. No
+redirect URI and scopes (checked against the registration exactly), `nonce`, `max_age`, `acr_values` and `id_token_hint`; a request carrying anything else, such as claims or a header, is refused. `max_age=0` is never met by an existing sign-in (the portal signs the person in again and then asks with the time since). No
 password logon happens, so the broker reads the account's state each time, as for a Microsoft sign-in: an expired or
 locked-out account gets nothing, a password that must be changed sends the person to sign in again, and a state that can't
 be read is never a yes. The account must be in the app's `AllowedGroups` (a membership that can't be read is never a "no", and never a "yes" either), and
@@ -3551,7 +3551,7 @@ an object's history or activity doesn't name it as a target.
 | 8423 | Warning | The token endpoint refused an app's client secret (never the secret) |
 | 8424 | Warning | A group in an app's `AllowedGroups` wasn't found, or more than one group has that name, so nothing was signed (`temporarily_unavailable`, never a definite no) unless another of its groups confirmed the person |
 | 8440 | Warning | (Portal) The signing keys couldn't be read from the broker, with why; the last key set read is served for at most an hour. Once per outage |
-| 8441 | Warning | (Portal) Discovery and the key set answer 404, with why (`Ship__Hosting__PublicUrl` not set or not a valid issuer, or the broker's issuer differs from it). Once per reason |
+| 8441 | Warning | (Portal) The provider (discovery, key set, sign-in) answers 404, with why (`Ship__Hosting__PublicUrl` not set or not a valid issuer, or the broker's issuer differs from it). Once per reason |
 | **9000s** | | **People search** |
 | 9001 | Debug | Someone searched for people, with how many they found (never the search text). Not written to the Application log, which only gets Information and above |
 | 9002 | Information | Someone opened a person's card, naming the person by objectGUID |

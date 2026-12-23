@@ -84,7 +84,7 @@ internal static class SecondFactorSignIn
             return Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.BrokerError, returnUrl));
         }
 
-        if (!await ShipAuthentication.CompleteSignInAsync(context, signIn, portalSessionId, method, provedAt))
+        if (!await ShipAuthentication.CompleteSignInAsync(context, signIn, portalSessionId, method, provedAt, returnUrl))
         {
             // The account's sessions were ended (password reset, "Wasn't me") while this sign-in was under way.
             return Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.InvalidSession, returnUrl));

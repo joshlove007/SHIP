@@ -20,9 +20,6 @@ namespace Ship.Portal.Oidc;
 /// </summary>
 internal static partial class OidcSignInEndpoints
 {
-    /// <summary>Marks an authorization request that already sent the person to sign in again once, so it never loops.</summary>
-    public const string SignedInAgain = "ship_signed_in_again";
-
     private const int MaxStateLength = 1024;
     private const int MaxFormBytes = 32 * 1024;
 
@@ -32,12 +29,18 @@ internal static partial class OidcSignInEndpoints
     [GeneratedRegex("^[A-Za-z0-9._~-]{43,128}$")]
     private static partial Regex Verifier();
 
-    public static async Task<IResult> AuthorizeAsync(HttpContext context, OidcIssuer issuer, BrokerClient broker, OidcGrants grants)
+    public static async Task<IResult> AuthorizeAsync(
+        HttpContext context, OidcIssuer issuer, BrokerClient broker, OidcGrants grants, OidcReauthentication reauthentication,
+        OidcKeyCache cache, ILogger<OidcKeyCache> logger)
     {
         NoStore(context);
-        if (issuer.Problem is not null || issuer.Value is not { } iss)
+        // The same gate as discovery, so the response's iss is never one the broker doesn't sign with.
+        var (keys, status) = await OidcEndpoints.AgreedKeysAsync(issuer, cache, logger, context.RequestAborted);
+        if (keys is null || issuer.Value is not { } iss)
         {
-            return Results.NotFound();
+            return status == StatusCodes.Status503ServiceUnavailable
+                ? Page(status, "SHIP can't check this sign-in right now. Try again in a moment.")
+                : Results.NotFound();
         }
 
         if (await ReadAsync(context) is not { } parameters)
@@ -110,29 +113,58 @@ internal static partial class OidcSignInEndpoints
             return Back("invalid_request", "Send a nonce, a PKCE S256 code_challenge, and valid prompt, max_age and acr_values.");
         }
 
+        // SHIP has no consent screen or account chooser, so it can't do what these ask (OpenID Connect Core §3.1.2.1).
+        if (prompts.Contains("consent"))
+        {
+            return Back("consent_required", "SHIP has no consent screen yet. Leave prompt=consent out.");
+        }
+
+        if (prompts.Contains("select_account"))
+        {
+            return Back("account_selection_required", "SHIP has no account chooser yet. Leave prompt=select_account out.");
+        }
+
         var promptNone = prompts.Contains("none");
-        var again = One(SignedInAgain) == "1";
         // Rule 1 of the suite profile's renewal: a silent request must say whose session it expects.
         if (promptNone && hint is null)
         {
             return Back("invalid_request", "prompt=none needs an id_token_hint.");
         }
 
-        var returnUrl = ReturnUrl(parameters, again: false);
+        // These ask for a new sign-in, however new the session already is.
+        var mustSignIn = prompts.Contains("login") || maxAge == 0;
+        var fingerprint = OidcReauthentication.Fingerprint(parameters);
+        // Back from signing in: never sent there again, whatever the parameter turns out to prove.
+        var returning = parameters.ContainsKey(OidcReauthentication.Parameter);
+        string SignInAgain() => ShipAuthentication.SignInPage(
+            AdminErrorCodes.ReauthenticationRequired, ReturnUrl(parameters, reauthentication.Ask(fingerprint)));
+
         if (context.User.Identity?.IsAuthenticated != true)
         {
-            return promptNone ? Back("login_required") : Results.Redirect($"{ShipAuthentication.SignInPath}?returnUrl={Uri.EscapeDataString(returnUrl)}");
+            return promptNone ? Back("login_required")
+                : Results.Redirect(mustSignIn ? SignInAgain() : $"{ShipAuthentication.SignInPath}?returnUrl={Uri.EscapeDataString(ReturnUrl(parameters, demand: null))}");
         }
 
+        var proof = One(OidcReauthentication.Parameter) is { } demand ? reauthentication.Check(context.User, demand, fingerprint) : null;
+        if (mustSignIn && !promptNone && proof is null)
+        {
+            return returning ? Back("login_required") : Results.Redirect(SignInAgain());
+        }
+
+        // The sign-in made for this request counts however long its second step took: no older one does.
+        var brokerMaxAge = proof is null ? maxAge
+            : mustSignIn ? proof.Age
+            : maxAge is { } limit ? Math.Max(limit, proof.Age)
+            : null;
         var signed = await broker.CallAsync<OidcIdTokenResult>(OidcOperations.SignIdToken, new OidcIdTokenRequest(
             ShipClaims.ToSessionRequest(context.User), clientId, redirectUri, scopes, nonce,
-            prompts.Contains("login") && !again ? 0 : maxAge, acr.Length == 0 ? null : acr, hint), context.RequestAborted);
+            brokerMaxAge, acr.Length == 0 ? null : acr, hint), context.RequestAborted);
         if (signed.Value is not { } token)
         {
             return signed.ErrorCode switch
             {
-                BrokerErrorCodes.InvalidSession or OidcErrorCodes.LoginRequired or OidcErrorCodes.InteractionRequired when !promptNone && !again =>
-                    Results.Redirect(ShipAuthentication.SignInPage(AdminErrorCodes.ReauthenticationRequired, ReturnUrl(parameters, again: true))),
+                BrokerErrorCodes.InvalidSession or OidcErrorCodes.LoginRequired or OidcErrorCodes.InteractionRequired when !promptNone && !returning =>
+                    Results.Redirect(SignInAgain()),
                 BrokerErrorCodes.InvalidSession or OidcErrorCodes.LoginRequired => Back("login_required"),
                 OidcErrorCodes.InteractionRequired => promptNone
                     ? Back("interaction_required")
@@ -146,21 +178,39 @@ internal static partial class OidcSignInEndpoints
             };
         }
 
-        var subject = Subject(token.IdToken);
-        var code = subject is null ? null : grants.IssueCode(expires => new OidcCodeGrant(clientId, redirectUri, challenge, token.IdToken, subject, scopes, expires));
+        var (subject, tokenIssuer) = Claims(token.IdToken);
+        // The broker's issuer can change within the key cache's minute: never answer as one issuer with another's token.
+        if (tokenIssuer is not null && tokenIssuer != iss)
+        {
+            return Results.NotFound();
+        }
+
+        if (proof is not null && !reauthentication.Use(proof))
+        {
+            return Back("login_required");
+        }
+
+        var code = subject is null || tokenIssuer is null ? null
+            : grants.IssueCode(expires => new OidcCodeGrant(clientId, redirectUri, challenge, token.IdToken, subject, scopes, expires));
         return code is null ? Back("temporarily_unavailable") : Redirect(redirectUri, iss, state, ("code", code));
     }
 
-    public static async Task<IResult> TokenAsync(HttpContext context, BrokerClient broker, OidcGrants grants)
+    public static async Task<IResult> TokenAsync(
+        HttpContext context, OidcIssuer issuer, BrokerClient broker, OidcGrants grants, OidcKeyCache cache, ILogger<OidcKeyCache> logger)
     {
         NoStore(context);
         context.Response.Headers.Pragma = "no-cache";
-        if (!context.Request.HasFormContentType || context.Request.ContentLength is not (> 0 and <= MaxFormBytes))
+        var (keys, status) = await OidcEndpoints.AgreedKeysAsync(issuer, cache, logger, context.RequestAborted);
+        if (keys is null)
+        {
+            return status == StatusCodes.Status503ServiceUnavailable ? Error("temporarily_unavailable", status) : Results.NotFound();
+        }
+
+        if (await ReadFormAsync(context) is not { } form)
         {
             return Error("invalid_request");
         }
 
-        var form = await context.Request.ReadFormAsync(context.RequestAborted);
         string? One(string name) => form.TryGetValue(name, out var values) && values.Count == 1 && values[0] is { Length: > 0 } value ? value : null;
         if (form.Keys.Any(key => form[key].Count > 1))
         {
@@ -232,21 +282,57 @@ internal static partial class OidcSignInEndpoints
             return context.Request.Query.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
         }
 
-        if (!context.Request.HasFormContentType || context.Request.ContentLength is not (> 0 and <= MaxFormBytes))
+        return await ReadFormAsync(context) is { } form
+            ? form.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
+            : null;
+    }
+
+    // The posted form, or null when it isn't one or is over MaxFormBytes. Counted while it's read, as a chunked or
+    // streamed body has no Content-Length to go by.
+    private static async Task<IFormCollection?> ReadFormAsync(HttpContext context)
+    {
+        var request = context.Request;
+        if (!request.HasFormContentType || request.ContentLength > MaxFormBytes)
         {
             return null;
         }
 
-        var form = await context.Request.ReadFormAsync(context.RequestAborted);
-        return form.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        var body = new MemoryStream();
+        var buffer = new byte[4096];
+        int read;
+        while ((read = await request.Body.ReadAsync(buffer, context.RequestAborted)) > 0)
+        {
+            if (body.Length + read > MaxFormBytes)
+            {
+                return null;
+            }
+
+            body.Write(buffer, 0, read);
+        }
+
+        if (body.Length == 0)
+        {
+            return null;
+        }
+
+        body.Position = 0;
+        request.Body = body;
+        try
+        {
+            return await request.ReadFormAsync(context.RequestAborted);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+            return null;
+        }
     }
 
     // The request again as a GET on SHIP, to come back to after signing in.
-    private static string ReturnUrl(Dictionary<string, StringValues> parameters, bool again)
+    private static string ReturnUrl(Dictionary<string, StringValues> parameters, string? demand)
     {
-        var kept = parameters.Where(pair => pair.Key != SignedInAgain)
+        var kept = parameters.Where(pair => !OidcReauthentication.IsParameter(pair.Key))
             .SelectMany(pair => pair.Value.Select(value => new KeyValuePair<string, string?>(pair.Key, value)))
-            .Concat(again ? [new KeyValuePair<string, string?>(SignedInAgain, "1")] : []);
+            .Concat(demand is null ? [] : [new KeyValuePair<string, string?>(OidcReauthentication.Parameter, demand)]);
         return OidcEndpoints.AuthorizePath + QueryString.Create(kept).Value;
     }
 
@@ -290,15 +376,16 @@ internal static partial class OidcSignInEndpoints
             """, "text/html; charset=utf-8");
     }
 
-    private static string? Subject(string idToken)
+    private static (string? Subject, string? Issuer) Claims(string idToken)
     {
         try
         {
-            return JsonNode.Parse(Base64Url.DecodeFromChars(idToken.Split('.')[1]))?["sub"]?.GetValue<string>();
+            var claims = JsonNode.Parse(Base64Url.DecodeFromChars(idToken.Split('.')[1]));
+            return (claims?["sub"]?.GetValue<string>(), claims?["iss"]?.GetValue<string>());
         }
         catch (Exception ex) when (ex is FormatException or JsonException or InvalidOperationException or IndexOutOfRangeException)
         {
-            return null;
+            return (null, null);
         }
     }
 

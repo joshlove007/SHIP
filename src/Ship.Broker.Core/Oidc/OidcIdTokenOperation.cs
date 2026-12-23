@@ -178,9 +178,11 @@ public sealed partial class OidcIdTokenOperation(
             }
         }
 
-        // Tickets keep whole seconds, so ages are compared in whole seconds too: max_age=0 is met by a sign-in this second.
+        // Tickets keep whole seconds, so ages are compared in whole seconds too. max_age=0 asks for a sign-in made for this
+        // request, which a ticket can't show (even one from this second): the portal signs the person in again and then asks
+        // with the time since.
         var nowSeconds = now.ToUnixTimeSeconds();
-        if (input.MaxAge is { } maxAge && (ticket.SignedInAt is not { } signedInAt || nowSeconds - signedInAt.ToUnixTimeSeconds() > maxAge))
+        if (input.MaxAge is { } maxAge && (maxAge == 0 || ticket.SignedInAt is not { } signedInAt || nowSeconds - signedInAt.ToUnixTimeSeconds() > maxAge))
         {
             return Refuse(request, OidcErrorCodes.LoginRequired, account, client.ClientId, "the sign-in is older than max_age");
         }

@@ -64,12 +64,20 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
   `openid`), `state`, `nonce` and `code_challenge` with `code_challenge_method=S256`, and optionally `prompt`, `max_age`,
   `acr_values` and `id_token_hint`. The broker checks the app, that the redirect URI is exactly one it registered, the
   scopes and the hint before anything else; until then nothing is ever sent to the redirect URI (a plain error page
-  instead). People who aren't signed in to SHIP sign in first and come back; `prompt=login`, a `max_age` that's run out or
-  an app that needs a second factor send them to sign in again once.
+  instead). People who aren't signed in to SHIP sign in first and come back; `prompt=login`, `max_age=0`, a `max_age`
+  that's run out or an app that needs a second factor send them to sign in again, once per request.
+- **Signing in again** must really happen. SHIP puts a data-protected demand for that one request in the return address
+  (`ship_reauth`), and only a sign-in finished with it marks its new session. An older session (even from the same
+  second), a made-up or edited parameter, or one borrowed from another request or browser gets `login_required`, never a
+  code. The new sign-in counts for that request however long its second step takes (up to 15 minutes), and once. So
+  reloading that address after the code was issued is `login_required` too.
+- **`prompt=consent` and `prompt=select_account`** are refused with `consent_required` and `account_selection_required`:
+  SHIP has no consent screen or account chooser yet.
 - **`prompt=none`** (renewal) follows the profile's rules in order: no or a bad `id_token_hint` is `invalid_request`, no
   SHIP session is `login_required`, someone else signed in to SHIP is `login_required`, a status that can't be read is
   `temporarily_unavailable` (never a "no"), a person who may no longer use the app (deleted, disabled, expired, locked out,
-  not in its groups) is `access_denied`, a sign-in older than `max_age` is `login_required`, and `acr_values=mfa` without
+  not in its groups) is `access_denied`, a sign-in older than `max_age` (any sign-in, for `max_age=0`) is
+  `login_required`, and `acr_values=mfa` without
   a second factor is `interaction_required`. Use top-level navigation for renewal, not a hidden iframe: `/oidc` is never
   framed, and its return page would be refused in an iframe. The suite profile does not require iframe-based renewal.
 - The broker signs the ID token while the person is at SHIP; the portal keeps it behind a code that works once, within
@@ -81,6 +89,9 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
   hash in constant time; only a request with a live code reaches it. A wrong redirect URI or verifier uses the code up.
   The answer has the ID token and an opaque access token for five minutes (for userinfo, which comes next). Codes and
   access tokens live in the portal's memory only, so a restart means signing in again; SHIP runs as one instance.
+- Both, like discovery, answer `404` while the provider is off, including when the broker's issuer isn't exactly
+  `Ship__Hosting__PublicUrl`, so the `iss` in the answer is always the ID token's. A form over 32 KiB is refused, whether
+  or not it says its length.
 
 ## The signing key
 
