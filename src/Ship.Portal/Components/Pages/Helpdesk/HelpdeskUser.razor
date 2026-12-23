@@ -654,12 +654,12 @@ else
                 }
 
                 return;
-            case HelpdeskAction.ClearQuestions when await Dialogs.ShowMessageBoxAsync("Clear their security questions?",
-                $"{card.Summary.DisplayName} will need to set up new ones in My profile.", yesText: "Clear them", cancelText: "Cancel") != true:
+            case HelpdeskAction.ClearQuestions when !await GuardedConfirmDialog.AskAsync(Dialogs, "Clear their security questions?",
+                $"{card.Summary.DisplayName} will need to set up new ones in My profile.", "Clear them", "helpdesk"):
                 return;
-            case HelpdeskAction.ResetAuthenticator when await Dialogs.ShowMessageBoxAsync("Reset their authenticator app?",
+            case HelpdeskAction.ResetAuthenticator when !await GuardedConfirmDialog.AskAsync(Dialogs, "Reset their authenticator app?",
                 $"{card.Summary.DisplayName}'s app and recovery codes stop working. They set up a new app in My profile, or while signing in if it's required.",
-                yesText: "Reset it", cancelText: "Cancel") != true:
+                "Reset it", "helpdesk"):
                 return;
         }
 

@@ -671,9 +671,9 @@ else
     // The picker can't save an empty selection, so unlinking every parent is its own action.
     private async Task RemoveParentsAsync(FamilyKid kid)
     {
-        if (_busy || await Dialogs.ShowMessageBoxAsync($"Remove {kid.DisplayName}'s parents?",
+        if (_busy || !await GuardedConfirmDialog.AskAsync(Dialogs, $"Remove {kid.DisplayName}'s parents?",
                 $"{string.Join(", ", kid.Parents)} won't be linked to {kid.DisplayName} anymore, so they can't manage this account from My family. The account isn't changed otherwise.",
-                yesText: "Remove", cancelText: "Cancel") != true || _busy || !await ConfirmStepUpAsync(await GetUserAsync()) || !await StillSetsPasswordsHereAsync() || _busy)
+                "Remove", "family") || _busy || !await ConfirmStepUpAsync(await GetUserAsync()) || !await StillSetsPasswordsHereAsync() || _busy)
         {
             return;
         }

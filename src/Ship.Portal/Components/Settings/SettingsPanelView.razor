@@ -194,9 +194,9 @@
             value = entered;
         }
 
-        if (action.Live && await Dialogs.ShowMessageBoxAsync($"{action.Label}?",
+        if (action.Live && !await GuardedConfirmDialog.AskAsync(Dialogs, $"{action.Label}?",
                 $"{action.Description ?? "This does the real thing."} It isn't a test and can't be undone.",
-                yesText: action.Label, cancelText: "Cancel") != true)
+                action.Label, "settings"))
         {
             return null;
         }

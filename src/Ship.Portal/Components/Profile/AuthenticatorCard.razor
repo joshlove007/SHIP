@@ -218,7 +218,7 @@
     private async Task NewCodesAsync()
     {
         if (!EnsureRecentSignIn() ||
-            await Dialogs.ShowMessageBoxAsync("Make new recovery codes?", "Your old recovery codes will stop working.", yesText: "Make new codes", cancelText: "Cancel") != true ||
+            !await GuardedConfirmDialog.AskAsync(Dialogs, "Make new recovery codes?", "Your old recovery codes will stop working.", "Make new codes", "recovery-codes") ||
             !await StepUp.ConfirmAsync(User, Embed, Dialogs, fresh: true))
         {
             return;
@@ -242,7 +242,7 @@
     private async Task RemoveAsync()
     {
         if (!EnsureRecentSignIn() ||
-            await Dialogs.ShowMessageBoxAsync("Remove your authenticator app?", "Signing in won't ask for a code any more, and your recovery codes stop working.", yesText: "Remove", cancelText: "Cancel") != true ||
+            !await GuardedConfirmDialog.AskAsync(Dialogs, "Remove your authenticator app?", "Signing in won't ask for a code any more, and your recovery codes stop working.", "Remove", "authenticator") ||
             !await StepUp.ConfirmAsync(User, Embed, Dialogs, fresh: true))
         {
             return;

@@ -25,7 +25,7 @@ public abstract partial class AdminPageBase
         }
 
         var (title, message, yes) = UserCommandPrompt(user.DisplayName, command);
-        return await Dialogs.ShowMessageBoxAsync(title, message, yesText: yes, cancelText: "Cancel") == true &&
+        return await Common.GuardedConfirmDialog.AskAsync(Dialogs, title, message, yes, "account") &&
                await ConfirmAgainAsync(stepUp: user.IsProtected);
     }
 

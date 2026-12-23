@@ -46,12 +46,12 @@ else
             }
             @if (user.SecurityQuestionsSet == true)
             {
-                <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Quiz"
+                <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Quiz"
                            Disabled="@(!CanAct || _busy)" OnClick="ClearQuestionsAsync">Clear security questions</MudButton>
             }
             @if (user.AuthenticatorSet == true || AuthenticatorLost(user))
             {
-                <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Autorenew"
+                <MudButton data-guard="authenticator" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Autorenew"
                            Disabled="@(!CanAct || _busy)" OnClick="ResetAuthenticatorAsync">Reset authenticator app</MudButton>
             }
             <LifecycleMenu Target="AsObject(user)" User="user" IsCritical="user.IsCritical" Disabled="_busy" OnChanged="ReloadAsync" />
@@ -242,7 +242,7 @@ else
                                 <MudText Typo="Typo.h6" HtmlTag="h2">SHIP sessions</MudText>
                                 @if (UserSessions.Count > 0)
                                 {
-                                    <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Logout"
+                                    <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Error" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Logout"
                                                Disabled="@(!CanAct || _busy)" OnClick="SignOutSessionsAsync">Sign out all sessions</MudButton>
                                 }
                             </div>
@@ -411,12 +411,12 @@ else
     private async Task SignOutSessionsAsync()
     {
         if (User is not { } user || !await EnsureRecentSignInAsync(required: user.Summary.IsProtected) ||
-            await Dialogs.ShowMessageBoxAsync(
+            !await GuardedConfirmDialog.AskAsync(Dialogs,
                 "Sign out all sessions?",
                 string.Equals(user.Summary.Sid, _ownSid, StringComparison.OrdinalIgnoreCase)
                     ? "You'll be signed out of SHIP on every device, this one too, and will need to sign in again. Your password doesn't change."
                     : $"{user.Summary.DisplayName} will be signed out of SHIP on every device and will need to sign in again. Their password doesn't change.",
-                yesText: "Sign out all sessions", cancelText: "Cancel") != true || !await ConfirmAgainAsync(stepUp: user.Summary.IsProtected))
+                "Sign out all sessions", "account") || !await ConfirmAgainAsync(stepUp: user.Summary.IsProtected))
         {
             return;
         }
@@ -581,10 +581,10 @@ else
     private async Task ClearQuestionsAsync()
     {
         if (User is not { } user || !await EnsureRecentSignInAsync(required: true) ||
-            await Dialogs.ShowMessageBoxAsync(
+            !await GuardedConfirmDialog.AskAsync(Dialogs,
                 "Clear security questions?",
                 $"{user.Summary.DisplayName}'s security answers will be deleted. They won't be able to reset a forgotten password with security questions until they set them up again in My profile.",
-                yesText: "Clear", cancelText: "Cancel") != true || !await ConfirmAgainAsync(stepUp: true))
+                "Clear", "account") || !await ConfirmAgainAsync(stepUp: true))
         {
             return;
         }
@@ -598,10 +598,10 @@ else
     private async Task ResetAuthenticatorAsync()
     {
         if (User is not { } user || !await EnsureRecentSignInAsync(required: true) ||
-            await Dialogs.ShowMessageBoxAsync(
+            !await GuardedConfirmDialog.AskAsync(Dialogs,
                 "Reset authenticator app?",
                 $"{user.Summary.DisplayName}'s authenticator app and recovery codes will be removed, for example after a lost phone. They set up a new one in My profile, or while signing in if your organization requires one.",
-                yesText: "Reset", cancelText: "Cancel") != true || !await ConfirmAgainAsync(stepUp: true))
+                "Reset", "authenticator") || !await ConfirmAgainAsync(stepUp: true))
         {
             return;
         }

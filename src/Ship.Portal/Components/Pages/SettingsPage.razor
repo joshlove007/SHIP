@@ -853,10 +853,10 @@
             return;
         }
 
-        if (await Dialogs.ShowMessageBoxAsync(
+        if (!await GuardedConfirmDialog.AskAsync(Dialogs,
                 $"Reset {details.Title} to defaults?",
                 "Everything written for this section in policy.json is removed, so every setting in it goes back to its default right away. Write-only settings such as passwords are kept. This can't be undone.",
-                yesText: "Reset", cancelText: "Cancel") != true ||
+                "Reset", "settings") ||
             !await StepUp.ConfirmAsync(_user, Embed, Dialogs) || !FramedWriteAllowed())
         {
             return;
