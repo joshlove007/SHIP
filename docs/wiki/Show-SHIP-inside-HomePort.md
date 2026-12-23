@@ -2,7 +2,7 @@
 
 SHIP can be a tab in a home portal. With **HomePort** (or any portal that speaks the [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock))
 it feels like one app: one top bar (the portal's), SHIP's sections in it, one Ctrl+K search, the portal's light or dark
-mode, deep links that survive a refresh, and a badge on the tab when a password expires soon. Other portals (Organizr,
+mode and accent color, deep links that survive a refresh, and a badge on the tab when a password expires soon. Other portals (Organizr,
 Homepage) can show SHIP in a frame too, with SHIP's own slim row of sections.
 
 It's off until you pair a portal.
@@ -26,7 +26,7 @@ It's off until you pair a portal.
 
    | Capability | What it does | What SHIP shares |
    |---|---|---|
-   | Theme | SHIP follows HomePort's light or dark mode | Nothing |
+   | Theme | SHIP follows HomePort's light or dark mode and its accent color (on that page only; SHIP's own settings stay) | Nothing |
    | Navigate | HomePort's address follows the SHIP page, and HomePort can open SHIP pages | Which page is open (address and title) |
    | Sections | SHIP's sections in HomePort's bar | The sections the signed-in person may use |
    | Badge | A note on the tab | "Your password expires in 3 days", "Set up your security questions" |
@@ -38,27 +38,67 @@ It's off until you pair a portal.
      covers SHIP's pages only.
    - **Also allow the admin console in HomePort:** the directory admin console and the helpdesk inside the tab. On by
      default. `Ship__Hosting__FrameScope=SelfService` on the container turns it off for every portal.
+   - **Also allow account and password pages in HomePort:** signing in, changing a password and the other pages that take
+     a password, inside the tab, so SHIP feels like part of HomePort. With the console allowed too, password resets for
+     others, new and copied users, kids' accounts and most Settings work in the tab as well. On by default only when
+     HomePort is on https and on SHIP's own site (for example `homepage.example.com` and `ship.example.com`); off for
+     anything else.
 4. Choose **Allow**. SHIP saves the pairing in its policy (Settings, Docking), records who did it (event 8001 on the DC and
    8021 in the portal's log), and sends you back to HomePort, which checks that SHIP really lets it frame SHIP before it
    creates the tab.
+
+If HomePort asks to connect again (for example after an update that asks for more), SHIP's page starts from what HomePort
+may do now: what it already had stays ticked, anything new starts unticked, and **Cancel** leaves the pairing as it was.
+HomePort may also list the browser features it lets SHIP's frame use (such as copying to the clipboard); SHIP shows them
+for information.
+
+You can change both choices later per portal in **Settings, Docking** (under Paired portals: **Allow the admin console**
+and **Account and password pages**). Turning the account and password pages on or off is recorded (events 8026 and 8027
+in the portal's log). Portals paired before this choice existed start with it off.
+
+If HomePort's admin chose to tell SHIP which directory account is signed in to HomePort, and that's someone other than
+the person signed in to SHIP in the tab (a shared computer, say), SHIP shows **You're signed in to SHIP as** that person
+with **Switch account** instead of their pages, sections and search. Switch account signs out of SHIP and goes to sign-in.
+It's only a hint: SHIP never signs anyone in from it, and sessions signed in before this update don't take part.
 
 To unpair, open **Settings, Docking** in SHIP and choose **Unpair** next to the portal. HomePort then says SHIP no longer
 allows being shown there.
 
 ## What stays in SHIP's own window
 
-Inside a frame you can't see SHIP's address, so a compromised portal could cover the frame with a look-alike. SHIP
-keeps everything that matters out of the frame:
+Inside a frame you can't see SHIP's address, so a compromised portal could cover the frame with a look-alike or steer a
+click. How much SHIP keeps out of the frame depends on the portal's **Account and password pages** choice.
 
-- **Passwords are never typed into the frame.** Sign-in (including Sign in with Microsoft and the authenticator code),
-  change password, forgotten password, setting a password from a helpdesk link and registration open in a small window at
-  SHIP's own address. When you finish there, the tab carries on by itself (or press **Finished? Reload**). So a password
-  box *inside* the portal is always a fake.
-- **Sensitive actions** open in SHIP's own tab even where the console is allowed: resetting someone else's password,
-  showing a LAPS password or a BitLocker key, Delegate control, creating, copying or importing users, kids' accounts,
-  Settings, the setup wizard and the "Wasn't me" link from a sign-in alert. Where the console page itself is allowed, setting a password for someone else (the
-  helpdesk, My family) says to open SHIP in a new tab instead of showing the password box.
-- **Pairing** itself is never framed.
+**Without it** (the default for portals on another site or on http, and for portals paired before it existed):
+
+- **Passwords are never typed into the frame.** Sign-in (including the authenticator code), change password, forgotten
+  password, setting a password from a helpdesk link and registration open in a small window at SHIP's own address. When
+  you finish there, the tab carries on by itself (or press **Finished? Reload**). So a password box *inside* that portal is
+  always a fake.
+- Resetting someone else's password, creating or copying users, kids' accounts and Settings open in SHIP's own tab.
+
+**With it**, SHIP is part of the portal: those pages and actions work in the tab, and SHIP drops its own "Open in a new
+tab" links and its app tiles (the portal is your launcher). **Sign out of SHIP** moves onto My profile. To make up for not
+seeing SHIP's address:
+
+- Each of those pages lets in only the portals allowed it (its own CSP), never every paired portal.
+- Buttons that change a password, an authenticator, recovery details, an account or Settings only take a click you made,
+  with the tab focused and the button in plain sight for at least half a second. Otherwise SHIP says **Click again to
+  confirm**. Firefox and Safari can't tell SHIP whether something covers the tab, so there each such click also asks for
+  a code from your authenticator app (or your current password if you have none).
+- Setting someone else's password in the tab only starts once HomePort has introduced itself to SHIP (its Dock welcome).
+  Until then, it opens in SHIP's own window.
+- Inside the tab, password resets for others, changes to protected accounts, removing your authenticator app and making
+  new recovery codes also ask for a code from your authenticator app, if you have one.
+- The portal's log names the portal each such change was made in (event 8028).
+
+**Never in a frame, whatever you allow:** pairing, the setup wizard, the "Wasn't me" link from a security email, Delegate
+control, importing users, BitLocker key search, showing a LAPS password or a BitLocker key, deleting, renaming or
+restoring objects, bulk changes, Sign in with Microsoft
+(Microsoft refuses frames anyway, so it stays a small window), and the Settings that decide who may do what: Docking,
+Directory admin (the admin group and allowed networks), Sign in with Microsoft, Authenticator app, Audit forwarding,
+General (the site and its home portal link), Notifications (the address emails link to), the broker or Direct LDAP
+connection, and Import from PWM.
 
 Passkeys (planned) would make sign-in phishing-resistant on top of this. Dock 1.1 keeps passkeys at the top level until a
 later revision covers them inside frames, so the iframe doesn't delegate them.
@@ -76,8 +116,10 @@ HomePort sets this up itself. For another portal, frame SHIP like this:
 - `allow-popups` and `allow-popups-to-escape-sandbox` are needed for the sign-in and password windows.
 - `allow-downloads` is for CSV exports, reports, the import template and recovery codes; `allow-modals` for printing
   recovery codes. SHIP's manifest asks for both (`embed.sandbox`).
-- `clipboard-write` is for the copy buttons (recovery codes, the authenticator key).
+- `clipboard-write` is for the copy buttons (recovery codes, the authenticator key, set-password links).
 - Never add `allow-top-navigation`.
+- Don't cover, fade, blur or transform the frame (or what holds it) while it's in use: browsers then report SHIP's buttons
+  as not visible, and sensitive ones keep asking to click again.
 
 ## Portals that don't speak Dock
 
@@ -92,3 +134,7 @@ instead of its top bar. Password pages still open in their own window.
 - **The tab asks to sign in every time.** The portal and SHIP aren't on the same parent domain.
 - **Nothing happens after signing in in the small window.** Press **Finished? Reload** in the tab. A browser that blocks
   popups opens a new tab instead, which works the same way.
+- **A button keeps saying "Click again to confirm".** Something covers or fades the tab, or it was only just shown. Wait a
+  moment and click again; if it never goes through, check that the portal doesn't put anything over SHIP's frame.
+- **Password pages still open in a small window.** The portal isn't allowed the account and password pages (Settings,
+  Docking), or the browser hasn't said yet which portal it is (Firefox waits for the portal's Dock welcome).

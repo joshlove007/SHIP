@@ -5,7 +5,11 @@ namespace Ship.Portal.Components.Layout;
 /// (<c>Sec-Fetch-Dest: iframe</c>), so it renders without SHIP's own top bar from the first byte.
 /// </summary>
 /// <param name="ConsoleAllowed">
-/// The frame was opened on an admin console or helpdesk page, which the browser only shows to hosts allowed the console
-/// (the CSP says so), so the console works in this frame. Otherwise console pages first check who the host is (frame.js).
+/// The page's CSP lets in only hosts allowed the console (an admin console or helpdesk page, or a page whose frame said it's
+/// in one of them), so the console works in this frame. Otherwise console pages first check who the host is (frame.js).
 /// </param>
-internal sealed record EmbedStart(bool Framed, bool ConsoleAllowed = false);
+/// <param name="AccountAllowed">The same for the account and password pages: only hosts allowed them can show this frame.</param>
+/// <param name="AccountConsoleAllowed">The same for hosts allowed both: pages that set someone else's password, and most of Settings.</param>
+/// <param name="HostOrigin">The one host that can show this frame, when the CSP names just one (for the audit trail).</param>
+internal sealed record EmbedStart(
+    bool Framed, bool ConsoleAllowed = false, bool AccountAllowed = false, bool AccountConsoleAllowed = false, string? HostOrigin = null);

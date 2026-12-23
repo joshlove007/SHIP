@@ -14,6 +14,9 @@
 @inject SessionActivity Activity
 @inject IDialogService Dialogs
 @inject ISnackbar Snackbar
+@inject BrandingStore Branding
+@inject SignInRedirect Redirect
+@inject FramedAuditor FramedAudit
 
 <ShipPageTitle Text="My profile" />
 
@@ -138,7 +141,7 @@ else
                     }
                     <div class="ship-form-actions">
                         <MudButton Variant="Variant.Text" OnClick="CancelEditing" Disabled="_saving">Cancel</MudButton>
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_saving">
+                        <MudButton data-guard="profile" Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_saving">
                             @if (_saving)
                             {
                                 <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
@@ -243,11 +246,30 @@ else
         <MudItem xs="12">
             <SessionsCard User="_user" />
         </MudItem>
+
+        @* Docked in a portal allowed the account pages (html[data-ship-docked]), SHIP has no chrome of its own, so signing out
+           of SHIP lives here instead of in the frame's footer. Opened directly, the app bar has it as always (and this isn't
+           rendered). *@
+        @if (Embed?.Framed == true)
+        {
+            <MudItem xs="12" Class="ship-docked-only">
+                <form method="post" action="/auth/signout" class="ship-inline-form">
+                    <AntiforgeryToken />
+                    <input type="hidden" name="@SignInRedirect.FormField" value="@Redirect.PageId" />
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Outlined" Color="Color.Default" StartIcon="@Icons.Material.Outlined.Logout">
+                        Sign out of @Branding.Current.SiteName
+                    </MudButton>
+                </form>
+            </MudItem>
+        }
     </MudGrid>
 }
 
 @code {
     private const string NotSet = "Not set";
+
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
@@ -589,9 +611,19 @@ else
                     {
                         // Show what's really in the directory now; the form keeps what the user typed.
                         await LoadProfileAsync();
+                        if (changes.TryGetValue(ProfileAttributes.RecoveryEmail, out var wanted) &&
+                            string.Equals(Profile?.RecoveryEmail ?? string.Empty, wanted ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+                        {
+                            FramedAudit.Record(Embed, _user, "changed their recovery email");
+                        }
                     }
 
                     return false;
+                }
+
+                if (changes.ContainsKey(ProfileAttributes.RecoveryEmail))
+                {
+                    FramedAudit.Record(Embed, _user, "changed their recovery email");
                 }
 
                 // From here the saved values are the current ones, so trying again only resends what's left.
@@ -659,6 +691,7 @@ else
             }
 
             _pendingEmail = null;
+            FramedAudit.Record(Embed, _user, "changed their recovery email");
             await LoadProfileAsync();
             Snackbar.Add("Your new recovery email was confirmed and saved.", Severity.Success);
         }

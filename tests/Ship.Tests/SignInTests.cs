@@ -395,7 +395,8 @@ public partial class SignInTests
         using var photo = await browser.GetAsync(new Uri("/me/photo", UriKind.Relative), ct);
 
         Assert.Contains("src=\"/me/photo\"", page, StringComparison.Ordinal);
-        Assert.True(page.Length < 40_000, $"page is {page.Length} characters");
+        // The photo alone would add over 53,000 characters.
+        Assert.True(page.Length < 45_000, $"page is {page.Length} characters");
         Assert.Equal("image/png", photo.Content.Headers.ContentType?.MediaType);
         Assert.Equal(40_000, (await photo.Content.ReadAsByteArrayAsync(ct)).Length);
         Assert.True(photo.Headers.CacheControl?.NoStore, "a shared URL must not be cached across users");

@@ -19,11 +19,14 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
     private const int Attempts = 3;
 
     /// <summary>The outcome: saved, or the broker's error code, or what Settings said was wrong.</summary>
-    public sealed record Outcome(bool Saved, string? ErrorCode = null, string? Problem = null);
+    /// <param name="Removed">For an unpairing: the host was there and is gone now (false when it wasn't paired any more).</param>
+    /// <param name="RemovedAccountPages">For an unpairing: what was removed had the account and password pages.</param>
+    public sealed record Outcome(bool Saved, string? ErrorCode = null, string? Problem = null, bool Removed = false, bool RemovedAccountPages = false);
 
     /// <summary>Adds the host (or replaces its earlier pairing) with exactly what the admin approved.</summary>
     public Task<Outcome> PairAsync(
-        ClaimsPrincipal user, DockPairingRequest request, IReadOnlyList<string> approved, bool directorySearch, bool allowConsole, CancellationToken cancellationToken)
+        ClaimsPrincipal user, DockPairingRequest request, IReadOnlyList<string> approved, bool directorySearch, bool allowConsole, bool accountPages,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(request);
@@ -34,6 +37,7 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
             ["Capabilities"] = new JsonArray([.. approved.Select(token => (JsonNode)JsonValue.Create(token))]),
             ["Search"] = directorySearch ? "PagesAndDirectory" : "Pages",
             ["AllowConsole"] = allowConsole,
+            ["AccountPages"] = accountPages,
             ["PairedAt"] = time.GetUtcNow().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
             ["PairedBy"] = user.Identity?.Name,
         };
@@ -46,9 +50,55 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
         }, cancellationToken);
     }
 
-    /// <summary>Removes the host; saved (with nothing to do) when it wasn't paired.</summary>
-    public Task<Outcome> UnpairAsync(ClaimsPrincipal user, string origin, CancellationToken cancellationToken) =>
-        ChangeAsync(user, list => list.RemoveAll(host => IsOrigin(host, origin)) > 0, cancellationToken);
+    /// <summary>What a paired host may do now, as stored in the policy.</summary>
+    public sealed record Approval(IReadOnlyList<string> Capabilities, bool DirectorySearch, bool AllowConsole, bool AccountPages);
+
+    /// <summary>
+    /// The host's current approval, read now (as the admin) for re-approval in place (Dock §10.9): Read is false when the
+    /// section can't be read, so the caller can't tell whether the host is paired; Approval is null when it isn't. Anything
+    /// but a JSON true is off, and only capabilities written as text count.
+    /// </summary>
+    public async Task<(bool Read, Approval? Approval)> CurrentAsync(ClaimsPrincipal user, string origin, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        var read = await settings.GetAsync(user, Section, cancellationToken);
+        if (read.Value?.Details.FirstOrDefault(section => section.Key == Section) is not { CanSave: true } section)
+        {
+            return (false, null);
+        }
+
+        if (Current(section).FirstOrDefault(host => IsOrigin(host, origin)) is not { } entry)
+        {
+            return (true, null);
+        }
+
+        static bool IsTrue(JsonNode? node) => node is JsonValue value && value.GetValueKind() == JsonValueKind.True;
+        IReadOnlyList<string> capabilities = Field(entry, "Capabilities") is JsonArray list
+            ? [.. list.OfType<JsonValue>().Where(value => value.GetValueKind() == JsonValueKind.String).Select(value => value.GetValue<string>())]
+            : [];
+        var search = Field(entry, "Search") is JsonValue scope && scope.TryGetValue<string>(out var text) &&
+                     string.Equals(text, "PagesAndDirectory", StringComparison.OrdinalIgnoreCase);
+        return (true, new Approval(capabilities, search, IsTrue(Field(entry, "AllowConsole")), IsTrue(Field(entry, "AccountPages"))));
+    }
+
+    /// <summary>
+    /// Removes the host; saved (with nothing to do) when it wasn't paired. Says what the saved attempt removed (a retry after
+    /// a conflict looks again), so the audit trail follows what really changed.
+    /// </summary>
+    public async Task<Outcome> UnpairAsync(ClaimsPrincipal user, string origin, CancellationToken cancellationToken)
+    {
+        var removed = false;
+        var accountPages = false;
+        var outcome = await ChangeAsync(user, list =>
+        {
+            var gone = list.Where(host => IsOrigin(host, origin)).ToList();
+            removed = gone.Count > 0;
+            accountPages = gone.Any(host => Field(host, "AccountPages") is JsonValue flag && flag.GetValueKind() == JsonValueKind.True);
+            list.RemoveAll(host => IsOrigin(host, origin));
+            return removed;
+        }, cancellationToken);
+        return outcome.Saved ? outcome with { Removed = removed, RemovedAccountPages = removed && accountPages } : outcome;
+    }
 
     private async Task<Outcome> ChangeAsync(ClaimsPrincipal user, Func<List<JsonObject>, bool> change, CancellationToken cancellationToken)
     {
@@ -100,6 +150,34 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
         section.Fields.FirstOrDefault(field => string.Equals(field.Key, HostsKey, StringComparison.OrdinalIgnoreCase))?.Value is { ValueKind: JsonValueKind.Array } value
             ? [.. value.EnumerateArray().Select(item => JsonNode.Parse(item.GetRawText()) as JsonObject).OfType<JsonObject>()]
             : [];
+
+    /// <summary>
+    /// The hosts whose "Account and password pages" changed between two copies of the section (an edit saved in Settings): each
+    /// origin with whether they're allowed now. A host added with them, or removed while it had them, counts too. Anything but
+    /// a JSON true is off.
+    /// </summary>
+    internal static IReadOnlyList<(string Origin, bool Allowed)> AccountPagesChanges(SettingsSection? before, SettingsSection after)
+    {
+        ArgumentNullException.ThrowIfNull(after);
+        static Dictionary<string, bool> Read(SettingsSection? section) =>
+            (section is null ? [] : Current(section))
+                .Select(host => (Origin: Field(host, "Origin") is JsonValue origin && origin.TryGetValue<string>(out var text) ? text : null,
+                                 Allowed: Field(host, "AccountPages") is JsonValue flag && flag.GetValueKind() == JsonValueKind.True))
+                .Where(host => host.Origin is not null)
+                .DistinctBy(host => host.Origin, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(host => host.Origin!, host => host.Allowed, StringComparer.OrdinalIgnoreCase);
+
+        var old = Read(before);
+        var now = Read(after);
+        return
+        [
+            .. now.Where(host => host.Value != old.GetValueOrDefault(host.Key)).Select(host => (host.Key, host.Value)),
+            .. old.Where(host => host.Value && !now.ContainsKey(host.Key)).Select(host => (host.Key, false)),
+        ];
+    }
+
+    private static JsonNode? Field(JsonObject host, string name) =>
+        host.FirstOrDefault(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
 
     private static bool IsOrigin(JsonObject host, string origin) =>
         host.FirstOrDefault(pair => string.Equals(pair.Key, "Origin", StringComparison.OrdinalIgnoreCase)).Value is JsonValue value &&

@@ -68,18 +68,21 @@ protocol (a Dock host, for example HomePort) can show SHIP as one of its tabs. T
 illustrative example based on SHIP's manifest live in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock); [dock/](dock/README.md)
 says which commit SHIP was built against.
 
-Of the additions in 1.1.0 and 1.2.0, SHIP doesn't yet offer surfaces, status reads, badges without a frame (§8.5), the
-framed-password exception, the manifest's `agent` field or the theme `accent` (SHIP keeps its own accent). Its manifest
-says `hostGate: "refused"`: SHIP is never docked through a host's own gate. Its approval page doesn't yet show the browser
-`permissions` a 1.1 host sends, and its docked layout (§2.8) hides SHIP's own bars and follows the host's light or dark
-mode but doesn't yet use a transparent background or compact spacing. One 1.2.0 rule is also still open: answering `result=denied` to a pairing request that carries `gated=1` (§10.3).
-HomePort doesn't send it for SHIP, whose manifest refuses gated docking. All of these are coming, and two app rules are still open: an approval page that starts from a paired host's current approval on
-re-approval (#340), and the "signed in as" notice for a host's `subject` hint (#341).
+Of the additions in 1.1.0 and 1.2.0, SHIP offers the framed-password exception (§12.2, per host: "Account and password
+pages"), shows the browser `permissions` a 1.1 host sends on its approval page, starts re-approval from a paired host's
+current approval (§10.9), and docks with a transparent background and compact spacing (§2.8). With `theme` granted it
+follows the host's `accent` on the page (validated, derived with SHIP's own contrast rules, never saved), and when the
+welcome's `subject` names someone other than the person signed in to SHIP, it shows "You're signed in to SHIP as" with
+"Switch account" instead of the page (A18; a hint only, and only for a session whose ticket carries the objectGUID). It
+doesn't yet offer surfaces, status reads, badges without a frame (§8.5) or the manifest's `agent` field; those are
+optional and coming. Its manifest says `hostGate: "refused"`: SHIP is never docked through a host's own gate. One 1.2.0
+rule is also still open: answering `result=denied` to a pairing request that carries `gated=1` (§10.3). HomePort doesn't
+send it for SHIP, whose manifest refuses gated docking.
 
 | Path | What it is | Signed in? |
 |---|---|---|
 | `/.well-known/dock-app.json` | SHIP's Dock manifest: static, public and the same for everyone (`application/json`, `Access-Control-Allow-Origin: *`, `Cache-Control: max-age=300`). It matches the illustrative [example-dock-app.json](https://github.com/joshlove007/OwnWaters-Dock/blob/main/example-dock-app.json) without the planned `surfaces`, `status`, `badges` and `agent` fields and capabilities, and apart from `version` and `name` (the site name set in Settings) | No |
-| `/connect/dock` | The pairing page a host opens top-level with the §10 parameters (`dock=1`, `host_origin`, `host_name`, `return_uri`, `state`, `capabilities`). A SHIP admin with a recent sign-in approves all or some capabilities; SHIP answers with a 303 to `return_uri` carrying `state`, `result` (`allowed`, `denied` or `error`) and the approved `capabilities`. Never framed | Yes, an admin |
+| `/connect/dock` | The pairing page a host opens top-level with the §10 parameters (`dock=1`, `host_origin`, `host_name`, `return_uri`, `state`, `capabilities`). A SHIP admin with a recent sign-in approves all or some capabilities; SHIP answers with a 303 to `return_uri` carrying `state`, `result` (`allowed`, `denied` or `error`) and the approved `capabilities`. For a host already paired the page starts from its current approval (§10.9): capabilities, directory search, the console and the account and password pages as stored, and anything newly asked for unticked; `denied` or `error` leave the pairing as it was. An optional `permissions` parameter (Dock 1.1) is shown to the admin as the features the frame will be allowed, and never sent back. Never framed | Yes, an admin |
 
 What a host may rely on besides the protocol itself:
 - **Paired hosts** are kept in the broker policy (`Dock` section), so pairing needs a SHIP admin and is audited. The CSP
@@ -87,15 +90,38 @@ What a host may rely on besides the protocol itself:
   origins may frame SHIP but get no Dock messages.
 - **Framed layout:** a page asked for as a frame (`Sec-Fetch-Dest: iframe`) by an allowed origin renders without SHIP's
   top bar. Until a host welcomes it (or without one), SHIP shows a slim row of its own sections.
-- **Never in a frame:** pages that take a password (sign-in and its steps, change, forgotten and set password,
-  registration) and pairing send `frame-ancestors 'none'` and `X-Frame-Options: DENY`. A frame asking for one gets a button
-  that opens it in a popup at SHIP's own address; the popup tells the frame on a `BroadcastChannel` when it's done.
+- **Pages that take a password** (sign-in and its steps, change, forgotten and set password, registration) list in their
+  `frame-ancestors` only the paired hosts an admin allowed "Account and password pages" (`AccountPages` in the `Dock`
+  section; `'none'` and `X-Frame-Options: DENY` when there are none). A frame asking for one gets the button page
+  (`/in-own-window`) unless the frame said which host it's in and that host is allowed them. For such a host SHIP's
+  frame.js loads the page itself at once (after the host's welcome, or from `location.ancestorOrigins`); any other host's
+  frame keeps the button, which opens the page in a popup at SHIP's own address and hears back on a `BroadcastChannel`.
+- **The host hint:** a framed page SHIP loads by itself (a link, a redirect after sign-in) sends the host it's in as the
+  `ship-frame-host` cookie (path `/`, `SameSite=Strict`). It's only read on the frame's own navigations
+  (`Sec-Fetch-Site: same-origin`), and when it names a host allowed that page, the page's `frame-ancestors` names that host
+  alone. It grants nothing by itself; a host never needs to set it.
+- **Never in a frame:** pairing and the `/auth` endpoints (Microsoft sign-in, sign-out) send `frame-ancestors 'none'`.
 - **The §10 check:** a request for `/` without credentials and without `Sec-Fetch-Dest` (a host's server, not a browser)
   is sent to `/in-own-window?page=%2Fsignin`, the frameable sign-in button page, so its `frame-ancestors` is the one to
   read. Browsers still go to `/signin`.
 - **Console:** the admin console and the helpdesk only for hosts allowed it at pairing, within `Ship__Hosting__FrameScope`.
-  Settings, the setup wizard, Delegate control, BitLocker key search, creating, copying or importing users, kids' accounts, the "Wasn't me" link page, resetting someone else's password and revealing
-  LAPS or BitLocker secrets always open in SHIP's own window.
+  For hosts allowed both the console and the account and password pages, also password resets for others, creating and
+  copying users, kids' accounts and the Settings sections that don't change trust. The setup wizard, Delegate control,
+  BitLocker key search, importing users, the "Wasn't me" link page, revealing LAPS or BitLocker secrets, deleting, renaming or restoring objects, bulk changes and the trust
+  Settings (Docking, Directory admin, Sign in with Microsoft, Authenticator app, Audit forwarding, General, Notifications,
+  the broker or Direct LDAP connection, Import from PWM) always open in SHIP's own window.
+- **Inside a frame** sensitive buttons only take a click a person made, with the frame focused and the button in plain
+  sight for at least 500 ms (IntersectionObserver v2 where the browser has it). A host must not cover, fade, filter or
+  transform SHIP's frame (or what holds it) while it's in use: the browser then reports the buttons as not visible and they
+  keep asking to click again. Without IntersectionObserver v2 (Firefox, Safari) every guarded click also asks for an
+  authenticator code, or the current password when the person has no authenticator app. Sensitive changes made in a frame
+  ask for an authenticator code when the person has one.
+- **The welcome decides (Dock 1.1 §12.2):** on pages several hosts may frame, setting someone else's password runs in the
+  frame only once a `dock:welcome` came from a host allowed both the console and the account and password pages, checked
+  against the pairings as they are now. Before that, or for any other host, SHIP opens it in its own window. Pages reached
+  by client-side navigation inside a frame show "Open in a new tab" when the frame's CSP didn't cover them.
+- **Docked chrome:** once a host allowed the account and password pages welcomes a page, SHIP drops its own ways out of
+  the dock ("Open in a new tab", its app tiles) and puts Sign out on My profile.
 - **Iframe:** the protocol's third-party sandbox set plus SHIP's `embed.sandbox` (`allow-downloads`, `allow-modals`), and
   `allow="clipboard-write"`. Dock 1.1 reserves `publickey-credentials-get` until a later revision defines passkeys in
   frames, so SHIP no longer asks for it.

@@ -4,6 +4,8 @@
 <!DOCTYPE html>
 <html lang="en" data-theme="@(_dark ? ThemePreference.Dark : ThemePreference.Light)" data-ship-embed="@(_framed ? "framed" : null)"
       data-ship-dock-hosts="@(_framed ? DockHostsJson : null)" data-ship-console-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.ConsoleOrigins) : null)"
+      data-ship-account-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.AccountOrigins) : null)"
+      data-ship-account-console-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.AccountConsoleOrigins) : null)"
       data-ship-app="@(_framed ? JsonSerializer.Serialize(new { id = DockEndpoints.AppId, name = Branding.Current.SiteName, version = DockEndpoints.AppVersion }) : null)">
 
 <head>
@@ -32,7 +34,8 @@
 @* In a frame, every link is a full page load (not Blazor's fetch), so each page is asked for as a frame again and renders
    without SHIP's top bar. *@
 <body data-enhance-nav="@(_framed ? "false" : null)">
-    <Routes @rendermode="PageRenderMode" DarkMode="_dark" ThemeChosen="_themeChosen" Framed="_framed" ConsoleAllowed="_consoleAllowed" />
+    <Routes @rendermode="PageRenderMode" DarkMode="_dark" ThemeChosen="_themeChosen" Framed="_framed" ConsoleAllowed="_frame.ConsoleAllowed"
+            AccountAllowed="_frame.AccountAllowed" AccountConsoleAllowed="_frame.AccountConsoleAllowed" HostOrigin="@_frame.HostOrigin" />
     <ReconnectModal />
     <script src="@Assets["_framework/blazor.web.js"]"></script>
     <script src="@Assets["_content/MudBlazor/MudBlazor.min.js"]"></script>
@@ -42,6 +45,7 @@
     {
         <script src="@Assets["js/dock-transport.js"]"></script>
         <script src="@Assets["js/dock-ship.js"]"></script>
+        <script src="@Assets["js/click-guard.js"]"></script>
     }
 </body>
 
@@ -54,7 +58,7 @@
     private bool _dark;
     private bool _themeChosen;
     private bool _framed;
-    private bool _consoleAllowed;
+    private FrameDecision _frame = new(string.Empty);
 
     // The paired hosts and what SHIP approved for each: dock-ship.js says hello to each with its own capabilities.
     private string DockHostsJson => JsonSerializer.Serialize(Hosts.Current.Select(host => new { origin = host.Origin, capabilities = host.Capabilities }));
@@ -66,10 +70,15 @@
         _dark = ThemePreference.IsDark(HttpContext.Request.Cookies);
         _themeChosen = ThemePreference.Chosen(HttpContext.Request.Cookies) is not null;
         _framed = DockEndpoints.IsFramed(HttpContext.Request, Ancestors);
-        _consoleAllowed = _framed && FramePaths.IsConsole(HttpContext.Request.Path.Value ?? "/") && Ancestors.ConsoleOrigins.Count > 0;
+        // What the CSP sent with this page lets in (SecurityHeaders decided it for this request); outside a frame, nothing.
+        if (_framed)
+        {
+            _frame = HttpContext.Items[typeof(FrameDecision)] as FrameDecision ?? Ancestors.DecideFor(HttpContext.Request);
+        }
+
         if (Ancestors.AllowsFraming && !HttpContext.Response.HasStarted)
         {
-            HttpContext.Response.Headers.Append("Vary", "Sec-Fetch-Dest");
+            HttpContext.Response.Headers.Append("Vary", "Sec-Fetch-Dest, Sec-Fetch-Site, Cookie");
         }
     }
 

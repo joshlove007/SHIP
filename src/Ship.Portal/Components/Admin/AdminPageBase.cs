@@ -32,11 +32,78 @@ public abstract partial class AdminPageBase : ComponentBase
     [CascadingParameter]
     private Layout.EmbedStart? Embed { get; set; }
 
+    /// <summary>Whether the page is in a home portal's frame, and what the browser guarantees about its host.</summary>
+    private protected Layout.EmbedStart? Frame => Embed;
+
+    /// <summary>The home portal this page is framed by, when known.</summary>
+    [Inject]
+    private protected Embedding.FrameHost FrameHost { get; set; } = default!;
+
+    [Inject]
+    private Embedding.FramedStepUp StepUp { get; set; } = default!;
+
+    [Inject]
+    private Embedding.FramedAuditor FramedAudit { get; set; } = default!;
+
     /// <summary>
-    /// For actions that only work in SHIP's own window (another person's password, LAPS and BitLocker secrets): in a frame,
-    /// says so and returns true, so the caller stops.
+    /// For actions that only work in SHIP's own window (LAPS and BitLocker secrets; deleting, renaming and restoring objects,
+    /// and bulk changes; and another person's password unless the host is allowed both the console and the account and
+    /// password pages): in a frame, says so and returns true, so the caller stops.
     /// </summary>
-    private protected Task<bool> RefuseInFrameAsync() => Common.OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation);
+    private protected Task<bool> RefuseInFrameAsync(bool passwordForOthers = false) =>
+        Common.OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation, FrameHost, passwordForOthers);
+
+    /// <summary>
+    /// Right before a password for someone else is sent (after any code was typed): whether this frame's host may still set
+    /// one (Dock 1.1 §12.2). When it may not, says so the usual way and returns false. Always true outside a frame.
+    /// </summary>
+    private protected async Task<bool> StillSetsPasswordsHereAsync() => !await RefuseInFrameAsync(passwordForOthers: true);
+
+    /// <summary>
+    /// Right before a change is sent, after its confirmation (which may have stayed open a while): inside a home portal's
+    /// frame, the step-up again when <paramref name="stepUp"/> (it passes at once within its window), and the host may still
+    /// show the console. False, after saying why, when the change mustn't go ahead. Always true outside a frame.
+    /// </summary>
+    private protected async Task<bool> ConfirmAgainAsync(bool stepUp)
+    {
+        if (Embed?.Framed != true)
+        {
+            return true;
+        }
+
+        if (stepUp && !await ConfirmStepUpAsync(await GetUserAsync()))
+        {
+            return false;
+        }
+
+        if (!FrameHost.StillConsole)
+        {
+            Snackbar.Add("This portal can't use SHIP's admin console any more. Open SHIP in its own window to do this.", Severity.Warning);
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Inside a home portal's frame, a code from the admin's authenticator app when the last one is too old (FramedStepUp).</summary>
+    private protected Task<bool> ConfirmStepUpAsync(ClaimsPrincipal user) => StepUp.ConfirmAsync(user, Embed, Dialogs);
+
+    /// <summary>The broker call, with event 8028 recorded as soon as it succeeds inside a home portal's frame (even if the page moved on).</summary>
+    private protected async Task<BrokerResult<T>> RecordedAsync<T>(Task<BrokerResult<T>> call, string action)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(call);
+        var result = await call;
+        if (result.Value is not null)
+        {
+            await RecordFramedAsync(action);
+        }
+
+        return result;
+    }
+
+    /// <summary>Records a sensitive change made inside a home portal's frame, with the host (event 8028); nothing outside one.</summary>
+    private protected async Task RecordFramedAsync(string action) => FramedAudit.Record(Embed, await GetUserAsync(), action);
 
     [Inject]
     private IJSRuntime JS { get; set; } = default!;
@@ -88,8 +155,14 @@ public abstract partial class AdminPageBase : ComponentBase
         }
     }
 
-    /// <summary>Asks for a fresh sign-in before starting something the broker would refuse with an older one. False when it can't go ahead now.</summary>
-    private protected Task<bool> EnsureRecentSignInAsync(bool required) => EnsureRecentSignInAsync(required ? Capabilities?.RecentSignInUntil : DateTimeOffset.MaxValue);
+    /// <summary>
+    /// Asks for a fresh sign-in before starting something the broker would refuse with an older one. False when it can't go
+    /// ahead now. Inside a home portal's frame, a change that needs one also needs a code from the admin's authenticator app,
+    /// when they have one (<see cref="Embedding.FramedStepUp"/>).
+    /// </summary>
+    private protected async Task<bool> EnsureRecentSignInAsync(bool required) =>
+        await EnsureRecentSignInAsync(required ? Capabilities?.RecentSignInUntil : DateTimeOffset.MaxValue) &&
+        (!required || await StepUp.ConfirmAsync(await GetUserAsync(), Embed, Dialogs));
 
     /// <summary>The same, for actions with their own recent sign-in limit (showing LAPS passwords and BitLocker keys): <paramref name="until"/> is when the session stops counting as recent.</summary>
     private protected async Task<bool> EnsureRecentSignInAsync(DateTimeOffset? until)
@@ -207,7 +280,8 @@ public abstract partial class AdminPageBase : ComponentBase
             { x => x.Explanation, "Choose the OU or container to move to. Anything protected from accidental deletion stays where it is until that's cleared on its page." },
             { x => x.Exclude, items.Where(item => AdminObjectUi.IsContainer(item.Kind)).Select(item => item.Id).ToHashSet() },
         }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
-        if (await dialog.Result is not { Canceled: false, Data: AdminObjectSummary destination })
+        if (await dialog.Result is not { Canceled: false, Data: AdminObjectSummary destination } ||
+            !await ConfirmAgainAsync(stepUp: items.Any(item => item.IsProtected || AdminObjectUi.IsContainer(item.Kind))))
         {
             return false;
         }
@@ -216,7 +290,8 @@ public abstract partial class AdminPageBase : ComponentBase
         var result = await Admin.MoveAsync(principal, ids, destination.Id, confirmSelf: false, CancellationToken.None);
         if (result.ErrorCode == AdminLifecycleErrorCodes.SelfMoveUnconfirmed)
         {
-            if (await Dialogs.ShowMessageBoxAsync("Move your own account?", result.ErrorMessage ?? "This includes your own account.", yesText: "Move it anyway", cancelText: "Cancel") != true)
+            if (!await GuardedConfirmDialog.AskAsync(Dialogs, "Move your own account?", result.ErrorMessage ?? "This includes your own account.", "Move it anyway", "admin") ||
+                !await ConfirmAgainAsync(stepUp: true))
             {
                 return false;
             }

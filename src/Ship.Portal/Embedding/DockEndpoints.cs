@@ -29,6 +29,9 @@ internal static partial class DockEndpoints
         builder.Services.AddSingleton<DockHosts>();
         builder.Services.AddSingleton(services => new FrameAncestors(hosting, services.GetRequiredService<DockHosts>()));
         builder.Services.AddScoped<DockPairing>();
+        builder.Services.AddScoped<FrameHost>();
+        builder.Services.AddScoped<FramedStepUp>();
+        builder.Services.AddScoped<FramedAuditor>();
         builder.Services.AddScoped<ISettingsPanel, DockSettingsPanel>();
     }
 
@@ -134,6 +137,7 @@ internal static partial class DockEndpoints
         [FromForm(Name = DockProtocol.Pairing.Capabilities)] string? capabilities,
         [FromForm(Name = DockRoutes.DecisionField)] string? decision,
         [FromForm(Name = DockRoutes.ConsoleField)] string? console,
+        [FromForm(Name = DockRoutes.AccountField)] string? accountField,
         [FromForm(Name = DockRoutes.DirectoryField)] string? directory,
         HttpContext context,
         AdminClient admin,
@@ -170,6 +174,7 @@ internal static partial class DockEndpoints
         IReadOnlyList<string> approved = [.. request.Capabilities.Where(ticked.Contains)];
         var directorySearch = directory == "on" && approved.Contains(DockProtocol.Capabilities.Search);
         var allowConsole = console == "on";
+        var accountPages = accountField == "on";
 
         // Asked of the broker now, never from a cache: an admin, signed in recently, from an allowed network. The page says
         // why when it isn't (and offers to sign in again when that's what's missing).
@@ -180,7 +185,7 @@ internal static partial class DockEndpoints
             return Results.LocalRedirect(request.PagePath);
         }
 
-        var outcome = await pairing.PairAsync(context.User, request, approved, directorySearch, allowConsole, context.RequestAborted);
+        var outcome = await pairing.PairAsync(context.User, request, approved, directorySearch, allowConsole, accountPages, context.RequestAborted);
         if (!outcome.Saved)
         {
             LogRefused(logger, request.Origin, account, outcome.Problem ?? outcome.ErrorCode ?? BrokerErrorCodes.BrokerError);
@@ -197,7 +202,7 @@ internal static partial class DockEndpoints
         }
 
         LogPaired(logger, account, request.Origin, request.DisplayName, approved.Count == 0 ? "none" : string.Join(' ', approved),
-            directorySearch ? "pages and directory" : "pages", allowConsole);
+            directorySearch ? "pages and directory" : "pages", allowConsole, accountPages);
         return SeeOther(request.ReturnWith(DockProtocol.Pairing.Allowed, approved));
     }
 
@@ -236,8 +241,16 @@ internal static partial class DockEndpoints
         }
     }
 
-    [LoggerMessage(EventId = 8021, Level = LogLevel.Information, Message = "{Admin} paired {Origin} ({Name}) as a Dock host: capabilities {Capabilities}, search covers {Search}, admin console {Console}.")]
-    private static partial void LogPaired(ILogger logger, string admin, string origin, string name, string capabilities, string search, bool console);
+    [LoggerMessage(EventId = 8021, Level = LogLevel.Information, Message = "{Admin} paired {Origin} ({Name}) as a Dock host: capabilities {Capabilities}, search covers {Search}, admin console {Console}, account and password pages {AccountPages}.")]
+    private static partial void LogPaired(ILogger logger, string admin, string origin, string name, string capabilities, string search, bool console, bool accountPages);
+
+    /// <summary>An admin let a paired Dock host show the account and password pages (in Settings, Docking).</summary>
+    [LoggerMessage(EventId = 8026, Level = LogLevel.Information, Message = "{Admin} allowed account and password pages in the Dock host {Origin}: sign-in and password pages can show inside it, and with the admin console allowed too, password resets for others and most Settings.")]
+    public static partial void LogAccountPagesAllowed(ILogger logger, string admin, string origin);
+
+    /// <summary>An admin stopped a Dock host showing the account and password pages (in Settings, Docking).</summary>
+    [LoggerMessage(EventId = 8027, Level = LogLevel.Information, Message = "{Admin} stopped account and password pages in the Dock host {Origin}: they open in SHIP's own window again.")]
+    public static partial void LogAccountPagesStopped(ILogger logger, string admin, string origin);
 
     /// <summary>An admin unpaired a Dock host in Settings.</summary>
     [LoggerMessage(EventId = 8022, Level = LogLevel.Information, Message = "{Admin} unpaired {Origin} as a Dock host: its Dock pairing and capabilities are removed.")]
