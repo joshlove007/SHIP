@@ -247,6 +247,7 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
     {
         var sid = new SecurityIdentifier(Bytes(entry, "objectSid") ?? throw new InvalidOperationException("Account has no objectSid."), 0).Value;
         var sam = Text(entry, "sAMAccountName") ?? throw new InvalidOperationException("Account has no sAMAccountName.");
+        var flags = UserAccountControl(entry);
         return new DirectoryAccount(
             sid,
             sam,
@@ -254,8 +255,11 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
             Text(entry, "displayName") ?? sam,
             entry.DistinguishedName,
             // Every account has userAccountControl: one that can't be read counts as disabled.
-            UserAccountControl(entry) is { } flags && (flags & AccountDisabled) == 0,
-            Bytes(entry, "objectGUID") is { Length: 16 } guid ? new Guid(guid) : null);
+            flags is { } known && (known & AccountDisabled) == 0,
+            Bytes(entry, "objectGUID") is { Length: 16 } guid ? new Guid(guid) : null)
+        {
+            StatusUnreadable = flags is null,
+        };
     }
 
     /// <summary>
