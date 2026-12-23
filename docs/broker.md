@@ -3547,7 +3547,7 @@ an object's history or activity doesn't name it as a target.
 | 8416 | Information | An admin was shown a new client secret, once |
 | 8420 | Information | The broker signed an ID token for an account to an app, with the key's `kid` |
 | 8421 | Warning | No ID token was signed for an account to an app, with why (no such app or no secret, the account expired or locked out, its password must be changed, not in its allowed groups, account state, membership or objectGUID unreadable, sign-in older than `max_age`, no second factor, the key can't be used) |
-| 8422 | Warning | Whether an account may use an app couldn't be read (a group in `AllowedGroups`), so nothing was signed |
+| 8422 | Warning | The account, its state or a group in `AllowedGroups` couldn't be read; nothing is signed, unless only a group couldn't be read and another allowed group confirmed the person |
 | 8423 | Warning | The token endpoint refused an app's client secret (never the secret) |
 | 8424 | Warning | A group in an app's `AllowedGroups` wasn't found, or more than one group has that name, so nothing was signed (`temporarily_unavailable`, never a definite no) unless another of its groups confirmed the person |
 | 8440 | Warning | (Portal) The signing keys couldn't be read from the broker, with why; the last key set read is served for at most an hour. Once per outage |
