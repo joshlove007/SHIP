@@ -23,6 +23,14 @@ public static class DockProtocol
 
     public const int ManifestVersion = 1;
 
+    /// <summary>The header a host's status read carries (§8.4), and its one value.</summary>
+    public const string RequestHeader = "Dock-Request";
+
+    public const string RequestHeaderValue = "1";
+
+    /// <summary>The <c>ids</c> value for the signed-in person's own status (§8.4).</summary>
+    public const string StatusSelf = "self";
+
     /// <summary>The capability tokens (§5).</summary>
     public static class Capabilities
     {
@@ -32,9 +40,10 @@ public static class DockProtocol
         public const string Badge = "badge";
         public const string Search = "search";
         public const string Shortcuts = "shortcuts";
+        public const string Status = "status";
 
-        /// <summary>All six, in the order the approval page lists them.</summary>
-        public static readonly IReadOnlyList<string> All = [Theme, Navigate, Sections, Badge, Search, Shortcuts];
+        /// <summary>All of them, in the order the approval page lists them.</summary>
+        public static readonly IReadOnlyList<string> All = [Theme, Navigate, Sections, Badge, Search, Shortcuts, Status];
     }
 
     /// <summary>Result kinds SHIP sends (§15).</summary>
@@ -120,5 +129,6 @@ public static class DockProtocol
         public const int MaxResults = 20;
         public const int MaxCapabilities = 16;
         public const int MaxMessageLength = 16 * 1024;
+        public const int MaxStatusIds = 100;
     }
 }

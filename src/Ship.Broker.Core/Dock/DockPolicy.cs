@@ -38,7 +38,7 @@ public sealed class DockHost : IValidatableObject
     public string? Name { get; set; }
 
     /// <summary>The Dock capabilities SHIP allows this portal: theme, navigate, sections, badge, search, shortcuts.</summary>
-    [Display(Name = "Capabilities", Description = "Any of theme, navigate, sections, badge, search and shortcuts. Anything not listed is ignored.", Order = 3)]
+    [Display(Name = "Capabilities", Description = "Any of theme, navigate, sections, badge, search, shortcuts and status. Anything not listed is ignored.", Order = 3)]
     [MaxLength(DockProtocol.Limits.MaxCapabilities)]
     public IReadOnlyList<string> Capabilities { get; set; } = [];
 

@@ -51,6 +51,9 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
       attribute editor without S4U are a follow-up)
 - [~] "Install the broker for me" over WinRM from the setup page (HTTPS first with certificate confirmation, HTTP with
       message encryption only when allowed; NTLM from .NET itself, no Kerberos libraries in the container)
+- [~] Dock status reads (Dock 1.2 §8.4): `GET /api/dock/v1/status` for paired hosts granted `status`; self for anyone,
+      others for admins and the helpdesk (within its rules) where the host may show the console; one batch LDAP search
+      as the person (S4U). Next: a label for `status` on the pairing page, and a live test of the batch search on the DC
 
 ## Next up (wave 4 candidates, best value first)
 
