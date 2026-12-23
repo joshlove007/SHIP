@@ -369,6 +369,7 @@ internal static class ShipAuthentication
         }
 
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+        Embedding.OpenInPortal.KeepNextLoad(context, returnUrl);
         await KnownBrowser.AfterSignInAsync(context, signIn, portalSessionId);
         return true;
     }

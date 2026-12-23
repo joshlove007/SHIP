@@ -72,7 +72,7 @@ public sealed class DockHost : IValidatableObject
     public bool AccountPages { get; set; }
 
     /// <summary>Opening a SHIP page in the browser goes to this portal's SHIP tab instead. At most one host has it. Default: off.</summary>
-    [Display(Name = "Always open SHIP inside this portal", Description = "Opening a SHIP page in a browser tab goes to SHIP's tab in this portal instead. Sign-in, password and Settings pages, links from emails and pages opened from the portal or from SHIP stay in SHIP. If the portal is down, add ?standalone=1 to a SHIP address to use SHIP by itself until you close the browser. Only one portal can have this on.", Order = 6)]
+    [Display(Name = "Always open SHIP inside this portal", Description = "Opening a SHIP page in a browser tab goes to SHIP's tab in this portal instead. Sign-in, password and Settings pages and pages opened from the portal or from SHIP stay in SHIP, and sign-in, password and security links from emails stay in SHIP. If the portal is down, add ?standalone=1 to a SHIP address to use SHIP by itself until you close the browser. Only one portal can have this on.", Order = 6)]
     public bool OpenInside { get; set; }
 
     /// <summary>SHIP's tab in the portal: a path on <see cref="Origin"/>, for <see cref="OpenInside"/>.</summary>

@@ -138,6 +138,33 @@ public sealed class EntraSignInPortalTests : IDisposable
     }
 
     [Fact]
+    public async Task Coming_back_from_Microsoft_stays_in_SHIP_though_SHIP_always_opens_inside_a_portal()
+    {
+        var policy = FakeEntra.Policy();
+        policy["Dock:Hosts:0:Origin"] = "https://homepage.example.com";
+        policy["Dock:Hosts:0:OpenInside"] = "true";
+        await using var portal = await StartAsync(policy);
+        await portal.Factory.Services.GetRequiredService<Ship.Portal.Embedding.DockHosts>().RefreshNowAsync();
+        using var browser = portal.CreateBrowser();
+        async Task<HttpResponseMessage> VisitAsync()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/me", UriKind.Relative));
+            request.Headers.Add("Sec-Fetch-Dest", "document");
+            request.Headers.Add("Sec-Fetch-Site", "cross-site");
+            return await browser.SendAsync(request, TestContext.Current.CancellationToken);
+        }
+
+        var authorize = await StartSignInAsync(browser, reauth: true);
+        using var callback = await CallbackAsync(browser, $"?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}");
+        using var back = await VisitAsync();
+        using var later = await VisitAsync();
+
+        Assert.Equal("/me", callback.Headers.Location?.OriginalString);
+        Assert.Equal(HttpStatusCode.OK, back.StatusCode);
+        Assert.StartsWith("https://homepage.example.com/tab/SHIP?at=", later.Headers.Location?.OriginalString, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_framed_Microsoft_sign_in_offers_a_manual_reload_when_the_popup_cannot_tell_the_frame()
     {
         var policy = FakeEntra.Policy();

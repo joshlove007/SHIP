@@ -23,7 +23,15 @@ internal static class OpenInPortal
     /// <summary>Set for a few seconds with each redirect: the same page asked for again straight away is served by SHIP.</summary>
     public const string RedirectedCookie = "ship-opened-inside";
 
+    /// <summary>
+    /// Set by a sign-in finished on SHIP: the next app page stays in SHIP. The way back from Microsoft has no SHIP Referer to
+    /// say the person is here.
+    /// </summary>
+    public const string SignedInCookie = "ship-signed-in-here";
+
     private static readonly TimeSpan LoopWindow = TimeSpan.FromSeconds(15);
+
+    private static readonly TimeSpan SignedInWindow = TimeSpan.FromMinutes(1);
 
     private const int MaxPageLength = 2048;
 
@@ -48,6 +56,14 @@ internal static class OpenInPortal
         {
             if (!IsTopLevelLoad(context.Request) || KeptStandalone(context) || !IsAppPage(context, out var page))
             {
+                await next(context);
+                return;
+            }
+
+            // Just signed in here: stay, this once.
+            if (context.Request.Cookies.ContainsKey(SignedInCookie))
+            {
+                context.Response.Cookies.Delete(SignedInCookie);
                 await next(context);
                 return;
             }
@@ -79,6 +95,21 @@ internal static class OpenInPortal
             // The empty fragment stops the browser carrying the page's own #fragment over to the portal's address.
             context.Response.Redirect($"{portal.Origin}{portal.Tab}?at={Uri.EscapeDataString(page)}#");
         });
+    }
+
+    /// <summary>Marks a completed sign-in so that the page it goes on to stays in SHIP (<see cref="SignedInCookie"/>).</summary>
+    public static void KeepNextLoad(HttpContext context, string returnUrl)
+    {
+        // Not when it's on the way elsewhere: to another app (/oidc), or a frame's popup or surface.
+        if (returnUrl.StartsWith("/oidc/", StringComparison.OrdinalIgnoreCase) ||
+            returnUrl.StartsWith("/auth/", StringComparison.OrdinalIgnoreCase) ||
+            returnUrl.StartsWith(DockRoutes.SurfacePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        context.Response.Cookies.Append(SignedInCookie, "1",
+            new CookieOptions { HttpOnly = true, SameSite = SameSiteMode.Lax, IsEssential = true, MaxAge = SignedInWindow });
     }
 
     /// <summary>

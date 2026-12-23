@@ -78,10 +78,13 @@ public class OpenInPortalTests
         }
 
         using var own = await LoadAsync(signedIn, "/me");
+        using var next = await LoadAsync(signedIn, "/me");
         // SHIP's service worker forwards a typed address with no destination, and calls it same-origin.
         using var worker = await LoadAsync(anonymous, "/me", destination: "empty", site: "same-origin");
 
-        Assert.True(GoesToPortal(own));
+        // The page right after signing in stays in SHIP, once.
+        Assert.False(GoesToPortal(own));
+        Assert.True(GoesToPortal(next));
         Assert.True(GoesToPortal(worker));
         Assert.Equal("no-store", worker.Headers.CacheControl?.ToString());
     }

@@ -81,8 +81,8 @@ refreshes the password card's status and expiry.
 
 ## Always open SHIP inside HomePort
 
-With this on, going to SHIP's own address (`https://ship.example.com/me`, a bookmark, a link in an email) opens that page
-inside HomePort, so the two act like one app. It's **off** until you turn it on: tick **Always open SHIP inside HomePort**
+With this on, going to SHIP's own address (`https://ship.example.com/me`, a bookmark, a link to such a page) opens that page
+inside HomePort, so the two act like one app. Sign-in, password and security links from emails stay in SHIP. It's **off** until you turn it on: tick **Always open SHIP inside HomePort**
 on the pairing page, or later in **Settings, Docking**, under Paired portals. Only one portal can have it on, and each
 change is recorded (events 8031 and 8032 in the portal's log).
 
@@ -103,6 +103,7 @@ when the portal may show the admin console). These stay at SHIP's own address:
 - any address carrying something besides a page's own tabs, searches and filters, such as a link with a token or code;
 - links followed from HomePort or from SHIP itself (**Open in a new tab**, **Manage in SHIP**, the small sign-in
   windows);
+- the page you land on right after signing in at SHIP's own address, Sign in with Microsoft included;
 - downloads, pictures, and anything that isn't a browser tab loading a page.
 
 Signed-out visitors go to HomePort too: it asks them to sign in as it normally does, then opens the page. If the same page

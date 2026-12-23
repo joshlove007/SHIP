@@ -2774,6 +2774,8 @@ It isn't done for:
 - a query with anything besides the app pages' own tabs, searches and filters, so no token, code, `state`,
   `ship_reauth` or link secret reaches the portal's address (`#` fragments aren't carried over either);
 - a load whose `Referer` is the portal or SHIP itself (links on either, the small windows SHIP's frame opens);
+- the first app page within a minute of signing in on SHIP (the one-use `ship-signed-in-here` cookie; the way back from
+  Microsoft has no SHIP `Referer`);
 - the same page asked for again within 15 seconds (the `ship-opened-inside` cookie), so the two can't loop;
 - after `?standalone=1`, for the rest of the browser session (the `ship-standalone` cookie; `?standalone=0` ends it).
 
