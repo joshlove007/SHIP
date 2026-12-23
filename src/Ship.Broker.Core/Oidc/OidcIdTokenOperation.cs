@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
@@ -30,6 +31,7 @@ public sealed partial class OidcIdTokenOperation(
     SessionTicketService tickets,
     IAccountDirectory people,
     IAdminDirectory directory,
+    IRecoveryDirectory groupLookup,
     IEntraDirectory accounts,
     TimeProvider time,
     ILogger<OidcIdTokenOperation> logger) : IBrokerOperation
@@ -237,6 +239,14 @@ public sealed partial class OidcIdTokenOperation(
                 {
                     return true;
                 }
+
+                // The membership check also says "no" for a group it can't find (missing, or a name two groups share), which is
+                // the app's settings and not this person: only a group that resolves to exactly one group makes it a "no".
+                if (await groupLookup.FindGroupSidAsync(group, cancellationToken) is null)
+                {
+                    LogGroupUnresolved(logger, group, account.SamAccountName);
+                    unknown = true;
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -259,6 +269,9 @@ public sealed partial class OidcIdTokenOperation(
 
     [LoggerMessage(EventId = 8421, Level = LogLevel.Warning, Message = "No ID token for {Account} to the app {Client}: {Reason}.")]
     private static partial void LogRefused(ILogger logger, string account, string client, string reason);
+
+    [LoggerMessage(EventId = 8424, Level = LogLevel.Warning, Message = "The group '{Group}' in an app's AllowedGroups wasn't found (or more than one group has that name), so whether {Account} may use the app is unknown and nothing was signed.")]
+    private static partial void LogGroupUnresolved(ILogger logger, string group, string account);
 
     [LoggerMessage(EventId = 8422, Level = LogLevel.Warning, Message = "Whether {Account} may use an app couldn't be read ({Subject}), so no ID token was signed.")]
     private static partial void LogMembershipUnknown(ILogger logger, Exception exception, string account, string subject);

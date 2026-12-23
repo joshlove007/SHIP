@@ -3549,6 +3549,7 @@ an object's history or activity doesn't name it as a target.
 | 8421 | Warning | No ID token was signed for an account to an app, with why (no such app or no secret, the account expired or locked out, its password must be changed, not in its allowed groups, account state, membership or objectGUID unreadable, sign-in older than `max_age`, no second factor, the key can't be used) |
 | 8422 | Warning | Whether an account may use an app couldn't be read (a group in `AllowedGroups`), so nothing was signed |
 | 8423 | Warning | The token endpoint refused an app's client secret (never the secret) |
+| 8424 | Warning | A group in an app's `AllowedGroups` wasn't found, or more than one group has that name, so nothing was signed (`temporarily_unavailable`, never a definite no) unless another of its groups confirmed the person |
 | 8440 | Warning | (Portal) The signing keys couldn't be read from the broker, with why; the last key set read is served for at most an hour. Once per outage |
 | 8441 | Warning | (Portal) Discovery and the key set answer 404, with why (`Ship__Hosting__PublicUrl` not set or not a valid issuer, or the broker's issuer differs from it). Once per reason |
 | **9000s** | | **People search** |
