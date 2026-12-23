@@ -1031,6 +1031,83 @@ public class DockPortalTests
         Assert.Empty(await UsersAsync(notAdmin));
     }
 
+    [Fact]
+    public async Task Helpdesk_batch_status_returns_only_the_in_scope_manageable_account_even_when_other_ids_are_readable()
+    {
+        var policy = new Dictionary<string, string?>
+        {
+            ["Admin:Group"] = FakeDirectory.AdminGroup,
+            ["Helpdesk:Enabled"] = "true",
+            ["Helpdesk:Groups:0"] = FakeDirectory.HelpdeskGroup,
+            ["Helpdesk:ScopeOus:0"] = "OU=Staff,DC=example,DC=test",
+            ["Dock:Hosts:0:Origin"] = Host,
+            ["Dock:Hosts:0:Capabilities:0"] = "status",
+            ["Dock:Hosts:1:Origin"] = Console,
+            ["Dock:Hosts:1:Capabilities:0"] = "status",
+            ["Dock:Hosts:1:AllowConsole"] = "true",
+        };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        var directory = portal.Directory;
+        var admin = directory.Add("1502", "alex.admin", "alex@personal.example");
+        var kim = directory.Add("1500", "kim.helpdesk", "kim@personal.example");
+        directory.GroupMembers[FakeDirectory.AdminGroup] = [admin.Sid];
+        directory.GroupMembers[FakeDirectory.HelpdeskGroup] = [kim.Sid, FakeDirectory.Josh.Sid];
+
+        directory.AddHelpdeskTarget(FakeDirectory.Ann, "ann@personal.example");
+        var bob = FakeDirectory.LockedBob with { DistinguishedName = "CN=Bob Locked,OU=Elsewhere,DC=example,DC=test" };
+        directory.UpdateAdminUser(bob.Summary.Id, _ => bob);
+        directory.AddHelpdeskTarget(bob, "bob@personal.example");
+        directory.AddHelpdeskTarget(FakeDirectory.ProtectedDana, "dana@personal.example");
+        directory.AddHelpdeskTarget(FakeDirectory.JoshAsTarget, FakeDirectory.JoshRecoveryEmail, groups: [FakeDirectory.DomainUsers, FakeDirectory.Helpdesk]);
+        // Reuse the fixture ID for an ordinary account whose membership can't be read.
+        var unreadable = FakeDirectory.Krbtgt with
+        {
+            Summary = FakeDirectory.Krbtgt.Summary with
+            {
+                Sid = "S-1-5-21-100-200-300-2004",
+                DisplayName = "Unreadable Membership",
+                SamAccountName = "unreadable.membership",
+                UserPrincipalName = "unreadable.membership@example.test",
+                Mail = "unreadable.membership@example.test",
+                Enabled = true,
+                IsProtected = false,
+            },
+            DistinguishedName = "CN=Unreadable Membership,OU=Staff,DC=example,DC=test",
+        };
+        directory.UpdateAdminUser(unreadable.Summary.Id, _ => unreadable);
+        directory.AddHelpdeskTarget(unreadable, "unreadable@personal.example");
+        directory.Recovery[unreadable.Summary.Sid] = ("unreadable@personal.example", 0, null);
+
+        using var adminBrowser = portal.CreateBrowser();
+        using var adminSignIn = await PortalWithBroker.PostSignInAsync(adminBrowser, admin.SamAccountName, FakeDirectory.Password);
+        using var helpdeskBrowser = portal.CreateBrowser();
+        using var helpdeskSignIn = await PortalWithBroker.PostSignInAsync(helpdeskBrowser, kim.SamAccountName, FakeDirectory.Password);
+        Assert.Equal(HttpStatusCode.Redirect, adminSignIn.StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, helpdeskSignIn.StatusCode);
+        var ann = FakeDirectory.Ann.Summary.Id;
+        var dana = FakeDirectory.ProtectedDana.Summary.Id;
+        var josh = FakeDirectory.JoshAsTarget.Summary.Id;
+        var query = $"ids={unreadable.Summary.Id:D},{ann:D},{dana:D},{bob.Summary.Id:D},{josh:D},{Guid.NewGuid():D}";
+
+        // The same IDs are readable to an admin, including the two whose protection is known or can't be checked.
+        using var adminResponse = await StatusAsync(adminBrowser, Console, query);
+        var adminUsers = await UsersAsync(adminResponse);
+        Assert.Equal(new[] { ann, bob.Summary.Id, dana, unreadable.Summary.Id, josh }.Select(id => id.ToString("D")).Order(StringComparer.Ordinal),
+            adminUsers.Select(user => user!["id"]!.GetValue<string>()).Order(StringComparer.Ordinal));
+        Assert.True(adminUsers.Single(user => user!["id"]!.GetValue<string>() == bob.Summary.Id.ToString("D"))!["locked"]!.GetValue<bool>());
+        Assert.True(adminUsers.Single(user => user!["id"]!.GetValue<string>() == dana.ToString("D"))!["protected"]!.GetValue<bool>());
+        Assert.True(adminUsers.Single(user => user!["id"]!.GetValue<string>() == unreadable.Summary.Id.ToString("D"))!["protected"]!.GetValue<bool>());
+
+        using var helpdeskResponse = await StatusAsync(helpdeskBrowser, Console, query);
+        var allowed = Assert.Single(await UsersAsync(helpdeskResponse))!.AsObject();
+        Assert.Equal(ann.ToString("D"), allowed["id"]!.GetValue<string>());
+        Assert.False(allowed["locked"]!.GetValue<bool>());
+        Assert.False(allowed["protected"]!.GetValue<bool>());
+
+        using var noConsole = await StatusAsync(helpdeskBrowser, Host, query);
+        Assert.Empty(await UsersAsync(noConsole));
+    }
+
     [Theory]
     [InlineData(100, HttpStatusCode.OK)]
     [InlineData(101, HttpStatusCode.BadRequest)]
