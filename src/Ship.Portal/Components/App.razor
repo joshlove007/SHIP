@@ -8,6 +8,7 @@
       data-ship-account-console-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.AccountConsoleOrigins) : null)"
       data-ship-full-app-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.FullAppOrigins) : null)"
       data-ship-surface="@(_framed ? _surface : null)"
+      data-ship-silent="@(_framed ? HttpContext.Items[EntraSignInEndpoints.SilentOfferItem] as string : null)"
       data-ship-surface-signin="@(_framed && _surfaceSignIn ? "1" : null)"
       data-ship-app="@(_framed ? JsonSerializer.Serialize(new { id = DockEndpoints.AppId, name = Branding.Current.SiteName, version = DockEndpoints.AppVersion }) : null)">
 

@@ -36,7 +36,7 @@ public class DockScriptTests
           close() { channels.splice(channels.indexOf(this), 1); }
         }
 
-        const makePage = ({ framed = true, dataset = {}, search = '', hash = '', pathname = '/me', bar = {}, elements = {}, opener = null, top = null, session = {} }) => {
+        const makePage = ({ framed = true, dataset = {}, search = '', hash = '', pathname = '/me', bar = {}, elements = {}, opener = null, top = null, session = {}, keepsCookies = true }) => {
           const listeners = {};
           const docListeners = {};
           const posted = [];
@@ -57,6 +57,9 @@ public class DockScriptTests
             body: { children: [], append(...nodes) { this.children.push(...nodes); } },
             createElement: (tag) => ({ tag, children: [], append(...nodes) { this.children.push(...nodes); } }),
           };
+          if (!keepsCookies) {
+            Object.defineProperty(document, 'cookie', { get: () => '', set: () => {} });
+          }
           const window = {
             name: '', closed: false, opened: [], blazor: [],
             addEventListener: (type, handler) => { (listeners[type] ||= []).push(handler); },
@@ -121,6 +124,53 @@ public class DockScriptTests
             assert.strictEqual(ofType(page, 'dock:hello').length, 4, 'no more hellos after welcome');
             assert.ok(page.posted.every((message) => message.origin !== '*'));
             assert.strictEqual(page.document.documentElement.dataset.shipHost, '1', 'the slim row hides');
+            """);
+    }
+
+    [Fact]
+    public void A_silent_sign_in_runs_in_a_hidden_frame_and_only_a_sign_in_moves_the_page()
+    {
+        RunInNode(Page + """
+            const silent = (extra = {}) => makePage(Object.assign({ pathname: '/dock/surface/account-profile',
+              dataset: { shipSilent: '/auth/entra/silent?returnUrl=%2Fme', shipAccountOrigins: '["https://homepage.example.com"]',
+                shipDockHosts: hosts, shipApp: '{}' }, bar: { shipSignedIn: 'false' } }, extra));
+            const answer = (page, result) => {
+              const frame = page.document.body.children[0];
+              frame.contentDocument = { documentElement: { dataset: result === undefined ? {} : { shipSilentResult: result } } };
+              frame.onload();
+            };
+
+            const page = silent();
+            const frame = page.document.body.children[0];
+            assert.strictEqual(frame.tag, 'iframe');
+            assert.strictEqual(frame.hidden, true);
+            assert.strictEqual(frame.src, '/auth/entra/silent?returnUrl=%2Fme');
+            answer(page, undefined);
+            answer(page, '');
+            answer(page, 'https://evil.example.com/');
+            Object.defineProperty(frame, 'contentDocument', { configurable: true, get: () => { throw new Error('cross-origin'); } });
+            frame.onload();
+            assert.strictEqual(page.location.replaced, undefined, 'the page stays as it is');
+            delete frame.contentDocument;
+            answer(page, '/signin/code');
+            assert.strictEqual(page.location.replaced, undefined, 'a code is only asked for in a host known to allow it');
+            tick(0);
+            page.send(welcome(['theme']));
+            answer(page, '/signin/code');
+            assert.strictEqual(page.location.replaced, '/signin/code');
+
+            const other = silent();
+            answer(other, '/me');
+            assert.strictEqual(other.location.replaced, '/me');
+
+            assert.strictEqual(silent({ keepsCookies: false }).document.body.children.length, 0, 'a portal on another site keeps cookies out');
+            assert.strictEqual(silent({ session: { 'ship-silent-started': '0' } }).document.body.children.length, 1);
+            now = 100000;
+            assert.strictEqual(silent({ session: { 'ship-silent-started': '99000' } }).document.body.children.length, 0, 'another surface is at it');
+
+            const waiting = silent({ session: { 'ship-silent-started': '99000' }, dataset: { shipSurface: 'account.security' } });
+            new BroadcastChannel('ship-dock-auth').postMessage({ ship: 'silent-done' });
+            assert.strictEqual(waiting.location.reloaded, 1, 'the other surface shows the person too');
             """);
     }
 

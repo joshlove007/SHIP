@@ -13,7 +13,7 @@ public sealed class EntraSettingsOperation(IOptionsMonitor<EntraSignInPolicy> po
     {
         var settings = policy.CurrentValue;
         var result = settings.IsAvailable
-            ? new EntraSignInSettings(true, settings.NormalizedTenantId, settings.NormalizedClientId)
+            ? new EntraSignInSettings(true, settings.NormalizedTenantId, settings.NormalizedClientId, settings.SignInAutomatically)
             : new EntraSignInSettings(false, null, null);
         return Task.FromResult(BrokerResponse.Ok(request.Id, result));
     }

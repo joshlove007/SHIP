@@ -185,6 +185,48 @@ An Entra sign-in never logs on to AD with a password, so the broker checks what 
 Logon hours and "log on to" workstation restrictions aren't checked: they apply to Windows logons, which an Entra sign-in
 isn't. Use Conditional Access for the equivalent at Microsoft's end.
 
+## Signing in automatically
+
+Turn on **Sign people in automatically** (Settings › Sign in with Microsoft, or `SignInAutomatically` in the broker policy;
+off by default) and someone who is already signed in at Microsoft doesn't see SHIP's sign-in page. Before showing it (or a
+surface's "Sign in to SHIP"), the portal sends the browser to Microsoft with `prompt=none`, which signs in without showing
+anything or says no:
+
+- **Yes:** the person lands on the page they asked for. Everything above applies unchanged (matching, `AllowedGroups`,
+  `RequireMfa`, SHIP's authenticator code if they'd be asked for one). The sign-in time is Microsoft's `auth_time`, so it
+  never counts as a fresh sign-in for protected actions or an app's `max_age` unless Microsoft says so.
+- **No** (`login_required`, `interaction_required`, `consent_required`, `account_selection_required`, a refused account, or
+  anything else): the usual sign-in page, without an error.
+
+It doesn't try:
+
+- more than **once per browser session**, until someone signs in;
+- after **signing out** of SHIP (the account pages, "Switch account", an app's sign-out through `/oidc/logout`, a
+  "Wasn't me" link) or after someone ends the session (another device, an admin, a password reset), until they sign in by
+  clicking. Sessions that just time out are tried again. SHIP remembers a session ended from elsewhere until the portal
+  restarts;
+- when the sign-in page says why it asks (a session that ended, an error, signing in again for a protected action or an
+  app's `prompt=login` or `max_age=0`), or for an open page whose session just ended;
+- for anything but a page load: scripts, API calls, health checks, files and prefetches don't.
+
+To use another account, sign out: the page then waits for a click.
+
+**Inside a home portal.** A framed sign-in page or surface shows its button as usual while a hidden frame on it asks
+Microsoft. It needs the portal and SHIP on the same site (as signing in inside the frame does anyway) and a browser that
+sends Microsoft's cookies to a frame:
+
+| Browser | A tab of its own | Inside the portal's frame |
+|---|---|---|
+| Edge, Chrome | Works | Works unless third-party cookies are blocked (for example Incognito) |
+| Firefox | Works | No (Total Cookie Protection keeps Microsoft's cookies out): the button stays |
+| Safari | Works, subject to its tracking prevention | No: the button stays |
+
+The frame column is what the browsers' cookie rules say; SHIP's tests can't run real browsers against Microsoft. In a
+portal that isn't allowed the account and password pages, a second step (an authenticator code) waits for a click too.
+
+While the setting is on, a framed sign-in page or surface adds `frame-src 'self' https://login.microsoftonline.com` to
+its Content-Security-Policy, and the last page of the hidden frame may be framed by the same hosts as SHIP.
+
 ## Recent sign-ins and admin actions
 
 The admin console asks for a fresh sign-in before password resets and changes to protected accounts. When an admin signs in

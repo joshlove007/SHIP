@@ -39,7 +39,8 @@ public static class EntraErrorCodes
 /// <summary>Whether Entra sign-in is offered, and the app registration the portal should send people to.</summary>
 /// <param name="TenantId">The directory (tenant) ID; null when disabled.</param>
 /// <param name="ClientId">The application (client) ID of the app registration; null when disabled.</param>
-public sealed record EntraSignInSettings(bool Enabled, string? TenantId, string? ClientId);
+/// <param name="Silent">Try Microsoft without asking before showing a sign-in page (false from an older broker).</param>
+public sealed record EntraSignInSettings(bool Enabled, string? TenantId, string? ClientId, bool Silent = false);
 
 /// <summary>
 /// Payload of <see cref="EntraOperations.SignIn"/>: the raw ID token from Microsoft's token endpoint, the nonce the portal

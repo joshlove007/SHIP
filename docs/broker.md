@@ -2835,6 +2835,7 @@ registration in your tenant; [entra.md](entra.md) walks through it.
 | Setting | Default | Meaning |
 |---|---|---|
 | `Enabled` | `false` | Turns Entra sign-in on. It also needs `TenantId` and `ClientId` |
+| `SignInAutomatically` | `false` | Tries Microsoft without asking (`prompt=none`) before the portal shows a sign-in page or prompt, so someone already signed in at Microsoft goes straight in. See [entra.md](entra.md#signing-in-automatically) |
 | `TenantId` | none | The directory (tenant) ID, a GUID. Only tokens issued by this tenant are accepted |
 | `ClientId` | none | The application (client) ID of SHIP's app registration, a GUID. Only tokens issued to this app are accepted |
 | `AccountMatching` | `OnPremisesSid` | How a token is tied to an AD account: `OnPremisesSid` (the synced objectSid in the `onprem_sid` claim), `OnPremisesSidOrUserPrincipalName` (the SID when the token has one, else the `upn` claim), or `UserPrincipalName` (the `upn` claim matched exactly to `userPrincipalName`; never `preferred_username`). **Matching by name lets a cloud-only Entra user with the same UPN as an unsynced AD account sign in as it**; it needs `AllowedGroups` and never reaches protected or SHIP admin accounts. See [entra.md](entra.md#how-accounts-are-matched) |

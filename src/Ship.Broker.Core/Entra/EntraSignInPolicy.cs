@@ -34,6 +34,12 @@ public sealed class EntraSignInPolicy : IValidatableObject
     public bool Enabled { get; set; }
 
     /// <summary>
+    /// Has SHIP try Microsoft without asking (<c>prompt=none</c>) before it shows a sign-in page or prompt. Default: off.
+    /// </summary>
+    [Display(Name = "Sign people in automatically", Description = "When someone is already signed in to Microsoft in their browser, sign them in to SHIP without the sign-in page. Otherwise they see the sign-in page as usual. Not after they sign out of SHIP.", GroupName = "General", Order = 2)]
+    public bool SignInAutomatically { get; set; }
+
+    /// <summary>
     /// The directory (tenant) ID of your Entra tenant, a GUID. Only tokens issued by this tenant are accepted. Default: none
     /// (Entra sign-in stays off until it's set).
     /// </summary>

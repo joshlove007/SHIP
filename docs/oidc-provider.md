@@ -64,7 +64,9 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
   `acr_values` and `id_token_hint`. The broker checks the app, that the redirect URI is exactly one it registered, the
   scopes and the hint before anything else; until then nothing is ever sent to the redirect URI (a plain error page
   instead). People who aren't signed in to SHIP sign in first and come back; `prompt=login`, `max_age=0`, a `max_age`
-  that's run out or an app that needs a second factor send them to sign in again, once per request.
+  that's run out or an app that needs a second factor send them to sign in again, once per request. With SHIP's
+  [Sign people in automatically](entra.md#signing-in-automatically) on, the first sign-in may be made by Microsoft without
+  a click; signing in again never is, and `prompt=none` still answers `login_required` without a SHIP session.
 - **A form POST** from the app's site arrives without SHIP's session cookie (`SameSite=Lax`), so SHIP checks it, refuses
   what it would refuse, and otherwise goes on to the same request as a GET of its own, with every parameter, before it
   looks for a session. That GET must fit an 8,000-character address: a longer request is `invalid_request`.

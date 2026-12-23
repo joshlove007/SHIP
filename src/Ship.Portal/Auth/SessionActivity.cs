@@ -46,6 +46,7 @@ internal sealed partial class SessionActivity
     private readonly Lock _gate = new();
     private readonly Dictionary<string, SessionRecord> _sessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> _endedAt = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _signedOut = new(StringComparer.Ordinal);
     private DateTimeOffset _everythingEndedAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastSave;
     private bool _unsaved;
@@ -223,6 +224,34 @@ internal sealed partial class SessionActivity
         }
     }
 
+    /// <summary>
+    /// Whether someone ended this session (signed out, a password reset, an admin), rather than it going idle or expiring.
+    /// Remembered until the portal restarts.
+    /// </summary>
+    public bool WasSignedOut(string? portalSessionId)
+    {
+        if (string.IsNullOrEmpty(portalSessionId))
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            return _signedOut.Contains(IdOf(portalSessionId));
+        }
+    }
+
+    // Under the lock. Only a convenience hangs on it (silent sign-in), so starting over when full is fine.
+    private void RememberSignedOut(string id)
+    {
+        if (_signedOut.Count >= MaxEndedMarks)
+        {
+            _signedOut.Clear();
+        }
+
+        _signedOut.Add(id);
+    }
+
     /// <summary>Ends this browser's session (signing out, or the broker rejecting its ticket).</summary>
     /// <param name="fromPage">
     /// For Sign out, the <see cref="SignInRedirect.PageId"/> of the open page whose button it was, when the form sent one.
@@ -298,6 +327,7 @@ internal sealed partial class SessionActivity
             {
                 _sessions.Remove(session.Id);
                 ended.Add(session.Id);
+                RememberSignedOut(session.Id);
             }
 
             // Sign-ins to the account that are still under way can't finish now, even with nothing to end yet.
@@ -318,6 +348,7 @@ internal sealed partial class SessionActivity
                 return false;
             }
 
+            RememberSignedOut(id);
             Save(_timeProvider.GetUtcNow(), removed: true);
         }
 

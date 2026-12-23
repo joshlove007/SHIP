@@ -312,13 +312,78 @@
   };
 
   // A page offering SHIP's own window stays hidden (dock-hint.js) only until it's clear this frame won't load the page
-  // itself: no such offer, a reload under way, or a host known and not allowed it.
+  // itself: no such offer, a reload under way (true), or a host known and not allowed it.
   const checkFrame = () => {
     const notice = document.querySelector('[data-ship-frame-check]');
     const reloading = !!notice && reloadFor(notice.dataset.shipFrameCheck, localPath(notice.dataset.shipFramePage) || `${location.pathname}${location.search}`);
     if (!reloading && (!notice || knownHost())) {
       delete root.dataset.shipFrameDeciding;
     }
+
+    return reloading;
+  };
+
+  // "Sign people in automatically" (data-ship-silent, on a framed sign-in page or surface with nobody signed in): a hidden
+  // frame asks Microsoft without showing anything. Only a sign-in moves this page on; when Microsoft needs the person, or
+  // the browser keeps cookies out of this frame, the page stays as it is, with its button.
+  const SILENT_DONE = 'silent-done';
+  const SILENT_STARTED = 'ship-silent-started';
+  let silentDone = false;
+
+  // Whether this frame keeps SameSite=Lax cookies, as SHIP's sign-in needs (not on a portal on another site).
+  const laxCookiesKept = () => {
+    const probe = 'ship-silent-probe';
+    const secure = location.protocol === 'https:' ? '; Secure' : '';
+    try {
+      document.cookie = `${probe}=1; Path=/; SameSite=Lax${secure}`;
+      const kept = document.cookie.split(';').some((part) => part.trim() === `${probe}=1`);
+      document.cookie = `${probe}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
+      return kept;
+    } catch {
+      return false;
+    }
+  };
+
+  const signInSilently = () => {
+    const path = localPath(root.dataset.shipSilent);
+    const store = memory();
+    // One at a time: two surfaces on one portal page would otherwise overwrite each other's flow.
+    const last = store ? Number(store.getItem(SILENT_STARTED)) : 0;
+    if (!path || (last && Date.now() - last < 60000) || !laxCookiesKept()) {
+      return;
+    }
+
+    store && store.setItem(SILENT_STARTED, String(Date.now()));
+    const frame = document.createElement('iframe');
+    frame.hidden = true;
+    frame.onload = () => {
+      let next;
+      try {
+        next = frame.contentDocument.documentElement.dataset.shipSilentResult;
+      } catch {
+        // Not SHIP's page (Microsoft's, or an error): nothing to do.
+        return;
+      }
+
+      const target = next ? localPath(next) : null;
+      // A second step takes a code, which only a frame in a host allowed the password pages may ask for.
+      if (!target || (under(target.split('?')[0], '/signin') && !accountOrigins.includes(knownHost()))) {
+        return;
+      }
+
+      silentDone = true;
+      try {
+        const channel = new BroadcastChannel(AUTH_CHANNEL);
+        channel.postMessage({ ship: SILENT_DONE });
+        channel.close();
+      } catch {
+        // Other surfaces find out when they next load.
+      }
+
+      location.replace(target);
+    };
+    frame.src = path;
+    document.body.append(frame);
   };
 
   // A host's accent (Dock §8.1) becomes SHIP's accent the way ShipTheme.cs makes an admin's: shaded until it shows against
@@ -690,6 +755,10 @@
     channel.onmessage = (event) => {
       if (isDone(event.data) && (document.querySelector('a[data-ship-popup]') || document.querySelector('form[data-ship-popup]'))) {
         finish(event.data.kind === 'signin');
+      } else if (event.data && event.data.ship === SILENT_DONE && !silentDone && root.dataset.shipSurface &&
+          !document.querySelector('[data-ship-framed-bar][data-ship-signed-in="true"]')) {
+        // Another surface signed in without asking: this one shows the person too.
+        location.reload();
       }
     };
   } catch {
@@ -758,7 +827,11 @@
 
   // A page reached inside the live page (no new load) shows its notice later.
   holdFullAppButtons();
-  checkFrame();
+  // Not while this frame loads the page again for its host.
+  if (!checkFrame() && root.dataset.shipSilent) {
+    signInSilently();
+  }
+
   window.shipFrame.watch(checkFrame);
   window.shipFrame.watch(showCrossSite);
 })();

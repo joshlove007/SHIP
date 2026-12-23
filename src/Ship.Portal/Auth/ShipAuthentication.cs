@@ -171,6 +171,11 @@ internal static class ShipAuthentication
                     var activity = services.GetRequiredService<SessionActivity>();
                     if (context.Principal is not { } user || !ShipSession.IsActive(user, activity, services.GetRequiredService<TimeProvider>()))
                     {
+                        if (activity.WasSignedOut(context.Principal?.FindFirstValue(ShipClaims.PortalSession)))
+                        {
+                            SilentSignInMark.SignOut(context.HttpContext);
+                        }
+
                         context.RejectPrincipal();
                         return context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
                     }
@@ -193,6 +198,8 @@ internal static class ShipAuthentication
         // No form fields are bound here, so the antiforgery check (which normally fails form binding) is done by hand.
         app.MapPost("/auth/signout", async (HttpContext context, SessionActivity activity, IAntiforgery antiforgery) =>
         {
+            // Even for a stale form (which fails below): they asked to sign out.
+            SilentSignInMark.SignOut(context);
             if (!await antiforgery.IsRequestValidAsync(context))
             {
                 return Results.BadRequest();
@@ -369,6 +376,7 @@ internal static class ShipAuthentication
         }
 
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+        SilentSignInMark.SignedIn(context);
         Embedding.OpenInPortal.KeepNextLoad(context, returnUrl);
         await KnownBrowser.AfterSignInAsync(context, signIn, portalSessionId);
         return true;
