@@ -44,8 +44,10 @@ public sealed class ResetTokenService
     /// <param name="correctAnswers">How many of its security answers the account got right (0: none were checked).</param>
     /// <param name="authenticatorProven">The account entered a right code from its authenticator app (or a recovery code).</param>
     /// <param name="pushProven">The account entered a right code sent to its push channel.</param>
+    /// <param name="usedPwmAnswers">The security answers checked were in PWM's format.</param>
     public (string Token, DateTimeOffset ExpiresAt) Issue(
-        DirectoryAccount account, string portalSessionId, bool emailProven, int correctAnswers, bool authenticatorProven = false, bool pushProven = false)
+        DirectoryAccount account, string portalSessionId, bool emailProven, int correctAnswers, bool authenticatorProven = false, bool pushProven = false,
+        bool usedPwmAnswers = false)
     {
         ArgumentNullException.ThrowIfNull(account);
         ArgumentException.ThrowIfNullOrEmpty(portalSessionId);
@@ -59,7 +61,8 @@ public sealed class ResetTokenService
             emailProven,
             Math.Max(0, correctAnswers),
             authenticatorProven,
-            pushProven);
+            pushProven,
+            usedPwmAnswers);
         var body = Prefix + Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(wire, ChannelProtocol.JsonOptions));
         return (body + "." + Base64Url.EncodeToString(Sign(_key.Keys.Current.Span, body)), DateTimeOffset.FromUnixTimeSeconds(wire.Exp));
     }
@@ -125,7 +128,7 @@ public sealed class ResetTokenService
         var expires = DateTimeOffset.FromUnixTimeSeconds(wire.Exp);
         return expires <= now || issued > now + ReplayGuard.AllowedClockSkew
             ? default
-            : (new ResetGrant(wire.Sid, wire.Jti, expires, wire.Email, Math.Max(0, wire.Correct), wire.Otp, wire.Push), issued);
+            : (new ResetGrant(wire.Sid, wire.Jti, expires, wire.Email, Math.Max(0, wire.Correct), wire.Otp, wire.Push, wire.Pwm), issued);
     }
 
     // A separate key per purpose, derived from the ticket key: a session ticket can never pass as a reset token, or the other way round.
@@ -134,5 +137,5 @@ public sealed class ResetTokenService
 
     private static byte[] HashSession(string portalSessionId) => SHA256.HashData(Encoding.UTF8.GetBytes(portalSessionId));
 
-    private sealed record Wire(string Sid, string Jti, long Iat, long Exp, string Psh, bool Email, int Correct, bool Otp, bool Push);
+    private sealed record Wire(string Sid, string Jti, long Iat, long Exp, string Psh, bool Email, int Correct, bool Otp, bool Push, bool Pwm = false);
 }

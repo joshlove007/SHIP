@@ -91,7 +91,14 @@ public sealed partial class UsedTokenList
                 return false;
             }
 
-            var now = _time.GetUtcNow().ToUnixTimeSeconds();
+            // Checked again under the lock: waiting for it may have let the token expire, and its use be pruned meanwhile.
+            var at = _time.GetUtcNow();
+            if (expiresAt <= at)
+            {
+                return false;
+            }
+
+            var now = at.ToUnixTimeSeconds();
             Prune(list.Used, now);
             Prune(_claimed, now);
             if (list.Used.Count >= _capacity)

@@ -338,12 +338,15 @@ public sealed class UsedTokenListTests : IDisposable
     [Fact]
     public void Reset_tokens_and_email_proofs_survive_a_restart_and_still_work_once()
     {
-        var (token, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+        var (token, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: false, correctAnswers: 2, usedPwmAnswers: true);
         var (proof, _) = Proofs().Issue(PortalSession, Email);
 
         var resets = Resets();
         var grant = resets.Claim(token, PortalSession);
         Assert.NotNull(grant);
+        // What was proven travels in the token, not in memory that a restart loses (PWM answers ask to be saved again).
+        Assert.True(grant.UsedPwmAnswers);
+        Assert.Equal(2, grant.CorrectAnswers);
         // Claimed by a process that's still using it (or stopped before it finished): never twice.
         Assert.Null(Resets().Claim(token, PortalSession));
         resets.Spend(grant);
@@ -430,8 +433,14 @@ public sealed class UsedTokenListTests : IDisposable
 
         Assert.True(List(capacity: 2).TryClaim("more", issued, issued.AddMinutes(30)));
         Assert.False(List(capacity: 2).TryClaim("long", issued, issued.AddMinutes(30)));
-        using var stored = JsonDocument.Parse(File.ReadAllBytes(ListPath).AsMemory(1));
-        Assert.Equal(2, stored.RootElement.GetProperty("Used").EnumerateObject().Count());
+        using (var stored = JsonDocument.Parse(File.ReadAllBytes(ListPath).AsMemory(1)))
+        {
+            Assert.Equal(2, stored.RootElement.GetProperty("Used").EnumerateObject().Count());
+        }
+
+        // A claim that waited for the lock past its token's expiry: that token's use was just pruned, so it must be refused
+        // rather than recorded again.
+        Assert.False(List(capacity: 3).TryClaim("short", issued, issued.AddMinutes(10)));
     }
 }
 public class DirectoryTextTests
