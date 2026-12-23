@@ -78,26 +78,26 @@ public class FramedAccountTests
     [InlineData("/settings/Mail", "AccountConsole")]
     [InlineData("/settings/mail", "AccountConsole")]
     [InlineData("/settings/Recovery?x=1", "AccountConsole")]
-    [InlineData("/settings", "TopLevel")]
-    [InlineData("/settings/general", "TopLevel")]
-    [InlineData("/settings/Dock", "TopLevel")]
-    [InlineData("/settings/dock", "TopLevel")]
-    [InlineData("/settings/Admin", "TopLevel")]
-    [InlineData("/settings/EntraSignIn", "TopLevel")]
-    [InlineData("/settings/Authenticator", "TopLevel")]
-    [InlineData("/settings/AuditForwarding", "TopLevel")]
-    [InlineData("/settings/Notifications", "TopLevel")]
-    [InlineData("/settings/broker", "TopLevel")]
-    [InlineData("/settings/DirectLdap", "TopLevel")]
-    [InlineData("/settings/import", "TopLevel")]
-    [InlineData("/settings/SomethingNew", "TopLevel")]
-    [InlineData("/settings/Mail/extra", "TopLevel")]
-    [InlineData("/settings/%44ock", "TopLevel")]
-    [InlineData("/setup", "TopLevel")]
-    [InlineData("/secure-account?t=abc", "TopLevel")]
-    [InlineData("/admin/import", "TopLevel")]
-    [InlineData("/admin/computers/bitlocker", "TopLevel")]
-    [InlineData("/admin/objects/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11/delegate", "TopLevel")]
+    [InlineData("/settings", "FullApp")]
+    [InlineData("/settings/general", "FullApp")]
+    [InlineData("/settings/Dock", "FullApp")]
+    [InlineData("/settings/dock", "FullApp")]
+    [InlineData("/settings/Admin", "FullApp")]
+    [InlineData("/settings/EntraSignIn", "FullApp")]
+    [InlineData("/settings/Authenticator", "FullApp")]
+    [InlineData("/settings/AuditForwarding", "FullApp")]
+    [InlineData("/settings/Notifications", "FullApp")]
+    [InlineData("/settings/broker", "FullApp")]
+    [InlineData("/settings/DirectLdap", "FullApp")]
+    [InlineData("/settings/import", "FullApp")]
+    [InlineData("/settings/SomethingNew", "FullApp")]
+    [InlineData("/settings/Mail/extra", "FullApp")]
+    [InlineData("/settings/%44ock", "FullApp")]
+    [InlineData("/setup", "FullApp")]
+    [InlineData("/secure-account?t=abc", "FullApp")]
+    [InlineData("/admin/import", "FullApp")]
+    [InlineData("/admin/computers/bitlocker", "FullApp")]
+    [InlineData("/admin/objects/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11/delegate", "FullApp")]
     [InlineData("/connect/dock?dock=1", "Never")]
     [InlineData("/auth/entra/start", "Never")]
     [InlineData("/auth/entra/callback", "Never")]
@@ -388,8 +388,8 @@ public class FramedAccountTests
                 DateTimeOffset.UtcNow.Add(-ago).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)),
         ], "test"));
 
-        Assert.True(await stepUp.ConfirmAsync(SignedIn(TimeSpan.FromHours(1)), new EmbedStart(false), dialogs));
-        Assert.True(await stepUp.ConfirmAsync(SignedIn(TimeSpan.FromMinutes(1)), new EmbedStart(true), dialogs));
+        Assert.True(await stepUp.ConfirmAsync(SignedIn(TimeSpan.FromHours(1)), new EmbedStart(false), dialogs, FramedGrant.Framing));
+        Assert.True(await stepUp.ConfirmAsync(SignedIn(TimeSpan.FromMinutes(1)), new EmbedStart(true), dialogs, FramedGrant.Framing));
     }
 
     [Theory]
@@ -608,8 +608,8 @@ public class FramedAccountTests
     [InlineData("/admin/new/user", true, false, false, "AccountConsoleCheck")]
     [InlineData("/admin/new/user", true, true, true, "Shown")]
     [InlineData("/settings/Mail", true, true, true, "Shown")]
-    [InlineData("/settings/Dock", true, true, true, "TopLevelOnly")]
-    [InlineData("/setup", true, true, true, "TopLevelOnly")]
+    [InlineData("/settings/Dock", true, true, true, "FullAppCheck")]
+    [InlineData("/setup", true, true, true, "FullAppCheck")]
     [InlineData("/connect/dock", true, true, true, "TopLevelOnly")]
     public void A_page_reached_inside_a_frame_shows_only_what_the_frames_CSP_guarantees(
         string path, bool console, bool account, bool both, string expected) =>
@@ -655,7 +655,7 @@ public class FramedAccountTests
     }
 
     [Fact]
-    public async Task Delete_rename_restore_and_bulk_changes_open_in_SHIPs_own_window_even_for_a_host_allowed_everything()
+    public async Task Delete_rename_restore_and_bulk_changes_open_in_SHIPs_own_window_for_a_host_allowed_both_but_not_everything()
     {
         await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(Policy));
         await portal.Factory.Services.GetRequiredService<DockHosts>().RefreshNowAsync();

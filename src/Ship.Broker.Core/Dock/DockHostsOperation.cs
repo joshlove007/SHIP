@@ -17,13 +17,25 @@ public sealed class DockHostsOperation(IOptionsMonitor<DockPolicy> policy) : IBr
         var hosts = policy.CurrentOrNull()?.Hosts ?? [];
         return Task.FromResult(BrokerResponse.Ok(request.Id, new DockHostsResult(
         [
-            .. hosts.Where(host => host is not null).Select(host => new DockHostGrant(
-                host.Origin,
-                host.Name ?? string.Empty,
-                host.Capabilities,
-                host.Search == DockSearchScope.PagesAndDirectory,
-                host.AllowConsole,
-                host.AccountPages) { Surfaces = host.Surfaces, OpenInside = host.OpenInside, Tab = host.Tab }),
+            .. hosts.Where(host => host is not null).Select(host =>
+            {
+                // Everything works only where the phrase that guards it is there too (a hand edit may leave it out for a moment).
+                var full = host.FullApp && !string.IsNullOrWhiteSpace(host.SecurityPhrase);
+                return new DockHostGrant(
+                    host.Origin,
+                    host.Name ?? string.Empty,
+                    host.Capabilities,
+                    host.Search == DockSearchScope.PagesAndDirectory,
+                    host.AllowConsole,
+                    host.AccountPages)
+                {
+                    Surfaces = host.Surfaces,
+                    FullApp = full,
+                    SecurityPhrase = full ? host.SecurityPhrase : null,
+                    OpenInside = host.OpenInside,
+                    Tab = host.Tab,
+                };
+            }),
         ])));
     }
 }
@@ -36,6 +48,9 @@ internal static class DockServices
         services.AddBrokerPolicy<DockPolicy>(policy, DockPolicy.SectionName);
         services.AddSingleton<IBrokerOperation, DockHostsOperation>();
         services.AddSingleton<IBrokerOperation, DockStatusOperation>();
+        services.AddSingleton<Settings.ISettingsUpgrade, DockFullAppUpgrade>();
+        services.AddSingleton<Settings.ISettingsUpgrade, DockSecurityPhraseUpgrade>();
+        services.AddSingleton<Settings.ISettingsCheck, DockSecurityPhraseCheck>();
         return services;
     }
 }

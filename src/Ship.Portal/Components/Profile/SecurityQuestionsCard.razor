@@ -256,7 +256,7 @@
         }
 
         // Inside a home portal's frame, a code from the authenticator app too (saving needs a recent sign-in).
-        if (!await StepUp.ConfirmAsync(User, Embed, Dialogs))
+        if (!await StepUp.ConfirmAsync(User, Embed, Dialogs, FramedGrant.Framing))
         {
             return;
         }

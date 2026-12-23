@@ -136,6 +136,9 @@ public static class DockProtocol
 
         /// <summary>Since 1.2: the host's own gate serves the app. SHIP never allows that, so such a request is denied.</summary>
         public const string Gated = "gated";
+
+        /// <summary>Since 1.3: in an allowed return, 1 when everything works inside the host, 0 when not.</summary>
+        public const string FullApp = "fullApp";
         public const string Result = "result";
         public const string Allowed = "allowed";
         public const string Denied = "denied";

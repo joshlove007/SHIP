@@ -9,6 +9,8 @@
 @inject SessionActivity Activity
 @inject IDialogService Dialogs
 @inject TimeProvider Time
+@inject FramedStepUp StepUp
+@inject FramedAuditor FramedAudit
 
 <MudText Typo="Typo.h5" HtmlTag="h2">Broker</MudText>
 <MudText Class="mud-text-secondary mb-4">The service on a domain controller that does the work for SHIP. Its own settings are in the other sections.</MudText>
@@ -62,7 +64,7 @@ else
         {
             <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
         }
-        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.LinkOff" OnClick="UnpairAsync"
+        <MudButton data-guard="settings" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.LinkOff" OnClick="UnpairAsync"
                    Disabled="@(_busy || Trust.Current is null)">@(_busy ? "Unpairing…" : "Unpair")</MudButton>
     </MudPaper>
 }
@@ -72,6 +74,9 @@ else
     private string? _setupCode;
     private string? _error;
     private bool _busy;
+
+    [CascadingParameter]
+    private Layout.EmbedStart? Embed { get; set; }
 
     [Parameter, EditorRequired]
     public ClaimsPrincipal User { get; set; } = default!;
@@ -101,33 +106,12 @@ else
         _error = null;
         try
         {
-            var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(User, CancellationToken.None);
-            if (!allowed)
+            if (!await StepUp.ConfirmPortalChangeAsync(User, Embed, Dialogs, AuthorizeUnpairAsync))
             {
-                switch (errorCode)
-                {
-                    case BrokerErrorCodes.InvalidSession:
-                        ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
-                        return;
-                    case AdminErrorCodes.ReauthenticationRequired:
-                        if (await Dialogs.ShowMessageBoxAsync("Confirm it's you",
-                                "For your security, unpairing needs a recent sign-in. Sign in again and you'll come straight back here.",
-                                yesText: "Sign in again", cancelText: "Cancel") == true)
-                        {
-                            Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
-                        }
-
-                        return;
-                    default:
-                        // Without the broker nobody can confirm it's an admin asking, so it can't be unpaired from here.
-                        _error = errorCode == AdminErrorCodes.OutsideAllowedNetworks ? ShipText.OutsideAllowedNetworks
-                            : errorCode == AdminErrorCodes.NotAdmin
-                            ? "Your account can no longer change settings."
-                            : "SHIP can't reach the broker to confirm it's you. To unpair anyway, delete broker.json from the portal's config folder and restart the container.";
-                        return;
-                }
+                return;
             }
 
+            FramedAudit.Record(Embed, User, "unpaired the broker");
             Trust.Forget();
             Hub.Disconnect();
             _setupCode = SetupCode.Reopen();
@@ -136,6 +120,41 @@ else
         {
             _busy = false;
         }
+    }
+
+    // The broker says, now, that it's an admin with a recent sign-in asking; else why not.
+    private async Task<bool> AuthorizeUnpairAsync()
+    {
+        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(User, CancellationToken.None);
+        if (allowed)
+        {
+            return true;
+        }
+
+        switch (errorCode)
+        {
+            case BrokerErrorCodes.InvalidSession:
+                ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+                break;
+            case AdminErrorCodes.ReauthenticationRequired:
+                if (await Dialogs.ShowMessageBoxAsync("Confirm it's you",
+                        "For your security, unpairing needs a recent sign-in. Sign in again and you'll come straight back here.",
+                        yesText: "Sign in again", cancelText: "Cancel") == true)
+                {
+                    Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
+                }
+
+                break;
+            default:
+                // Without the broker nobody can confirm it's an admin asking, so it can't be unpaired from here.
+                _error = errorCode == AdminErrorCodes.OutsideAllowedNetworks ? ShipText.OutsideAllowedNetworks
+                    : errorCode == AdminErrorCodes.NotAdmin
+                    ? "Your account can no longer change settings."
+                    : "SHIP can't reach the broker to confirm it's you. To unpair anyway, delete broker.json from the portal's config folder and restart the container.";
+                break;
+        }
+
+        return false;
     }
 
     public void Dispose() => Hub.StatusChanged -= OnStatusChanged;

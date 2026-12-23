@@ -55,7 +55,7 @@
     {
         await CloseMenuAsync();
         var target = Target;
-        if (await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(required: target.IsProtected))
+        if (await RefuseInFrameAsync() || !await EnsureRecentSignInBeforeConfirmingAsync(target.IsProtected))
         {
             return;
         }
@@ -66,6 +66,8 @@
             { x => x.Principal, principal },
             { x => x.Target, target },
             { x => x.User, User },
+            { x => x.Confirm, ConfirmDangerousAsync },
+            { x => x.Renamed, () => RecordFramedAsync($"renamed {target.Name} ({target.Id:D})") },
         }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
         if (await dialog.Result is not { Canceled: false, Data: BrokerResult<AdminObjectDetails> result })
         {
@@ -98,7 +100,7 @@
     {
         await CloseMenuAsync();
         var target = Target;
-        if (await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(required: target.IsProtected))
+        if (await RefuseInFrameAsync() || !await EnsureRecentSignInBeforeConfirmingAsync(target.IsProtected))
         {
             return;
         }
@@ -110,6 +112,9 @@
             { x => x.Principal, principal },
             { x => x.Target, target },
             { x => x.Restorable, () => restorable = true },
+            { x => x.Confirm, ConfirmDangerousAsync },
+            { x => x.ProtectionCleared, () => RecordFramedAsync($"cleared deletion protection of {target.Name} ({target.Id:D})") },
+            { x => x.Deleted, () => RecordFramedAsync($"deleted {target.Name} ({target.Id:D})") },
         }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
         if (await dialog.Result is not { Canceled: false, Data: BrokerResult<AdminLifecycleResult> result })
         {

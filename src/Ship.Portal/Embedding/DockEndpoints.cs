@@ -154,12 +154,15 @@ internal static partial class DockEndpoints
         [FromForm(Name = DockRoutes.DecisionField)] string? decision,
         [FromForm(Name = DockRoutes.ConsoleField)] string? console,
         [FromForm(Name = DockRoutes.AccountField)] string? accountField,
+        [FromForm(Name = DockRoutes.FullAppField)] string? fullAppField,
+        [FromForm(Name = DockRoutes.FullAppOfferedField)] string? fullAppOffered,
         [FromForm(Name = DockRoutes.DirectoryField)] string? directory,
         [FromForm(Name = DockRoutes.OpenInsideField)] string? openInsideField,
         [FromForm(Name = DockRoutes.TabField)] string? tabField,
         HttpContext context,
         AdminClient admin,
         DockPairing pairing,
+        FrameAncestors ancestors,
         BrandingStore branding,
         ILogger<DockPairing> logger)
     {
@@ -201,6 +204,7 @@ internal static partial class DockEndpoints
             : [];
         var directorySearch = directory == "on" && approved.Contains(DockProtocol.Capabilities.Search);
         var accountPages = accountField == "on";
+        bool? fullApp = fullAppOffered == "on" ? fullAppField == "on" : null;
         var openInside = openInsideField == "on";
         var tab = tabField?.Trim() is { Length: > 0 } typed ? typed : DockTab.Default;
         if (!DockTab.IsValid(tab))
@@ -223,7 +227,8 @@ internal static partial class DockEndpoints
             return Results.LocalRedirect(request.PagePath);
         }
 
-        var outcome = await pairing.PairAsync(context.User, request, approved, approvedSurfaces, directorySearch, allowConsole, accountPages, openInside, tab, context.RequestAborted);
+        var outcome = await pairing.PairAsync(
+            context.User, request, approved, approvedSurfaces, directorySearch, allowConsole, accountPages, openInside, tab, context.RequestAborted, fullApp);
         if (!outcome.Saved)
         {
             LogRefused(logger, request.Origin, account, outcome.Problem ?? outcome.ErrorCode ?? BrokerErrorCodes.BrokerError);
@@ -240,9 +245,9 @@ internal static partial class DockEndpoints
         }
 
         LogPaired(logger, account, request.Origin, request.DisplayName, approved.Count == 0 ? "none" : string.Join(' ', approved),
-            approvedSurfaces.Count == 0 ? "none" : string.Join(' ', approvedSurfaces), directorySearch ? "pages and directory" : "pages", allowConsole, accountPages);
+            approvedSurfaces.Count == 0 ? "none" : string.Join(' ', approvedSurfaces), directorySearch ? "pages and directory" : "pages", allowConsole, accountPages, outcome.FullApp);
         LogOpenInsideChanges(logger, account, outcome.OpenInside);
-        return SeeOther(request.ReturnWith(DockProtocol.Pairing.Allowed, approved, approvedSurfaces));
+        return SeeOther(request.ReturnWith(DockProtocol.Pairing.Allowed, approved, approvedSurfaces, outcome.FullApp && ancestors.Scope == FrameScope.All));
     }
 
     // A tiny page of its own (no layout, no live connection): frame.js tells the frame that opened this popup, then closes it.
@@ -280,8 +285,8 @@ internal static partial class DockEndpoints
         }
     }
 
-    [LoggerMessage(EventId = 8021, Level = LogLevel.Information, Message = "{Admin} paired {Origin} ({Name}) as a Dock host: capabilities {Capabilities}, surfaces {Surfaces}, search covers {Search}, admin console {Console}, account and password pages {AccountPages}.")]
-    private static partial void LogPaired(ILogger logger, string admin, string origin, string name, string capabilities, string surfaces, string search, bool console, bool accountPages);
+    [LoggerMessage(EventId = 8021, Level = LogLevel.Information, Message = "{Admin} paired {Origin} ({Name}) as a Dock host: capabilities {Capabilities}, surfaces {Surfaces}, search covers {Search}, admin console {Console}, account and password pages {AccountPages}, everything works inside it {FullApp}.")]
+    private static partial void LogPaired(ILogger logger, string admin, string origin, string name, string capabilities, string surfaces, string search, bool console, bool accountPages, bool fullApp);
 
     /// <summary>An admin let a paired Dock host show the account and password pages (in Settings, Docking).</summary>
     [LoggerMessage(EventId = 8026, Level = LogLevel.Information, Message = "{Admin} allowed account and password pages in the Dock host {Origin}: sign-in and password pages can show inside it, and with the admin console allowed too, password resets for others and most Settings.")]
@@ -290,6 +295,12 @@ internal static partial class DockEndpoints
     /// <summary>An admin stopped a Dock host showing the account and password pages (in Settings, Docking).</summary>
     [LoggerMessage(EventId = 8027, Level = LogLevel.Information, Message = "{Admin} stopped account and password pages in the Dock host {Origin}: they open in SHIP's own window again.")]
     public static partial void LogAccountPagesStopped(ILogger logger, string admin, string origin);
+
+    [LoggerMessage(EventId = 8033, Level = LogLevel.Information, Message = "{Admin} turned on \"Everything works inside the portal\" for the Dock host {Origin}: with the console and account pages allowed, every page and action of SHIP works inside it.")]
+    public static partial void LogFullAppOn(ILogger logger, string admin, string origin);
+
+    [LoggerMessage(EventId = 8034, Level = LogLevel.Information, Message = "{Admin} turned off \"Everything works inside the portal\" for the Dock host {Origin}: trust settings, secrets, deleting, bulk changes and imports open in SHIP's own window again.")]
+    public static partial void LogFullAppOff(ILogger logger, string admin, string origin);
 
     /// <summary>Records each change to "Always open SHIP inside" a paired portal, however it was made.</summary>
     public static void LogOpenInsideChanges(ILogger logger, string admin, IReadOnlyList<(string Origin, string? Tab)> changes)

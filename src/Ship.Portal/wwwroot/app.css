@@ -5301,6 +5301,11 @@ html[data-ship-frame-deciding] .ship-frame-decide,
   margin-left: 1.75rem;
 }
 
+/* "Everything works inside" only counts with the console and account pages ticked, so it shows only then. */
+.ship-connect-form:not(:has(#ship-console:checked):has(#ship-account:checked)) .ship-connect-full {
+  display: none;
+}
+
 .ship-connect-tab {
   display: grid;
   gap: .125rem;

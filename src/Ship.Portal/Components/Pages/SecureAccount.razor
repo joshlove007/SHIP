@@ -33,6 +33,13 @@
                 @NextSteps()
                 break;
 
+            case SecureAccountEndpoints.OwnWindow:
+                <div class="ship-auth-alert" role="alert">
+                    This home portal can't do this, so nothing has changed. Open the link in your email in a browser window of
+                    its own.
+                </div>
+                break;
+
             default:
                 @if (Result == SecureAccountEndpoints.Unavailable)
                 {
@@ -46,7 +53,13 @@
                 <form method="post" action="@SecureAccountEndpoints.PostPath" class="ship-auth-form">
                     <AntiforgeryToken />
                     <input type="hidden" name="token" value="@Token" />
-                    <button type="submit">Secure my account</button>
+                    @if (SecondFactorSignIn.ProtectFrameHost(HttpContext) is { } frameHost)
+                    {
+                        <input type="hidden" name="@SecondFactorSignIn.FrameHostField" value="@frameHost" />
+                    }
+                    @* The click guard, in a frame; the link's token is the proof. In a frame, frame.js holds the button until
+                       the welcome of a portal where everything works (there's no live page to check it). *@
+                    <button type="submit" data-guard="account" data-guard-proof data-ship-full-app-only>Secure my account</button>
                 </form>
                 <a class="ship-auth-link" href="/">It was me: nothing to do</a>
                 break;

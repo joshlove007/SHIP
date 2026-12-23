@@ -21,17 +21,19 @@ public enum FrameScope
 /// <param name="AccountConsoleAllowed">Only hosts allowed both can show it.</param>
 /// <param name="HostOrigin">The one host that can show it, when there's only one (for the audit trail); otherwise null.</param>
 /// <param name="Hinted">The policy names only the host the frame said it's in (<see cref="FrameAncestors.HostHintCookie"/>).</param>
+/// <param name="FullAppAllowed">Only hosts where everything works can show this page.</param>
 internal sealed record FrameDecision(
     string ContentSecurityPolicy, bool ConsoleAllowed = false, bool AccountAllowed = false, bool AccountConsoleAllowed = false, string? HostOrigin = null,
-    bool Hinted = false);
+    bool Hinted = false, bool FullAppAllowed = false);
 
 /// <summary>
 /// Who may show SHIP in a frame, and the Content-Security-Policy that says so for each page: the origins in
 /// <c>Ship__Hosting__FrameAncestors</c> plus the paired Dock hosts (<see cref="DockHosts"/>). The admin console only for hosts
 /// allowed it (and only with FrameScope=All); the pages that take a password only for paired hosts allowed the account and
 /// password pages; the pages that set someone else's password and most of Settings only for hosts allowed both; the setup
-/// wizard, delegation, BitLocker key search, imports and the Settings that change trust only in SHIP's own window; pairing
-/// and the sign-in endpoints never in any frame. Each page's CSP lists only the hosts allowed that page.
+/// wizard, delegation, BitLocker key search, imports and the Settings that change trust only for hosts where everything works
+/// (both, and <c>FullApp</c>); pairing and the sign-in endpoints never in any frame. Each page's CSP lists only the hosts
+/// allowed that page.
 /// </summary>
 /// <remarks>
 /// A page a frame loads by itself (a link, a redirect after signing in, frame.js) carries the host the frame found it's in
@@ -78,6 +80,9 @@ internal sealed class FrameAncestors
     /// <summary>The paired hosts that may frame the pages that set someone else's password and most of Settings: allowed both.</summary>
     public IReadOnlyList<string> AccountConsoleOrigins => Current.AccountConsole;
 
+    /// <summary>The paired hosts where everything works: their own pairing allows the console and the account pages, and <c>FullApp</c>.</summary>
+    public IReadOnlyList<string> FullAppOrigins => Current.FullApp;
+
     /// <summary>Whether anything besides SHIP itself may frame it.</summary>
     public bool AllowsFraming => Origins.Count > 0;
 
@@ -119,7 +124,7 @@ internal sealed class FrameAncestors
             return new FrameDecision(current.None);
         }
 
-        if (!nested && page is FrameClass.AccountConsole)
+        if (!nested && page is FrameClass.AccountConsole or FrameClass.FullApp)
         {
             return new FrameDecision(current.SelfOnly);
         }
@@ -133,13 +138,10 @@ internal sealed class FrameAncestors
                 HostOrigin: Only(granted));
         }
 
-        switch (page)
+        // Pairing and the sign-in endpoints: never in a frame, not even SHIP's own (Dock §13.3).
+        if (page == FrameClass.Never)
         {
-            // Pairing and the sign-in endpoints: never in a frame, not even SHIP's own (Dock §13.3).
-            case FrameClass.Never:
-                return new FrameDecision(current.None);
-            case FrameClass.TopLevel:
-                return new FrameDecision(current.SelfOnly);
+            return new FrameDecision(current.None);
         }
 
         if (hint is not null && current.All.Contains(hint, StringComparer.Ordinal))
@@ -147,15 +149,17 @@ internal sealed class FrameAncestors
             var console = current.Console.Contains(hint, StringComparer.Ordinal);
             var account = current.Account.Contains(hint, StringComparer.Ordinal);
             var both = current.AccountConsole.Contains(hint, StringComparer.Ordinal);
+            var full = current.FullApp.Contains(hint, StringComparer.Ordinal);
             if (page switch
                 {
                     FrameClass.Console => console,
                     FrameClass.Account => account,
                     FrameClass.AccountConsole => both,
+                    FrameClass.FullApp => full,
                     _ => true,
                 })
             {
-                return new FrameDecision(current.OnlyFor(hint), console, account, both, hint, Hinted: true);
+                return new FrameDecision(current.OnlyFor(hint), console, account, both, hint, Hinted: true, FullAppAllowed: full);
             }
         }
 
@@ -168,6 +172,9 @@ internal sealed class FrameAncestors
                 : new FrameDecision(current.None),
             FrameClass.AccountConsole => current.AccountConsole.Count > 0
                 ? new FrameDecision(current.AccountConsolePolicy, true, true, true, Single(current.AccountConsole))
+                : new FrameDecision(current.SelfOnly),
+            FrameClass.FullApp => current.FullApp.Count > 0
+                ? new FrameDecision(current.FullAppPolicy, true, true, true, Single(current.FullApp), FullAppAllowed: true)
                 : new FrameDecision(current.SelfOnly),
             _ => new FrameDecision(current.Policy, HostOrigin: Single(current.All)),
         };
@@ -217,6 +224,10 @@ internal sealed class FrameAncestors
                 // Only a paired host an admin allowed them: an origin configured on the container never gets the password pages.
                 IReadOnlyList<string> account = [.. hosts.Where(host => host.AccountPages).Select(host => host.Origin).Distinct(StringComparer.OrdinalIgnoreCase)];
                 IReadOnlyList<string> both = [.. account.Where(origin => console.Contains(origin, StringComparer.OrdinalIgnoreCase))];
+                // Everything works only where the pairing itself has both grants: never through a configured origin.
+                IReadOnlyList<string> full = Scope == FrameScope.SelfService
+                    ? []
+                    : [.. hosts.Where(host => host.FullApp && host.AllowConsole && host.AccountPages).Select(host => host.Origin).Distinct(StringComparer.OrdinalIgnoreCase)];
                 // Each surface: the paired hosts granted the surfaces capability and that surface; admin.user also needs the console.
                 var surfaces = Ship.Core.Dock.DockProtocol.SurfaceNames.All.ToDictionary(
                     name => name,
@@ -231,10 +242,12 @@ internal sealed class FrameAncestors
                     console,
                     account,
                     both,
+                    full,
                     SecurityHeaders.BuildContentSecurityPolicy(all),
                     SecurityHeaders.BuildContentSecurityPolicy(console),
                     SecurityHeaders.BuildContentSecurityPolicy(account),
                     SecurityHeaders.BuildContentSecurityPolicy(both),
+                    SecurityHeaders.BuildContentSecurityPolicy(full),
                     SecurityHeaders.BuildContentSecurityPolicy([]),
                     SecurityHeaders.BuildContentSecurityPolicy([], framingNone: true),
                     surfaces);
@@ -249,10 +262,12 @@ internal sealed class FrameAncestors
         IReadOnlyList<string> Console,
         IReadOnlyList<string> Account,
         IReadOnlyList<string> AccountConsole,
+        IReadOnlyList<string> FullApp,
         string Policy,
         string ConsolePolicy,
         string AccountPolicy,
         string AccountConsolePolicy,
+        string FullAppPolicy,
         string SelfOnly,
         string None,
         IReadOnlyDictionary<string, IReadOnlyList<string>> Surfaces)

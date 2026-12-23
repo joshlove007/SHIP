@@ -1174,4 +1174,6 @@ internal sealed class FlakyPolicyFile(string text) : IPolicyFile
     }
 
     public Microsoft.Extensions.Primitives.IChangeToken Watch() => _inner.Watch();
+
+    public void Edit(string text) => _inner.Edit(text);
 }

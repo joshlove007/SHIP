@@ -203,6 +203,21 @@
     [Parameter]
     public string? Note { get; set; }
 
+    /// <summary>Asked right before anything is changed (a frame's step-up); false stops.</summary>
+    [Parameter]
+    public Func<Task<bool>>? Confirm { get; set; }
+
+    /// <summary>Checked before each part is sent: false stops the rest (the frame's host may no longer do this).</summary>
+    [Parameter]
+    public Func<bool>? StillAllowed { get; set; }
+
+    /// <summary>
+    /// Told as soon as the first part changes something (not when the dialog closes, which may never happen: the rest goes
+    /// on if the page is left).
+    /// </summary>
+    [Parameter]
+    public Func<Task>? Applied { get; set; }
+
     private Step _step;
     // Nothing is chosen at first: a bulk change is never one click away from a default the admin didn't pick.
     private AdminBulkAction? _action;
@@ -369,6 +384,12 @@
 
         _busy = true;
         _error = null;
+        if (Confirm is { } confirm && !await confirm())
+        {
+            _busy = false;
+            return;
+        }
+
         _step = Step.Applying;
         try
         {
@@ -377,6 +398,12 @@
             {
                 if (_stopRequested)
                 {
+                    break;
+                }
+
+                if (StillAllowed?.Invoke() == false)
+                {
+                    _error = "This portal can't do this any more. The rest wasn't applied; open SHIP in its own window to go on.";
                     break;
                 }
 
@@ -399,10 +426,16 @@
                     break;
                 }
 
+                var changedBefore = _changed;
                 foreach (var outcome in applied.Items)
                 {
                     _outcomes[outcome.Id] = outcome;
                     _changed |= outcome.State == AdminBulkOutcomeState.Done || outcome.PartlyDone;
+                }
+
+                if (_changed && !changedBefore && Applied is { } record)
+                {
+                    await record();
                 }
 
                 _summary = applied.Summary;

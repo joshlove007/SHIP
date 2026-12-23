@@ -13,6 +13,9 @@
 @inject TimeProvider Time
 @inject ClientAddress Address
 @inject Ship.Portal.DirectLdap.LdapModeStore LdapMode
+@inject IDialogService Dialogs
+@inject FramedStepUp StepUp
+@inject FramedAuditor FramedAudit
 
 <ShipPageTitle Text="@(Current is { } titled ? $"{titled.Title} · Set up SHIP" : "Set up SHIP")" />
 
@@ -165,6 +168,9 @@
 
     [CascadingParameter]
     private HttpContext? HttpContext { get; set; }
+
+    [CascadingParameter]
+    private Layout.EmbedStart? Embed { get; set; }
 
     [PersistentState]
     public WizardView? View { get; set; }
@@ -459,7 +465,17 @@
         _claimNeedsSignIn = false;
         try
         {
+            if (!await StepUp.ConfirmDangerousAsync(_user, Embed, Dialogs))
+            {
+                return;
+            }
+
             var result = await Setup.ClaimAdminAsync(_user, group, CancellationToken.None);
+            if (result.Value is not null)
+            {
+                FramedAudit.Record(Embed, _user, $"chose {group} as SHIP's admin group");
+            }
+
             if (_disposed || !string.Equals(step, Step, StringComparison.OrdinalIgnoreCase))
             {
                 return;
@@ -570,7 +586,7 @@
                 </MudPaper>
                 <div class="ship-wizard-actions">
                     <span class="ship-wizard-spacer"></span>
-                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" Disabled="_claiming">
+                    <MudButton data-guard="settings" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" Disabled="_claiming">
                         @(_claiming ? "Saving…" : "Use this group")
                     </MudButton>
                 </div>

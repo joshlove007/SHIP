@@ -1,0 +1,58 @@
+@using Microsoft.AspNetCore.Components.Authorization
+@implements IDisposable
+@inject FrameHost FrameHost
+@inject DockHosts Hosts
+@inject AdminClient Admin
+
+@* Dock 1.3 §12.2: an identity cue the home portal can't know, on trust and account-management pages inside a portal where
+   everything works, so a look-alike stands out: the host SHIP is in (from its welcome) and its security phrase. Only for
+   SHIP admins (who can see the phrase in Settings, Docking), never dismissible, and never sent to the portal. *@
+
+@if (_admin && FrameHost.FullApp && Hosts.Find(FrameHost.WelcomedOrigin) is { } host)
+{
+    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4 ship-identity-cue" Icon="@Icons.Material.Outlined.VerifiedUser"
+              ContentAlignment="HorizontalAlignment.Start">
+        <span>SHIP inside <b>@(host.Name.Length > 0 ? host.Name : host.Origin)</b> (@host.Origin).</span>
+        @if (host.SecurityPhrase is { Length: > 0 } phrase)
+        {
+            <span> Your security phrase: <b class="ship-identity-phrase">@phrase</b></span>
+        }
+        @if (ChangesThisHost)
+        {
+            <span class="d-block">Changes here can change what <b>this portal</b>, the one you're using now, may do with SHIP.</span>
+        }
+    </MudAlert>
+}
+
+@code {
+    private bool _admin;
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    /// <summary>The page's path, when the cue is on a page.</summary>
+    [Parameter]
+    public string? Path { get; set; }
+
+    // Settings, Docking: the pairings, this portal's own included.
+    private bool ChangesThisHost => Path?.TrimEnd('/').Equals($"/settings/{DockPairing.Section}", StringComparison.OrdinalIgnoreCase) == true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        FrameHost.Changed += OnChanged;
+        Hosts.Changed += OnChanged;
+        var user = (await AuthenticationState).User;
+        if (user.Identity?.IsAuthenticated == true)
+        {
+            _admin = (await Admin.GetCapabilitiesAsync(user, CancellationToken.None)).Value?.IsAdmin == true;
+        }
+    }
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        FrameHost.Changed -= OnChanged;
+        Hosts.Changed -= OnChanged;
+    }
+}

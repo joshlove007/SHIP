@@ -25,12 +25,13 @@
     /// When the page is in a home portal's frame: says the action opens in SHIP's own window, and returns true (the caller
     /// stops). Otherwise false, at once. Setting someone else's password (<paramref name="passwordForOthers"/>) works in the
     /// frame of a host allowed both the console and the account and password pages (<see cref="SetsPasswordsHere"/>), with
-    /// the click guard and step-up.
+    /// the click guard and step-up; everything works in the frame of a host where it does (<see cref="FrameHost.FullApp"/>),
+    /// with the click guard and step-up right before the change (<see cref="FramedStepUp.ConfirmDangerousAsync"/>).
     /// </summary>
     internal static async Task<bool> RefuseInFrameAsync(
         EmbedStart? embed, IDialogService dialogs, NavigationManager navigation, FrameHost? host = null, bool passwordForOthers = false)
     {
-        if (embed?.Framed != true || (passwordForOthers && SetsPasswordsHere(embed, host)))
+        if (embed?.Framed != true || host?.FullApp == true || (passwordForOthers && SetsPasswordsHere(embed, host)))
         {
             return false;
         }

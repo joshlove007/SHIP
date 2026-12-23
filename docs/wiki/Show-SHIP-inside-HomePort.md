@@ -35,7 +35,7 @@ It's off until you pair a portal.
    | Shortcuts | Ctrl+K inside SHIP opens HomePort's search | Only that the keys were pressed |
    | Surfaces | Small SHIP pages on HomePort's own pages, each ticked on its own: **Profile** on HomePort's account page, **Password and security** there too, and **User actions** in HomePort's user editor (for SHIP admins, and only with the admin console allowed) | Only what the person signed in to SHIP may see there |
 
-   Untick anything you don't want. Two more choices are SHIP's own:
+   Untick anything you don't want. The rest are SHIP's own choices:
    - **Search the directory too:** users, groups and devices, for admins searching in HomePort. Off by default: search
      covers SHIP's pages only.
    - **Also allow the admin console in HomePort:** the directory admin console and the helpdesk inside the tab. On by
@@ -46,6 +46,7 @@ It's off until you pair a portal.
      HomePort uses https and has the exact same DNS host as SHIP (ports may differ). Different DNS names start off,
      including `homepage.example.com` and `ship.example.com`: without the Public Suffix List, SHIP can't reliably confirm
      they share a site. An admin can tick it after checking that both names are under a domain they control.
+   - **Everything works inside HomePort:** shown with the two above ticked, off unless you tick it (see below).
 4. Choose **Allow**. SHIP saves the pairing in its policy (Settings, Docking), records who did it (event 8001 on the DC and
    8021 in the portal's log), and sends you back to HomePort, which checks that SHIP really lets it frame SHIP before it
    creates the tab.
@@ -55,9 +56,10 @@ may do now: what it already had stays ticked, anything new starts unticked, and 
 HomePort may also list the browser features it lets SHIP's frame use (such as copying to the clipboard); SHIP shows them
 for information.
 
-You can change both choices later per portal in **Settings, Docking** (under Paired portals: **Allow the admin console**
-and **Account and password pages**). Turning the account and password pages on or off is recorded (events 8026 and 8027
-in the portal's log). Portals paired before this choice existed start with it off.
+You can change these choices later per portal in **Settings, Docking** (under Paired portals: **Allow the admin
+console**, **Account and password pages** and **Everything works inside the portal**). Turning the account and password
+pages on or off is recorded (events 8026 and 8027 in the portal's log), and everything working inside (8033 and 8034).
+Portals paired before account and password pages existed start with them off.
 
 If HomePort's admin chose to tell SHIP which directory account is signed in to HomePort, and that's someone other than
 the person signed in to SHIP in the tab (a shared computer, say), SHIP shows **You're signed in to SHIP as** that person
@@ -94,10 +96,13 @@ space). SHIP sends the browser to the portal's address followed by that path and
 by itself until you close the browser; `?standalone=0` ends that sooner.
 
 Only SHIP's everyday pages go: Home, My profile, People, My family, the helpdesk and the admin console (those two only
-when the portal may show the admin console). These stay at SHIP's own address:
+when the portal may show the admin console). With **Everything works inside HomePort** on, every SHIP page goes, Settings
+and setup included, and Change password when you're signed in to SHIP; only the sign-in pages (with forgotten password and
+username and registration) and email links stay. Otherwise these stay at SHIP's own address:
 
-- sign-in and its steps, passwords, registration, setup, pairing, sign-in with SHIP (`/oidc`) and every Settings page, so
-  you can always turn this off;
+- sign-in and its steps, passwords, registration, setup, and every Settings page, so you can always turn this off (with
+  everything inside, `?standalone=1` is the way to SHIP by itself);
+- pairing and sign-in with SHIP (`/oidc`), always;
 - pages that only open in SHIP's own window or need account and password pages (above), and quick actions such as a
   password reset from the palette;
 - any address carrying something besides a page's own tabs, searches and filters, such as a link with a token or code;
@@ -113,9 +118,30 @@ installed SHIP app opens HomePort as well.
 ## What stays in SHIP's own window
 
 Inside a frame you can't see SHIP's address, so a compromised portal could cover the frame with a look-alike or steer a
-click. How much SHIP keeps out of the frame depends on the portal's **Account and password pages** choice.
+click. How much SHIP keeps out of the frame depends on the portal's choices.
 
-**Without it** (the default for portals on another site or on http, and for portals paired before it existed):
+**With Everything works inside HomePort** (with the admin console and the account and password pages allowed), nothing
+sends you to SHIP's own window: all of Settings, setup, Delegate control, importing users, BitLocker key search, LAPS and
+BitLocker reveals, deleting, renaming, restoring, bulk changes and the "Wasn't me" link page work in the tab, and
+**Settings** is one of SHIP's sections; HomePort can open SHIP's sign-in, registration, reset and setup pages too. To make
+up for not seeing SHIP's address, right before a dangerous change SHIP asks for a code from your authenticator app (or your
+password if you have none), and the portal's log names HomePort (event 8028). The guards below apply too. Only HomePort
+pairing (`/connect/dock`) and Microsoft sign-in (a small window that returns to the same page) stay outside the tab. A
+browser doesn't offer to install SHIP from inside a tab, and after unpairing the broker or turning off direct LDAP, finish
+setup in SHIP's own window (the paired portals were kept there).
+
+**Your security phrase.** SHIP picks three words for each such portal on its own and shows them in **Settings, Docking**
+(open it in SHIP's own window to read it there, and change it if you like). Inside the portal, SHIP admins see it on
+trust, setup, admin, profile and password pages and when confirming a change. The portal is never told it, so if a
+"SHIP" page inside the portal asks for your password or a code without your phrase, it isn't SHIP.
+
+A new pairing has it off: tick **Everything works inside HomePort** on SHIP's pairing page (it shows once the console and
+account and password pages are both ticked), or **Everything works inside the portal** in Settings, Docking. A portal an
+admin had already allowed both, on SHIP's pairing page, has it turned on once when the broker is updated (event 8010 on
+the DC); switch it off in Settings, Docking.
+
+**Without the account and password pages** (the default for portals on another site or on http, and for portals paired
+before they existed):
 
 - **Passwords are never typed into the frame.** Sign-in (including the authenticator code), change password, forgotten
   password, setting a password from a helpdesk link and registration open in a small window at SHIP's own address. When
@@ -138,13 +164,16 @@ seeing SHIP's address:
   new recovery codes also ask for a code from your authenticator app, if you have one.
 - The portal's log names the portal each such change was made in (event 8028).
 
-**Never in a frame, whatever you allow:** pairing, the setup wizard, the "Wasn't me" link from a security email, Delegate
-control, importing users, BitLocker key search, showing a LAPS password or a BitLocker key, deleting, renaming or
-restoring objects, bulk changes, Sign in with Microsoft
-(Microsoft refuses frames anyway, so it stays a small window), and the Settings that decide who may do what: Docking,
+**Never in a frame without Everything works inside:** the setup wizard, the "Wasn't me" link from a security email,
+Delegate control, importing users, BitLocker key search, showing a LAPS password or a BitLocker key, deleting, renaming or
+restoring objects, bulk changes, and the Settings that decide who may do what: Docking,
 Directory admin (the admin group and allowed networks), Sign in with Microsoft, Authenticator app, Audit forwarding,
 General (the site and its home portal link), Notifications (the address emails link to), the broker or Direct LDAP
-connection, and Import from PWM.
+connection, and Import from PWM. Pairing and the Microsoft sign-in itself (Microsoft refuses frames, so it stays a small
+window) are never in a frame.
+
+SHIP never tells the portal a token or secret from its addresses: for pages like sign-in, set password or "Wasn't me" it
+sends the page's path alone.
 
 Passkeys (planned) would make sign-in phishing-resistant on top of this. Dock 1.1 keeps passkeys at the top level until a
 later revision covers them inside frames, so the iframe doesn't delegate them.

@@ -92,6 +92,12 @@ internal static class DockRoutes
     public const string ConsoleField = "console";
     public const string AccountField = "account";
 
+    /// <summary>"Everything works inside" the portal; only counts with the console and account pages ticked too.</summary>
+    public const string FullAppField = "full";
+
+    /// <summary>Sent when the page offered <see cref="FullAppField"/> (the broker knows the setting), so unticked means off.</summary>
+    public const string FullAppOfferedField = "fullOffered";
+
     /// <summary>One checkbox per capability the admin approves (its value is the token).</summary>
     public const string ApproveField = "approve";
 

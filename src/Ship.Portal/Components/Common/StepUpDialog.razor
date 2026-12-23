@@ -2,11 +2,13 @@
 @inject FramedStepUp StepUp
 
 @* Inside a home portal's frame, before a sensitive change: a current code from the person's authenticator app, or (for a
-   guarded button in a browser that can't say whether it was in sight, when they have no authenticator app) their current
-   password (FramedStepUp). The broker checks it; nothing is saved. *@
+   guarded button in a browser that can't say whether it was in sight, and before a dangerous change, when they have no
+   authenticator app) their current password (FramedStepUp). The broker checks it; nothing is saved. *@
 
 <MudDialog>
     <DialogContent>
+        @* Where everything works, the password or code is typed next to the phrase the portal can't know. *@
+        <Ship.Portal.Components.Layout.FramedIdentityCue />
         <form id="ship-stepup-form" @onsubmit="ConfirmAsync">
             <MudText Class="mb-4">
                 @(Proof == StepUpProof.Code

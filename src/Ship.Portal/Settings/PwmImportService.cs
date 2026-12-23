@@ -61,8 +61,13 @@ internal sealed class PwmImportService(
 
     /// <summary>Saves the picked changes. Each section is saved whole or not at all, with the broker's checks.</summary>
     /// <param name="smtpPassword">Saved with the mail settings when given; PWM's own is never imported.</param>
+    /// <param name="stillAllowed">
+    /// Inside a home portal's frame, whether its host may still import: asked before each section, and before the look (which
+    /// the portal saves itself) after the broker has authorized it.
+    /// </param>
     public async Task<PwmImportOutcome> ApplyAsync(
-        ClaimsPrincipal user, string id, IReadOnlyCollection<string> picked, string? smtpPassword, CancellationToken cancellationToken)
+        ClaimsPrincipal user, string id, IReadOnlyCollection<string> picked, string? smtpPassword, CancellationToken cancellationToken,
+        Func<bool>? stillAllowed = null)
     {
         ArgumentNullException.ThrowIfNull(picked);
         if (Find(user, id) is not { } preview)
@@ -74,8 +79,21 @@ internal sealed class PwmImportService(
         var outcomes = new List<PwmImportSectionOutcome>();
         var saved = new HashSet<string>(StringComparer.Ordinal);
         var versions = new Dictionary<string, string>(StringComparer.Ordinal);
+        PwmImportOutcome Refused()
+        {
+            outcomes.Add(new PwmImportSectionOutcome("Import from PWM", false,
+                ["This portal can't do this any more. The rest wasn't imported; open SHIP in its own window to go on."]));
+            Remember(user, id, saved, versions);
+            return new PwmImportOutcome(outcomes);
+        }
+
         foreach (var section in chosen.Where(change => change.Section != PwmImportChange.BrandingSection).GroupBy(change => change.Section, StringComparer.Ordinal))
         {
+            if (stillAllowed?.Invoke() == false)
+            {
+                return Refused();
+            }
+
             var (outcome, stop, version) = await SaveSectionAsync(user, section.Key, [.. section], smtpPassword, cancellationToken);
             if (outcome is null)
             {
@@ -98,6 +116,11 @@ internal sealed class PwmImportService(
             {
                 Remember(user, id, saved, versions);
                 return new PwmImportOutcome(outcomes, errorCode);
+            }
+
+            if (stillAllowed?.Invoke() == false)
+            {
+                return Refused();
             }
 
             var outcome = !allowed ? new PwmImportSectionOutcome("General", false, [Describe(errorCode, null)])

@@ -6,6 +6,7 @@
       data-ship-dock-hosts="@(_framed ? DockHostsJson : null)" data-ship-console-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.ConsoleOrigins) : null)"
       data-ship-account-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.AccountOrigins) : null)"
       data-ship-account-console-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.AccountConsoleOrigins) : null)"
+      data-ship-full-app-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.FullAppOrigins) : null)"
       data-ship-surface="@(_framed ? _surface : null)"
       data-ship-surface-signin="@(_framed && _surfaceSignIn ? "1" : null)"
       data-ship-app="@(_framed ? JsonSerializer.Serialize(new { id = DockEndpoints.AppId, name = Branding.Current.SiteName, version = DockEndpoints.AppVersion }) : null)">
@@ -37,7 +38,8 @@
    without SHIP's top bar. *@
 <body data-enhance-nav="@(_framed ? "false" : null)">
     <Routes @rendermode="PageRenderMode" DarkMode="_dark" ThemeChosen="_themeChosen" Framed="_framed" ConsoleAllowed="_frame.ConsoleAllowed"
-            AccountAllowed="_frame.AccountAllowed" AccountConsoleAllowed="_frame.AccountConsoleAllowed" HostOrigin="@_frame.HostOrigin" />
+            AccountAllowed="_frame.AccountAllowed" AccountConsoleAllowed="_frame.AccountConsoleAllowed" HostOrigin="@_frame.HostOrigin"
+            FullAppAllowed="_frame.FullAppAllowed" />
     <ReconnectModal />
     <script src="@Assets["_framework/blazor.web.js"]"></script>
     <script src="@Assets["_content/MudBlazor/MudBlazor.min.js"]"></script>
@@ -67,8 +69,11 @@
     private string DockHostsJson => _surface is { } surface
         ? JsonSerializer.Serialize(Hosts.Current
             .Where(host => Ancestors.SurfaceOrigins(surface).Contains(host.Origin, StringComparer.Ordinal))
-            .Select(host => new { origin = host.Origin, capabilities = host.Capabilities.Where(SurfaceCapabilities.Contains) }))
-        : JsonSerializer.Serialize(Hosts.Current.Select(host => new { origin = host.Origin, capabilities = host.Capabilities }));
+            .Select(host => new { origin = host.Origin, capabilities = host.Capabilities.Where(SurfaceCapabilities.Contains), fullApp = IsFullApp(host.Origin) }))
+        : JsonSerializer.Serialize(Hosts.Current.Select(host => new { origin = host.Origin, capabilities = host.Capabilities, fullApp = IsFullApp(host.Origin) }));
+
+    // Only that flag goes to the browser: never the security phrase (it mustn't reach a host).
+    private bool IsFullApp(string origin) => Ancestors.FullAppOrigins.Contains(origin, StringComparer.Ordinal);
 
     private static readonly string[] SurfaceCapabilities = [Ship.Core.Dock.DockProtocol.Capabilities.Surfaces, Ship.Core.Dock.DockProtocol.Capabilities.Theme];
 

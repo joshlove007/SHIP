@@ -28,6 +28,7 @@ public sealed partial class SettingsService : IDisposable
     private readonly IReadOnlyList<ISettingsSaved> _saved;
     private readonly ILogger<SettingsService> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly IReadOnlyList<ISettingsUpgrade> _upgrades;
     private readonly IDisposable _watch;
     private string? _reportedProblem;
 
@@ -39,6 +40,7 @@ public sealed partial class SettingsService : IDisposable
         IEnumerable<ISettingsCheck> checks,
         IEnumerable<ISettingsNotice> notices,
         IEnumerable<ISettingsSaved> saved,
+        IEnumerable<ISettingsUpgrade> upgrades,
         ILogger<SettingsService> logger)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -68,7 +70,66 @@ public sealed partial class SettingsService : IDisposable
         }
 
         _reportedProblem = document.Problem;
+        _upgrades = [.. upgrades];
+        Upgrade(_upgrades);
         _watch = ChangeToken.OnChange(document.File.Watch, OnFileChanged);
+    }
+
+    // The broker's own changes to what's written; never over a file that couldn't be read or has a hand edit the broker
+    // refused, or that changed since it was read.
+    private void Upgrade(IEnumerable<ISettingsUpgrade> upgrades)
+    {
+        foreach (var upgrade in upgrades)
+        {
+            if (_document.IsUnreadable || _document.Problem is not null || Find(upgrade.Section) is not { } section)
+            {
+                continue;
+            }
+
+            var document = _document.Snapshot();
+            if (PolicyJson.FindSection(document, section.Name, out var keys) is not JsonObject stored)
+            {
+                continue;
+            }
+
+            var updated = (JsonObject)stored.DeepClone();
+            if (upgrade.Upgrade(updated) is not { } record)
+            {
+                continue;
+            }
+
+            foreach (var written in keys)
+            {
+                document.Remove(written);
+            }
+
+            document[SectionKey(keys, section.Name)] = updated;
+            if (Problems(document, section).Count > 0)
+            {
+                continue;
+            }
+
+            var text = PolicyJson.Serialize(document);
+            try
+            {
+                if (_document.File.Read() != _document.Text)
+                {
+                    // Edited meanwhile: that edit is read (and upgraded) on its own.
+                    continue;
+                }
+
+                _document.File.Write(text);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Not written, so not applied either: the next start tries again.
+                LogUpgradeFailed(_logger, ex, BrokerPolicy.FileName, section.Name);
+                continue;
+            }
+
+            _document.Apply(document, text);
+            record();
+        }
     }
 
     /// <summary>Reads the policy file again and applies it if it changed and can be used.</summary>
@@ -632,6 +693,7 @@ public sealed partial class SettingsService : IDisposable
         _document.Apply(document, text);
         _reportedProblem = null;
         LogReloaded(_logger, BrokerPolicy.FileName);
+        Upgrade(_upgrades.Where(upgrade => upgrade.AfterEdits));
     }
 
     private void Reject(string problem)
@@ -1016,6 +1078,9 @@ public sealed partial class SettingsService : IDisposable
 
     [LoggerMessage(EventId = 8009, Level = LogLevel.Error, Message = "Settings in {Section} were saved, but the section's own audit event couldn't be written.")]
     private static partial void LogReportFailed(ILogger logger, Exception exception, string section);
+
+    [LoggerMessage(EventId = 8011, Level = LogLevel.Warning, Message = "{File} couldn't be written to upgrade {Section}, so it stays as it is until the broker starts again.")]
+    private static partial void LogUpgradeFailed(ILogger logger, Exception exception, string file, string section);
 
     [LoggerMessage(EventId = 8007, Level = LogLevel.Error, Message = "{File} has problems, so requests that need those settings may fail until it's fixed: {Problems}")]
     private static partial void LogStartupProblems(ILogger logger, string file, string problems);

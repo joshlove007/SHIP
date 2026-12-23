@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Components.Endpoints;
 using Ship.Channel;
 using Ship.Core.Dock;
@@ -35,8 +37,9 @@ internal static class OpenInPortal
 
     private const int MaxPageLength = 2048;
 
-    // Besides "/". Everything else (sign-in and its steps, passwords, setup, email links, /auth, /oidc, /connect, /api,
-    // surfaces, files, health) is never redirected, and neither is anything that isn't a Razor page.
+    // Besides "/". For a portal where everything doesn't work, everything else (sign-in and its steps, passwords, setup,
+    // Settings, email links, /auth, /oidc, /connect, /api, surfaces, files, health) is never redirected. Where everything
+    // does, every page is but the ones FramePaths.KeptAtOwnAddress names. Nothing that isn't a Razor page ever is.
     private static readonly string[] AppAreas = ["/me", "/people", "/family", "/helpdesk", "/admin"];
 
     // The page goes into the portal's address (its history and logs), so only the app pages' own tabs, searches and filters
@@ -54,7 +57,16 @@ internal static class OpenInPortal
         var publicUrl = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var url) ? url : null;
         return app.Use(async (context, next) =>
         {
-            if (!IsTopLevelLoad(context.Request) || KeptStandalone(context) || !IsAppPage(context, out var page))
+            if (!IsTopLevelLoad(context.Request) || KeptStandalone(context) || !IsPage(context, out var page))
+            {
+                await next(context);
+                return;
+            }
+
+            await hosts.EnsureFreshAsync(TimeSpan.FromSeconds(2), context.RequestAborted);
+            var portal = hosts.Current.FirstOrDefault(host => host.OpenInside);
+            var everything = portal is not null && ancestors.FullAppOrigins.Contains(portal.Origin, StringComparer.Ordinal);
+            if (!Moves(context.Request.Path.Value ?? "/", page, everything))
             {
                 await next(context);
                 return;
@@ -68,9 +80,8 @@ internal static class OpenInPortal
                 return;
             }
 
-            await hosts.EnsureFreshAsync(TimeSpan.FromSeconds(2), context.RequestAborted);
-            if (hosts.Current.FirstOrDefault(host => host.OpenInside) is not { } portal ||
-                !Applies(portal, context.Request, publicUrl, page, ancestors.Scope))
+            if (portal is null || !Applies(portal, context.Request, publicUrl, page, ancestors.Scope) ||
+                (everything && await IsSignedOutPasswordChangeAsync(context)))
             {
                 await next(context);
                 return;
@@ -144,19 +155,27 @@ internal static class OpenInPortal
         }
     }
 
-    // A SHIP app page a host could show: not one that only opens in SHIP's window, takes a password or starts an action.
-    private static bool IsAppPage(HttpContext context, out string page)
+    // A SHIP page, with nothing in its address that mustn't reach the portal's.
+    private static bool IsPage(HttpContext context, out string page)
     {
         var request = context.Request;
-        var path = request.Path.Value ?? "/";
         page = request.Path.ToUriComponent() + request.QueryString.Value;
-        return (path == "/" || AppAreas.Any(area => path.Equals(area, StringComparison.OrdinalIgnoreCase) ||
-                                                    path.StartsWith(area + "/", StringComparison.OrdinalIgnoreCase))) &&
-               context.GetEndpoint()?.Metadata.GetMetadata<ComponentTypeMetadata>() is not null &&
+        return context.GetEndpoint()?.Metadata.GetMetadata<ComponentTypeMetadata>() is not null &&
                request.Query.Keys.All(PortableQuery.Contains) &&
-               page.Length <= MaxPageLength &&
-               !FramePaths.RefusesHostNavigation(page);
+               page.Length <= MaxPageLength;
     }
+
+    // Whether the portal takes this page: never one that starts an action or only opens in SHIP's window.
+    private static bool Moves(string path, string page, bool everything) => everything
+        ? !FramePaths.KeptAtOwnAddress(path) && !FramePaths.RefusesHostNavigation(page, accountPages: true, fullApp: true)
+        : (path == "/" || AppAreas.Any(area => path.Equals(area, StringComparison.OrdinalIgnoreCase) ||
+                                               path.StartsWith(area + "/", StringComparison.OrdinalIgnoreCase))) &&
+          !FramePaths.RefusesHostNavigation(page);
+
+    // Signed out, Change password is a sign-in step (an expired password, the expiry email's link) the portal may need first.
+    private static async Task<bool> IsSignedOutPasswordChangeAsync(HttpContext context) =>
+        (context.Request.Path.Value ?? "/").TrimEnd('/').Equals("/password", StringComparison.OrdinalIgnoreCase) &&
+        !(await context.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme)).Succeeded;
 
     private static bool Applies(DockHostGrant portal, HttpRequest request, Uri? publicUrl, string page, FrameScope scope)
     {

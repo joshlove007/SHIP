@@ -11,10 +11,20 @@ internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestor
 {
     public string Section => DockPairing.Section;
 
+    // Whether everything works inside the host, and how to change it.
+    private string FullAppText(DockHostGrant host) =>
+        ancestors.FullAppOrigins.Contains(host.Origin, StringComparer.Ordinal)
+            ? "on. To turn it off, switch off \"Everything works inside the portal\" for it under Paired portals above and save."
+            : host.FullApp
+                ? "off here, because the admin console or the account and password pages aren't allowed."
+                : "off. Turn it on with \"Everything works inside the portal\" under Paired portals above (with the admin console and account and password pages allowed).";
+
     public async Task<SettingsPanelContent?> DescribeAsync(SettingsPanelContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
         await hosts.RefreshNowAsync();
+        // A broker that doesn't know "Everything works inside" has nothing about it to say or change.
+        var offersFullApp = await pairing.OffersFullAppAsync(context.User, cancellationToken);
         var items = new List<SettingsInfoItem>();
         var actions = new List<SettingsPanelAction>();
         foreach (var host in hosts.Current)
@@ -29,6 +39,10 @@ internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestor
                 $"Search covers {(host.DirectorySearch ? "pages and the directory" : "pages only")}. " +
                 $"Admin console: {(host.AllowConsole && ancestors.Scope == FrameScope.All ? "allowed" : "not allowed")}. " +
                 $"Account and password pages: {(host.AccountPages ? "allowed" : "not allowed, they open in SHIP's own window")}." +
+                (offersFullApp ? $" Everything works inside {(host.Name.Length > 0 ? host.Name : host.Origin)}: {FullAppText(host)}" : string.Empty) +
+                (ancestors.FullAppOrigins.Contains(host.Origin, StringComparer.Ordinal) && host.SecurityPhrase is { } phrase
+                    ? $" Security phrase shown on trust pages there: \"{phrase}\" (change it under Paired portals above)."
+                    : string.Empty) +
                 (host.OpenInside
                     ? $" SHIP always opens inside it, at {host.Origin}{host.Tab} (add ?{OpenInPortal.StandaloneParameter}=1 to a SHIP address to use SHIP by itself)."
                     : string.Empty),
@@ -78,7 +92,8 @@ internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestor
 
         return new SettingsPanelContent(
             items.Count == 0 ? "No portals can show SHIP" : "Portals that can show SHIP",
-            "A portal is paired when an admin approves its Connect request on SHIP's own pairing page. Inside a frame people can't see SHIP's address, so keep only portals you run. Change what each may show under Paired portals above (Allow the admin console, Account and password pages).",
+            "A portal is paired when an admin approves its Connect request on SHIP's own pairing page. Inside a frame people can't see SHIP's address, so keep only portals you run. Change what each may show under Paired portals above (Allow the admin console, Account and password pages" +
+            (offersFullApp ? ", Everything works inside the portal)." : ")."),
             items,
             Actions: actions);
     }

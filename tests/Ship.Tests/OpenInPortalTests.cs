@@ -219,6 +219,59 @@ public class OpenInPortalTests
     }
 
     [Fact]
+    public async Task Where_everything_works_inside_the_portal_every_page_but_signing_in_and_email_links_goes()
+    {
+        await using var portal = await StartAsync(Policy(""" "OpenInside": true, "AllowConsole": true, "FullApp": true """));
+        using var anonymous = Client(portal);
+        using var signedIn = await DockPortalTests.SignInAsync(portal);
+
+        foreach (var page in new[]
+                 {
+                     "/", "/me", "/settings", "/settings/Dock", "/settings/Mail", "/settings/OidcClients", "/setup", "/setup/wizard",
+                     "/admin/import", "/admin/computers/bitlocker", "/admin/new/user", "/admin/family", $"/admin/users/{Id}/copy",
+                     $"/admin/objects/{Id}/delegate",
+                 })
+        {
+            using var response = await LoadAsync(anonymous, page);
+
+            Assert.Equal($"{Host}/tab/SHIP?at={Uri.EscapeDataString(page)}#", response.Headers.Location?.OriginalString);
+        }
+
+        foreach (var page in new[]
+                 {
+                     "/signin", "/signin/code", "/password", "/forgot", "/forgot-username", "/register", "/set-password?token=abc",
+                     "/set-password", "/secure-account?token=abc", "/secure-account", "/dock/surface/account-profile",
+                     "/in-own-window?page=%2Fpassword", "/auth/popup-done", "/oidc/authorize?client_id=homeport", "/connect/dock",
+                     "/api/dock/v1/status", "/admin/computers/bitlocker?id=abc", "/settings?preview=1", $"/admin/users/{Id}?do=reset",
+                     "/settings?t=abc", "/settings?standalone=1",
+                 })
+        {
+            using var response = await LoadAsync(anonymous, page);
+
+            Assert.False(GoesToPortal(response), $"{page} went to {response.Headers.Location}");
+        }
+
+        using var first = await LoadAsync(signedIn, "/settings");
+        using var settings = await LoadAsync(signedIn, "/settings");
+        using var password = await LoadAsync(signedIn, "/password");
+
+        Assert.Equal((false, true, true), (GoesToPortal(first), GoesToPortal(settings), GoesToPortal(password)));
+    }
+
+    [Theory]
+    [InlineData(""" "AllowConsole": true """, false)]
+    [InlineData(""" "FullApp": true """, false)]
+    public async Task Settings_stay_in_SHIP_without_everything_and_both_grants(string rest, bool goes)
+    {
+        await using var portal = await StartAsync(Policy($"\"OpenInside\": true, {rest.Trim()}"));
+        using var client = Client(portal);
+
+        using var response = await LoadAsync(client, "/settings/Dock");
+
+        Assert.Equal(goes, GoesToPortal(response));
+    }
+
+    [Fact]
     public async Task Standalone_keeps_SHIP_by_itself_until_the_browser_closes()
     {
         await using var portal = await StartAsync();

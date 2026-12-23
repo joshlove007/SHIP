@@ -201,7 +201,7 @@
                 }
 
                 <div class="ship-admin-actions mt-3">
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Check" OnClick="ApplyAsync"
+                    <MudButton data-guard="admin" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Check" OnClick="ApplyAsync"
                                Disabled="@(_applying || (preview.Warnings.Count > 0 && !_confirmed))">
                         @(_applying ? "Applying…" : preview.Entries.Count == 0 ? "Done" : "Apply")
                     </MudButton>
@@ -504,7 +504,7 @@
             return;
         }
 
-        if (!await EnsureRecentSignInAsync(required: true) || version != _version || choices != _choices)
+        if (!await EnsureRecentSignInBeforeConfirmingAsync(true) || !await ConfirmDangerousAsync() || version != _version || choices != _choices || _applying)
         {
             return;
         }
@@ -516,6 +516,11 @@
         {
             var principal = await GetUserAsync();
             var result = await Admin.ApplyDelegationAsync(principal, request, CancellationToken.None);
+            if (result.Value is not null || result.ErrorCode == AdminErrorCodes.SavedButUnreadable)
+            {
+                await RecordFramedAsync($"delegated control of {request.Target}");
+            }
+
             if (version != _version)
             {
                 return;

@@ -22,10 +22,15 @@ internal static class SecureAccountEndpoints
     public const string Invalid = "invalid";
     public const string Unavailable = "unavailable";
 
+    /// <summary>Posted from a frame whose host can't (or can no longer) do this: nothing was done.</summary>
+    public const string OwnWindow = "own-window";
+
     public static void MapShipSecureAccount(this WebApplication app) => app.MapPost(PostPath, SecureAsync);
 
     private static async Task<IResult> SecureAsync(
-        [FromForm] string? token, HttpContext context, BrokerClient broker, SessionRevocations revocations, PasswordAttemptLimiter limiter)
+        [FromForm] string? token, [FromForm(Name = SecondFactorSignIn.FrameHostField)] string? frameHost,
+        HttpContext context, BrokerClient broker, SessionRevocations revocations, PasswordAttemptLimiter limiter, Embedding.FramedAuditor audit,
+        Embedding.DockHosts hosts, Embedding.FrameAncestors ancestors)
     {
         if (!limiter.TryAcquire(context.Connection.RemoteIpAddress?.ToString()))
         {
@@ -35,6 +40,18 @@ internal static class SecureAccountEndpoints
         if (string.IsNullOrEmpty(token) || token.Length > SecureAccountRequest.MaxTokenLength)
         {
             return Results.LocalRedirect(Page(Invalid, null));
+        }
+
+        // A form already open in a frame acts only while the host its page named still does everything; the response's
+        // headers can't undo what the post does. Without a host SHIP can verify, nothing happens. The link isn't used up.
+        var framedBy = SecondFactorSignIn.FrameHostOf(context, frameHost);
+        if (Embedding.FramePaths.IsNested(context.Request) || !string.IsNullOrEmpty(frameHost))
+        {
+            await hosts.RefreshNowAsync();
+            if (framedBy is null || !ancestors.FullAppOrigins.Contains(framedBy, StringComparer.Ordinal))
+            {
+                return Results.LocalRedirect(Page(OwnWindow, null));
+            }
         }
 
         // Not the request's token: once the broker has used the link up, the sessions must end even if the browser gave up
@@ -48,6 +65,7 @@ internal static class SecureAccountEndpoints
         }
 
         revocations.SecureAccount(account.Sid, account.SamAccountName);
+        audit.Record(context, framedBy, account.SamAccountName, "signed out everywhere with a \"Wasn't me\" link");
         if (string.Equals(context.User.FindFirstValue(ClaimTypes.PrimarySid), account.Sid, StringComparison.OrdinalIgnoreCase))
         {
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);

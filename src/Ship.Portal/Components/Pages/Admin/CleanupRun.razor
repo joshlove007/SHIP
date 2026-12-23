@@ -209,7 +209,7 @@ else
 
     private async Task ActAsync()
     {
-        if (_acting || _selected.Count == 0 || Run is not { } current || await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(required: true))
+        if (_acting || _selected.Count == 0 || Run is not { } current || await RefuseInFrameAsync() || !await EnsureRecentSignInBeforeConfirmingAsync(true))
         {
             return;
         }
@@ -272,6 +272,9 @@ else
                 { x => x.Options, current.Actions.Bulk },
                 { x => x.Allowed, allowed },
                 { x => x.Note, $"Stale: no sign-in found, reviewed {Time.GetUtcNow().UtcDateTime:yyyy-MM-dd}." },
+                { x => x.Confirm, ConfirmDangerousAsync },
+                { x => x.StillAllowed, () => StillEverythingHere },
+                { x => x.Applied, () => RecordFramedAsync($"made a bulk change to {targets.Count} stale accounts") },
             }, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseOnEscapeKey = false, BackdropClick = false });
             if (await dialog.Result is { Canceled: false, Data: BulkActionDialog.Outcome outcome })
             {

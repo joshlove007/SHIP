@@ -9,6 +9,9 @@
 @inject IDialogService Dialogs
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
+@inject FramedStepUp StepUp
+@inject FramedAuditor FramedAudit
+@inject FrameHost FrameHost
 
 @if (ShowIntro)
 {
@@ -120,7 +123,7 @@
             {
                 <div class="ship-form-actions">
                     <MudButton Variant="Variant.Text" OnClick="PickNone" Disabled="@(_applying || _picked.Count == 0)">Pick none</MudButton>
-                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_applying || PickedCount == 0)">
+                    <MudButton data-guard="settings" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_applying || PickedCount == 0)">
                         @(_applying ? "Importing…" : PickedCount == 1 ? "Import 1 setting" : $"Import {PickedCount} settings")
                     </MudButton>
                 </div>
@@ -176,6 +179,9 @@
     private PwmImportOutcome? _outcome;
     private bool _uploading;
     private bool _applying;
+
+    [CascadingParameter]
+    private Layout.EmbedStart? Embed { get; set; }
 
     [Parameter, EditorRequired]
     public ClaimsPrincipal User { get; set; } = default!;
@@ -293,7 +299,7 @@
         var dialog = await Dialogs.ShowAsync<ChangesDialog>($"Import {picked.Count} settings from PWM?",
             new DialogParameters<ChangesDialog> { { x => x.Changes, changes } },
             new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
-        if (await dialog.Result is not { Canceled: false })
+        if (await dialog.Result is not { Canceled: false } || !await StepUp.ConfirmDangerousAsync(User, Embed, Dialogs))
         {
             return;
         }
@@ -301,7 +307,13 @@
         _applying = true;
         try
         {
-            var outcome = await Import.ApplyAsync(User, id, [.. picked.Select(change => change.Id)], PicksMail ? _smtpPassword : null, CancellationToken.None);
+            var outcome = await Import.ApplyAsync(User, id, [.. picked.Select(change => change.Id)], PicksMail ? _smtpPassword : null, CancellationToken.None,
+                Embed?.Framed == true ? () => FrameHost.FullApp : null);
+            if (outcome.Sections.Any(section => section.Saved))
+            {
+                FramedAudit.Record(Embed, User, "imported settings from PWM");
+            }
+
             switch (outcome.ErrorCode)
             {
                 case BrokerErrorCodes.InvalidSession:

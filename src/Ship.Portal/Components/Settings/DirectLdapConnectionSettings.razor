@@ -11,6 +11,8 @@
 @inject NavigationManager Navigation
 @inject SessionActivity Activity
 @inject IDialogService Dialogs
+@inject FramedStepUp StepUp
+@inject FramedAuditor FramedAudit
 
 <MudText Typo="Typo.h5" HtmlTag="h2">Directory connection</MudText>
 <MudText Class="mud-text-secondary mb-4">
@@ -87,7 +89,7 @@ else
             {
                 <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
             }
-            <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.LinkOff" OnClick="StopAsync"
+            <MudButton data-guard="settings" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.LinkOff" OnClick="StopAsync"
                        Disabled="@_busy">@(_busy ? "Stopping…" : "Stop using direct LDAP")</MudButton>
         }
     </MudPaper>
@@ -99,6 +101,9 @@ else
     private string? _error;
     private string? _passwordProblem;
     private bool _busy;
+
+    [CascadingParameter]
+    private Layout.EmbedStart? Embed { get; set; }
 
     [Parameter, EditorRequired]
     public ClaimsPrincipal User { get; set; } = default!;
@@ -136,32 +141,12 @@ else
         _error = null;
         try
         {
-            var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(User, CancellationToken.None);
-            if (!allowed)
+            if (!await StepUp.ConfirmPortalChangeAsync(User, Embed, Dialogs, AuthorizeStopAsync))
             {
-                switch (errorCode)
-                {
-                    case BrokerErrorCodes.InvalidSession:
-                        ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
-                        return;
-                    case AdminErrorCodes.ReauthenticationRequired:
-                        if (await Dialogs.ShowMessageBoxAsync("Confirm it's you",
-                                "For your security, this needs a recent sign-in. Sign in again and you'll come straight back here.",
-                                yesText: "Sign in again", cancelText: "Cancel") == true)
-                        {
-                            Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
-                        }
-
-                        return;
-                    default:
-                        _error = errorCode == AdminErrorCodes.OutsideAllowedNetworks ? ShipText.OutsideAllowedNetworks
-                            : errorCode == AdminErrorCodes.NotAdmin
-                            ? "Your account can no longer change settings."
-                            : $"SHIP can't reach the directory to confirm it's you. To stop anyway, delete {LdapModeStore.FileName} from the portal's config folder and restart the container.";
-                        return;
-                }
+                return;
             }
 
+            FramedAudit.Record(Embed, User, "turned off direct LDAP");
             DirectLdap.Stop(User.Identity?.Name ?? User.FindFirstValue(ShipClaims.UserPrincipalName) ?? "an admin");
             _stopped = true;
         }
@@ -169,6 +154,40 @@ else
         {
             _busy = false;
         }
+    }
+
+    // The directory says, now, that it's an admin with a recent sign-in asking; else why not.
+    private async Task<bool> AuthorizeStopAsync()
+    {
+        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(User, CancellationToken.None);
+        if (allowed)
+        {
+            return true;
+        }
+
+        switch (errorCode)
+        {
+            case BrokerErrorCodes.InvalidSession:
+                ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+                break;
+            case AdminErrorCodes.ReauthenticationRequired:
+                if (await Dialogs.ShowMessageBoxAsync("Confirm it's you",
+                        "For your security, this needs a recent sign-in. Sign in again and you'll come straight back here.",
+                        yesText: "Sign in again", cancelText: "Cancel") == true)
+                {
+                    Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
+                }
+
+                break;
+            default:
+                _error = errorCode == AdminErrorCodes.OutsideAllowedNetworks ? ShipText.OutsideAllowedNetworks
+                    : errorCode == AdminErrorCodes.NotAdmin
+                    ? "Your account can no longer change settings."
+                    : $"SHIP can't reach the directory to confirm it's you. To stop anyway, delete {LdapModeStore.FileName} from the portal's config folder and restart the container.";
+                break;
+        }
+
+        return false;
     }
 
     public void Dispose() => Hub.StatusChanged -= OnStatusChanged;

@@ -24,14 +24,21 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
     /// <param name="RemovedAccountPages">For an unpairing: what was removed had the account and password pages.</param>
     public sealed record Outcome(bool Saved, string? ErrorCode = null, string? Problem = null, bool Removed = false, bool RemovedAccountPages = false)
     {
+        /// <summary>For a pairing: everything works inside the host now.</summary>
+        public bool FullApp { get; init; }
+
         /// <summary>What the saved change did to "Always open SHIP inside" (<see cref="OpenInsideChanges(SettingsSection?, SettingsSection)"/>).</summary>
         public IReadOnlyList<(string Origin, string? Tab)> OpenInside { get; init; } = [];
     }
 
     /// <summary>Adds the host (or replaces its earlier pairing) with exactly what the admin approved.</summary>
-    public Task<Outcome> PairAsync(
+    /// <param name="fullApp">
+    /// The admin's "Everything works inside" choice, or null when the page couldn't offer it (a broker that doesn't know it):
+    /// then what's stored stays.
+    /// </param>
+    public async Task<Outcome> PairAsync(
         ClaimsPrincipal user, DockPairingRequest request, IReadOnlyList<string> approved, IReadOnlyList<string> surfaces, bool directorySearch, bool allowConsole,
-        bool accountPages, bool openInside, string tab, CancellationToken cancellationToken)
+        bool accountPages, bool openInside, string tab, CancellationToken cancellationToken, bool? fullApp = null)
     {
         ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(request);
@@ -59,8 +66,20 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
             entry["Tab"] = tab;
         }
 
-        return ChangeAsync(user, list =>
+        // Written even when off, so the broker's upgrade never turns it on over the admin's choice. Not offered means a broker
+        // that may not know it, and refuses settings it doesn't know.
+        if (fullApp is { } chosen)
         {
+            entry["FullApp"] = chosen && allowConsole && accountPages;
+        }
+
+        var everything = false;
+        var outcome = await ChangeAsync(user, list =>
+        {
+            // Re-approval keeps the portal's security phrase, and "Everything works inside" when it wasn't offered.
+            var earlier = list.FirstOrDefault(host => IsOrigin(host, request.Origin));
+            var phrase = earlier is null ? null : Field(earlier, "SecurityPhrase")?.DeepClone();
+            var kept = earlier is null ? null : Field(earlier, "FullApp")?.DeepClone();
             list.RemoveAll(host => IsOrigin(host, request.Origin));
             // Only one portal can have it: ticked here, it's off for the others.
             foreach (var other in openInside ? list.Where(host => IsOn(host, "OpenInside")) : [])
@@ -72,9 +91,22 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
             }
 
             // A copy each time: a retry after a conflict builds a new list.
-            list.Add((JsonObject)entry.DeepClone());
+            var added = (JsonObject)entry.DeepClone();
+            if (phrase is not null)
+            {
+                added["SecurityPhrase"] = phrase;
+            }
+
+            if (fullApp is null && kept is not null)
+            {
+                added["FullApp"] = kept;
+            }
+
+            everything = allowConsole && accountPages && Field(added, "FullApp") is JsonValue flag && flag.GetValueKind() == JsonValueKind.True;
+            list.Add(added);
             return true;
         }, cancellationToken);
+        return outcome with { FullApp = outcome.Saved && everything };
     }
 
     /// <summary>What a paired host may do now, as stored in the policy.</summary>
@@ -82,6 +114,9 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
     {
         /// <summary>The surfaces approved for it (Dock 1.1 §8.3).</summary>
         public IReadOnlyList<string> Surfaces { get; init; } = [];
+
+        /// <summary>Everything works inside it (with the console and account pages).</summary>
+        public bool FullApp { get; init; }
 
         public bool OpenInside { get; init; }
 
@@ -93,18 +128,19 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
     /// section can't be read, so the caller can't tell whether the host is paired; Approval is null when it isn't. Anything
     /// but a JSON true is off, and only capabilities written as text count.
     /// </summary>
-    public async Task<(bool Read, Approval? Approval)> CurrentAsync(ClaimsPrincipal user, string origin, CancellationToken cancellationToken)
+    public async Task<(bool Read, Approval? Approval, bool OffersFullApp)> CurrentAsync(ClaimsPrincipal user, string origin, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(user);
         var read = await settings.GetAsync(user, Section, cancellationToken);
         if (read.Value?.Details.FirstOrDefault(section => section.Key == Section) is not { CanSave: true } section)
         {
-            return (false, null);
+            return (false, null, false);
         }
 
+        var offers = OffersFullApp(section);
         if (Current(section).FirstOrDefault(host => IsOrigin(host, origin)) is not { } entry)
         {
-            return (true, null);
+            return (true, null, offers);
         }
 
         static bool IsTrue(JsonNode? node) => node is JsonValue value && value.GetValueKind() == JsonValueKind.True;
@@ -117,10 +153,23 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
         return (true, new Approval(capabilities, search, IsTrue(Field(entry, "AllowConsole")), IsTrue(Field(entry, "AccountPages")))
         {
             Surfaces = Texts(Field(entry, "Surfaces")),
+            FullApp = IsTrue(Field(entry, "FullApp")),
             OpenInside = IsOn(entry, "OpenInside"),
             Tab = TabOf(entry),
-        });
+        }, offers);
     }
+
+    /// <summary>
+    /// Whether the broker knows "Everything works inside" (it describes the setting). A portal updated before its broker
+    /// doesn't offer it, so there's no choice the broker's later upgrade could override.
+    /// </summary>
+    internal async Task<bool> OffersFullAppAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        (await settings.GetAsync(user, Section, cancellationToken)).Value?.Details.FirstOrDefault(section => section.Key == Section) is { } section &&
+        OffersFullApp(section);
+
+    internal static bool OffersFullApp(SettingsSection section) =>
+        section.Fields.FirstOrDefault(field => string.Equals(field.Key, HostsKey, StringComparison.OrdinalIgnoreCase))?.Fields?
+            .Any(field => string.Equals(field.Key, "FullApp", StringComparison.OrdinalIgnoreCase)) == true;
 
     /// <summary>
     /// Removes the host; saved (with nothing to do) when it wasn't paired. Says what the saved attempt removed (a retry after
@@ -200,13 +249,20 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
     /// origin with whether they're allowed now. A host added with them, or removed while it had them, counts too. Anything but
     /// a JSON true is off.
     /// </summary>
-    internal static IReadOnlyList<(string Origin, bool Allowed)> AccountPagesChanges(SettingsSection? before, SettingsSection after)
+    internal static IReadOnlyList<(string Origin, bool Allowed)> AccountPagesChanges(SettingsSection? before, SettingsSection after) =>
+        Changes(before, after, "AccountPages");
+
+    /// <summary>The same for "Everything works inside the portal".</summary>
+    internal static IReadOnlyList<(string Origin, bool Allowed)> FullAppChanges(SettingsSection? before, SettingsSection after) =>
+        Changes(before, after, "FullApp");
+
+    private static IReadOnlyList<(string Origin, bool Allowed)> Changes(SettingsSection? before, SettingsSection after, string name)
     {
         ArgumentNullException.ThrowIfNull(after);
-        static Dictionary<string, bool> Read(SettingsSection? section) =>
+        Dictionary<string, bool> Read(SettingsSection? section) =>
             (section is null ? [] : Current(section))
                 .Select(host => (Origin: Field(host, "Origin") is JsonValue origin && origin.TryGetValue<string>(out var text) ? text : null,
-                                 Allowed: Field(host, "AccountPages") is JsonValue flag && flag.GetValueKind() == JsonValueKind.True))
+                                 Allowed: Field(host, name) is JsonValue flag && flag.GetValueKind() == JsonValueKind.True))
                 .Where(host => host.Origin is not null)
                 .DistinctBy(host => host.Origin, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(host => host.Origin!, host => host.Allowed, StringComparer.OrdinalIgnoreCase);

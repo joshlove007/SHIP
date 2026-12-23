@@ -357,7 +357,7 @@
 
     private async Task BulkAsync()
     {
-        if (Busy || await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(required: true))
+        if (Busy || await RefuseInFrameAsync() || !await EnsureRecentSignInBeforeConfirmingAsync(true))
         {
             return;
         }
@@ -366,11 +366,15 @@
         try
         {
             var user = await GetUserAsync();
+            var targets = _selection.Items.ToList();
             var dialog = await Dialogs.ShowAsync<BulkActionDialog>("Change selected objects", new DialogParameters<BulkActionDialog>
             {
                 { x => x.Principal, user },
-                { x => x.Targets, _selection.Items.ToList() },
+                { x => x.Targets, targets },
                 { x => x.Options, Catalog.Bulk },
+                { x => x.Confirm, ConfirmDangerousAsync },
+                { x => x.StillAllowed, () => StillEverythingHere },
+                { x => x.Applied, () => RecordFramedAsync($"made a bulk change to {targets.Count} objects") },
             }, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseOnEscapeKey = false, BackdropClick = false });
             if (await dialog.Result is not { Canceled: false, Data: BulkActionDialog.Outcome outcome })
             {

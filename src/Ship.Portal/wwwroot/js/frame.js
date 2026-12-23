@@ -50,15 +50,20 @@
   };
 
   // Pages a host may never send the frame to (FramePaths on the server): pages that take a password, pages that only open
-  // top-level or set someone else's password, sign-in endpoints and sign-out, pairing, and quick actions (?do=). A host
-  // allowed the account and password pages may open the change password page (never sign-in, sign-up or a set-password link).
+  // where everything works or set someone else's password, sign-in endpoints and sign-out, pairing, and quick actions
+  // (?do=). A host allowed the account and password pages may open the change password page (never sign-in, sign-up or a
+  // set-password link); a host where everything works may open every page but pairing, the sign-in endpoints (Microsoft,
+  // sign-out) and quick actions.
   const PASSWORD_AREAS = ['/signin', '/password', '/forgot', '/register', '/set-password'];
   const HOST_PASSWORD_AREAS = ['/password'];
-  const TOP_LEVEL_AREAS = ['/settings', '/setup', '/secure-account', '/admin/computers/bitlocker', '/connect', '/auth', '/oidc', '/.well-known/openid-configuration', '/admin/new', '/admin/import', '/admin/family'];
+  const NEVER_AREAS = ['/connect', '/auth', '/oidc', '/.well-known/openid-configuration'];
+  const LINK_AREAS = ['/secure-account'];
+  const FULL_APP_AREAS = ['/settings', '/setup', '/admin/computers/bitlocker', '/admin/new', '/admin/import', '/admin/family'];
   const under = (path, area) => path === area || path.startsWith(`${area}/`);
   const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []);
   const accountOrigins = strings(parse(root.dataset.shipAccountOrigins, []));
   const accountConsoleOrigins = strings(parse(root.dataset.shipAccountConsoleOrigins, []));
+  const fullAppOrigins = strings(parse(root.dataset.shipFullAppOrigins, []));
   const refusesNavigation = (path, origin) => {
     const resolved = localPath(path);
     if (!resolved) {
@@ -75,10 +80,51 @@
 
     const accountPages = typeof origin === 'string' && accountOrigins.includes(origin);
     const password = PASSWORD_AREAS.some((area) => under(bare, area)) && !(accountPages && HOST_PASSWORD_AREAS.some((area) => under(bare, area)));
-    return password || TOP_LEVEL_AREAS.some((area) => under(bare, area)) ||
+    const listed = (areas) => areas.some((area) => under(bare, area));
+    const full = typeof origin === 'string' && fullAppOrigins.includes(origin);
+    const restricted = !full && (password || listed(LINK_AREAS) || listed(FULL_APP_AREAS) ||
       (under(bare, '/admin/objects') && bare.endsWith('/delegate')) ||
-      (under(bare, '/admin/users') && bare.endsWith('/copy')) ||
+      (under(bare, '/admin/users') && bare.endsWith('/copy')));
+    return listed(NEVER_AREAS) || restricted ||
       [...url.searchParams.keys()].some((key) => key.toLowerCase() === 'do');
+  };
+
+  // What SHIP tells a host about an address (dock:location, dock:open), which the host may put in its own address bar:
+  // never a token or secret. Pages that sign in, take a password, carry a link's token or set SHIP up give their path
+  // alone; every other page keeps only the listed query values (searches, tabs, pages and filters), so a parameter added
+  // later is withheld until it's listed. A fragment (a set-password link's token) is never sent.
+  const HOST_QUERY = ['q', 'page', 'tab', 'type', 'from', 'to', 'feature', 'outcome', 'actor', 'object', 'text', 'days', 'os', 'in', 'adv',
+    'inactive', 'never', 'expired', 'users', 'computers', 'disabled'];
+  const PATH_ONLY_AREAS = [...PASSWORD_AREAS, ...LINK_AREAS, ...NEVER_AREAS, '/setup'];
+  const decoded = (text) => {
+    try {
+      return decodeURIComponent(text.replace(/\+/g, ' '));
+    } catch {
+      return null;
+    }
+  };
+  const hostPath = (path) => {
+    const resolved = localPath(path);
+    if (!resolved) {
+      return null;
+    }
+
+    const url = new URL(resolved, location.origin);
+    const bare = (decoded(url.pathname) || '').toLowerCase().replace(/\/+$/, '');
+    // The button page's address holds the page it stands for (with any token): that page's address is what counts.
+    if (bare === '/in-own-window') {
+      const target = url.searchParams.get('page');
+      return target && !target.toLowerCase().startsWith('/in-own-window') ? hostPath(target.split('#')[0]) : url.pathname;
+    }
+    if (!decoded(url.pathname) || PATH_ONLY_AREAS.some((area) => under(bare, area))) {
+      return url.pathname;
+    }
+
+    const kept = url.search.slice(1).split('&').filter((part) => {
+      const name = decoded(part.split('=')[0]);
+      return name !== null && HOST_QUERY.includes(name.toLowerCase());
+    });
+    return kept.length ? `${url.pathname}?${kept.join('&')}` : url.pathname;
   };
 
   // Tells the frame that opened this popup that it's done: on the channel, and to the opener (SHIP's own origin only) if
@@ -221,7 +267,10 @@
   };
 
   // What the host must be allowed for each kind of check.
-  const checkLists = { console: () => strings(consoleOrigins), account: () => accountOrigins, 'account-console': () => accountConsoleOrigins };
+  const checkLists = {
+    console: () => strings(consoleOrigins), account: () => accountOrigins, 'account-console': () => accountConsoleOrigins,
+    'full-app': () => fullAppOrigins,
+  };
 
   // Loads the page again (or, from the button page, the page itself) when the host is allowed it, so the browser checks
   // the host against that page's CSP: this grants nothing by itself. Once per page and minute, so it never loops. For the
@@ -384,9 +433,20 @@
     }
   };
 
+  // Buttons on plain pages that only work where everything works (the "Wasn't me" link): held until the welcome of such a
+  // host (Dock 1.3 §12.2), since there's no live page to check it.
+  const holdFullAppButtons = () => {
+    const buttons = typeof document.querySelectorAll === 'function' ? document.querySelectorAll('[data-ship-full-app-only]') : [];
+    const allowed = typeof hostOrigin === 'string' && fullAppOrigins.includes(hostOrigin);
+    for (const button of buttons) {
+      button.disabled = !allowed;
+    }
+  };
+
   window.shipFrame = {
     framed,
     localPath,
+    hostPath,
     refusesNavigation,
     consoleOrigins: Array.isArray(consoleOrigins) ? consoleOrigins.filter((origin) => typeof origin === 'string') : [],
 
@@ -415,7 +475,7 @@
         sections: Array.isArray(sections) ? sections : [],
         current: data.shipCurrent || null,
         badge: parse(data.shipBadge, null),
-        path: `${location.pathname}${location.search}`,
+        path: hostPath(`${location.pathname}${location.search}`) || '/',
         title: title(),
       };
     },
@@ -465,6 +525,8 @@
         tellHost();
         checkFrame();
       }
+
+      holdFullAppButtons();
     },
 
     // For a guarded click in a browser that can't say whether the button was in sight (click-guard.js): the live page asks
@@ -695,6 +757,7 @@
   document.addEventListener('pointerdown', setHint, true);
 
   // A page reached inside the live page (no new load) shows its notice later.
+  holdFullAppButtons();
   checkFrame();
   window.shipFrame.watch(checkFrame);
   window.shipFrame.watch(showCrossSite);

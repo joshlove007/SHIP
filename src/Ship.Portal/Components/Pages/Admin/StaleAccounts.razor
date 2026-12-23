@@ -413,7 +413,7 @@ else
 
     private async Task ActAsync()
     {
-        if (Busy || Result is not { } result || _selected.Count == 0 || await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(required: true))
+        if (Busy || Result is not { } result || _selected.Count == 0 || await RefuseInFrameAsync() || !await EnsureRecentSignInBeforeConfirmingAsync(true))
         {
             return;
         }
@@ -433,13 +433,17 @@ else
                 allowed.Add(AdminBulkAction.Delete);
             }
 
+            var targets = _selected.Values.ToList();
             var dialog = await Dialogs.ShowAsync<BulkActionDialog>("Act on stale accounts", new DialogParameters<BulkActionDialog>
             {
                 { x => x.Principal, user },
-                { x => x.Targets, _selected.Values.ToList() },
+                { x => x.Targets, targets },
                 { x => x.Options, result.Actions.Bulk },
                 { x => x.Allowed, allowed },
                 { x => x.Note, $"Stale: no sign-in found, reviewed {Time.GetUtcNow().UtcDateTime:yyyy-MM-dd}." },
+                { x => x.Confirm, ConfirmDangerousAsync },
+                { x => x.StillAllowed, () => StillEverythingHere },
+                { x => x.Applied, () => RecordFramedAsync($"made a bulk change to {targets.Count} stale accounts") },
             }, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseOnEscapeKey = false, BackdropClick = false });
             if (await dialog.Result is not { Canceled: false, Data: BulkActionDialog.Outcome outcome })
             {
