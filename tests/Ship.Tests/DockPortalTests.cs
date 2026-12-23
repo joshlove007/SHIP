@@ -493,6 +493,8 @@ public class DockPortalTests
         var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(PairingQuery(capabilities: "status"), UriKind.Relative), Ct));
 
         Assert.Contains("Read account status", page, StringComparison.Ordinal);
+        Assert.Contains("has an authenticator enrolled", page, StringComparison.Ordinal);
+        Assert.Contains("its last sign-in date", page, StringComparison.Ordinal);
         Assert.Contains("Other people's status needs the admin console and permission to manage them.", page, StringComparison.Ordinal);
         Assert.Contains("id=\"ship-cap-status\"", page, StringComparison.Ordinal);
     }
