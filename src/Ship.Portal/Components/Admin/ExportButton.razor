@@ -3,6 +3,7 @@
 @inject ImportExportClient ImportExport
 @inject ExportLinks Links
 @inject IJSRuntime Browser
+@inject AntiforgeryStateProvider Antiforgery
 @* Export… on a list or a query's results: asks for the format and attributes, then downloads the file without leaving the
    page. Shown only when the broker offers export. A list's search is read from the address when the button is pressed, so
    the file holds what the list shows. *@
@@ -69,11 +70,7 @@
             var search = list is null ? null : SearchText();
             var url = Links.UrlFor(await GetUserAsync(), new ExportSpec(list, search, query, choice.Attributes, choice.Format));
             // Downloaded without leaving the page: an error answer must not replace the list and end the session's connection.
-            await Browser.InvokeVoidAsync("ship.download", url);
-        }
-        catch (JSException)
-        {
-            Snackbar.Add("The download couldn't be started. Try again.", Severity.Error);
+            await Downloads.StartAsync(Browser, Antiforgery, Snackbar, Navigation, url);
         }
         finally
         {
