@@ -57,7 +57,8 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
     private readonly Dictionary<string, Opened> _open = new(StringComparer.Ordinal);
     private List<Entry>? _entries;
     private bool _problemLogged;
-    // A monotonic timestamp of the last load that failed, so a broken data folder isn't retried (and a key made) on every request.
+    // A monotonic timestamp of the last time the store failed (reading, saving, making a key), so a broken data folder or key
+    // store isn't retried (and a key made) on every request.
     private long? _failedAt;
 
     /// <summary>The published keys, the current one first, after dropping replaced keys whose time is up. Makes the first key when there's none.</summary>
@@ -81,6 +82,8 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
         {
             var settings = Settings();
             Load();
+            Prune(settings);
+            ThrowIfCoolingDown();
             if (_entries.FirstOrDefault(entry => entry.Status == OidcKeyStatus.Next) is { } announced)
             {
                 throw new OidcKeyException(OidcErrorCodes.KeyChangeRefused, $"The next key ({announced.Kid}) is already announced. Switch to it once it's time.");
@@ -123,6 +126,8 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
         {
             var settings = Settings();
             Load();
+            Prune(settings);
+            ThrowIfCoolingDown();
             var next = _entries.FirstOrDefault(entry => entry.Status == OidcKeyStatus.Next)
                 ?? throw new OidcKeyException(OidcErrorCodes.KeyChangeRefused, "No next key is announced. Prepare one first.");
             var now = time.GetUtcNow();
@@ -186,28 +191,25 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
             return;
         }
 
-        if (_failedAt is { } failedAt && time.GetElapsedTime(failedAt) < RetryAfter)
+        ThrowIfCoolingDown();
+        LoadNow();
+        _failedAt = null;
+        _problemLogged = false;
+    }
+
+    private bool CoolingDown => _failedAt is { } failedAt && time.GetElapsedTime(failedAt) < RetryAfter;
+
+    private void ThrowIfCoolingDown()
+    {
+        if (CoolingDown)
         {
             throw Unavailable();
-        }
-
-        try
-        {
-            LoadNow();
-            _failedAt = null;
-            _problemLogged = false;
-        }
-        catch (OidcKeyException)
-        {
-            _failedAt = time.GetTimestamp();
-            throw;
         }
     }
 
     [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(_entries))]
     private void LoadNow()
     {
-
         string? text;
         try
         {
@@ -249,15 +251,20 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
                     throw Problem($"the signing key {entry.Kid} {store.Location} can't be opened ({ex.Message})");
                 }
 
-                var jwk = key is null ? default : PublicJwk(key);
-                if (key is null || jwk.Kid != entry.Kid)
+                if (key is null)
                 {
-                    key?.Dispose();
                     LogMissing(logger, entry.Kid, entry.Status.ToString(), store.Location);
                     continue;
                 }
 
+                // The key is there but isn't the one the list names: the list is damaged, never a reason to replace keys.
+                var jwk = PublicJwk(key);
                 opened[entry.Name] = new Opened(key, jwk.N, jwk.E);
+                if (jwk.Kid != entry.Kid)
+                {
+                    throw Problem($"the signing key named in {store.StateLocation} as {entry.Kid} has another thumbprint ({jwk.Kid}). Fix the file, or delete it to start over with a new key (apps that pin keys must pin the new one)");
+                }
+
                 kept.Add(entry);
             }
 
@@ -314,7 +321,7 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
     // settings can't be read: publishing a key too long is harmless, too short breaks sign-ins.
     private void Prune(OidcClientsPolicy? settings)
     {
-        if (settings is null || _entries is null)
+        if (settings is null || _entries is null || CoolingDown)
         {
             return;
         }
@@ -352,19 +359,29 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
     private (Entry Entry, Opened Key) Create(OidcKeyStatus status)
     {
         string name;
-        RSA? key;
         try
         {
             name = store.CreateKey();
-            key = store.OpenKey(name);
         }
         catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException)
         {
             throw Problem($"a signing key couldn't be made {store.Location} ({ex.Message})");
         }
 
+        RSA? key;
+        try
+        {
+            key = store.OpenKey(name);
+        }
+        catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException)
+        {
+            TryDelete(name);
+            throw Problem($"a new signing key {store.Location} couldn't be opened ({ex.Message})");
+        }
+
         if (key is null)
         {
+            TryDelete(name);
             throw Problem($"a new signing key {store.Location} couldn't be opened");
         }
 
@@ -379,6 +396,7 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
         {
             store.WriteState(JsonSerializer.Serialize(new State(StateVersion, entries), StateJson));
             _problemLogged = false;
+            _failedAt = null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -400,6 +418,7 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
 
     private OidcKeyException Problem(string problem)
     {
+        _failedAt = time.GetTimestamp();
         if (!_problemLogged)
         {
             _problemLogged = true;
@@ -441,7 +460,7 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
             keys.Any(entry => entry is null || string.IsNullOrWhiteSpace(entry.Name) || string.IsNullOrWhiteSpace(entry.Kid) || !Enum.IsDefined(entry.Status) ||
                               (entry.Status == OidcKeyStatus.Next && entry.AnnouncedAt is null) ||
                               (entry.Status == OidcKeyStatus.Retiring && entry.RetiringSince is null)) ||
-            keys.Count(entry => entry.Status == OidcKeyStatus.Current) > 1 || keys.Count(entry => entry.Status == OidcKeyStatus.Next) > 1 ||
+            keys.Count(entry => entry.Status == OidcKeyStatus.Current) != 1 || keys.Count(entry => entry.Status == OidcKeyStatus.Next) > 1 ||
             keys.Select(entry => entry.Name).Distinct(StringComparer.Ordinal).Count() != keys.Count)
         {
             return null;
