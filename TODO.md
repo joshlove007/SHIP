@@ -193,7 +193,7 @@ Beyond:
       `ship-broker sessions rotate-key` (twice signs everyone out), `Sessions:PersistentKey=false` for memory only, a damaged
       file set aside as `.bad-<time>`, events 5230 to 5234. The upgrade that brings it signs everyone out once. Forgot
       password reset tokens and registration email proofs survive a restart too, still once each: their used lists are kept
-      in `reset-tokens-used.bin` and `registration-proofs-used.bin` (hashes and expiry only, fail closed, 5235 to 5238; #348)
+      in `reset-tokens-used.bin` and `registration-proofs-used.bin` (hashes and expiry only, fail closed, 5235 to 5240; #348)
 - [~] S2 Ticket v2 (`t2.`): records `amr` (`pwd`, `otp`, `mfa`), the objectGUID and when a second factor was proven, and the
       portal keeps them as session claims for step-up and the OIDC provider (still to build); `t1.` is read for one release
 - [~] Web hardening (#335): no GET changes anything. Starting Sign in with Microsoft and "I've saved them" after new

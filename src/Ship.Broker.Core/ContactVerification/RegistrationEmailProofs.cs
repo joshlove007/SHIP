@@ -42,6 +42,7 @@ public sealed class RegistrationEmailProofs
     {
         ArgumentException.ThrowIfNullOrEmpty(portalSessionId);
         ArgumentException.ThrowIfNullOrEmpty(email);
+        _used.EnsureExists();
         var id = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16));
         var seconds = (_timeProvider.GetUtcNow() + Lifetime).ToUnixTimeSeconds();
         var body = $"{Prefix}.{id}.{seconds.ToString(CultureInfo.InvariantCulture)}";

@@ -14,8 +14,8 @@ namespace Ship.Broker.Core.Sessions;
 /// </summary>
 /// <remarks>
 /// Nothing is ever taken as "not used" when it can't be known. A file that can't be opened refuses every token until it can.
-/// One that can't be decrypted or isn't such a list is started again, refusing every token issued until that moment (the
-/// person asks for a new one). A token whose use can't be saved is refused. At most <see cref="MaxEntries"/> are remembered;
+/// One that can't be decrypted or isn't such a list, or is missing although it was made before the first token was issued
+/// (<see cref="EnsureExists"/>), is started again, refusing every token issued until that moment (the person asks for a new one). A token whose use can't be saved is refused. At most <see cref="MaxEntries"/> are remembered;
 /// past that, new uses are refused until older ones expire.
 /// </remarks>
 public sealed partial class UsedTokenList
@@ -118,6 +118,36 @@ public sealed partial class UsedTokenList
         }
     }
 
+    /// <summary>
+    /// Makes the list when there is none, before a token is issued: from then on a missing list means it was lost, and
+    /// <see cref="TryClaim"/> refuses every token issued before it found that out. Tokens issued from this second on pass.
+    /// </summary>
+    public void EnsureExists()
+    {
+        if (_path is null)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (File.Exists(_path))
+            {
+                return;
+            }
+
+            using var held = TryLock(out var locked);
+            if (locked && !File.Exists(_path))
+            {
+                // A save that fails is logged; claims then refuse until the list can be made.
+                if (TrySave(new UsedList(_time.GetUtcNow().ToUnixTimeSeconds() - 1, new Dictionary<string, long>(StringComparer.Ordinal))))
+                {
+                    LogCreated(_logger, _what, _path);
+                }
+            }
+        }
+    }
+
     /// <summary>The token claimed with <see cref="TryClaim"/> did what it's for: it stays used.</summary>
     public void Spend(string id)
     {
@@ -196,22 +226,25 @@ public sealed partial class UsedTokenList
             return false;
         }
 
-        if (stored is null)
-        {
-            list = new UsedList(0, new Dictionary<string, long>(StringComparer.Ordinal));
-            return true;
-        }
-
-        if (Parse(stored) is { } parsed)
+        if (stored is not null && Parse(stored) is { } parsed)
         {
             list = parsed;
             return true;
         }
 
-        // Unknown which tokens were used: start again, refusing every one issued until now, and keep that, so tokens issued
-        // from now on work. If it can't be kept, nothing is accepted.
+        // Unknown which tokens were used (the list is made before the first token is issued, so a missing one was lost):
+        // start again, refusing every one issued until now, and keep that, so tokens issued from now on work. If it can't
+        // be kept, nothing is accepted.
         list = new UsedList(_time.GetUtcNow().ToUnixTimeSeconds(), new Dictionary<string, long>(StringComparer.Ordinal));
-        LogDamaged(_logger, _what, _path);
+        if (stored is null)
+        {
+            LogMissing(_logger, _what, _path);
+        }
+        else
+        {
+            LogDamaged(_logger, _what, _path);
+        }
+
         return TrySave(list);
     }
 
@@ -302,4 +335,10 @@ public sealed partial class UsedTokenList
 
     [LoggerMessage(EventId = 5238, Level = LogLevel.Warning, Message = "A {What} was refused because {Max} used ones are remembered already.")]
     private static partial void LogFull(ILogger logger, string what, int max);
+
+    [LoggerMessage(EventId = 5239, Level = LogLevel.Error, Message = "The list of used {What}s in {Path} is missing although tokens were issued, so it was started again, refusing all issued until now.")]
+    private static partial void LogMissing(ILogger logger, string what, string path);
+
+    [LoggerMessage(EventId = 5240, Level = LogLevel.Warning, Message = "The list of used {What}s was made in {Path}. There was none: either none were issued before, or it was lost, and then all issued before now are refused.")]
+    private static partial void LogCreated(ILogger logger, string what, string path);
 }

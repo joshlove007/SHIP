@@ -1439,7 +1439,8 @@ only a hash of each token's ID and its expiry, at most 10,000 each. Checking and
 (`<list>.lock`, which goes away again), and each list is replaced in one step. Nothing is ever taken as unused when it
 can't be known: a list that can't be opened refuses those tokens until it can (event 5235); one that can't be decrypted
 (for example the data folder was restored on other hardware) or isn't such a list is started again and refuses every token
-issued before that moment (5236); a use that can't be saved is refused (5237); and a full list refuses new uses until
+issued before that moment (5236), and so is one that went missing after tokens were issued (5239, or 5240 when a new token is
+issued first; each list is made before the first token is issued); a use that can't be saved is refused (5237); and a full list refuses new uses until
 older ones expire (5238). In each case the person asks for a new code. A host that keeps no such lists (the tests) mixes a
 value that changes at every start into these keys instead, so there they still end at a restart.
 
@@ -3088,7 +3089,7 @@ an object's history or activity doesn't name it as a target.
 | 5114 | Information | A registrant confirmed their recovery email |
 | 5115 | Warning | A registrant's code was refused (wrong, expired, used up, or for another address or browser session) |
 | 5116 | Warning | A registrant asked for or entered a code while registration, `Registration:VerifyRecoveryEmail` or mail is off |
-| **5200s** | | **Signed-in sessions and "Wasn't me" links** (5210 to 5221 are written by the portal to its own log, `docker logs ship`; 5230 to 5238, the session ticket key and the used reset token and email proof lists, by the broker, or by the portal in direct LDAP mode) |
+| **5200s** | | **Signed-in sessions and "Wasn't me" links** (5210 to 5221 are written by the portal to its own log, `docker logs ship`; 5230 to 5240, the session ticket key and the used reset token and email proof lists, by the broker, or by the portal in direct LDAP mode) |
 | 5200 | Warning | An admin signed a user out of SHIP everywhere (the portal ends the sessions) |
 | 5201 | Critical | Someone used a "Wasn't me" link: the account's owner says they didn't make a change. SHIP signs it out everywhere; check the account |
 | 5202 | Warning | A "Wasn't me" link was refused, with the reason (damaged or not from this broker, expired, already used, links off). Never the link itself |
@@ -3106,6 +3107,8 @@ an object's history or activity doesn't name it as a target.
 | 5236 | Error | A list of used reset tokens or registration email proofs can't be decrypted or isn't such a list, so it was started again: every token issued until then is refused |
 | 5237 | Error | A list of used reset tokens or registration email proofs couldn't be saved, with the exception, so the token being used was refused |
 | 5238 | Warning | A reset token or registration email proof was refused because 10,000 used ones are remembered already |
+| 5239 | Error | A list of used reset tokens or registration email proofs is missing although tokens were issued (it was deleted), so it was started again: every token issued until then is refused |
+| 5240 | Warning | A list of used reset tokens or registration email proofs was made because there was none, before a token was issued: the first one since this version, or the list was lost, and then every token issued before is refused |
 | 5210 | Information | A user signed out one of their other sessions (portal) |
 | 5211 | Information | A user signed out everywhere else, with how many sessions ended (portal) |
 | 5212 | Information | A password change ended the account's other sessions (portal) |

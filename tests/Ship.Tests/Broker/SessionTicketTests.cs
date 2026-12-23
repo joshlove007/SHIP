@@ -331,7 +331,13 @@ public sealed class UsedTokenListTests : IDisposable
 
     private RegistrationEmailProofs Proofs() => new(Key(), _time, Storage, new FakeLogger<UsedTokenList>(_logs));
 
-    private UsedTokenList List(int capacity = UsedTokenList.MaxEntries) => new(Storage, "test-used.bin", "test token", _time, new FakeLogger<UsedTokenList>(_logs), capacity);
+    // Made before the first token is issued, as the token services do.
+    private UsedTokenList List(int capacity = UsedTokenList.MaxEntries)
+    {
+        var list = new UsedTokenList(Storage, "test-used.bin", "test token", _time, new FakeLogger<UsedTokenList>(_logs), capacity);
+        list.EnsureExists();
+        return list;
+    }
 
     public void Dispose() => _folder.Dispose();
 
@@ -367,6 +373,34 @@ public sealed class UsedTokenListTests : IDisposable
         var stored = File.ReadAllText(Path.Combine(_folder.Path, ResetTokenService.UsedListFileName));
         Assert.DoesNotContain(grant.TokenId, stored, StringComparison.Ordinal);
         Assert.DoesNotContain(second.ProofId, File.ReadAllText(Path.Combine(_folder.Path, RegistrationEmailProofs.UsedListFileName)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_list_lost_after_tokens_were_issued_refuses_them_and_new_ones_still_work()
+    {
+        var (token, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+        var resets = Resets();
+        resets.Spend(resets.Claim(token, PortalSession)!);
+        var (unused, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+
+        File.Delete(Path.Combine(_folder.Path, ResetTokenService.UsedListFileName));
+        _time.Advance(TimeSpan.FromSeconds(1));
+
+        // Which ones were used is unknown now: every token issued before is refused, the spent one included.
+        Assert.Null(Resets().Claim(token, PortalSession));
+        Assert.Null(Resets().Claim(unused, PortalSession));
+        Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 5239);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        var (fresh, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+        Assert.NotNull(Resets().Claim(fresh, PortalSession));
+
+        // Lost again, and this time a new token is issued first: the list is made then, still refusing what came before.
+        File.Delete(Path.Combine(_folder.Path, ResetTokenService.UsedListFileName));
+        _time.Advance(TimeSpan.FromSeconds(1));
+        var (after, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+        Assert.Null(Resets().Claim(fresh, PortalSession));
+        Assert.NotNull(Resets().Claim(after, PortalSession));
+        Assert.Equal(2, _logs.GetSnapshot().Count(record => record.Id.Id == 5240));
     }
 
     [Fact]

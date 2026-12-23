@@ -51,6 +51,7 @@ public sealed class ResetTokenService
     {
         ArgumentNullException.ThrowIfNull(account);
         ArgumentException.ThrowIfNullOrEmpty(portalSessionId);
+        _used.EnsureExists();
         var now = _timeProvider.GetUtcNow();
         var wire = new Wire(
             account.Sid,
