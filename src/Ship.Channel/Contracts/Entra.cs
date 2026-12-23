@@ -39,14 +39,16 @@ public static class EntraErrorCodes
 /// <summary>Whether Entra sign-in is offered, and the app registration the portal should send people to.</summary>
 /// <param name="TenantId">The directory (tenant) ID; null when disabled.</param>
 /// <param name="ClientId">The application (client) ID of the app registration; null when disabled.</param>
-public sealed record EntraSignInSettings(bool Enabled, string? TenantId, string? ClientId);
+/// <param name="Silent">Try Microsoft without asking before showing a sign-in page (false from an older broker).</param>
+public sealed record EntraSignInSettings(bool Enabled, string? TenantId, string? ClientId, bool Silent = false);
 
 /// <summary>
 /// Payload of <see cref="EntraOperations.SignIn"/>: the raw ID token from Microsoft's token endpoint, the nonce the portal
 /// asked for, and the portal session the ticket will belong to. Apart from <paramref name="Enrolled"/> (see
-/// <see cref="RememberedEnrollments"/>; it can only refuse), the broker reads nothing else from the portal.
+/// <see cref="RememberedEnrollments"/>; it can only refuse) and <paramref name="Silent"/> (made without a click, so a
+/// refusal doesn't count against the account's sign-in throttle), the broker reads nothing else from the portal.
 /// </summary>
-public sealed record EntraSignInRequest(string IdToken, string Nonce, string PortalSessionId, RememberedEnrollments? Enrolled = null)
+public sealed record EntraSignInRequest(string IdToken, string Nonce, string PortalSessionId, RememberedEnrollments? Enrolled = null, bool Silent = false)
 {
     // Records print every property by default; the token must never reach a log line.
     public override string ToString() => nameof(EntraSignInRequest);

@@ -36,7 +36,7 @@ public class DockScriptTests
           close() { channels.splice(channels.indexOf(this), 1); }
         }
 
-        const makePage = ({ framed = true, dataset = {}, search = '', hash = '', pathname = '/me', bar = {}, elements = {}, opener = null, top = null, session = {} }) => {
+        const makePage = ({ framed = true, dataset = {}, search = '', hash = '', pathname = '/me', bar = {}, elements = {}, opener = null, top = null, session = {}, keepsCookies = true }) => {
           const listeners = {};
           const docListeners = {};
           const posted = [];
@@ -57,6 +57,9 @@ public class DockScriptTests
             body: { children: [], append(...nodes) { this.children.push(...nodes); } },
             createElement: (tag) => ({ tag, children: [], append(...nodes) { this.children.push(...nodes); } }),
           };
+          if (!keepsCookies) {
+            Object.defineProperty(document, 'cookie', { get: () => '', set: () => {} });
+          }
           const window = {
             name: '', closed: false, opened: [], blazor: [],
             addEventListener: (type, handler) => { (listeners[type] ||= []).push(handler); },
@@ -121,6 +124,102 @@ public class DockScriptTests
             assert.strictEqual(ofType(page, 'dock:hello').length, 4, 'no more hellos after welcome');
             assert.ok(page.posted.every((message) => message.origin !== '*'));
             assert.strictEqual(page.document.documentElement.dataset.shipHost, '1', 'the slim row hides');
+            """);
+    }
+
+    [Fact]
+    public void A_silent_sign_in_runs_in_a_hidden_frame_and_only_a_sign_in_moves_the_page()
+    {
+        RunInNode(Page + """
+            const silent = (extra = {}) => makePage(Object.assign({ pathname: '/dock/surface/account-profile',
+              dataset: { shipSilent: '/auth/entra/silent?returnUrl=%2Fme', shipAccountOrigins: '["https://homepage.example.com"]',
+                shipDockHosts: hosts, shipApp: '{}' }, bar: { shipSignedIn: 'false' } }, extra));
+            const answer = (page, result) => {
+              const frame = page.document.body.children[0];
+              frame.contentDocument = { documentElement: { dataset: result === undefined ? {} : { shipSilentResult: result } } };
+              frame.onload();
+            };
+
+            const page = silent();
+            const frame = page.document.body.children[0];
+            assert.strictEqual(frame.tag, 'iframe');
+            assert.strictEqual(frame.hidden, true);
+            assert.strictEqual(frame.src, '/auth/entra/silent?returnUrl=%2Fme');
+            answer(page, undefined);
+            answer(page, '');
+            answer(page, 'https://evil.example.com/');
+            Object.defineProperty(frame, 'contentDocument', { configurable: true, get: () => { throw new Error('cross-origin'); } });
+            frame.onload();
+            assert.strictEqual(page.location.replaced, undefined, 'the page stays as it is');
+            delete frame.contentDocument;
+            answer(page, '/signin/code');
+            assert.strictEqual(page.location.replaced, undefined, 'a code is only asked for in a host known to allow it');
+            tick(0);
+            page.send(welcome(['theme']));
+            answer(page, '/signin/code');
+            assert.strictEqual(page.location.replaced, '/signin/code');
+
+            const other = silent();
+            answer(other, '/me');
+            assert.strictEqual(other.location.replaced, '/me');
+
+            const fragment = silent();
+            answer(fragment, '/me#sessions');
+            assert.strictEqual(fragment.location.replaced, '/me#sessions');
+
+            // Back to the surface itself, at a card: a reload keeps the fragment, where going to the address would drop it.
+            const card = silent({ hash: '#authenticator' });
+            answer(card, '/dock/surface/account-profile');
+            assert.strictEqual(card.location.reloaded, 1);
+            assert.strictEqual(card.location.replaced, undefined);
+
+            assert.strictEqual(silent({ keepsCookies: false }).document.body.children.length, 0, 'a portal on another site keeps cookies out');
+            assert.strictEqual(silent({ session: { 'ship-silent-started': '0' } }).document.body.children.length, 1);
+            now = 100000;
+            assert.strictEqual(silent({ session: { 'ship-silent-started': '99000' } }).document.body.children.length, 0, 'another surface is at it');
+
+            const waiting = silent({ session: { 'ship-silent-started': '99000' }, dataset: { shipSurface: 'account.security' } });
+            new BroadcastChannel('ship-dock-auth').postMessage({ ship: 'silent-done' });
+            assert.strictEqual(waiting.location.reloaded, 1, 'the other surface shows the person too');
+            """);
+    }
+
+    [Fact]
+    public void Other_frames_hear_of_a_silent_sign_in_only_once_there_is_a_session()
+    {
+        RunInNode(Page + """
+            const page = (extra = {}) => makePage(Object.assign({ bar: { shipSignedIn: 'false' },
+              dataset: { shipAccountOrigins: '["https://homepage.example.com"]', shipDockHosts: hosts, shipApp: '{}' } }, extra));
+            const offer = { shipSilent: '/auth/entra/silent?returnUrl=%2Fme%23sessions', shipDockHosts: hosts, shipApp: '{}',
+              shipAccountOrigins: '["https://homepage.example.com"]' };
+            const heard = [];
+            new BroadcastChannel('ship-dock-auth').onmessage = (event) => heard.push(event.data.ship);
+            now = 100000;
+            const surface = page({ dataset: { shipSurface: 'account.profile' } });
+            const asking = page({ pathname: '/signin', search: '?error=admin_reauth_required' });
+
+            const first = page({ dataset: offer });
+            const frame = first.document.body.children[0];
+            tick(0);
+            first.send(welcome(['theme']));
+            frame.contentDocument = { documentElement: { dataset: { shipSilentResult: '/signin/code' } } };
+            frame.onload();
+            assert.strictEqual(first.location.replaced, '/signin/code');
+            assert.deepStrictEqual(heard, [], 'no session before the code');
+            assert.strictEqual(surface.location.reloaded, 0);
+
+            const step = { 'ship-silent-step': String(now) };
+            const code = page({ session: step, pathname: '/signin/code' });
+            assert.deepStrictEqual(heard, [], 'still none on the code page');
+            const waiting = page({ pathname: '/signin', dataset: offer, session: { 'ship-silent-started': String(now) } });
+            assert.strictEqual(waiting.document.body.children.length, 0);
+            page({ session: step, bar: { shipSignedIn: 'true' } });
+            assert.deepStrictEqual(heard, ['silent-done']);
+            assert.strictEqual(surface.location.reloaded, 1);
+            assert.strictEqual(waiting.location.replaced, '/me#sessions', 'a sign-in page goes on to what it was for');
+            assert.strictEqual(asking.location.replaced, undefined, 'one that asks again stays');
+            assert.strictEqual(asking.location.reloaded, 0);
+            assert.strictEqual(code.location.reloaded, 0);
             """);
     }
 

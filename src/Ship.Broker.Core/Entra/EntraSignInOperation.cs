@@ -83,7 +83,9 @@ public sealed partial class EntraSignInOperation(
         }
 
         AuditScope.AddTarget(null, account.Sid);
-        if (!throttle.TryReserveAttempt(account.Sid))
+        // Nobody types anything in a silent attempt and Microsoft alone says who it is, so there's nothing to guess: its
+        // refusals aren't counted against the budget password sign-ins share. An account that used it up is still refused.
+        if (!(input.Silent ? throttle.HasAttemptLeft(account.Sid) : throttle.TryReserveAttempt(account.Sid)))
         {
             LogSignInRefused(logger, account.SamAccountName, "throttled after repeated attempts");
             return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Throttled, "Too many attempts. Wait a few minutes and try again.");

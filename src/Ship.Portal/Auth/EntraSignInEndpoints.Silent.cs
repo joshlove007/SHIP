@@ -1,0 +1,205 @@
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Options;
+using Ship.Portal.Broker;
+using Ship.Portal.Embedding;
+using Ship.Portal.Hosting;
+using Ship.Portal.Oidc;
+
+namespace Ship.Portal.Auth;
+
+/// <summary>
+/// "Sign people in automatically": the same code flow with <c>prompt=none</c>, before a sign-in page or prompt is shown. A
+/// browser tab goes to Microsoft and back by itself. A frame stays as it is while a hidden frame inside it does that
+/// (frame.js), so it never breaks or needs a click. Only a sign-in moves anyone on: whatever else happens, they get the
+/// usual page, without an error. <see cref="SilentSignInMark"/> keeps it to one attempt and off after a sign-out.
+/// </summary>
+internal static partial class EntraSignInEndpoints
+{
+    /// <summary>Where the hidden frame starts.</summary>
+    public const string SilentStartPath = "/auth/entra/silent";
+
+    internal const string SilentFlowCookie = "ship.entra-silent";
+
+    /// <summary>The <c>data-ship-silent</c> address a framed page offers frame.js.</summary>
+    internal const string SilentOfferItem = "ship.silent.offer";
+
+    // Tells the callback which of the two flows an answer is for, even without the flow's cookie.
+    private const string SilentStatePrefix = "silent.";
+
+    // On a sign-in address: it was tried, show the page.
+    private const string NotAgainParameter = "auto";
+
+    // On the callback: it already asked for itself again.
+    private const string AskedAgainParameter = "again";
+
+    private const string FramePolicy = "frame-src 'self' https://login.microsoftonline.com; ";
+
+    /// <summary>
+    /// The same address, marked so loading it doesn't sign anyone in by itself (before any #fragment, which the browser
+    /// keeps to itself).
+    /// </summary>
+    internal static string NotByItself(string url) => QueryHelpers.AddQueryString(url, NotAgainParameter, "off");
+
+    public static IApplicationBuilder UseShipSilentSignIn(this IApplicationBuilder app) =>
+        app.Use(async (context, next) =>
+        {
+            var request = context.Request;
+            if (HttpMethods.IsGet(request.Method) && context.User.Identity?.IsAuthenticated != true && !SilentSignInMark.Blocks(context) &&
+                !request.Headers.ContainsKey("Sec-Purpose"))
+            {
+                if (OpenInPortal.IsTopLevelLoad(request))
+                {
+                    var page = request.Path.ToUriComponent() + request.QueryString.Value;
+                    if (request.Path.Equals(ShipAuthentication.SignInPath, StringComparison.OrdinalIgnoreCase) && SilentTarget(page) is { } target &&
+                        await BeginSilentAsync(context, target, NotByItself(page)) is { } authorize)
+                    {
+                        // A page that goes on, not a redirect: this load can be the end of a form post's redirects (see OnToMicrosoft).
+                        await OidcSignInEndpoints.OnwardPage(authorize, "Signing in", "Checking whether you're signed in to Microsoft.").ExecuteAsync(context);
+                        return;
+                    }
+                }
+                else
+                {
+                    await OfferInFrameAsync(context);
+                }
+            }
+
+            await next(context);
+        });
+
+    // In a frame the page shows as usual; this only says a hidden frame may try, and lets that frame reach Microsoft.
+    private static async Task OfferInFrameAsync(HttpContext context)
+    {
+        var request = context.Request;
+        // A portal on another site keeps SHIP's cookies out of the frame, so it couldn't work there.
+        if (!DockEndpoints.IsFramed(request, context.RequestServices.GetRequiredService<FrameAncestors>()) ||
+            request.Headers["Sec-Fetch-Site"] == "cross-site")
+        {
+            return;
+        }
+
+        var path = request.Path.Value ?? "/";
+        var page = path.Equals(DockRoutes.LauncherPath, StringComparison.OrdinalIgnoreCase)
+            ? request.Query[DockRoutes.LauncherPageParameter].ToString()
+            : request.Path.ToUriComponent() + request.QueryString.Value;
+        var target = DockRoutes.SurfaceOf(path) is { } surface
+            ? request.Query.ContainsKey(NotAgainParameter) ? null : DockRoutes.SurfacePath(surface)
+            : SilentTarget(page);
+        if (target is null || !await SilentIsOnAsync(context))
+        {
+            return;
+        }
+
+        context.Items[SilentOfferItem] = $"{SilentStartPath}?returnUrl={Uri.EscapeDataString(target)}";
+        var headers = context.Response.Headers;
+        headers.ContentSecurityPolicy = headers.ContentSecurityPolicy.ToString()
+            .Replace("default-src 'self'; ", "default-src 'self'; " + FramePolicy, StringComparison.Ordinal);
+    }
+
+    // Where a silent sign-in from this sign-in address leads, or null when the address mustn't sign anyone in by itself: it
+    // says why they're asked (an error, a session that ended, signing in again for an app), or it was tried.
+    private static string? SilentTarget(string page)
+    {
+        var mark = page.IndexOf('?', StringComparison.Ordinal);
+        if (!(mark < 0 ? page : page[..mark]).Equals(ShipAuthentication.SignInPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var query = QueryHelpers.ParseQuery(mark < 0 ? string.Empty : page[mark..]);
+        var target = ShipAuthentication.SafeReturnUrl(query.TryGetValue("returnUrl", out var value) ? value.ToString() : null);
+        return query.ContainsKey("error") || query.ContainsKey(NotAgainParameter) || OidcReauthentication.DemandIn(target) is not null
+            ? null
+            : target;
+    }
+
+    private static async Task<IResult> StartSilentAsync(HttpContext context, string? returnUrl)
+    {
+        var request = context.Request;
+        var target = ShipAuthentication.SafeReturnUrl(returnUrl);
+        // Only SHIP's own hidden frame: nobody else's page can start one.
+        return FramePaths.IsNested(request) && request.Headers["Sec-Fetch-Site"] == "same-origin" &&
+               context.User.Identity?.IsAuthenticated != true && !SilentSignInMark.Blocks(context) && OidcReauthentication.DemandIn(target) is null &&
+               await BeginSilentAsync(context, target, ShipAuthentication.SignInPath) is { } authorize
+            ? Results.Redirect(authorize)
+            : Results.NoContent();
+    }
+
+    // The Microsoft address for an attempt, with its flow remembered; null when the setting is off.
+    private static async Task<string?> BeginSilentAsync(HttpContext context, string returnUrl, string fallback)
+    {
+        var services = context.RequestServices;
+        var settings = await services.GetRequiredService<EntraSignInClient>().GetSettingsAsync(context.RequestAborted);
+        if (settings.Value is not { Enabled: true, Silent: true, TenantId: { } tenantId, ClientId: { } clientId })
+        {
+            return null;
+        }
+
+        var flow = new Flow(SilentStatePrefix + Random(), Random(), ShipAuthentication.NewPortalSessionId(), returnUrl, false, fallback);
+        SilentSignInMark.Try(context);
+        context.Response.Headers.CacheControl = "no-store";
+        return AuthorizeUrl(context, services.GetRequiredService<IDataProtectionProvider>(), services.GetRequiredService<IOptions<EntraSignInOptions>>().Value,
+            tenantId, clientId, flow, SilentFlowCookie, new() { ["prompt"] = "none" });
+    }
+
+    private static async Task<bool> SilentIsOnAsync(HttpContext context) =>
+        (await context.RequestServices.GetRequiredService<EntraSignInClient>().GetSettingsAsync(context.RequestAborted))
+            .Value is { Enabled: true, Silent: true };
+
+    // A silent answer without its flow (cookie expired, blocked or overwritten). In a frame, some browsers hold Lax cookies
+    // back right after Microsoft's cross-site redirect, so ask once more from SHIP itself before giving up.
+    private static async Task<IResult> SilentWithoutFlowAsync(HttpContext context)
+    {
+        var request = context.Request;
+        if (!FramePaths.IsNested(request))
+        {
+            return Results.LocalRedirect($"{ShipAuthentication.SignInPath}?{NotAgainParameter}=off");
+        }
+
+        if (request.Query.ContainsKey(AskedAgainParameter))
+        {
+            return await InFrameAsync(context, null);
+        }
+
+        await AllowFramingAsync(context);
+        return OidcSignInEndpoints.OnwardPage(
+            request.PathBase + CallbackPath + request.QueryString.Value + $"&{AskedAgainParameter}=1", "Signing in", "Continuing your sign-in.");
+    }
+
+    // Turns what a clicked sign-in would answer into what a silent one does: on success or a second step the same place,
+    // anything else the usual page.
+    private static async Task<IResult> QuietlyAsync(HttpContext context, IResult result, string fallback)
+    {
+        var next = (result as RedirectHttpResult)?.Url is { } url && !url.StartsWith(ShipAuthentication.SignInPath + "?error=", StringComparison.Ordinal)
+            ? url
+            : null;
+        return FramePaths.IsNested(context.Request) ? await InFrameAsync(context, next) : Results.LocalRedirect(next ?? fallback);
+    }
+
+    // The hidden frame's last page. frame.js reads where to go from it (empty: nowhere); it has nothing to click and no script.
+    private static async Task<IResult> InFrameAsync(HttpContext context, string? next)
+    {
+        await AllowFramingAsync(context);
+        return Results.Content(
+            $"<!DOCTYPE html><html lang=\"en\" data-ship-silent-result=\"{System.Text.Encodings.Web.HtmlEncoder.Default.Encode(next ?? string.Empty)}\">" +
+            "<head><meta charset=\"utf-8\" /><title>Sign in with Microsoft</title></head><body></body></html>",
+            "text/html; charset=utf-8");
+    }
+
+    // The sign-in endpoints are never framed, but these two pages are the end of SHIP's own hidden frame, while the setting
+    // is on.
+    private static async Task AllowFramingAsync(HttpContext context)
+    {
+        var headers = context.Response.Headers;
+        headers.CacheControl = "no-store";
+        if (!await SilentIsOnAsync(context))
+        {
+            return;
+        }
+
+        headers.ContentSecurityPolicy = SecurityHeaders.BuildContentSecurityPolicy(context.RequestServices.GetRequiredService<FrameAncestors>().Origins);
+        headers.Remove("X-Frame-Options");
+    }
+}

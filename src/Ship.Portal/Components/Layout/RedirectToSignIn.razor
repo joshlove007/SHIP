@@ -10,7 +10,8 @@
         if (RendererInfo.IsInteractive)
         {
             // An open page whose session just ended: not the one that signed itself out, and not before its browser is back.
-            Redirect.Go(target);
+            // Nobody asked for this navigation, so it doesn't sign in without a click.
+            Redirect.Go(EntraSignInEndpoints.NotByItself(target));
         }
         else
         {

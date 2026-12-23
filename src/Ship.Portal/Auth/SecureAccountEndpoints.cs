@@ -65,6 +65,7 @@ internal static class SecureAccountEndpoints
         }
 
         revocations.SecureAccount(account.Sid, account.SamAccountName);
+        SilentSignInMark.SignOut(context);
         audit.Record(context, framedBy, account.SamAccountName, "signed out everywhere with a \"Wasn't me\" link");
         if (string.Equals(context.User.FindFirstValue(ClaimTypes.PrimarySid), account.Sid, StringComparison.OrdinalIgnoreCase))
         {

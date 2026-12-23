@@ -171,6 +171,11 @@ internal static class ShipAuthentication
                     var activity = services.GetRequiredService<SessionActivity>();
                     if (context.Principal is not { } user || !ShipSession.IsActive(user, activity, services.GetRequiredService<TimeProvider>()))
                     {
+                        if (activity.WasSignedOut(context.Principal?.FindFirstValue(ShipClaims.PortalSession)))
+                        {
+                            SilentSignInMark.SignOut(context.HttpContext);
+                        }
+
                         context.RejectPrincipal();
                         return context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
                     }
@@ -193,6 +198,8 @@ internal static class ShipAuthentication
         // No form fields are bound here, so the antiforgery check (which normally fails form binding) is done by hand.
         app.MapPost("/auth/signout", async (HttpContext context, SessionActivity activity, IAntiforgery antiforgery) =>
         {
+            // Even for a stale form (which fails below): they asked to sign out.
+            SilentSignInMark.SignOut(context);
             if (!await antiforgery.IsRequestValidAsync(context))
             {
                 return Results.BadRequest();
@@ -333,7 +340,8 @@ internal static class ShipAuthentication
     /// <param name="method">How the user signed in (<see cref="SignInMethods"/>), shown in "Where you're signed in".</param>
     /// <param name="provedAt">When the sign-in's first step started.</param>
     /// <param name="returnUrl">Where the sign-in goes on to, as it was when the first step started.</param>
-    /// <returns>False, with no session created, when the account's sessions were ended after <paramref name="provedAt"/>.</returns>
+    /// <returns>False, with no session created, when the account's sessions were ended after <paramref name="provedAt"/>, or
+    /// ever for a sign-in made without a click.</returns>
     internal static async Task<bool> CompleteSignInAsync(
         HttpContext context, Channel.SignInResult signIn, string portalSessionId, string method, DateTimeOffset provedAt, string returnUrl)
     {
@@ -346,7 +354,8 @@ internal static class ShipAuthentication
                 address,
                 signIn.AuthenticatorConfirmed ? SignInMethods.WithAuthenticator(method) : method,
                 signIn.ExpiresAt,
-                provedAt)))
+                provedAt,
+                context.Items.ContainsKey(SilentSignInMark.SilentItem))))
         {
             return false;
         }
@@ -369,6 +378,7 @@ internal static class ShipAuthentication
         }
 
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+        SilentSignInMark.SignedIn(context);
         Embedding.OpenInPortal.KeepNextLoad(context, returnUrl);
         await KnownBrowser.AfterSignInAsync(context, signIn, portalSessionId);
         return true;

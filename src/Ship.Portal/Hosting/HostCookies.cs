@@ -30,6 +30,7 @@ internal static class HostCookies
         Auth.ShipAuthentication.SessionCookie,
         Auth.SecondFactorSignIn.PendingCookie,
         Auth.EntraSignInEndpoints.FlowCookie,
+        Auth.EntraSignInEndpoints.SilentFlowCookie,
         Antiforgery,
         Embedding.FrameAncestors.HostHintCookie,
     ];

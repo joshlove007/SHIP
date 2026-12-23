@@ -35,8 +35,10 @@ internal static class SecondFactorSignIn
     /// </param>
     /// <param name="Sid">The account the first step proved, so a code isn't even sent to the broker once its sessions were ended.</param>
     /// <param name="Account">The account's username, for the same check.</param>
+    /// <param name="Silent">The first step was made without a click, so finishing it doesn't count as one.</param>
     internal sealed record Pending(
-        string Challenge, string PortalSessionId, string ReturnUrl, bool Setup, string? Method = null, DateTimeOffset? ProvedAt = null, string? Sid = null, string? Account = null)
+        string Challenge, string PortalSessionId, string ReturnUrl, bool Setup, string? Method = null, DateTimeOffset? ProvedAt = null, string? Sid = null, string? Account = null,
+        bool Silent = false)
     {
         public override string ToString() => $"{nameof(Pending)} {{ ReturnUrl = {ReturnUrl}, Setup = {Setup} }}";
     }
@@ -71,7 +73,8 @@ internal static class SecondFactorSignIn
 
             var lifetime = challenge.ExpiresAt - context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
             lifetime = lifetime > MaxLifetime || lifetime <= TimeSpan.Zero ? MaxLifetime : lifetime;
-            var pending = new Pending(challenge.Token, portalSessionId, returnUrl, challenge.SetupRequired, method, provedAt, signIn.Account.Sid, signIn.Account.SamAccountName);
+            var pending = new Pending(challenge.Token, portalSessionId, returnUrl, challenge.SetupRequired, method, provedAt, signIn.Account.Sid, signIn.Account.SamAccountName,
+                context.Items.ContainsKey(SilentSignInMark.SilentItem));
             var cookie = CookieOptions(context);
             cookie.MaxAge = lifetime;
             context.Response.Cookies.Append(PendingCookie, Protector(context).Protect(JsonSerializer.Serialize(pending), lifetime), cookie);
@@ -170,10 +173,18 @@ internal static class SecondFactorSignIn
                 Embedding.DockRoutes.SafeSurfaceReturn(returnUrl) ?? "/"));
         }
 
+        // Signed in by a click since this sign-in, made without one, started: that account stays.
+        if (pending.Silent && context.User.Identity?.IsAuthenticated == true)
+        {
+            context.Response.Cookies.Delete(PendingCookie, CookieOptions(context));
+            return Results.LocalRedirect(pending.ReturnUrl);
+        }
+
         // Checked before the broker sees the code: a sign-in that started before the account's sessions were ended (a password
         // reset, "Wasn't me") mustn't finish, and mustn't set up an authenticator on the account either. One from before this
-        // check existed names no account and is treated the same.
-        if (pending is not { Sid.Length: > 0, Account.Length: > 0, ProvedAt: { } proved } || activity.EndedSince(pending.Sid, pending.Account, proved))
+        // check existed names no account and is treated the same. So is one made without a click, once signed out here.
+        if (pending is not { Sid.Length: > 0, Account.Length: > 0, ProvedAt: { } proved } || activity.EndedSince(pending.Sid, pending.Account, proved) ||
+            (pending.Silent && SilentSignInMark.IsSignedOut(context)))
         {
             context.Response.Cookies.Delete(PendingCookie, CookieOptions(context));
             return Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.InvalidSession, pending.ReturnUrl));
@@ -195,6 +206,11 @@ internal static class SecondFactorSignIn
             if (pending.Setup)
             {
                 context.RequestServices.GetRequiredService<Embedding.FramedAuditor>().Record(context, FrameHostOf(context, frameHost), pending.Account, "set up an authenticator app while signing in");
+            }
+
+            if (pending.Silent)
+            {
+                context.Items[SilentSignInMark.SilentItem] = true;
             }
 
             return await FinishAsync(context, signIn, pending.PortalSessionId, pending.ReturnUrl, SignInMethods.Known(pending.Method), pending.ProvedAt ?? DateTimeOffset.MinValue);

@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Oidc;
 using Ship.Channel;
@@ -36,15 +37,20 @@ public sealed class EntraSignInPortalTests : IDisposable
     private Task<PortalWithBroker> StartAsync(Dictionary<string, string?>? policy = null, params (string Key, string Value)[] settings) =>
         StartAsync(policy, withCertificate: true, settings);
 
-    private async Task<PortalWithBroker> StartAsync(Dictionary<string, string?>? policy, bool withCertificate, params (string Key, string Value)[] settings)
+    private async Task<PortalWithBroker> StartAsync(
+        Dictionary<string, string?>? policy, bool withCertificate, (string Key, string Value)[]? settings = null, Action<IServiceCollection>? brokerServices = null)
     {
-        var factory = new PortalFactory(settings)
+        var factory = new PortalFactory(settings ?? [])
         {
             TestServices = services => services.AddHttpClient(EntraTokenClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => _server),
         };
         var portal = await PortalWithBroker.StartAsync(
             policy: policy ?? FakeEntra.Policy(),
-            brokerServices: services => services.AddSingleton<IEntraMetadata>(new EntraMetadata(_entra, TimeProvider.System, NullLogger<EntraMetadata>.Instance)),
+            brokerServices: services =>
+            {
+                services.AddSingleton<IEntraMetadata>(new EntraMetadata(_entra, TimeProvider.System, NullLogger<EntraMetadata>.Instance));
+                brokerServices?.Invoke(services);
+            },
             factory: factory);
         if (withCertificate)
         {
@@ -100,6 +106,514 @@ public sealed class EntraSignInPortalTests : IDisposable
 
     private static Task<HttpResponseMessage> CallbackAsync(HttpClient browser, string query) =>
         browser.GetAsync(new Uri(EntraSignInEndpoints.CallbackPath + query, UriKind.Relative), TestContext.Current.CancellationToken);
+
+    private const string PortalOrigin = "https://homepage.example.com";
+    private const string ProfileSurface = "/dock/surface/account-profile";
+
+    /// <summary>The policy with "Sign people in automatically" on, and optionally a portal paired with the profile surface.</summary>
+    private static Dictionary<string, string?> Silent(bool on = true, bool docked = false)
+    {
+        var policy = FakeEntra.Policy();
+        policy["EntraSignIn:SignInAutomatically"] = on ? "true" : "false";
+        if (docked)
+        {
+            policy["Dock:Hosts:0:Origin"] = PortalOrigin;
+            policy["Dock:Hosts:0:Capabilities:0"] = "surfaces";
+            policy["Dock:Hosts:0:Surfaces:0"] = "account.profile";
+        }
+
+        return policy;
+    }
+
+    /// <summary>A browser's navigation, with what it says about itself.</summary>
+    private static async Task<HttpResponseMessage> LoadAsync(HttpClient browser, string url, string? destination = "document", string site = "none", string? purpose = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url, UriKind.Relative));
+        if (destination is not null)
+        {
+            request.Headers.Add("Sec-Fetch-Dest", destination);
+            request.Headers.Add("Sec-Fetch-Mode", destination == "empty" ? "cors" : "navigate");
+            request.Headers.Add("Sec-Fetch-Site", site);
+        }
+
+        if (purpose is not null)
+        {
+            request.Headers.Add("Sec-Purpose", purpose);
+        }
+
+        return await browser.SendAsync(request, TestContext.Current.CancellationToken);
+    }
+
+    private static Task<HttpResponseMessage> FrameAsync(HttpClient browser, string url, string site = "same-origin") => LoadAsync(browser, url, "iframe", site);
+
+    private static Task<string> BodyAsync(HttpResponseMessage response) => response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+    private static void AssertSignInPage(HttpResponseMessage response, string page)
+    {
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("action=\"/auth/entra/start\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("http-equiv=\"refresh\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("ship-auth-alert\" role=\"alert\"", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Someone_already_signed_in_to_Microsoft_gets_the_page_asked_for_without_the_sign_in_page()
+    {
+        await using var portal = await StartAsync(Silent());
+        using var browser = portal.CreateBrowser();
+
+        using var asked = await LoadAsync(browser, "/me");
+        using var signIn = await LoadAsync(browser, asked.Headers.Location!.PathAndQuery);
+        var authorize = await AuthorizeUrlAsync(signIn);
+        var request = Query(authorize);
+        using var callback = await LoadAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={request["state"]}", site: "cross-site");
+        using var profile = await LoadAsync(browser, "/me");
+
+        Assert.Equal("none", request["prompt"]);
+        Assert.False(request.ContainsKey("max_age"));
+        Assert.Equal("/me", callback.Headers.Location?.OriginalString);
+        Assert.Contains("Josh Lovelace", await BodyAsync(profile), StringComparison.Ordinal);
+        // Signed in without a click: no second attempt for a moment, in case the session doesn't hold.
+        Assert.Contains(callback.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.silent=tried; max-age=60;", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("login_required")]
+    [InlineData("interaction_required")]
+    [InlineData("consent_required")]
+    [InlineData("account_selection_required")]
+    [InlineData("server_error")]
+    [InlineData("disabled account")]
+    [InlineData("no code")]
+    public async Task A_silent_attempt_that_fails_shows_the_sign_in_page_without_an_error_and_is_not_repeated(string failure)
+    {
+        await using var portal = await StartAsync(Silent());
+        if (failure == "disabled account")
+        {
+            _server.ChangeClaims = claims => claims["onprem_sid"] = FakeDirectory.Disabled.Sid;
+        }
+
+        using var browser = portal.CreateBrowser();
+        using var signIn = await LoadAsync(browser, "/signin?returnUrl=%2Fme");
+        var authorize = await AuthorizeUrlAsync(signIn);
+        var answer = failure switch
+        {
+            "disabled account" => $"code={_server.Authorize(authorize)}",
+            "no code" => "code=",
+            _ => $"error={failure}",
+        };
+
+        using var callback = await LoadAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?{answer}&state={Query(authorize)["state"]}", site: "cross-site");
+        using var shown = await LoadAsync(browser, callback.Headers.Location!.OriginalString);
+        using var again = await LoadAsync(browser, "/signin?returnUrl=%2Fme");
+
+        Assert.Equal("/signin?returnUrl=%2Fme&auto=off", callback.Headers.Location?.OriginalString);
+        AssertSignInPage(shown, await BodyAsync(shown));
+        AssertSignInPage(again, await BodyAsync(again));
+    }
+
+    [Fact]
+    public async Task A_silent_answer_without_its_cookie_cannot_start_another_round()
+    {
+        await using var portal = await StartAsync(Silent());
+        using var browser = portal.CreateBrowser();
+
+        using var callback = await LoadAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state=silent.lost", site: "cross-site");
+        using var shown = await LoadAsync(browser, callback.Headers.Location!.OriginalString);
+
+        Assert.Equal("/signin?auto=off", callback.Headers.Location?.OriginalString);
+        AssertSignInPage(shown, await BodyAsync(shown));
+    }
+
+    [Theory]
+    [InlineData("/signin?error=admin_reauth_required&returnUrl=%2Fadmin", "document", null)]
+    [InlineData("/signin?returnUrl=%2Foidc%2Fauthorize%3Fclient_id%3Dhomeport%26ship_reauth%3Ddemand", "document", null)]
+    [InlineData("/signin?returnUrl=%2Fme&auto=off", "document", null)]
+    [InlineData("/signin?returnUrl=%2Fme", "empty", null)]
+    [InlineData("/signin?returnUrl=%2Fme", null, null)]
+    [InlineData("/signin?returnUrl=%2Fme", "document", "prefetch")]
+    public async Task Asking_again_scripts_and_prefetches_never_sign_in_by_themselves(string url, string? destination, string? purpose)
+    {
+        await using var portal = await StartAsync(Silent());
+        using var browser = portal.CreateBrowser();
+
+        using var response = await LoadAsync(browser, url, destination, purpose: purpose);
+        var page = await BodyAsync(response);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.DoesNotContain("http-equiv=\"refresh\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain(response.Headers.TryGetValues("Set-Cookie", out var cookies) ? cookies : [], cookie => cookie.StartsWith("ship.silent=", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task With_the_setting_off_nothing_signs_in_without_a_click()
+    {
+        await using var portal = await StartAsync(Silent(on: false, docked: true));
+        await portal.Factory.Services.GetRequiredService<Ship.Portal.Embedding.DockHosts>().RefreshNowAsync();
+        using var browser = portal.CreateBrowser();
+
+        using var signIn = await LoadAsync(browser, "/signin?returnUrl=%2Fme");
+        using var surface = await FrameAsync(browser, ProfileSurface, "same-site");
+        using var start = await FrameAsync(browser, $"{EntraSignInEndpoints.SilentStartPath}?returnUrl=%2Fme");
+        using var answer = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state=silent.lost", "cross-site");
+
+        AssertSignInPage(signIn, await BodyAsync(signIn));
+        Assert.DoesNotContain("data-ship-silent", await BodyAsync(surface), StringComparison.Ordinal);
+        Assert.DoesNotContain("frame-src", surface.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.NoContent, start.StatusCode);
+        // The callback stays unframeable, as before there was a setting.
+        Assert.Equal("/signin?error=entra_expired", answer.Headers.Location?.OriginalString);
+        Assert.EndsWith("frame-ancestors 'none'", answer.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        Assert.Equal("DENY", answer.Headers.GetValues("X-Frame-Options").Single());
+    }
+
+    [Fact]
+    public async Task A_silent_sign_in_still_asks_for_SHIPs_own_second_factor()
+    {
+        var policy = Silent();
+        policy["Authenticator:Enabled"] = "true";
+        var files = new FakeAuthenticatorFiles();
+        var key = new FixedAuthenticatorKey(6);
+        var sid = FakeDirectory.Josh.Sid;
+        var secret = Authenticators.NewSecret();
+        files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(secret, DateTimeOffset.UtcNow, [], OtpFormat.Ship), sid, key.Value.Span);
+        await using var portal = await StartAsync(policy, withCertificate: true, [], services =>
+        {
+            services.AddSingleton<IAuthenticatorStore>(files);
+            services.AddSingleton<IAuthenticatorKey>(key);
+        });
+        using var browser = portal.CreateBrowser();
+        using var signIn = await LoadAsync(browser, "/signin?returnUrl=%2Fme");
+        var authorize = await AuthorizeUrlAsync(signIn);
+
+        using var callback = await LoadAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}", site: "cross-site");
+        using var profile = await LoadAsync(browser, "/me");
+
+        Assert.Equal("/signin/code", callback.Headers.Location?.OriginalString);
+        Assert.Equal(HttpStatusCode.Redirect, profile.StatusCode);
+
+        var ct = TestContext.Current.CancellationToken;
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(await browser.GetStringAsync(new Uri("/signin/code", UriKind.Relative), ct)),
+            ["code"] = Totp.Compute(secret, Totp.StepAt(DateTimeOffset.UtcNow)),
+        });
+        using var code = await browser.PostAsync(new Uri("/auth/signin/code", UriKind.Relative), form, ct);
+
+        Assert.Equal("/me", code.Headers.Location?.OriginalString);
+        // Still the silent sign-in, not a click.
+        Assert.Contains(code.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.silent=tried; max-age=60;", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_silent_sign_in_under_way_stops_when_this_browser_signs_out(bool atTheCode)
+    {
+        var policy = Silent();
+        var files = new FakeAuthenticatorFiles();
+        var key = new FixedAuthenticatorKey(6);
+        var secret = Authenticators.NewSecret();
+        if (atTheCode)
+        {
+            var sid = FakeDirectory.Josh.Sid;
+            policy["Authenticator:Enabled"] = "true";
+            files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(secret, DateTimeOffset.UtcNow, [], OtpFormat.Ship), sid, key.Value.Span);
+        }
+
+        await using var portal = await StartAsync(policy, withCertificate: true, [], services =>
+        {
+            services.AddSingleton<IAuthenticatorStore>(files);
+            services.AddSingleton<IAuthenticatorKey>(key);
+        });
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+        using var signIn = await LoadAsync(browser, "/signin?returnUrl=%2Fme");
+        var authorize = await AuthorizeUrlAsync(signIn);
+        var callbackUrl = $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}";
+        async Task SignOutInAnotherTabAsync()
+        {
+            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(await browser.GetStringAsync(new Uri("/signin?auto=off", UriKind.Relative), ct)),
+            });
+            (await browser.PostAsync(new Uri("/auth/signout", UriKind.Relative), form, ct)).Dispose();
+        }
+
+        if (!atTheCode)
+        {
+            await SignOutInAnotherTabAsync();
+        }
+
+        using var callback = await LoadAsync(browser, callbackUrl, site: "cross-site");
+        var last = callback;
+        if (atTheCode)
+        {
+            var codePage = await browser.GetStringAsync(new Uri("/signin/code", UriKind.Relative), ct);
+            await SignOutInAnotherTabAsync();
+            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(codePage),
+                ["code"] = Totp.Compute(secret, Totp.StepAt(DateTimeOffset.UtcNow)),
+            });
+            last = await browser.PostAsync(new Uri("/auth/signin/code", UriKind.Relative), form, ct);
+        }
+
+        using var profile = await LoadAsync(browser, "/me");
+
+        Assert.Equal(atTheCode ? "/signin?error=invalid_session&returnUrl=%2Fme" : "/signin?returnUrl=%2Fme&auto=off", last.Headers.Location?.OriginalString);
+        Assert.Equal(HttpStatusCode.Redirect, profile.StatusCode);
+        Assert.DoesNotContain(last.Headers.TryGetValues("Set-Cookie", out var set) ? set : [], cookie => cookie.StartsWith("ship.silent=", StringComparison.Ordinal));
+        last.Dispose();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_silent_sign_in_never_replaces_an_account_signed_in_by_hand_meanwhile(bool atTheCode)
+    {
+        var policy = Silent();
+        var files = new FakeAuthenticatorFiles();
+        var key = new FixedAuthenticatorKey(6);
+        var secret = Authenticators.NewSecret();
+        if (atTheCode)
+        {
+            var sid = FakeDirectory.Josh.Sid;
+            policy["Authenticator:Enabled"] = "true";
+            files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(secret, DateTimeOffset.UtcNow, [], OtpFormat.Ship), sid, key.Value.Span);
+        }
+
+        await using var portal = await StartAsync(policy, withCertificate: true, [], services =>
+        {
+            services.AddSingleton<IAuthenticatorStore>(files);
+            services.AddSingleton<IAuthenticatorKey>(key);
+        });
+        portal.Directory.Add("1502", "alex.admin", "alex@personal.example");
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+        using var signIn = await LoadAsync(browser, "/signin?returnUrl=%2Fme");
+        var authorize = await AuthorizeUrlAsync(signIn);
+        var callbackUrl = $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}";
+        async Task SignInByHandAsync() => (await PortalWithBroker.PostSignInAsync(browser, "alex.admin", FakeDirectory.Password)).Dispose();
+        HttpResponseMessage last;
+        if (atTheCode)
+        {
+            using var callback = await LoadAsync(browser, callbackUrl, site: "cross-site");
+            var pending = callback.Headers.GetValues("Set-Cookie").Single(cookie => cookie.StartsWith("ship.signin2=", StringComparison.Ordinal)).Split(';')[0];
+            await SignInByHandAsync();
+            // As when the two answers cross: the browser still holds the silent sign-in's second step.
+            using var page = new HttpRequestMessage(HttpMethod.Get, new Uri("/signin/code", UriKind.Relative));
+            page.Headers.Add("Cookie", pending);
+            using var codePage = await browser.SendAsync(page, ct);
+            using var post = new HttpRequestMessage(HttpMethod.Post, new Uri("/auth/signin/code", UriKind.Relative))
+            {
+                Content = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(await BodyAsync(codePage)),
+                    ["code"] = Totp.Compute(secret, Totp.StepAt(DateTimeOffset.UtcNow)),
+                }),
+            };
+            post.Headers.Add("Cookie", pending);
+            last = await browser.SendAsync(post, ct);
+        }
+        else
+        {
+            await SignInByHandAsync();
+            last = await LoadAsync(browser, callbackUrl, site: "cross-site");
+        }
+
+        using (last)
+        {
+            Assert.Equal("/me", last.Headers.Location?.OriginalString);
+            Assert.DoesNotContain(last.Headers.TryGetValues("Set-Cookie", out var set) ? set : [], cookie => cookie.StartsWith("ship.session=", StringComparison.Ordinal));
+        }
+
+        Assert.Contains("alex.admin", await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_late_silent_answer_leaves_a_clicked_sign_in_waiting_for_its_code_alone()
+    {
+        var policy = Silent();
+        policy["Authenticator:Enabled"] = "true";
+        var files = new FakeAuthenticatorFiles();
+        var key = new FixedAuthenticatorKey(6);
+        var sid = FakeDirectory.Josh.Sid;
+        files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(Authenticators.NewSecret(), DateTimeOffset.UtcNow, [], OtpFormat.Ship), sid, key.Value.Span);
+        await using var portal = await StartAsync(policy, withCertificate: true, [], services =>
+        {
+            services.AddSingleton<IAuthenticatorStore>(files);
+            services.AddSingleton<IAuthenticatorKey>(key);
+        });
+        using var browser = portal.CreateBrowser();
+        using var signIn = await LoadAsync(browser, "/signin?returnUrl=%2Fme");
+        var authorize = await AuthorizeUrlAsync(signIn);
+        using var password = await PortalWithBroker.PostSignInAsync(browser, FakeDirectory.Josh.SamAccountName, FakeDirectory.Password);
+
+        using var callback = await LoadAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}", site: "cross-site");
+
+        Assert.StartsWith("/signin/code", password.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.Equal("/signin?returnUrl=%2Fme&auto=off", callback.Headers.Location?.OriginalString);
+        Assert.DoesNotContain(callback.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.signin2=", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("/dock/surface/account-security#authenticator", "/dock/surface/account-security?auto=off#authenticator")]
+    [InlineData("/signin?returnUrl=%2Fme", "/signin?returnUrl=%2Fme&auto=off")]
+    public void The_mark_against_signing_in_by_itself_goes_before_a_fragment(string url, string marked) =>
+        Assert.Equal(marked, EntraSignInEndpoints.NotByItself(url));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_ended_account_is_not_signed_in_silently_in_any_browser_until_it_signs_in_by_hand(bool secondFactor)
+    {
+        var policy = Silent();
+        var files = new FakeAuthenticatorFiles();
+        var key = new FixedAuthenticatorKey(6);
+        var sid = FakeDirectory.Josh.Sid;
+        if (secondFactor)
+        {
+            policy["Authenticator:Enabled"] = "true";
+            files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(Authenticators.NewSecret(), DateTimeOffset.UtcNow, [], OtpFormat.Ship), sid, key.Value.Span);
+        }
+
+        await using var portal = await StartAsync(policy, withCertificate: true, [], services =>
+        {
+            services.AddSingleton<IAuthenticatorStore>(files);
+            services.AddSingleton<IAuthenticatorKey>(key);
+        });
+        portal.Factory.Services.GetRequiredService<SessionRevocations>().SecureAccount(sid, "josh.lovelace");
+        // A browser with nothing left from before.
+        using var browser = portal.CreateBrowser();
+        using var signIn = await LoadAsync(browser, "/signin?returnUrl=%2Fme");
+        var authorize = await AuthorizeUrlAsync(signIn);
+
+        using var callback = await LoadAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}", site: "cross-site");
+
+        // Not even as far as the code.
+        Assert.Equal("/signin?returnUrl=%2Fme&auto=off", callback.Headers.Location?.OriginalString);
+        Assert.DoesNotContain(callback.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.session=", StringComparison.Ordinal) || cookie.StartsWith("ship.signin2=", StringComparison.Ordinal));
+        Assert.True(portal.Factory.Services.GetRequiredService<SessionActivity>().NeedsClick(sid, "josh.lovelace"));
+    }
+
+    [Fact]
+    public async Task After_signing_out_or_being_signed_out_SHIP_waits_for_a_click_but_not_after_going_idle()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var factory = new PortalFactory { TestServices = services => services.AddSingleton<TimeProvider>(time) };
+        await using var portal = await PortalWithBroker.StartAsync(
+            portalTime: time, policy: Silent(), factory: factory,
+            brokerServices: services => services.AddSingleton<IEntraMetadata>(new EntraMetadata(_entra, time, NullLogger<EntraMetadata>.Instance)));
+        var ct = TestContext.Current.CancellationToken;
+        async Task<bool> GoesSilentAsync(HttpClient browser)
+        {
+            using var asked = await LoadAsync(browser, "/me");
+            using var signIn = await LoadAsync(browser, asked.Headers.Location!.PathAndQuery);
+            return (await BodyAsync(signIn)).Contains("prompt=none", StringComparison.Ordinal);
+        }
+
+        using var idle = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(idle, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        time.Advance(SessionActivity.IdleTimeout + TimeSpan.FromMinutes(1));
+        Assert.True(await GoesSilentAsync(idle));
+
+        using var signedOut = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(signedOut, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(await signedOut.GetStringAsync(new Uri("/me", UriKind.Relative), ct)),
+        });
+        using var signOut = await signedOut.PostAsync(new Uri("/auth/signout", UriKind.Relative), form, ct);
+        Assert.Contains(signOut.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.silent=out; max-age=", StringComparison.Ordinal));
+        Assert.False(await GoesSilentAsync(signedOut));
+
+        using var ended = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(ended, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        portal.Factory.Services.GetRequiredService<SessionActivity>().EndAll(FakeDirectory.Josh.Sid, null, null);
+        Assert.False(await GoesSilentAsync(ended));
+        // The next sign-in by hand lifts it.
+        time.Advance(TimeSpan.FromSeconds(1));
+        using var again = await PortalWithBroker.PostSignInAsync(ended, "josh.lovelace", FakeDirectory.Password);
+        Assert.Equal("/", again.Headers.Location?.OriginalString);
+        time.Advance(SessionActivity.IdleTimeout + TimeSpan.FromMinutes(1));
+        Assert.True(await GoesSilentAsync(ended));
+    }
+
+    [Fact]
+    public async Task An_apps_sign_out_is_remembered_too()
+    {
+        const string issuer = "https://ship.example.test";
+        var policy = Silent();
+        policy["OidcClients:Issuer"] = issuer;
+        var factory = new PortalFactory(("Ship:Hosting:PublicUrl", issuer));
+        await using var portal = await PortalWithBroker.StartAsync(
+            policy: policy, factory: factory, brokerServices: services => services.AddSingleton<IOidcKeyStore>(new FakeOidcKeyStore()));
+        using var browser = portal.CreateBrowser();
+
+        using var logout = await LoadAsync(browser, OidcEndpoints.EndSessionPath);
+        using var signIn = await LoadAsync(browser, "/signin?returnUrl=%2Fme");
+
+        Assert.Equal(HttpStatusCode.OK, logout.StatusCode);
+        AssertSignInPage(signIn, await BodyAsync(signIn));
+    }
+
+    [Fact]
+    public async Task In_a_portals_frame_a_hidden_frame_signs_in_and_hands_the_page_back()
+    {
+        await using var portal = await StartAsync(Silent(docked: true));
+        await portal.Factory.Services.GetRequiredService<Ship.Portal.Embedding.DockHosts>().RefreshNowAsync();
+        using var browser = portal.CreateBrowser();
+        var offer = $"{EntraSignInEndpoints.SilentStartPath}?returnUrl={Uri.EscapeDataString(ProfileSurface)}";
+
+        using var crossSite = await FrameAsync(browser, ProfileSurface, "cross-site");
+        using var launcher = await FrameAsync(browser, "/in-own-window?page=%2Fsignin%3FreturnUrl%3D%252Fme", "same-site");
+        using var surface = await FrameAsync(browser, ProfileSurface, "same-site");
+        using var notOurs = await FrameAsync(browser, offer, "same-site");
+        using var topLevel = await LoadAsync(browser, offer, site: "same-origin");
+        using var start = await FrameAsync(browser, offer);
+        var authorize = start.Headers.Location!;
+        using var callback = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}", "cross-site");
+        var done = await BodyAsync(callback);
+        using var signedIn = await FrameAsync(browser, ProfileSurface);
+
+        Assert.DoesNotContain("data-ship-silent", await BodyAsync(crossSite), StringComparison.Ordinal);
+        Assert.Contains("data-ship-silent=\"/auth/entra/silent?returnUrl=%2Fme\"", await BodyAsync(launcher), StringComparison.Ordinal);
+        Assert.Contains($"data-ship-silent=\"{offer}\"", await BodyAsync(surface), StringComparison.Ordinal);
+        var policy = surface.Headers.GetValues("Content-Security-Policy").Single();
+        Assert.Contains("frame-src 'self' https://login.microsoftonline.com;", policy, StringComparison.Ordinal);
+        Assert.Contains("form-action 'self';", policy, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.NoContent, notOurs.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, topLevel.StatusCode);
+        Assert.Equal("none", Query(authorize)["prompt"]);
+        Assert.Contains($"data-ship-silent-result=\"{ProfileSurface}\"", done, StringComparison.Ordinal);
+        Assert.EndsWith($"frame-ancestors 'self' {PortalOrigin}", callback.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        Assert.False(callback.Headers.Contains("X-Frame-Options"));
+        Assert.DoesNotContain("data-ship-silent", await BodyAsync(signedIn), StringComparison.Ordinal);
+        // A frame asked to sign in again never offers it, so another frame's sign-in doesn't move it either.
+        using var again = await FrameAsync(portal.CreateBrowser(), "/in-own-window?page=%2Fsignin%3Ferror%3Dadmin_reauth_required", "same-site");
+        Assert.DoesNotContain("data-ship-silent", await BodyAsync(again), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task In_a_frame_a_failed_attempt_changes_nothing_and_a_lost_cookie_is_asked_for_once_more()
+    {
+        await using var portal = await StartAsync(Silent(docked: true));
+        await portal.Factory.Services.GetRequiredService<Ship.Portal.Embedding.DockHosts>().RefreshNowAsync();
+        using var browser = portal.CreateBrowser();
+        using var start = await FrameAsync(browser, $"{EntraSignInEndpoints.SilentStartPath}?returnUrl=%2Fme");
+
+        using var refused = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state={Query(start.Headers.Location!)["state"]}", "cross-site");
+        using var surface = await FrameAsync(browser, ProfileSurface, "same-site");
+        using var lost = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state=silent.lost", "cross-site");
+        var bounce = await BodyAsync(lost);
+        using var still = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state=silent.lost&again=1");
+
+        Assert.Contains("data-ship-silent-result=\"\"", await BodyAsync(refused), StringComparison.Ordinal);
+        Assert.DoesNotContain("data-ship-silent", await BodyAsync(surface), StringComparison.Ordinal);
+        Assert.Contains("url=/auth/entra/callback?error=login_required&amp;state=silent.lost&amp;again=1\"", bounce, StringComparison.Ordinal);
+        Assert.Contains("data-ship-silent-result=\"\"", await BodyAsync(still), StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task Signing_in_with_Microsoft_runs_the_code_flow_and_opens_a_session()

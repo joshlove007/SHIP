@@ -87,6 +87,11 @@ In **Settings › Sign in with Microsoft**:
 4. Optional: **Only members of these groups** to limit who can use it.
 5. Save.
 
+**Want people who are already signed in at Microsoft to skip the sign-in page?** Also turn on **Sign people in
+automatically** (off by default). SHIP asks Microsoft without showing anything; if Microsoft needs them, or they signed out
+of SHIP, they see the sign-in page as usual. [entra.md](https://github.com/joshlove007/SHIP/blob/main/docs/entra.md#signing-in-automatically)
+says when it tries, and which browsers can do it inside a home portal.
+
 If people reach SHIP under more than one name, or your proxy doesn't send `X-Forwarded-Host`, set
 `Ship__EntraSignIn__PublicBaseUrl=https://ship.example.com` on the container so the redirect URI always matches.
 

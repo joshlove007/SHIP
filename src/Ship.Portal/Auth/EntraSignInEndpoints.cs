@@ -65,6 +65,7 @@ internal static partial class EntraSignInEndpoints
         // would end a sign-in under way in another window). The address alone just shows the sign-in page.
         app.MapPost(StartPath, StartAsync);
         app.MapGet(StartPath, (string? returnUrl) => Results.LocalRedirect(SignInPageFor(ShipAuthentication.SafeReturnUrl(returnUrl))));
+        app.MapGet(SilentStartPath, StartSilentAsync);
         app.MapGet(CallbackPath, CallbackAsync);
         app.MapGet(CertificatePath, DownloadCertificateAsync).RequireAuthorization();
     }
@@ -97,15 +98,33 @@ internal static partial class EntraSignInEndpoints
         }
 
         var flow = new Flow(Random(), Random(), ShipAuthentication.NewPortalSessionId(), target, reauth == "1");
+        if (settings.Value.Silent)
+        {
+            // Whatever comes of this attempt, don't follow it with one of SHIP's own.
+            SilentSignInMark.Try(context);
+        }
+
+        // Actions that need a recent sign-in: make Microsoft ask again, so the token's auth_time is now.
+        var ask = flow.Reauthenticate ? new Dictionary<string, string?> { ["prompt"] = "login", ["max_age"] = "0" } : null;
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Content(
+            OnToMicrosoft(AuthorizeUrl(context, protection, options.Value, tenantId, clientId, flow, FlowCookie, ask)), "text/html; charset=utf-8");
+    }
+
+    // Remembers the flow in its cookie and returns where to send the browser.
+    private static string AuthorizeUrl(
+        HttpContext context, IDataProtectionProvider protection, EntraSignInOptions options, string tenantId, string clientId, Flow flow,
+        string cookieName, Dictionary<string, string?>? extra)
+    {
         var cookie = FlowCookieOptions(context);
         cookie.MaxAge = FlowLifetime;
-        context.Response.Cookies.Append(FlowCookie, Protector(protection).Protect(JsonSerializer.Serialize(flow), FlowLifetime), cookie);
+        context.Response.Cookies.Append(cookieName, Protector(protection).Protect(JsonSerializer.Serialize(flow), FlowLifetime), cookie);
 
         var query = new Dictionary<string, string?>
         {
             ["client_id"] = clientId,
             ["response_type"] = "code",
-            ["redirect_uri"] = RedirectUri(context.Request, options.Value),
+            ["redirect_uri"] = RedirectUri(context.Request, options),
             ["response_mode"] = "query",
             ["scope"] = EntraTokenClient.Scope,
             ["state"] = flow.State,
@@ -113,15 +132,12 @@ internal static partial class EntraSignInEndpoints
             ["code_challenge"] = Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(flow.CodeVerifier))),
             ["code_challenge_method"] = "S256",
         };
-        if (flow.Reauthenticate)
+        foreach (var (name, value) in extra ?? [])
         {
-            // Actions that need a recent sign-in: make Microsoft ask again, so the token's auth_time is now.
-            query["prompt"] = "login";
-            query["max_age"] = "0";
+            query[name] = value;
         }
 
-        context.Response.Headers.CacheControl = "no-store";
-        return Results.Content(OnToMicrosoft(EntraTokenClient.AuthorizeEndpoint(tenantId) + QueryString.Create(query)), "text/html; charset=utf-8");
+        return EntraTokenClient.AuthorizeEndpoint(tenantId) + QueryString.Create(query);
     }
 
     /// <summary>
@@ -158,21 +174,60 @@ internal static partial class EntraSignInEndpoints
         IOptions<EntraSignInOptions> options,
         ILogger<EntraTokenClient> logger)
     {
-        var flow = ReadFlow(context, protection);
-        var query = context.Request.Query;
-        if (flow is null || !FixedTimeEquals(query["state"].ToString(), flow.State))
+        var state = context.Request.Query["state"].ToString();
+        var silent = state.StartsWith(SilentStatePrefix, StringComparison.Ordinal);
+        var cookieName = silent ? SilentFlowCookie : FlowCookie;
+        var flow = ReadFlow(context, protection, cookieName);
+        if (flow is null || !FixedTimeEquals(state, flow.State))
         {
             // Changes nothing: another page pointing a frame or an image here mustn't end a sign-in under way (Dock §12.3).
-            return Results.LocalRedirect(ShipAuthentication.SignInPage(EntraPortalErrors.Expired, flow?.ReturnUrl ?? "/"));
+            return silent && await SilentIsOnAsync(context)
+                ? await SilentWithoutFlowAsync(context)
+                : Results.LocalRedirect(ShipAuthentication.SignInPage(EntraPortalErrors.Expired, flow?.ReturnUrl ?? "/"));
         }
 
         // Only Microsoft's answer to this flow uses it up, whatever comes of it.
-        context.Response.Cookies.Delete(FlowCookie, FlowCookieOptions(context));
+        context.Response.Cookies.Delete(cookieName, FlowCookieOptions(context));
+        if (flow.Fallback is { } fallback)
+        {
+            // Signed in by a click (in another tab) since this attempt started: that account stays, and this only goes on.
+            if (context.User.Identity?.IsAuthenticated == true)
+            {
+                return await QuietlyAsync(context, Results.LocalRedirect(flow.ReturnUrl), fallback);
+            }
 
+            // A clicked sign-in waiting for its code keeps its cookie, so the code form stays good.
+            if (SecondFactorSignIn.ReadPending(context) is { Silent: false })
+            {
+                return await QuietlyAsync(context, Results.Empty, fallback);
+            }
+
+            context.Items[SilentSignInMark.SilentItem] = true;
+            // Signed out in another tab since this attempt started: it goes no further.
+            var result = SilentSignInMark.IsSignedOut(context)
+                ? Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.InvalidSession, flow.ReturnUrl))
+                : await FinishFlowAsync(context, flow, entra, tokens, limiter, options.Value, logger);
+            return await QuietlyAsync(context, result, fallback);
+        }
+
+        return await FinishFlowAsync(context, flow, entra, tokens, limiter, options.Value, logger);
+    }
+
+    private static async Task<IResult> FinishFlowAsync(
+        HttpContext context, Flow flow, EntraSignInClient entra, EntraTokenClient tokens, PasswordAttemptLimiter limiter,
+        EntraSignInOptions options, ILogger logger)
+    {
+        var query = context.Request.Query;
         if (query["error"].ToString() is { Length: > 0 } error)
         {
             // OAuth error codes are short lowercase words; anything else isn't worth echoing into the log.
-            LogMicrosoftError(logger, error.Length <= 64 && error.All(c => char.IsAsciiLetterLower(c) || c == '_') ? error : "unrecognized error");
+            error = error.Length <= 64 && error.All(c => char.IsAsciiLetterLower(c) || c == '_') ? error : "unrecognized error";
+            // A silent attempt is often told no (login_required, interaction_required), which is nothing to warn about.
+            if (flow.Fallback is null)
+            {
+                LogMicrosoftError(logger, error);
+            }
+
             return Results.LocalRedirect(ShipAuthentication.SignInPage(error == "access_denied" ? EntraPortalErrors.Cancelled : EntraPortalErrors.Failed, flow.ReturnUrl));
         }
 
@@ -188,22 +243,30 @@ internal static partial class EntraSignInEndpoints
         }
 
         var settings = await entra.GetSettingsAsync(context.RequestAborted);
-        if (settings.Value is not { Enabled: true, TenantId: { } tenantId, ClientId: { } clientId })
+        var silent = flow.Fallback is not null;
+        // A silent attempt also needs the setting still on.
+        if (settings.Value is not { Enabled: true, TenantId: { } tenantId, ClientId: { } clientId } || (silent && !settings.Value.Silent))
         {
             return Results.LocalRedirect(ShipAuthentication.SignInPage(settings.ErrorCode ?? EntraErrorCodes.Disabled, flow.ReturnUrl));
         }
 
-        var idToken = await tokens.RedeemCodeAsync(tenantId, clientId, code, flow.CodeVerifier, RedirectUri(context.Request, options.Value), context.RequestAborted);
+        var idToken = await tokens.RedeemCodeAsync(tenantId, clientId, code, flow.CodeVerifier, RedirectUri(context.Request, options), context.RequestAborted);
         if (idToken is null)
         {
             return Results.LocalRedirect(ShipAuthentication.SignInPage(EntraPortalErrors.Failed, flow.ReturnUrl));
         }
 
         var provedAt = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
-        var result = await entra.SignInAsync(idToken, flow.PortalSessionId, context.RequestAborted);
+        var result = await entra.SignInAsync(idToken, flow.PortalSessionId, silent, context.RequestAborted);
         if (result.Value is not { } signIn)
         {
             return Results.LocalRedirect(ShipAuthentication.SignInPage(result.ErrorCode, flow.ReturnUrl));
+        }
+
+        // Someone ended the account's sessions: only a click signs it in again, so not even the second step is offered.
+        if (silent && context.RequestServices.GetRequiredService<SessionActivity>().NeedsClick(signIn.Account.Sid, signIn.Account.SamAccountName))
+        {
+            return Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.InvalidSession, flow.ReturnUrl));
         }
 
         return await SecondFactorSignIn.FinishAsync(context, signIn, flow.PortalSessionId, flow.ReturnUrl, SignInMethods.Microsoft, provedAt);
@@ -224,9 +287,9 @@ internal static partial class EntraSignInEndpoints
             : Results.NotFound();
     }
 
-    private static Flow? ReadFlow(HttpContext context, IDataProtectionProvider protection)
+    private static Flow? ReadFlow(HttpContext context, IDataProtectionProvider protection, string cookieName)
     {
-        if (context.Request.Cookies[FlowCookie] is not { Length: > 0 } value)
+        if (context.Request.Cookies[cookieName] is not { Length: > 0 } value)
         {
             return null;
         }
@@ -267,5 +330,6 @@ internal static partial class EntraSignInEndpoints
     private static partial void LogMicrosoftError(ILogger logger, string error);
 
     /// <summary>What the portal remembers between sending the browser to Microsoft and its return.</summary>
-    private sealed record Flow(string State, string CodeVerifier, string PortalSessionId, string ReturnUrl, bool Reauthenticate);
+    /// <param name="Fallback">For a silent attempt, the page to show when it doesn't sign the person in.</param>
+    private sealed record Flow(string State, string CodeVerifier, string PortalSessionId, string ReturnUrl, bool Reauthenticate, string? Fallback = null);
 }

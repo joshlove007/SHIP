@@ -46,6 +46,11 @@ internal sealed partial class SessionActivity
     private readonly Lock _gate = new();
     private readonly Dictionary<string, SessionRecord> _sessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> _endedAt = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _signedOut = new(StringComparer.Ordinal);
+
+    // Accounts whose sessions were all ended (a password change or reset, an admin, "Wasn't me") and that nobody has signed
+    // in by clicking since, by EndedKey. Unlike _endedAt they don't lapse: the browser can come back any time.
+    private readonly Dictionary<string, DateTimeOffset> _needClick = new(StringComparer.Ordinal);
     private DateTimeOffset _everythingEndedAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastSave;
     private bool _unsaved;
@@ -73,7 +78,12 @@ internal sealed partial class SessionActivity
         var now = timeProvider.GetUtcNow();
         try
         {
-            var (sessions, ended, everythingEnded) = store.Load();
+            var (sessions, ended, everythingEnded, needClick) = store.Load();
+            foreach (var (key, at) in needClick)
+            {
+                _needClick[key] = at;
+            }
+
             if (everythingEnded is { } all && now - all < EndedMarkLifetime)
             {
                 _everythingEndedAt = all;
@@ -150,7 +160,8 @@ internal sealed partial class SessionActivity
 
     /// <summary>
     /// Starts tracking a session that just signed in. False, and nothing tracked, when the account's sessions were all ended
-    /// (a password change or reset, an admin, "Wasn't me") since the sign-in started (<see cref="SessionDetails.ProvedAt"/>).
+    /// (a password change or reset, an admin, "Wasn't me") since the sign-in started (<see cref="SessionDetails.ProvedAt"/>),
+    /// or at any time before a silent sign-in (<see cref="NeedsClick"/>).
     /// </summary>
     public bool Start(string portalSessionId, SessionDetails? details = null)
     {
@@ -164,6 +175,25 @@ internal sealed partial class SessionActivity
             if (details?.ProvedAt is { } proved && EndedSince(details, proved))
             {
                 return false;
+            }
+
+            if (details is { Silent: true } && NeedsClickLocked(details.Sid, details.Account))
+            {
+                return false;
+            }
+
+            if (details is { Silent: false })
+            {
+                // Signed in by clicking: silent sign-in may open the account again.
+                if (details.Sid.Length > 0)
+                {
+                    _needClick.Remove(EndedKey(details.Sid, null));
+                }
+
+                if (details.Account.Length > 0)
+                {
+                    _needClick.Remove(EndedKey(null, details.Account));
+                }
             }
 
             var session = new SessionRecord(
@@ -221,6 +251,34 @@ internal sealed partial class SessionActivity
                 Save(now, removed: false);
             }
         }
+    }
+
+    /// <summary>
+    /// Whether someone ended this session (signed out, a password reset, an admin), rather than it going idle or expiring.
+    /// Remembered until the portal restarts.
+    /// </summary>
+    public bool WasSignedOut(string? portalSessionId)
+    {
+        if (string.IsNullOrEmpty(portalSessionId))
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            return _signedOut.Contains(IdOf(portalSessionId));
+        }
+    }
+
+    // Under the lock. Only a convenience hangs on it (silent sign-in), so starting over when full is fine.
+    private void RememberSignedOut(string id)
+    {
+        if (_signedOut.Count >= MaxEndedMarks)
+        {
+            _signedOut.Clear();
+        }
+
+        _signedOut.Add(id);
     }
 
     /// <summary>Ends this browser's session (signing out, or the broker rejecting its ticket).</summary>
@@ -298,10 +356,12 @@ internal sealed partial class SessionActivity
             {
                 _sessions.Remove(session.Id);
                 ended.Add(session.Id);
+                RememberSignedOut(session.Id);
             }
 
             // Sign-ins to the account that are still under way can't finish now, even with nothing to end yet.
             MarkEnded(EndedKey(sid, account), now);
+            MarkNeedsClick(EndedKey(sid, account), now);
             Save(now, removed: true);
         }
 
@@ -318,6 +378,7 @@ internal sealed partial class SessionActivity
                 return false;
             }
 
+            RememberSignedOut(id);
             Save(_timeProvider.GetUtcNow(), removed: true);
         }
 
@@ -334,6 +395,31 @@ internal sealed partial class SessionActivity
         lock (_gate)
         {
             return EndedSince(new SessionDetails(sid, account, string.Empty, null, string.Empty, DateTimeOffset.MaxValue), proved);
+        }
+    }
+
+    /// <summary>
+    /// Whether the account's sessions were all ended and nobody has signed it in by clicking since, so no silent sign-in may.
+    /// </summary>
+    public bool NeedsClick(string sid, string account)
+    {
+        lock (_gate)
+        {
+            return NeedsClickLocked(sid, account);
+        }
+    }
+
+    private bool NeedsClickLocked(string sid, string account) =>
+        (sid.Length > 0 && _needClick.ContainsKey(EndedKey(sid, null))) ||
+        (account.Length > 0 && _needClick.ContainsKey(EndedKey(null, account)));
+
+    // Under the lock. Bounded far above the accounts a directory SHIP serves has; past it the oldest goes.
+    private void MarkNeedsClick(string key, DateTimeOffset now)
+    {
+        _needClick[key] = now;
+        if (_needClick.Count > MaxEndedMarks)
+        {
+            _needClick.Remove(_needClick.MinBy(mark => mark.Value).Key);
         }
     }
 
@@ -395,7 +481,7 @@ internal sealed partial class SessionActivity
         removed |= _endedUnsaved;
         try
         {
-            _store.Save([.. _sessions.Values], _endedAt, now - _everythingEndedAt < EndedMarkLifetime ? _everythingEndedAt : null);
+            _store.Save([.. _sessions.Values], _endedAt, now - _everythingEndedAt < EndedMarkLifetime ? _everythingEndedAt : null, _needClick);
             _unsaved = false;
             _endedUnsaved = false;
         }

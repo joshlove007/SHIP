@@ -312,13 +312,104 @@
   };
 
   // A page offering SHIP's own window stays hidden (dock-hint.js) only until it's clear this frame won't load the page
-  // itself: no such offer, a reload under way, or a host known and not allowed it.
+  // itself: no such offer, a reload under way (true), or a host known and not allowed it.
   const checkFrame = () => {
     const notice = document.querySelector('[data-ship-frame-check]');
     const reloading = !!notice && reloadFor(notice.dataset.shipFrameCheck, localPath(notice.dataset.shipFramePage) || `${location.pathname}${location.search}`);
     if (!reloading && (!notice || knownHost())) {
       delete root.dataset.shipFrameDeciding;
     }
+
+    return reloading;
+  };
+
+  // "Sign people in automatically" (data-ship-silent, on a framed sign-in page or surface with nobody signed in): a hidden
+  // frame asks Microsoft without showing anything. Only a sign-in moves this page on; when Microsoft needs the person, or
+  // the browser keeps cookies out of this frame, the page stays as it is, with its button.
+  const SILENT_DONE = 'silent-done';
+  const SILENT_STARTED = 'ship-silent-started';
+  // Set when a silent sign-in goes on to its second step, so the page that step ends on can tell the other frames.
+  const SILENT_STEP = 'ship-silent-step';
+  let silentDone = false;
+  const isSignedIn = () => {
+    const element = bar();
+    return !!element && element.dataset.shipSignedIn === 'true';
+  };
+
+  // Goes where a silent sign-in leads. When that's this page again, a reload keeps its #fragment.
+  const goSignedIn = (target) => {
+    if (target.split('#')[0] === `${location.pathname}${location.search}`) {
+      location.reload();
+    } else {
+      location.replace(target);
+    }
+  };
+
+  // Tells SHIP's other frames that there's a session now.
+  const announceSignedIn = () => {
+    silentDone = true;
+    try {
+      const channel = new BroadcastChannel(AUTH_CHANNEL);
+      channel.postMessage({ ship: SILENT_DONE });
+      channel.close();
+    } catch {
+      // They find out when they next load.
+    }
+  };
+
+  // Whether this frame keeps SameSite=Lax cookies, as SHIP's sign-in needs (not on a portal on another site).
+  const laxCookiesKept = () => {
+    const probe = 'ship-silent-probe';
+    const secure = location.protocol === 'https:' ? '; Secure' : '';
+    try {
+      document.cookie = `${probe}=1; Path=/; SameSite=Lax${secure}`;
+      const kept = document.cookie.split(';').some((part) => part.trim() === `${probe}=1`);
+      document.cookie = `${probe}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
+      return kept;
+    } catch {
+      return false;
+    }
+  };
+
+  const signInSilently = () => {
+    const path = localPath(root.dataset.shipSilent);
+    const store = memory();
+    // One at a time: two surfaces on one portal page would otherwise overwrite each other's flow.
+    const last = store ? Number(store.getItem(SILENT_STARTED)) : 0;
+    if (!path || (last && Date.now() - last < 60000) || !laxCookiesKept()) {
+      return;
+    }
+
+    store && store.setItem(SILENT_STARTED, String(Date.now()));
+    const frame = document.createElement('iframe');
+    frame.hidden = true;
+    frame.onload = () => {
+      let next;
+      try {
+        next = frame.contentDocument.documentElement.dataset.shipSilentResult;
+      } catch {
+        // Not SHIP's page (Microsoft's, or an error): nothing to do.
+        return;
+      }
+
+      const target = next ? localPath(next, true) : null;
+      const secondStep = !!target && under(target.split(/[?#]/)[0], '/signin');
+      // A second step takes a code, which only a frame in a host allowed the password pages may ask for.
+      if (!target || (secondStep && !accountOrigins.includes(knownHost()))) {
+        return;
+      }
+
+      // No session yet with a second step to come.
+      if (secondStep) {
+        store && store.setItem(SILENT_STEP, String(Date.now()));
+      } else {
+        announceSignedIn();
+      }
+
+      goSignedIn(target);
+    };
+    frame.src = path;
+    document.body.append(frame);
   };
 
   // A host's accent (Dock §8.1) becomes SHIP's accent the way ShipTheme.cs makes an admin's: shaded until it shows against
@@ -690,6 +781,16 @@
     channel.onmessage = (event) => {
       if (isDone(event.data) && (document.querySelector('a[data-ship-popup]') || document.querySelector('form[data-ship-popup]'))) {
         finish(event.data.kind === 'signin');
+      } else if (event.data && event.data.ship === SILENT_DONE && !silentDone && !isSignedIn()) {
+        // Another frame signed in without asking. A page that offers to (never one asking again) goes on to what it was
+        // for; a surface shows the person.
+        const offer = root.dataset.shipSilent;
+        const target = offer ? localPath(new URL(offer, location.origin).searchParams.get('returnUrl'), true) : null;
+        if (target) {
+          goSignedIn(target);
+        } else if (root.dataset.shipSurface) {
+          location.reload();
+        }
       }
     };
   } catch {
@@ -758,7 +859,20 @@
 
   // A page reached inside the live page (no new load) shows its notice later.
   holdFullAppButtons();
-  checkFrame();
+  // The second step of a silent sign-in ended here (within the 10 minutes it may take): now there's a session to tell of.
+  const stepped = memory() && memory().getItem(SILENT_STEP);
+  if (stepped && isSignedIn()) {
+    memory().removeItem(SILENT_STEP);
+    if (Date.now() - Number(stepped) < 600000) {
+      announceSignedIn();
+    }
+  }
+
+  // Not while this frame loads the page again for its host.
+  if (!checkFrame() && root.dataset.shipSilent) {
+    signInSilently();
+  }
+
   window.shipFrame.watch(checkFrame);
   window.shipFrame.watch(showCrossSite);
 })();

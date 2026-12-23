@@ -133,6 +133,13 @@ internal static class OidcUserInfoEndpoints
             return Message("Open SHIP's sign-out page in its own window.", StatusCodes.Status400BadRequest);
         }
 
+        // An app's sign-out, whatever comes of it: they pressed it, so SHIP doesn't sign them back in without a click. A post
+        // says so on the GET it goes on to.
+        if (!posted)
+        {
+            SilentSignInMark.SignOut(context);
+        }
+
         Dictionary<string, StringValues>? parameters;
         if (posted)
         {

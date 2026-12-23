@@ -2836,6 +2836,7 @@ registration in your tenant; [entra.md](entra.md) walks through it.
 | Setting | Default | Meaning |
 |---|---|---|
 | `Enabled` | `false` | Turns Entra sign-in on. It also needs `TenantId` and `ClientId` |
+| `SignInAutomatically` | `false` | Tries Microsoft without asking (`prompt=none`) before the portal shows a sign-in page or prompt, so someone already signed in at Microsoft goes straight in. See [entra.md](entra.md#signing-in-automatically) |
 | `TenantId` | none | The directory (tenant) ID, a GUID. Only tokens issued by this tenant are accepted |
 | `ClientId` | none | The application (client) ID of SHIP's app registration, a GUID. Only tokens issued to this app are accepted |
 | `AccountMatching` | `OnPremisesSid` | How a token is tied to an AD account: `OnPremisesSid` (the synced objectSid in the `onprem_sid` claim), `OnPremisesSidOrUserPrincipalName` (the SID when the token has one, else the `upn` claim), or `UserPrincipalName` (the `upn` claim matched exactly to `userPrincipalName`; never `preferred_username`). **Matching by name lets a cloud-only Entra user with the same UPN as an unsynced AD account sign in as it**; it needs `AllowedGroups` and never reaches protected or SHIP admin accounts. See [entra.md](entra.md#how-accounts-are-matched) |
@@ -2858,7 +2859,7 @@ How it's protected:
 - **What Windows would check.** No password logon happens, so the broker refuses disabled, expired and locked-out accounts,
   the built-in Administrator, Guest and krbtgt, and computer accounts itself, and sends people whose password has expired or
   must be changed to change it. After 10 refused Entra sign-ins in 15 minutes an account is throttled (shared with password
-  sign-in). Logon hours and workstation restrictions don't apply.
+  sign-in; refused automatic attempts aren't counted). Logon hours and workstation restrictions don't apply.
 - **Names are weaker than SIDs.** A match by user principal name never signs in to a protected account (`adminCount=1` or
   a member of a protected group, nested included) or a member of the SHIP admin group, and needs `AllowedGroups`.
 - **Recent sign-ins.** The session's sign-in time is the token's `auth_time`, so the admin console's

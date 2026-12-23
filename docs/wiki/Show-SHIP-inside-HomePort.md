@@ -77,6 +77,10 @@ when the admin console is allowed too). They show only what the person signed in
 they say "Sign in to SHIP". A link in one opens SHIP's tab at that page. Protected accounts (Domain Admins and the like)
 are shown read-only there, with **Manage in SHIP** for changes.
 
+If SHIP's admin turned on [Sign people in automatically](Sign-in-with-Microsoft#5-turn-it-on-in-ship), someone signed in
+to Microsoft sees their surfaces (and SHIP's tab) without pressing "Sign in", in browsers that send Microsoft's cookies to
+a frame ([which](https://github.com/joshlove007/SHIP/blob/main/docs/entra.md#signing-in-automatically)).
+
 When a security card asks you to sign in again, it brings you back to that card on HomePort's page. If the portal isn't
 allowed the account and password pages, sign-in opens in SHIP's own window instead. Changing your password in place
 refreshes the password card's status and expiry.

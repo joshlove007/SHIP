@@ -67,7 +67,9 @@
         {
             _signedIn = false;
             // Through SignInRedirect, which leaves a page alone that signed out with its own button (that answer comes back here).
-            Redirect.Go(ShipAuthentication.SafeReturnUrl("/" + Navigation.ToBaseRelativePath(Navigation.Uri)));
+            // Nobody asked for this load, so it doesn't sign in without a click.
+            var here = ShipAuthentication.SafeReturnUrl("/" + Navigation.ToBaseRelativePath(Navigation.Uri));
+            Redirect.Go(EntraSignInEndpoints.NotByItself(here));
         }
     });
 
