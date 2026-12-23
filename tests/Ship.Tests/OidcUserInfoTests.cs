@@ -201,6 +201,21 @@ public class OidcUserInfoTests
         Assert.Equal(["Visible"], Strings(claims["groups"]!));
     }
 
+    [Theory]
+    [InlineData("Admin:ConsoleEnabled")]
+    [InlineData("Helpdesk:Enabled")]
+    public async Task A_role_whose_settings_cant_be_read_fails_the_claims_instead_of_leaving_it_out(string setting)
+    {
+        var policy = Policy();
+        policy[setting] = "not a boolean";
+        var broker = Broker(policy);
+        var session = await broker.SignInAsync(_time);
+
+        var signed = await SignAsync(broker, session);
+
+        Assert.Equal(OidcErrorCodes.TemporarilyUnavailable, signed.ErrorCode);
+    }
+
     private async Task<bool?> RecoveryReadyAsync(IBrokerRequestHandler broker, string proof)
     {
         var response = await UserInfoAsync(broker, proof);

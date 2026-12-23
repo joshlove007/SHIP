@@ -107,7 +107,7 @@ public sealed partial class OidcClaims(
         }
 
         var roles = new JsonArray();
-        if (admins.CurrentOrNull() is { ConsoleEnabled: true } admin)
+        if (admins.CurrentValue is { ConsoleEnabled: true } admin)
         {
             if (await IsInAnyAsync(account, [admin.Group!], cancellationToken) is not { } isAdmin)
             {
@@ -120,7 +120,7 @@ public sealed partial class OidcClaims(
             }
         }
 
-        if (helpdesk.CurrentOrNull() is { Enabled: true } helpers)
+        if (helpdesk.CurrentValue is { Enabled: true } helpers)
         {
             if (await IsInAnyAsync(account, helpers.GroupNames, cancellationToken) is not { } isHelper)
             {
