@@ -169,7 +169,7 @@ else
                 <MudIcon Icon="@Icons.Material.Outlined.EditNote" />
                 <span class="flex-grow-1">@(Changes.Count == 1 ? "1 change waiting" : $"{Changes.Count} changes waiting")</span>
                 <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="DiscardAsync">Discard</MudButton>
-                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || !CanSave)">
+                <MudButton data-guard="admin" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || !CanSave)">
                     @(_busy ? "Saving…" : "Review and save")
                 </MudButton>
             </div>

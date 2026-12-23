@@ -134,7 +134,7 @@
             case Step.Preview:
                 <MudButton OnClick="BackAsync" Disabled="_busy">Back</MudButton>
                 <MudButton OnClick="CancelAsync" Disabled="_busy">Cancel</MudButton>
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_plan?.PlanId is null || _busy)" OnClick="ApplyAsync">
+                <MudButton data-guard="admin" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_plan?.PlanId is null || _busy)" OnClick="ApplyAsync">
                     @(ChangeCount == 0 ? "Nothing to change" : $"Apply {ChangeCount} {(ChangeCount == 1 ? "change" : "changes")}")
                 </MudButton>
                 break;

@@ -9,7 +9,7 @@
     @if (CanChange)
     {
         <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PersonAdd" Disabled="_busy" OnClick="AddAsync">Add members</MudButton>
-        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.PersonRemove" Disabled="@(_busy || _selected.Count == 0)"
+        <MudButton data-guard="admin" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.PersonRemove" Disabled="@(_busy || _selected.Count == 0)"
                    OnClick="RemoveAsync">@(_selected.Count > 0 ? $"Remove {_selected.Count}" : "Remove")</MudButton>
     }
 </div>

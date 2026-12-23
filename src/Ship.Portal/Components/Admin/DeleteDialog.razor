@@ -71,7 +71,7 @@
                     <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
                         It's protected from accidental deletion. If it really should go, clear that first; it's recorded on its own.
                         <div class="mt-2">
-                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning" StartIcon="@Icons.Material.Outlined.LockOpen"
+                            <MudButton data-guard="admin" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning" StartIcon="@Icons.Material.Outlined.LockOpen"
                                        Disabled="_busy" OnClick="ClearProtectionAsync">Clear protection</MudButton>
                         </div>
                     </MudAlert>
@@ -123,7 +123,7 @@
         <MudButton OnClick="() => Dialog.Cancel()" Disabled="_busy">Cancel</MudButton>
         @if (CanDelete)
         {
-            <MudButton ButtonType="ButtonType.Submit" form="ship-delete-form" Variant="Variant.Filled" Color="Color.Error" Disabled="@(!Confirmed)">
+            <MudButton data-guard="admin" ButtonType="ButtonType.Submit" form="ship-delete-form" Variant="Variant.Filled" Color="Color.Error" Disabled="@(!Confirmed)">
                 @(_busy ? "Deleting…" : "Delete")
             </MudButton>
         }

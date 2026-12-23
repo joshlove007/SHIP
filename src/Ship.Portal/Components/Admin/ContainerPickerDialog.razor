@@ -73,7 +73,7 @@
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_selected is null)" OnClick="Choose">@ActionText</MudButton>
+        <MudButton data-guard="admin" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_selected is null)" OnClick="Choose">@ActionText</MudButton>
     </DialogActions>
 </MudDialog>
 

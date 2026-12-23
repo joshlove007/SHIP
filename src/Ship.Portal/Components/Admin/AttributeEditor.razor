@@ -49,7 +49,7 @@ else
                 <span class="ship-attr-pending-names">@string.Join(", ", _drafts.Keys)</span>
             </span>
             <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="Discard">Discard</MudButton>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="ReviewAsync">
+            <MudButton data-guard="admin" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="ReviewAsync">
                 @(_busy ? "Applying…" : "Review and apply")
             </MudButton>
         </div>

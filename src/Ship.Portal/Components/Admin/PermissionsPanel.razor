@@ -147,7 +147,7 @@ else
                             }
                         </ul>
                     </div>
-                    <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.RemoveModerator" Disabled="Busy"
+                    <MudButton data-guard="admin" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.RemoveModerator" Disabled="Busy"
                                OnClick="() => RemoveAsync(delegation)" aria-label="@($"Take back {delegation.Label} from {delegation.Trustee.Name}")">
                         @(_removing == delegation.Key ? "Taking back…" : "Take back")
                     </MudButton>
