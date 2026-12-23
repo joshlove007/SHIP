@@ -134,7 +134,7 @@ public class OidcPortalTests
     {
         await using var portal = await StartAsync();
         using var scope = portal.Factory.Services.CreateScope();
-        var panel = scope.ServiceProvider.GetServices<ISettingsPanel>().Single(panel => panel.Section == OidcClientsPolicy.SectionName);
+        var panel = scope.ServiceProvider.GetServices<ISettingsPanel>().OfType<OidcSettingsPanel>().Single();
         using var client = Client(portal);
         var kid = JsonNode.Parse(await client.GetStringAsync(new Uri(OidcEndpoints.JwksPath, UriKind.Relative), Ct))!["keys"]![0]!["kid"]!.GetValue<string>();
 
@@ -150,7 +150,7 @@ public class OidcPortalTests
     {
         await using var portal = await StartAsync(issuer: null, keyStore: false);
         using var scope = portal.Factory.Services.CreateScope();
-        var panel = scope.ServiceProvider.GetServices<ISettingsPanel>().Single(panel => panel.Section == OidcClientsPolicy.SectionName);
+        var panel = scope.ServiceProvider.GetServices<ISettingsPanel>().OfType<OidcSettingsPanel>().Single();
 
         Assert.Null(await panel.DescribeAsync(new SettingsPanelContext(new ClaimsPrincipal(), new Uri(Issuer)), Ct));
     }

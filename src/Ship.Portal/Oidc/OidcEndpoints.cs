@@ -34,6 +34,7 @@ internal static partial class OidcEndpoints
         builder.Services.AddSingleton(new OidcIssuer(hosting.PublicUrl));
         builder.Services.AddSingleton<OidcKeyCache>();
         builder.Services.AddScoped<ISettingsPanel, OidcSettingsPanel>();
+        builder.Services.AddScoped<ISettingsPanel, OidcClientsPanel>();
     }
 
     public static void MapShipOidc(this WebApplication app)

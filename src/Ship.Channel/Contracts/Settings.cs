@@ -112,6 +112,15 @@ public enum SettingEditorKind
 
     /// <summary>An app tile's icon (see <c>Ship.Core.AppTiles.AppTileIcons</c>). The portal offers built-in icons, an upload and the site's own icon.</summary>
     AppIcon,
+
+    /// <summary>
+    /// Shown, never edited in the form: an action sets it (for example an app's client secret hash). The portal sends back the
+    /// value it was given; the feature's own checks refuse any other.
+    /// </summary>
+    ReadOnly,
+
+    /// <summary>Text compared exactly, case included (for example redirect URIs): a list may hold two that differ only in case.</summary>
+    ExactText,
 }
 
 /// <summary>Payload of <see cref="SettingsOperations.Get"/>.</summary>
