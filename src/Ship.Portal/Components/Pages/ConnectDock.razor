@@ -289,6 +289,7 @@
         DockProtocol.Capabilities.Search => ("Include SHIP in its search", "What people type in the portal's search is sent to SHIP, which answers with names and links they may open."),
         DockProtocol.Capabilities.Shortcuts => ("Open its search with Ctrl+K inside SHIP", "Only that the shortcut was pressed."),
         DockProtocol.Capabilities.Surfaces => ($"Show parts of SHIP on {host}'s own pages", "Small SHIP pages inside the portal's pages, chosen below. They show only what the person signed in to SHIP may see there."),
+        DockProtocol.Capabilities.Status => ("Read account status", "Whether an account is locked, disabled, or ready for recovery, and when its password expires. Other people's status needs the admin console and permission to manage them."),
         _ => (token, string.Empty),
     };
 
