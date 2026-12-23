@@ -197,7 +197,10 @@ Beyond:
 - [~] Web hardening (#335): no GET changes anything. Starting Sign in with Microsoft and "I've saved them" after new
       recovery codes are form posts with antiforgery (loading the codes page only looks, so a framed load can't use them
       up), and the Entra certificate is made only by Settings' Create certificate. Over https the session, second-step,
-      Microsoft flow and antiforgery cookies are `__Host-` cookies, so sibling hosts can't toss them (one sign-out on upgrade)
+      Microsoft flow and antiforgery cookies are `__Host-` cookies, so sibling hosts can't toss them (one sign-out on upgrade).
+      Admin downloads (CSV and LDIF exports, the cleanup report) are form posts with antiforgery, and the BitLocker key ID
+      search runs on Find, not from the address (#344). Still to do: pages that record a "looked at" event while the server
+      renders a GET (Activity, stale accounts, Reports, a cleanup report)
 
 ## Known issues (from review)
 

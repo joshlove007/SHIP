@@ -1542,7 +1542,8 @@ Besides users, the console has:
   the key ID and when it was backed up) and **Show recovery key** for each, read as the admin the same way (event 7301
   names the key ID). **Find a BitLocker recovery key** (Computers) finds keys anywhere in the domain by the first 8
   characters of the key ID, like ADUC's BitLocker Recovery Password Viewer, and lists them with their computer. A key is
-  only shown for the computer it's stored under.
+  only shown for the computer it's stored under. Each search is recorded (event 7306), so it only runs when **Find** is
+  pressed: opening the page's address with a key ID in it (`?id=`, a link, a bookmark, back or forward) fills it in and waits.
 - Both need a sign-in at most `RevealMaxSignInAge` old to show anything, follow `AllowProtectedAccounts` for protected
   computers, and never show or change anything for domain controllers (their DSRM password included). In direct LDAP mode
   they aren't offered, like the rest of the computer pages.
@@ -1847,7 +1848,10 @@ shared with every admin.
   out because their objectGUID can't be read, the file's name ends in `-incomplete`, as the page warns. "Select all" gets only the objects, up to `MaxBulkObjects`. A query
   from the builder can be longer than a URL may be, so its download link carries a random token the portal keeps for 30
   minutes for the admin it was made for, made (or renewed) each time Export CSV is clicked; built-in and saved queries
-  keep plain links.
+  keep plain links. Like every download in the console (Activity, stale accounts, cleanup reports, Reports, Export…), it's
+  a form post with the page's antiforgery token, never a GET: another page can make a signed-in admin's browser open any
+  address, and downloads make the broker work and are often recorded (7501, 7656, 7680). Opening a download's address
+  downloads nothing.
 - Saved queries are kept in `queries.json` in the broker's data folder (SYSTEM and Administrators only), written in one step.
   Personal ones are only visible to the admin who saved them; shared ones can be changed or deleted by any admin, but only
   the one who saved it can make it personal again. A file that can't be read is reported (event 7355) and never written over.
