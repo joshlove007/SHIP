@@ -10,6 +10,9 @@
 @inject IJSRuntime JS
 @inject ClientAddress Client
 @inject PasswordAttemptLimiter Limiter
+@inject FrameHost FrameHost
+@inject FramedStepUp StepUp
+@inject FramedAuditor FramedAudit
 
 <ShipPageTitle Text="@(Card?.Summary.DisplayName ?? "Helpdesk")" />
 
@@ -192,7 +195,7 @@ else
                     }
                     else if (_resetting && card.Reset is { } reset && Action(card, HelpdeskAction.ResetPassword) is { Allowed: true } resetState)
                     {
-                        @if (Embed?.Framed == true)
+                        @if (!OwnWindowDialog.SetsPasswordsHere(Embed, FrameHost))
                         {
                             <OwnWindowNote />
                         }
@@ -250,7 +253,7 @@ else
                             <VerificationHint State="resetState" Usable="usable" Unlock="@(_mode != HelpdeskResetMode.Link && _unlock && WantsUnlock(card) ? Action(card, HelpdeskAction.Unlock) : null)" />
                             <MudStack Row="true" Spacing="2" Class="mt-3">
                                 <MudButton Disabled="_busy" OnClick="CancelReset">Cancel</MudButton>
-                                <MudButton @ref="_resetButton" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!CanReset(card))">
+                                <MudButton data-guard="reset" @ref="_resetButton" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!CanReset(card))">
                                     @if (_busy)
                                     {
                                         <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
@@ -282,7 +285,7 @@ else
                             @foreach (var state in offered)
                             {
                                 <div>
-                                    <MudButton @ref="_actionButtons[state.Action]" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@ActionIcon(state.Action)" Disabled="@(_busy || !state.Verified)"
+                                    <MudButton @ref="_actionButtons[state.Action]" data-guard="helpdesk" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@ActionIcon(state.Action)" Disabled="@(_busy || !state.Verified)"
                                                OnClick="() => StartAsync(state)">@ActionName(state.Action)</MudButton>
                                     @if (sharedHint is null)
                                     {
@@ -333,7 +336,8 @@ else
 }
 
 @code {
-    // In a home portal's frame, setting someone else's password opens in SHIP's own window (OwnWindowDialog).
+    // In a home portal's frame, setting someone else's password opens in SHIP's own window (OwnWindowDialog), unless the
+    // host is allowed both the console and the account and password pages.
     [CascadingParameter]
     private EmbedStart? Embed { get; set; }
 
@@ -627,7 +631,9 @@ else
         var shown = card.Summary.Id;
         var version = _loadVersion;
         bool StillShown() => version == _loadVersion && Id == shown && Card?.Summary.Id == shown;
-        if ((state.NeedsRecentSignIn && !await EnsureRecentSignInAsync()) || !StillShown())
+        // Inside a home portal's frame, what needs a recent sign-in also needs a code from the operator's authenticator app.
+        if ((state.NeedsRecentSignIn && (!await EnsureRecentSignInAsync() || !await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs))) ||
+            !StillShown())
         {
             return;
         }
@@ -648,22 +654,40 @@ else
                 }
 
                 return;
-            case HelpdeskAction.ClearQuestions when await Dialogs.ShowMessageBoxAsync("Clear their security questions?",
-                $"{card.Summary.DisplayName} will need to set up new ones in My profile.", yesText: "Clear them", cancelText: "Cancel") != true:
+            case HelpdeskAction.ClearQuestions when !await GuardedConfirmDialog.AskAsync(Dialogs, "Clear their security questions?",
+                $"{card.Summary.DisplayName} will need to set up new ones in My profile.", "Clear them", "helpdesk"):
                 return;
-            case HelpdeskAction.ResetAuthenticator when await Dialogs.ShowMessageBoxAsync("Reset their authenticator app?",
+            case HelpdeskAction.ResetAuthenticator when !await GuardedConfirmDialog.AskAsync(Dialogs, "Reset their authenticator app?",
                 $"{card.Summary.DisplayName}'s app and recovery codes stop working. They set up a new app in My profile, or while signing in if it's required.",
-                yesText: "Reset it", cancelText: "Cancel") != true:
+                "Reset it", "helpdesk"):
                 return;
         }
 
-        if (!StillShown())
+        // The confirmation may have stayed open past the step-up window: asked again then, for the user still shown.
+        if ((state.NeedsRecentSignIn && !await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs)) || !StillShown())
         {
             return;
         }
 
+        // The host may also have lost the console while the confirmation was open.
+        if (Embed?.Framed == true && !FrameHost.StillConsole)
+        {
+            Snackbar.Add("This portal can't use SHIP's helpdesk any more. Open SHIP in its own window to do this.", Severity.Warning);
+            return;
+        }
+
         var action = state.Action;
-        if (await RunAsync((user, id) => Helpdesk.RunAsync(user, id, action, CancellationToken.None), updated => updated) is { Value: not null })
+        // Recorded as soon as it's done, even if the page has moved on to someone else meanwhile.
+        if (await RunAsync(async (user, id) =>
+            {
+                var done = await Helpdesk.RunAsync(user, id, action, CancellationToken.None);
+                if (done.Value is not null)
+                {
+                    FramedAudit.Record(Embed, user, $"{ActionName(action).ToLowerInvariant()} for {card.Summary.SamAccountName} at the helpdesk");
+                }
+
+                return done;
+            }, updated => updated) is { Value: not null })
         {
             Snackbar.Add(action switch
             {
@@ -738,7 +762,17 @@ else
 
     private async Task ResetAsync()
     {
-        if (Card is not { } card || !CanReset(card) || await OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation))
+        if (Card is not { } card || !CanReset(card) || await OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation, FrameHost, passwordForOthers: true))
+        {
+            return;
+        }
+
+        // The code is asked for the user shown now; if the page moved on while it was typed, nothing is sent.
+        var shown = card.Summary.Id;
+        var version = _loadVersion;
+        // The host may also have lost the option while the code was typed.
+        if (!await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs) || version != _loadVersion || Id != shown || Card?.Summary.Id != shown ||
+            !OwnWindowDialog.SetsPasswordsHere(Embed, FrameHost))
         {
             return;
         }
@@ -753,7 +787,17 @@ else
         var typed = mode == HelpdeskResetMode.Typed ? _typed : null;
         var mustChange = _mustChange || card.Reset?.MustChangeRequired == true;
         var unlock = mode != HelpdeskResetMode.Link && _unlock && WantsUnlock(card);
-        var result = await RunAsync((user, id) => Helpdesk.ResetPasswordAsync(user, id, mode, typed, mustChange, unlock, CancellationToken.None), value => value.User);
+        var result = await RunAsync(async (user, id) =>
+        {
+            var reset = await Helpdesk.ResetPasswordAsync(user, id, mode, typed, mustChange, unlock, CancellationToken.None);
+            // Recorded as soon as it's done, even if the page has moved on to someone else meanwhile.
+            if (reset.Value is not null)
+            {
+                FramedAudit.Record(Embed, user, $"reset the password of {card.Summary.SamAccountName} at the helpdesk");
+            }
+
+            return reset;
+        }, value => value.User);
         if (result is null)
         {
             return;

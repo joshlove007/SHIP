@@ -23,11 +23,14 @@
 
     /// <summary>
     /// When the page is in a home portal's frame: says the action opens in SHIP's own window, and returns true (the caller
-    /// stops). Otherwise false, at once.
+    /// stops). Otherwise false, at once. Setting someone else's password (<paramref name="passwordForOthers"/>) works in the
+    /// frame of a host allowed both the console and the account and password pages (<see cref="SetsPasswordsHere"/>), with
+    /// the click guard and step-up.
     /// </summary>
-    internal static async Task<bool> RefuseInFrameAsync(EmbedStart? embed, IDialogService dialogs, NavigationManager navigation)
+    internal static async Task<bool> RefuseInFrameAsync(
+        EmbedStart? embed, IDialogService dialogs, NavigationManager navigation, FrameHost? host = null, bool passwordForOthers = false)
     {
-        if (embed?.Framed != true)
+        if (embed?.Framed != true || (passwordForOthers && SetsPasswordsHere(embed, host)))
         {
             return false;
         }
@@ -38,4 +41,12 @@
         await dialog.Result;
         return true;
     }
+
+    /// <summary>
+    /// Whether someone else's password may be set in this page: outside a frame, or in the frame of a host that welcomed the
+    /// page and is allowed both the console and the account and password pages now (Dock 1.1 §12.2: the welcome's origin
+    /// decides). Before a welcome, or for any other host, it opens in SHIP's own window as before.
+    /// </summary>
+    internal static bool SetsPasswordsHere(EmbedStart? embed, FrameHost? host) =>
+        embed?.Framed != true || host?.AccountConsole == true;
 }

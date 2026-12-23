@@ -39,7 +39,7 @@
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()">Back</MudButton>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => Dialog.Close(DialogResult.Ok(true))">
+        <MudButton data-guard="admin" Variant="Variant.Filled" Color="Color.Primary" OnClick="() => Dialog.Close(DialogResult.Ok(true))">
             @(Lines.Count == 1 ? "Save the change" : $"Save {Lines.Count} changes")
         </MudButton>
     </DialogActions>

@@ -9,7 +9,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
+using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.DirectoryText;
+using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
@@ -181,14 +183,17 @@ public sealed class TicketKeyFileTests : IDisposable
     }
 
     [Fact]
-    public void Single_use_reset_tokens_and_email_proofs_still_end_at_a_restart()
+    public void Without_a_used_list_on_disk_reset_tokens_and_email_proofs_still_end_at_a_restart()
     {
         // Which ones were used is only remembered in memory, so the key file mustn't let them outlive it.
-        var (token, _) = new Ship.Broker.Core.Recovery.ResetTokenService(NewFile(), _time).Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
-        var (proof, _) = new Ship.Broker.Core.ContactVerification.RegistrationEmailProofs(NewFile(), _time).Issue(PortalSession, "ann@example.test");
+        var (token, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+        var (proof, _) = Proofs().Issue(PortalSession, "ann@example.test");
 
-        Assert.Null(new Ship.Broker.Core.Recovery.ResetTokenService(NewFile(), _time).Claim(token, PortalSession));
-        Assert.Null(new Ship.Broker.Core.ContactVerification.RegistrationEmailProofs(NewFile(), _time).Claim(proof, PortalSession, "ann@example.test"));
+        Assert.Null(Resets().Claim(token, PortalSession));
+        Assert.Null(Proofs().Claim(proof, PortalSession, "ann@example.test"));
+
+        ResetTokenService Resets() => new(NewFile(), _time, UsedTokenStorage.InMemory, NullLogger<UsedTokenList>.Instance);
+        RegistrationEmailProofs Proofs() => new(NewFile(), _time, UsedTokenStorage.InMemory, NullLogger<UsedTokenList>.Instance);
     }
 
     [Fact]
@@ -299,6 +304,177 @@ public sealed class TicketKeyFileTests : IDisposable
         public override long GetTimestamp() => Ticks;
 
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    }
+}
+
+public sealed class UsedTokenListTests : IDisposable
+{
+    private const string PortalSession = TestBroker.PortalSession;
+    private const string Email = "ann@example.test";
+    private readonly FakeTimeProvider _time = TestBroker.Clock();
+    private readonly FakeLogCollector _logs = new();
+    private readonly TempDirectory _folder = new();
+
+    // Stands in for DPAPI: what it didn't protect can't be unprotected.
+    private UsedTokenStorage Storage => new(_folder.Path)
+    {
+        Protect = plain => [0x50, .. plain],
+        Unprotect = stored => stored is [0x50, .. var plain] ? plain : throw new CryptographicException("Not protected here."),
+    };
+
+    private string ListPath => Path.Combine(_folder.Path, "test-used.bin");
+
+    private TicketKeyFile Key() => new(new TicketKeyFileStorage(Path.Combine(_folder.Path, "ticket-key.bin")), _time, NullLogger<TicketKeyFile>.Instance);
+
+    // Each is a broker process (or the same one after a restart) on the same files.
+    private ResetTokenService Resets() => new(Key(), _time, Storage, new FakeLogger<UsedTokenList>(_logs));
+
+    private RegistrationEmailProofs Proofs() => new(Key(), _time, Storage, new FakeLogger<UsedTokenList>(_logs));
+
+    // Made before the first token is issued, as the token services do.
+    private UsedTokenList List(int capacity = UsedTokenList.MaxEntries)
+    {
+        var list = new UsedTokenList(Storage, "test-used.bin", "test token", _time, new FakeLogger<UsedTokenList>(_logs), capacity);
+        list.EnsureExists();
+        return list;
+    }
+
+    public void Dispose() => _folder.Dispose();
+
+    [Fact]
+    public void Reset_tokens_and_email_proofs_survive_a_restart_and_still_work_once()
+    {
+        var (token, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: false, correctAnswers: 2, usedPwmAnswers: true);
+        var (proof, _) = Proofs().Issue(PortalSession, Email);
+
+        var resets = Resets();
+        var grant = resets.Claim(token, PortalSession);
+        Assert.NotNull(grant);
+        // What was proven travels in the token, not in memory that a restart loses (PWM answers ask to be saved again).
+        Assert.True(grant.UsedPwmAnswers);
+        Assert.Equal(2, grant.CorrectAnswers);
+        // Claimed by a process that's still using it (or stopped before it finished): never twice.
+        Assert.Null(Resets().Claim(token, PortalSession));
+        resets.Spend(grant);
+        Assert.Null(Resets().Claim(token, PortalSession));
+
+        var proofs = Proofs();
+        var first = proofs.Claim(proof, PortalSession, Email);
+        Assert.NotNull(first);
+        // The account wasn't created (a rejected password, say): the proof works again, after a restart too, then once only.
+        proofs.Release(first);
+        var restarted = Proofs();
+        var second = restarted.Claim(proof, PortalSession, Email);
+        Assert.NotNull(second);
+        restarted.Spend(second);
+        Assert.Null(Proofs().Claim(proof, PortalSession, Email));
+
+        // Only hashes of the IDs are kept.
+        var stored = File.ReadAllText(Path.Combine(_folder.Path, ResetTokenService.UsedListFileName));
+        Assert.DoesNotContain(grant.TokenId, stored, StringComparison.Ordinal);
+        Assert.DoesNotContain(second.ProofId, File.ReadAllText(Path.Combine(_folder.Path, RegistrationEmailProofs.UsedListFileName)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_list_lost_after_tokens_were_issued_refuses_them_and_new_ones_still_work()
+    {
+        var (token, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+        var resets = Resets();
+        resets.Spend(resets.Claim(token, PortalSession)!);
+        var (unused, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+
+        File.Delete(Path.Combine(_folder.Path, ResetTokenService.UsedListFileName));
+        _time.Advance(TimeSpan.FromSeconds(1));
+
+        // Which ones were used is unknown now: every token issued before is refused, the spent one included.
+        Assert.Null(Resets().Claim(token, PortalSession));
+        Assert.Null(Resets().Claim(unused, PortalSession));
+        Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 5239);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        var (fresh, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+        Assert.NotNull(Resets().Claim(fresh, PortalSession));
+
+        // Lost again, and this time a new token is issued first: the list is made then, still refusing what came before.
+        File.Delete(Path.Combine(_folder.Path, ResetTokenService.UsedListFileName));
+        _time.Advance(TimeSpan.FromSeconds(1));
+        var (after, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+        Assert.Null(Resets().Claim(fresh, PortalSession));
+        Assert.NotNull(Resets().Claim(after, PortalSession));
+        Assert.Equal(2, _logs.GetSnapshot().Count(record => record.Id.Id == 5240));
+    }
+
+    [Fact]
+    public async Task Two_uses_of_the_same_token_at_once_never_both_pass()
+    {
+        var (token, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+        var brokers = Enumerable.Range(0, 4).Select(_ => Resets()).ToList();
+        var attempts = brokers.Concat(brokers).Concat(brokers).ToList();
+        using var start = new Barrier(attempts.Count);
+
+        var claimed = await Task.WhenAll(attempts.Select(broker => Task.Factory.StartNew(
+            () =>
+            {
+                start.SignalAndWait(TestContext.Current.CancellationToken);
+                return broker.Claim(token, PortalSession) is not null;
+            },
+            TestContext.Current.CancellationToken,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default)));
+
+        Assert.Single(claimed, passed => passed);
+        Assert.Empty(Directory.GetFiles(_folder.Path, "*.tmp"));
+    }
+
+    [Fact]
+    public void A_list_that_cant_be_read_refuses_and_a_damaged_one_refuses_everything_issued_before()
+    {
+        var issued = _time.GetUtcNow();
+        var expires = issued.AddMinutes(30);
+        Assert.True(List().TryClaim("used", issued, expires));
+
+        using (new FileStream(ListPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.False(List().TryClaim("fresh", issued, expires));
+        }
+
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 5235);
+        Assert.False(List().TryClaim("used", issued, expires));
+        Assert.True(List().TryClaim("fresh", issued, expires));
+
+        File.WriteAllBytes(ListPath, [1, 2, 3, 4]);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        var cutoff = _time.GetUtcNow();
+        Assert.False(List().TryClaim("older", issued, expires));
+        // Issued in the very second the list turned out damaged: it may have been used already, so it's refused too.
+        Assert.False(List().TryClaim("same-second", cutoff, expires));
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(List().TryClaim("newer", _time.GetUtcNow(), expires));
+        // The cutoff was kept with the new list.
+        Assert.False(List().TryClaim("older-still", issued, expires));
+        Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 5236);
+    }
+
+    [Fact]
+    public void Expired_entries_are_dropped_and_a_full_list_refuses_new_uses()
+    {
+        var issued = _time.GetUtcNow();
+        Assert.True(List(capacity: 2).TryClaim("short", issued, issued.AddMinutes(10)));
+        Assert.True(List(capacity: 2).TryClaim("long", issued, issued.AddMinutes(30)));
+        Assert.False(List(capacity: 2).TryClaim("more", issued, issued.AddMinutes(30)));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 5238);
+
+        _time.Advance(TimeSpan.FromMinutes(11));
+
+        Assert.True(List(capacity: 2).TryClaim("more", issued, issued.AddMinutes(30)));
+        Assert.False(List(capacity: 2).TryClaim("long", issued, issued.AddMinutes(30)));
+        using (var stored = JsonDocument.Parse(File.ReadAllBytes(ListPath).AsMemory(1)))
+        {
+            Assert.Equal(2, stored.RootElement.GetProperty("Used").EnumerateObject().Count());
+        }
+
+        // A claim that waited for the lock past its token's expiry: that token's use was just pruned, so it must be refused
+        // rather than recorded again.
+        Assert.False(List(capacity: 3).TryClaim("short", issued, issued.AddMinutes(10)));
     }
 }
 public class DirectoryTextTests

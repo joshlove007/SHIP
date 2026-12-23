@@ -4,6 +4,25 @@ const themeCookie = (name, value) => {
   document.cookie = `${name}=${value}; path=/; max-age=31536000; samesite=lax${secure}`;
 };
 
+// The file name a download's Content-Disposition gives (filename*, else filename), or '' to let the browser choose.
+const downloadName = (header) => {
+  if (!header) {
+    return '';
+  }
+
+  const encoded = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header);
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded[1].trim());
+    } catch {
+      // Not valid percent-encoding; try the plain name.
+    }
+  }
+
+  const plain = /filename\s*=\s*"?([^";]*)"?/i.exec(header);
+  return plain ? plain[1].trim() : '';
+};
+
 window.ship = {
   copyText: (text) => navigator.clipboard.writeText(text),
 
@@ -65,16 +84,53 @@ window.ship = {
     }
   },
 
-  // Downloads a file from this site without leaving the page: a link with the download attribute, clicked and removed.
-  // If the answer is an error instead of a file, the browser reports a failed download and the page stays as it is.
-  download: (url) => {
+  // Downloads a file from this site without leaving the page. It's a form post with the antiforgery token, never a GET
+  // (another page can make the browser GET any address, and downloads make the broker work and are often audited).
+  // Returns { ok, status, message } for the page to act on: message is the server's own text when the answer isn't a file.
+  download: async (url, tokenField, token) => {
+    let response;
+    try {
+      const form = new FormData();
+      form.append(tokenField, token);
+      // Not following redirects: one is the sign-in page (the session ended), which mustn't be saved as the file.
+      response = await fetch(url, { method: 'POST', body: form, credentials: 'same-origin', redirect: 'manual' });
+    } catch {
+      return { ok: false, status: 0, message: "The download didn't reach SHIP. Check your connection and try again." };
+    }
+
+    if (response.type === 'opaqueredirect') {
+      return { ok: false, status: 401, message: null };
+    }
+
+    if (!response.ok) {
+      let message = null;
+      try {
+        message = (await response.text()).trim().slice(0, 500) || null;
+      } catch {
+        // No readable text; the status says enough.
+      }
+
+      return { ok: false, status: response.status, message };
+    }
+
+    let blob;
+    try {
+      blob = await response.blob();
+    } catch {
+      return { ok: false, status: response.status, message: 'The download was cut off before it finished. Try again.' };
+    }
+
+    const href = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = url;
-    link.download = '';
+    link.href = href;
+    link.download = downloadName(response.headers.get('Content-Disposition'));
     link.hidden = true;
     document.body.appendChild(link);
     link.click();
     link.remove();
+    // Later than saveText: a large file may still be read from the blob after the click.
+    setTimeout(() => URL.revokeObjectURL(href), 60000);
+    return { ok: true, status: response.status, message: null };
   },
 
   // Saves text the page already has (an import's results) as a file, without sending it anywhere: a blob URL, clicked

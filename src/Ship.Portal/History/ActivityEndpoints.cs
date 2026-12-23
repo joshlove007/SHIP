@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http.Extensions;
 using Ship.Channel;
 using Ship.Portal.Broker;
 using Ship.Portal.Components.Common;
+using Ship.Portal.Hosting;
 
 namespace Ship.Portal.History;
 
@@ -22,7 +23,7 @@ internal static class ActivityEndpoints
 
     public static void AddShipHistory(this WebApplicationBuilder builder) => builder.Services.AddScoped<HistoryClient>();
 
-    public static void MapShipHistory(this WebApplication app) => app.MapGet(ExportPath, ExportAsync).RequireAuthorization();
+    public static void MapShipHistory(this WebApplication app) => app.MapShipDownload(ExportPath, ExportAsync);
 
     /// <summary>The Activity page (or its download, with <paramref name="path"/>) for <paramref name="filter"/>.</summary>
     public static string Url(ActivityFilter filter, int page = 0, string path = PagePath)

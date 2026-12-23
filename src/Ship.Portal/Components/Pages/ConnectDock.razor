@@ -4,6 +4,7 @@
 @inject AdminClient Admin
 @inject FrameAncestors Ancestors
 @inject NavigationManager Navigation
+@inject DockPairing Pairing
 
 @* A home portal (a Dock host) asks to show SHIP inside it (Dock protocol §10). It opens this page top-level: it's never
    framed (frame-ancestors 'none'). A SHIP admin with a recent sign-in sees the portal's address and each capability it
@@ -38,6 +39,19 @@
                 People will use SHIP inside that page, where they can't see SHIP's address. Only allow a portal you run yourself.
                 You can unpair it any time in Settings, Docking.
             </p>
+            @if (_current is not null)
+            {
+                <div class="ship-auth-alert ship-auth-alert-info" role="status">
+                    This portal is already paired. The choices below start from what it may do now; anything it newly asks for
+                    starts unticked.
+                </div>
+            }
+            @if (request.Permissions.Count > 0)
+            {
+                <p class="ship-auth-muted ship-connect-permissions">
+                    This portal will also let SHIP's frame use: @string.Join(", ", request.Permissions.Select(PermissionLabel)).
+                </p>
+            }
             @if (!_sameSite)
             {
                 <div class="ship-auth-alert ship-auth-alert-info" role="status">
@@ -60,6 +74,10 @@
                 <input type="hidden" name="@DockProtocol.Pairing.ReturnUri" value="@request.Return.AbsoluteUri" />
                 <input type="hidden" name="@DockProtocol.Pairing.State" value="@request.State" />
                 <input type="hidden" name="@DockProtocol.Pairing.Capabilities" value="@string.Join(' ', request.Capabilities)" />
+                @if (request.Surfaces.Count > 0)
+                {
+                    <input type="hidden" name="@DockProtocol.Pairing.Surfaces" value="@string.Join(' ', request.Surfaces)" />
+                }
 
                 @if (request.Capabilities.Count > 0)
                 {
@@ -67,10 +85,10 @@
                         <legend>What it may do</legend>
                         @foreach (var token in request.Capabilities)
                         {
-                            var (label, shares) = Describe(token);
+                            var (label, shares) = Describe(token, request.DisplayName);
                             var id = $"ship-cap-{token}";
                             <label class="ship-connect-cap" for="@id">
-                                <input type="checkbox" id="@id" name="@DockRoutes.ApproveField" value="@token" checked />
+                                <input type="checkbox" id="@id" name="@DockRoutes.ApproveField" value="@token" checked="@(_current is not { } stored || stored.Capabilities.Contains(token))" />
                                 <span>
                                     <span class="ship-connect-cap-label">@label</span>
                                     <span class="ship-auth-muted">@shares</span>
@@ -79,12 +97,32 @@
                             @if (token == DockProtocol.Capabilities.Search)
                             {
                                 <label class="ship-connect-cap ship-connect-sub" for="ship-cap-directory">
-                                    <input type="checkbox" id="ship-cap-directory" name="@DockRoutes.DirectoryField" />
+                                    <input type="checkbox" id="ship-cap-directory" name="@DockRoutes.DirectoryField" checked="@(_current?.DirectorySearch == true)" />
                                     <span>
                                         <span class="ship-connect-cap-label">Search the directory too</span>
                                         <span class="ship-auth-muted">Users, groups and devices, for admins searching there (with the admin console allowed below). Otherwise only SHIP's pages.</span>
                                     </span>
                                 </label>
+                            }
+                            @if (token == DockProtocol.Capabilities.Surfaces)
+                            {
+                                @if (request.Surfaces.Count == 0)
+                                {
+                                    <p class="ship-auth-muted ship-connect-sub">It hasn't said where it would show them, so none can be approved now.</p>
+                                }
+                                @foreach (var surface in request.Surfaces)
+                                {
+                                    var (where, what) = DescribeSurface(surface, request.DisplayName);
+                                    var surfaceId = $"ship-surface-{surface.Replace('.', '-')}";
+                                    <label class="ship-connect-cap ship-connect-sub" for="@surfaceId">
+                                        <input type="checkbox" id="@surfaceId" name="@DockRoutes.SurfaceField" value="@surface"
+                                               checked="@(_current is not { } approval || approval.Surfaces.Contains(surface))" />
+                                        <span>
+                                            <span class="ship-connect-cap-label">@where</span>
+                                            <span class="ship-auth-muted">@what</span>
+                                        </span>
+                                    </label>
+                                }
                             }
                         }
                     </fieldset>
@@ -95,15 +133,32 @@
                 }
 
                 <label class="ship-connect-cap" for="ship-console">
-                    <input type="checkbox" id="ship-console" name="@DockRoutes.ConsoleField" checked />
+                    <input type="checkbox" id="ship-console" name="@DockRoutes.ConsoleField" checked="@(_current?.AllowConsole ?? true)" />
                     <span>
                         <span class="ship-connect-cap-label">Also allow the admin console in @request.DisplayName</span>
                         <span class="ship-auth-muted">
-                            The directory admin console and the helpdesk, for people who may use them. Resetting other people's
-                            passwords, LAPS and BitLocker keys, delegation and Settings still open in SHIP's own window.
+                            The directory admin console and the helpdesk, for people who may use them. LAPS and BitLocker keys,
+                            delegation, imports and the Settings that decide who may do what still open in SHIP's own window.
                             @if (Ancestors.Scope == FrameScope.SelfService)
                             {
                                 <span> This container's FrameScope=SelfService keeps the console in SHIP's own window anyway.</span>
+                            }
+                        </span>
+                    </span>
+                </label>
+
+                <label class="ship-connect-cap" for="ship-account">
+                    <input type="checkbox" id="ship-account" name="@DockRoutes.AccountField" checked="@(_current is { } now ? now.AccountPages : _accountPagesByDefault)" />
+                    <span>
+                        <span class="ship-connect-cap-label">Also allow account and password pages in @request.DisplayName</span>
+                        <span class="ship-auth-muted">
+                            Signing in, changing a password and the other pages that take a password, inside the portal. With the
+                            admin console too: password resets for others, new and copied users, family accounts and most Settings.
+                            SHIP guards their buttons against hidden clicks and asks for an authenticator code before the most
+                            sensitive changes there. Pairing, first-run setup and "Wasn't me" links never show inside a portal.
+                            @if (_current is null && !_accountPagesByDefault)
+                            {
+                                <span> It starts off because this portal isn't on SHIP's own site over https.</span>
                             }
                         </span>
                     </span>
@@ -140,16 +195,32 @@
     [SupplyParameterFromQuery(Name = DockProtocol.Pairing.Capabilities)]
     public string? Capabilities { get; set; }
 
+    [SupplyParameterFromQuery(Name = DockRoutes.PermissionsParameter)]
+    public string? Permissions { get; set; }
+
+    [SupplyParameterFromQuery(Name = DockProtocol.Pairing.Surfaces)]
+    public string? Surfaces { get; set; }
+
+    // Dock 1.2 §10.3: a host whose own gate serves SHIP. SHIP's manifest refuses gated docking, so any value is denied.
+    [SupplyParameterFromQuery(Name = DockProtocol.Pairing.Gated)]
+    public string? Gated { get; set; }
+
     private DockPairingRequest? _request;
     private string? _problem;
     private string? _refusal;
     private bool _signInAgain;
     private bool _sameSite = true;
+    private bool _accountPagesByDefault;
+
+    // A host already paired: what it may do now, which the form starts from (Dock §10.9). Null for a first pairing.
+    private DockPairing.Approval? _current;
     private string _appHost = string.Empty;
 
     protected override async Task OnInitializedAsync()
     {
-        _request = DockPairingRequest.Read(Marker, HostOrigin, HostName, ReturnUri, State, Capabilities, out _problem);
+        _request = DockPairingRequest.Read(Marker, HostOrigin, HostName, ReturnUri, State, Capabilities, out _problem) is { } read
+            ? (read with { Permissions = DockPairingRequest.ReadPermissions(Permissions) }).WithSurfaces(Surfaces)
+            : null;
         if (_request is not { } request)
         {
             return;
@@ -157,6 +228,14 @@
 
         _appHost = new Uri(Navigation.BaseUri).Host;
         _sameSite = DockOrigin.LooksSameSite(request.Origin, _appHost);
+        _accountPagesByDefault = AccountPagesByDefault(request.Origin, _appHost);
+        // A gated request is answered at once, before signing in: nothing is shown or saved, and the pairing stays as it was.
+        if (Gated is not null)
+        {
+            Navigation.NavigateTo(request.ReturnWith(DockProtocol.Pairing.Denied));
+            return;
+        }
+
         var user = (await AuthenticationState).User;
         if (user.Identity?.IsAuthenticated != true)
         {
@@ -177,11 +256,31 @@
                 AdminErrorCodes.OutsideAllowedNetworks => ShipText.OutsideAllowedNetworks,
                 _ => ShipText.Describe(errorCode),
             };
+            return;
         }
+
+        // Re-approval starts from the host's current approval, never from the defaults, so Allow can't quietly widen it.
+        // Not knowing whether it's paired is never "it isn't".
+        var (known, current) = await Pairing.CurrentAsync(user, request.Origin, CancellationToken.None);
+        if (!known)
+        {
+            _refusal = "SHIP couldn't read which portals are paired now, so it can't show this safely. Try again in a moment, or check Settings, Docking.";
+            return;
+        }
+
+        _current = current;
     }
 
+    // A feature the host will delegate to the frame, in words; one SHIP doesn't know is shown as it came (as text).
+    private static string PermissionLabel(string token) => token switch
+    {
+        DockProtocol.Permissions.ClipboardWrite => "Copy to clipboard",
+        "publickey-credentials-get" => "Passkeys",
+        _ => token,
+    };
+
     // What each capability lets the portal do, and what SHIP shares with it for that.
-    private static (string Label, string Shares) Describe(string token) => token switch
+    private static (string Label, string Shares) Describe(string token, string host) => token switch
     {
         DockProtocol.Capabilities.Theme => ("Use its light or dark mode", "SHIP follows the portal's choice on its pages. Nothing is shared."),
         DockProtocol.Capabilities.Navigate => ("Keep its address in step, and open SHIP pages", "The portal learns which SHIP page is open (its address and title)."),
@@ -189,9 +288,70 @@
         DockProtocol.Capabilities.Badge => ("Flag SHIP's tab", "A short note when a password expires soon or no way to reset it is set up yet."),
         DockProtocol.Capabilities.Search => ("Include SHIP in its search", "What people type in the portal's search is sent to SHIP, which answers with names and links they may open."),
         DockProtocol.Capabilities.Shortcuts => ("Open its search with Ctrl+K inside SHIP", "Only that the shortcut was pressed."),
+        DockProtocol.Capabilities.Surfaces => ($"Show parts of SHIP on {host}'s own pages", "Small SHIP pages inside the portal's pages, chosen below. They show only what the person signed in to SHIP may see there."),
         _ => (token, string.Empty),
+    };
+
+    // Where each surface would appear in the portal, and what it shows there.
+    private static (string Where, string What) DescribeSurface(string surface, string host) => surface switch
+    {
+        DockProtocol.SurfaceNames.AccountProfile => ($"Profile, on {host}'s account page",
+            "The person's own profile details and photo from SHIP, which they can edit there."),
+        DockProtocol.SurfaceNames.AccountSecurity => ($"Password and security, on {host}'s account page",
+            "Their password and when it expires, authenticator app, security questions, recovery email and recovery codes."),
+        DockProtocol.SurfaceNames.AdminUser => ($"User actions, in {host}'s user editor",
+            "For SHIP admins, with the admin console allowed below: the user's status, and unlock, enable or disable, password reset, authenticator reset and groups."),
+        _ => (surface, string.Empty),
     };
 
     private static string SignInAgainUrl(DockPairingRequest request) =>
         $"{ShipAuthentication.SignInPath}?error={AdminErrorCodes.ReauthenticationRequired}&returnUrl={Uri.EscapeDataString(request.PagePath)}";
+
+    /// <summary>
+    /// Whether "Account and password pages" starts ticked: only for an https host name on the same site as SHIP (the same
+    /// registrable domain). Plain http, an IP address, another site, or a site that can't be told apart from a shared
+    /// public suffix start unticked; the admin may still tick it. Without the Public Suffix List only the plain case counts:
+    /// both names are the domain itself or one label under it (homepage.example.com and ship.example.com), and neither is
+    /// under a provider's shared domain (x.westus.cloudapp.azure.com, someone.duckdns.org).
+    /// </summary>
+    internal static bool AccountPagesByDefault(string hostOrigin, string appHost) =>
+        Uri.TryCreate(hostOrigin, UriKind.Absolute, out var host) && host.Scheme == Uri.UriSchemeHttps && host.HostNameType == UriHostNameType.Dns &&
+        Uri.CheckHostName(appHost) == UriHostNameType.Dns &&
+        RegistrableDomain(host.IdnHost) is { } site && site == RegistrableDomain(new Uri($"https://{appHost}/").IdnHost);
+
+    // Domains under which unrelated people get names (not the Public Suffix List, but the ones a home lab meets): a name
+    // under one never starts ticked.
+    private static readonly HashSet<string> SharedSuffixes = new(StringComparer.Ordinal)
+    {
+        "github.io", "duckdns.org", "ddns.net", "no-ip.org", "dynv6.net", "freeddns.org", "synology.me", "myds.me", "ts.net",
+        "azurewebsites.net", "herokuapp.com", "netlify.app", "vercel.app", "pages.dev", "workers.dev", "ngrok.io", "ngrok-free.app",
+        "myqnapcloud.com", "asuscomm.com", "tplinkdns.com", "dyndns.org", "mooo.com", "dynu.net", "trycloudflare.com", "quickconnect.to",
+        "cloudapp.azure.com", "amazonaws.com", "core.windows.net", "cloudfront.net", "onrender.com", "fly.dev", "railway.app",
+        "appspot.com", "blogspot.com", "firebaseapp.com", "web.app", "glitch.me", "ondigitalocean.app", "cloudfunctions.net",
+    };
+
+    // Second-level labels country domains hand out to everyone (example.co.uk, example.com.au).
+    private static readonly HashSet<string> CountrySecondLevels = new(StringComparer.Ordinal)
+    {
+        "co", "com", "net", "org", "gov", "edu", "ac", "ltd", "plc", "sch", "nhs", "mil", "nom", "or", "ne", "go", "gob", "gv",
+        "lg", "nic", "web", "info", "biz", "gen", "int",
+    };
+
+    /// <summary>
+    /// The name's registrable domain when these rules can tell it (example.com, example.co.uk), or null: no domain, a name
+    /// under a provider's shared domain, or more than one label below the domain.
+    /// </summary>
+    internal static string? RegistrableDomain(string host)
+    {
+        var labels = host.TrimEnd('.').ToLowerInvariant().Split('.');
+        if (labels.Length < 2 || labels.Any(label => label.Length == 0) || System.Net.IPAddress.TryParse(host, out _) ||
+            Enumerable.Range(0, labels.Length - 1).Any(start => SharedSuffixes.Contains(string.Join('.', labels[start..]))))
+        {
+            return null;
+        }
+
+        var suffix = labels[^1].Length == 2 && CountrySecondLevels.Contains(labels[^2]) ? 2 : 1;
+        // The domain itself, or one label under it.
+        return labels.Length - suffix is 1 or 2 ? string.Join('.', labels[^(suffix + 1)..]) : null;
+    }
 }

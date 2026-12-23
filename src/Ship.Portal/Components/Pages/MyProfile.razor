@@ -14,6 +14,9 @@
 @inject SessionActivity Activity
 @inject IDialogService Dialogs
 @inject ISnackbar Snackbar
+@inject BrandingStore Branding
+@inject SignInRedirect Redirect
+@inject FramedAuditor FramedAudit
 
 <ShipPageTitle Text="My profile" />
 
@@ -30,6 +33,8 @@ else if (Profile is null)
 }
 else
 {
+    @if (Shows(Part.Profile))
+    {
     <MudPaper Class="ship-profile-hero pa-6 mb-4" Outlined="true">
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="4" Wrap="Wrap.Wrap">
             @if (CanEditPhoto)
@@ -59,8 +64,11 @@ else
             </div>
         </MudStack>
     </MudPaper>
+    }
 
     <MudGrid Spacing="3">
+        @if (Shows(Part.Security))
+        {
         <MudItem xs="12">
             <MudPaper Class="pa-6 ship-card" Outlined="true" id="recovery">
                 <div class="ship-card-header">
@@ -100,8 +108,12 @@ else
                 </ul>
             </MudPaper>
         </MudItem>
+        }
 
-        <MudItem xs="12" md="6">
+        @* On the security surface the contact card only shows while the recovery email is being changed. *@
+        @if (Shows(Part.Profile) || (Surface == Ship.Core.Dock.DockProtocol.SurfaceNames.AccountSecurity && (_editing || _pendingEmail is not null)))
+        {
+        <MudItem xs="12" md="@(Surface is null ? 6 : 12)">
             <MudPaper Class="pa-6 ship-card" Outlined="true" id="contact">
                 <div class="ship-card-header">
                     <MudText Typo="Typo.h6" HtmlTag="h2">Contact details</MudText>
@@ -138,7 +150,7 @@ else
                     }
                     <div class="ship-form-actions">
                         <MudButton Variant="Variant.Text" OnClick="CancelEditing" Disabled="_saving">Cancel</MudButton>
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_saving">
+                        <MudButton data-guard="profile" Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_saving">
                             @if (_saving)
                             {
                                 <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
@@ -173,12 +185,22 @@ else
                 }
             </MudPaper>
         </MudItem>
+        }
 
+        @if (Shows(Part.Security))
+        {
         <MudItem xs="12" md="6">
             <MudPaper Class="pa-6 ship-card" Outlined="true">
                 <div class="ship-card-header">
                     <MudText Typo="Typo.h6" HtmlTag="h2">Password</MudText>
-                    <MudButton Href="/password" Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Key">Change password</MudButton>
+                    @if (PasswordAction is not null)
+                    {
+                        @PasswordAction
+                    }
+                    else
+                    {
+                        <MudButton Href="/password" Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Key">Change password</MudButton>
+                    }
                 </div>
                 <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3" Spacing="2">
                     <MudIcon Icon="@PasswordStatus.Icon" Color="PasswordStatus.Color" />
@@ -190,6 +212,7 @@ else
                     <dt>Expires</dt>
                     <dd>@ExpiryText</dd>
                 </dl>
+                @PasswordBody
             </MudPaper>
         </MudItem>
 
@@ -213,7 +236,10 @@ else
                 <PushChannelCard Status="push" StatusChanged="status => PushStatus = status" User="_user" />
             </MudItem>
         }
+        }
 
+        @if (Surface is null)
+        {
         <MudItem xs="12" md="@GroupsWidth">
             <MudPaper Class="pa-6 ship-card" Outlined="true">
                 <details class="ship-tech-details">
@@ -243,11 +269,55 @@ else
         <MudItem xs="12">
             <SessionsCard User="_user" />
         </MudItem>
+        }
+
+        @* Docked in a portal allowed the account pages (html[data-ship-docked]), SHIP has no chrome of its own, so signing out
+           of SHIP lives here instead of in the frame's footer. Opened directly, the app bar has it as always (and this isn't
+           rendered). *@
+        @if (Embed?.Framed == true && Surface is null)
+        {
+            <MudItem xs="12" Class="ship-docked-only">
+                <form method="post" action="/auth/signout" class="ship-inline-form">
+                    <AntiforgeryToken />
+                    <input type="hidden" name="@SignInRedirect.FormField" value="@Redirect.PageId" />
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Outlined" Color="Color.Default" StartIcon="@Icons.Material.Outlined.Logout">
+                        Sign out of @Branding.Current.SiteName
+                    </MudButton>
+                </form>
+            </MudItem>
+        }
     </MudGrid>
 }
 
 @code {
     private const string NotSet = "Not set";
+
+    /// <summary>
+    /// Shown as a Dock surface (1.1 §8.3) instead of the whole page: <c>account.profile</c> (the photo and contact details) or
+    /// <c>account.security</c> (password, recovery, security questions, authenticator). Null for the page itself.
+    /// </summary>
+    [Parameter]
+    public string? Surface { get; set; }
+
+    /// <summary>On the security surface: what replaces the Change password button.</summary>
+    [Parameter]
+    public RenderFragment? PasswordAction { get; set; }
+
+    /// <summary>On the security surface: what shows under the password details (the change form, when it's open).</summary>
+    [Parameter]
+    public RenderFragment? PasswordBody { get; set; }
+
+    private enum Part
+    {
+        Profile,
+        Security,
+    }
+
+    private bool Shows(Part part) => Surface is null ||
+        Surface == (part == Part.Profile ? Ship.Core.Dock.DockProtocol.SurfaceNames.AccountProfile : Ship.Core.Dock.DockProtocol.SurfaceNames.AccountSecurity);
+
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
@@ -589,9 +659,19 @@ else
                     {
                         // Show what's really in the directory now; the form keeps what the user typed.
                         await LoadProfileAsync();
+                        if (changes.TryGetValue(ProfileAttributes.RecoveryEmail, out var wanted) &&
+                            string.Equals(Profile?.RecoveryEmail ?? string.Empty, wanted ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+                        {
+                            FramedAudit.Record(Embed, _user, "changed their recovery email");
+                        }
                     }
 
                     return false;
+                }
+
+                if (changes.ContainsKey(ProfileAttributes.RecoveryEmail))
+                {
+                    FramedAudit.Record(Embed, _user, "changed their recovery email");
                 }
 
                 // From here the saved values are the current ones, so trying again only resends what's left.
@@ -659,6 +739,7 @@ else
             }
 
             _pendingEmail = null;
+            FramedAudit.Record(Embed, _user, "changed their recovery email");
             await LoadProfileAsync();
             Snackbar.Add("Your new recovery email was confirmed and saved.", Severity.Success);
         }

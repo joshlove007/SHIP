@@ -92,6 +92,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddSingleton<IBrokerOperation, PingOperation>();
         services.AddBrokerPolicy<SessionsPolicy>(policy, SessionsPolicy.SectionName);
         services.TryAddSingleton<ITicketKey, EphemeralTicketKey>();
+        services.TryAddSingleton(UsedTokenStorage.InMemory);
         services.AddSingleton<SessionTicketService>();
         services.AddSingleton<SessionResolver>();
         services.AddSingleton<OneTimeCodeService>();

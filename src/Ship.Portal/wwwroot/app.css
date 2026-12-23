@@ -485,6 +485,28 @@ html .ship-tile-link:focus-visible {
   filter: var(--ship-action-hover);
 }
 
+/* Inside a frame, a guarded button has to stay "visible" to IntersectionObserver v2 (click-guard.js), which counts a filter,
+   opacity, a transform other than moving or a blend on it as hidden. So there, hovering, focusing or pressing one changes
+   none of those, and a shade over its background marks the hover instead. */
+html[data-ship-embed="framed"] [data-guard],
+html[data-ship-embed="framed"] [data-guard]:hover,
+html[data-ship-embed="framed"] [data-guard]:focus,
+html[data-ship-embed="framed"] [data-guard]:focus-visible,
+html[data-ship-embed="framed"] [data-guard]:active {
+  filter: none !important;
+  transform: none !important;
+  mix-blend-mode: normal !important;
+}
+
+html[data-ship-embed="framed"] [data-guard]:not(:disabled) {
+  opacity: 1 !important;
+}
+
+html[data-ship-embed="framed"] .mud-button-filled.mud-button-filled-primary[data-guard]:not(:disabled):hover,
+html[data-ship-embed="framed"] .ship-auth-form button[data-guard]:hover {
+  box-shadow: inset 0 0 0 100vmax rgba(0, 0, 0, .08);
+}
+
 /* App bar user area */
 .ship-inline-form {
   display: inline-flex;
@@ -2119,6 +2141,11 @@ img.ship-avatar {
   display: flex;
   flex-wrap: wrap;
   gap: .5rem;
+}
+
+/* A download button's form (DownloadButton.razor) takes no room of its own: the button sits in the row like a link did. */
+.ship-download-form {
+  display: contents;
 }
 
 .ship-admin-dn {
@@ -5131,6 +5158,104 @@ html[data-ship-host-theme] .ship-framed-theme {
   display: none;
 }
 
+/* Docked (a Dock host welcomed the page and shows SHIP's sections, Dock 1.1 §2.8): SHIP sits on the host's own surface, so
+   the page itself is transparent while cards, dialogs and menus keep their own backgrounds for contrast, and the spacing
+   is compact, using the frame's width rather than SHIP's own page width. */
+html[data-ship-host],
+html[data-ship-host] body,
+html[data-ship-host] .mud-layout,
+html[data-ship-host] .ship-framed .mud-main-content {
+  background: transparent !important;
+}
+
+html[data-ship-host] .ship-main-container {
+  max-width: 1600px;
+  padding: .75rem 1rem 1rem !important;
+}
+
+/* Docked in a portal allowed the account and password pages (frame.js sets data-ship-docked after its welcome): SHIP is part
+   of the portal, so its own ways out ("Open in a new tab", its app tiles) go, and Sign out moves onto My profile. */
+html[data-ship-docked] [data-ship-docked-hide] {
+  display: none !important;
+}
+
+.ship-docked-only {
+  display: none !important;
+}
+
+html[data-ship-docked] .ship-docked-only {
+  display: block !important;
+}
+
+/* Docked for someone other than the person signed in here (dock-ship.js sets data-ship-other-person, Dock A18): "You're
+   signed in as" with "Switch account" instead of the page and SHIP's sections. */
+.ship-other-person {
+  display: none;
+}
+
+html[data-ship-other-person] .ship-other-person {
+  display: block;
+  max-width: 36rem;
+  margin: 2rem auto;
+}
+
+html[data-ship-other-person] .ship-main-container > :not(.ship-other-person),
+html[data-ship-other-person] .ship-framed-sections {
+  display: none !important;
+}
+
+/* A page that offers SHIP's own window instead, while frame.js finds out whether this frame may load the page itself
+   (data-ship-frame-deciding, at most 2.5 s), or when the portal is known to be allowed it and the page is loading again
+   (.ship-frame-wait, shown after 2.5 s only if that didn't happen). */
+html[data-ship-frame-deciding] .ship-frame-decide,
+.ship-frame-decide.ship-frame-wait {
+  visibility: hidden;
+}
+
+.ship-frame-decide.ship-frame-wait {
+  animation: ship-frame-reveal 0s linear 2.5s forwards;
+}
+
+@keyframes ship-frame-reveal {
+  to {
+    visibility: visible;
+  }
+}
+
+/* "Click again to confirm" next to a guarded button whose click was held back inside a frame (click-guard.js). */
+.ship-guard-note {
+  position: fixed;
+  z-index: 2000;
+  max-width: calc(100vw - 16px);
+  padding: .375rem .75rem;
+  border-radius: var(--mud-default-borderradius, 4px);
+  background: var(--mud-palette-warning);
+  color: var(--mud-palette-warning-text);
+  box-shadow: var(--mud-elevation-4);
+  font-family: var(--mud-typography-body2-family, inherit);
+  font-size: .875rem;
+  font-weight: 500;
+  line-height: 1.43;
+  pointer-events: none;
+}
+
+.ship-guard-note[hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ship-guard-note:not([hidden]) {
+    animation: ship-guard-in .12s ease-out;
+  }
+}
+
+@keyframes ship-guard-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
 /* The approval a Dock host asks for (ConnectDock): the capabilities, then Allow, and Cancel as the quieter choice. */
 .ship-connect-origin {
   overflow-wrap: anywhere;
@@ -5204,4 +5329,48 @@ html[data-ship-unframed] body > :not(.ship-unframed-notice) {
   padding: 3rem 1rem;
   font: 1rem/1.5 system-ui, sans-serif;
   text-align: center;
+}
+
+/* A Dock surface (1.1 §8.3), always docked: transparent, compact, and only as tall as its content (dock:resize tells the
+   host). Cards keep their own backgrounds for contrast. */
+html[data-ship-surface],
+html[data-ship-surface] body {
+  background: transparent !important;
+  min-height: 0;
+  height: auto;
+}
+
+.ship-surface {
+  padding: 2px;
+}
+
+.ship-surface .ship-card,
+.ship-surface .ship-profile-hero {
+  padding: 1rem !important;
+}
+
+.ship-surface .ship-profile-hero {
+  margin-bottom: .75rem !important;
+}
+
+.ship-surface-wait {
+  min-height: 1px;
+}
+
+.ship-surface-signin,
+.ship-surface-user {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  align-items: flex-start;
+}
+
+.ship-surface-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  align-items: center;
+}
+html[data-ship-other-person] .ship-surface > :not(.ship-other-person) {
+  display: none !important;
 }

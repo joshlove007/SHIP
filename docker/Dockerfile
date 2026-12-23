@@ -3,9 +3,6 @@
 # The SDK stage runs on the build machine's architecture and cross-publishes for the target.
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 ARG TARGETARCH
-ARG VCS_REF=unknown
-# Set by the release workflow, for example 1.2.3. Other builds keep the project's default version.
-ARG SHIP_VERSION=
 WORKDIR /src
 
 COPY global.json Directory.Build.props Directory.Packages.props .editorconfig ./
@@ -16,6 +13,11 @@ COPY src/Ship.Ldap/Ship.Ldap.csproj src/Ship.Ldap/
 COPY src/Ship.Portal/Ship.Portal.csproj src/Ship.Portal/
 RUN dotnet restore src/Ship.Portal/Ship.Portal.csproj -a "$TARGETARCH"
 
+# Declared after the restore on purpose: a build argument that changes (the commit, the version) invalidates every
+# later RUN, so declaring them here keeps the restore layer cached across commits.
+ARG VCS_REF=unknown
+# Set by the release workflow, for example 1.2.3. Other builds keep the project's default version.
+ARG SHIP_VERSION=
 COPY src/Ship.Channel/ src/Ship.Channel/
 COPY src/Ship.Core/ src/Ship.Core/
 COPY src/Ship.Broker.Core/ src/Ship.Broker.Core/

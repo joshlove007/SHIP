@@ -63,7 +63,7 @@ else
         @if (managed && status.CanExpire)
         {
             <div class="mt-6">
-                <MudButton Variant="Variant.Outlined" Color="Color.Warning" StartIcon="@Icons.Material.Outlined.Update" Disabled="@(_expiring || _revealing)" OnClick="ExpireAsync">
+                <MudButton data-guard="admin" Variant="Variant.Outlined" Color="Color.Warning" StartIcon="@Icons.Material.Outlined.Update" Disabled="@(_expiring || _revealing)" OnClick="ExpireAsync">
                     @(_expiring ? "Expiring…" : "Expire now")
                 </MudButton>
                 <MudText Typo="Typo.caption" Class="d-block mt-1 mud-text-secondary">
@@ -181,10 +181,10 @@ else
     {
         var generation = _generation;
         if (Status is not { } status || _revealing || _expiring || !await EnsureRecentSignInAsync(IsProtected) || generation != _generation ||
-            await Dialogs.ShowMessageBoxAsync(
+            !await GuardedConfirmDialog.AskAsync(Dialogs,
                 "Expire the LAPS password?",
                 "The computer sets a new local administrator password the next time it checks in, usually within an hour. The current password keeps working until then.",
-                yesText: "Expire now", cancelText: "Cancel") != true || generation != _generation)
+                "Expire now", "admin") || !await ConfirmAgainAsync(stepUp: IsProtected) || generation != _generation)
         {
             return;
         }

@@ -102,7 +102,7 @@ else
                     <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3">@_formError</MudAlert>
                 }
                 <MudStack Row="true" Spacing="2" Class="mt-4" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
-                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Creating…" : "Create the account")</MudButton>
+                    <MudButton data-guard="create" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Creating…" : "Create the account")</MudButton>
                     <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="CloseEditors">Cancel</MudButton>
                     @if (_tried && FormProblems(draft) is { Length: > 0 } missing)
                     {
@@ -155,7 +155,7 @@ else
                     <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3">@_formError</MudAlert>
                 }
                 <MudStack Row="true" Spacing="2" Class="mt-4">
-                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Saving…" : "Save hours")</MudButton>
+                    <MudButton data-guard="family" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Saving…" : "Save hours")</MudButton>
                     <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="CloseEditors">Cancel</MudButton>
                 </MudStack>
             </form>
@@ -265,22 +265,22 @@ else
             <MudTd>
                 <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
                     <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => EditHours(context)" aria-label="@($"Sign-in hours for {context.DisplayName}")">Hours</MudButton>
-                    <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => SetParentsAsync(context)" aria-label="@($"Parents of {context.DisplayName}")">Parents</MudButton>
+                    <MudButton data-guard="family" Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => SetParentsAsync(context)" aria-label="@($"Parents of {context.DisplayName}")">Parents</MudButton>
                     @if (context.Parents.Count > 0)
                     {
-                        <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => RemoveParentsAsync(context)" aria-label="@($"Remove the parents of {context.DisplayName}")">Remove parents</MudButton>
+                        <MudButton data-guard="family" Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => RemoveParentsAsync(context)" aria-label="@($"Remove the parents of {context.DisplayName}")">Remove parents</MudButton>
                     }
                     @if (context.Paused)
                     {
-                        <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => PauseAsync(context, false)" aria-label="@($"Unpause {context.DisplayName}")">Unpause</MudButton>
+                        <MudButton data-guard="family" Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => PauseAsync(context, false)" aria-label="@($"Unpause {context.DisplayName}")">Unpause</MudButton>
                     }
                     else if (context.Enabled || context.AtBedtime)
                     {
-                        <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => PauseAsync(context, true)" aria-label="@($"Pause {context.DisplayName}")">Pause</MudButton>
+                        <MudButton data-guard="family" Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => PauseAsync(context, true)" aria-label="@($"Pause {context.DisplayName}")">Pause</MudButton>
                     }
                     @if (context.ExtensionUntil is not null)
                     {
-                        <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => EndExtensionAsync(context)" aria-label="@($"End the extra time for {context.DisplayName}")">End extra time</MudButton>
+                        <MudButton data-guard="family" Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => EndExtensionAsync(context)" aria-label="@($"End the extra time for {context.DisplayName}")">End extra time</MudButton>
                     }
                 </MudStack>
             </MudTd>
@@ -530,7 +530,7 @@ else
 
         _tried = true;
         _formError = null;
-        if (FormProblems(draft).Length > 0 || !await EnsureRecentSignInAsync(required: true))
+        if (FormProblems(draft).Length > 0 || !await EnsureRecentSignInAsync(required: true) || !await StillSetsPasswordsHereAsync())
         {
             return;
         }
@@ -570,6 +570,7 @@ else
             }
 
             DirectoryChanges.Notify();
+            await RecordFramedAsync($"created the kid's account {created.Created.Name}");
             // The account exists from here on: what follows can only add to it, and says so when it doesn't.
             var notes = new List<string>();
             if (draft.Parents.Count > 0)
@@ -660,7 +661,8 @@ else
         }
 
         var picked = await PickAsync($"Parents of {kid.DisplayName}", "Save", [AdminObjectFilter.User], multiple: overview.ParentAttribute != "manager", new HashSet<Guid> { kid.Id });
-        if (picked.Count > 0)
+        // Parents may set the kid's password from My family: inside a frame, changing who they are takes the step-up too.
+        if (picked.Count > 0 && !_busy && await ConfirmStepUpAsync(await GetUserAsync()) && await StillSetsPasswordsHereAsync() && !_busy)
         {
             await ChangeAsync(kid, (user, ct) => Family.SetParentsAsync(user, kid.Id, [.. picked.Select(parent => parent.Id)], ct), $"{kid.DisplayName}'s parents are saved.");
         }
@@ -669,9 +671,9 @@ else
     // The picker can't save an empty selection, so unlinking every parent is its own action.
     private async Task RemoveParentsAsync(FamilyKid kid)
     {
-        if (_busy || await Dialogs.ShowMessageBoxAsync($"Remove {kid.DisplayName}'s parents?",
+        if (_busy || !await GuardedConfirmDialog.AskAsync(Dialogs, $"Remove {kid.DisplayName}'s parents?",
                 $"{string.Join(", ", kid.Parents)} won't be linked to {kid.DisplayName} anymore, so they can't manage this account from My family. The account isn't changed otherwise.",
-                yesText: "Remove", cancelText: "Cancel") != true || _busy)
+                "Remove", "family") || _busy || !await ConfirmStepUpAsync(await GetUserAsync()) || !await StillSetsPasswordsHereAsync() || _busy)
         {
             return;
         }
@@ -695,6 +697,12 @@ else
         {
             var user = await GetUserAsync();
             var result = await change(user, CancellationToken.None);
+            // Recorded once it's done, even if the list was loaded again meanwhile.
+            if (result.Value is not null)
+            {
+                await RecordFramedAsync($"Family accounts: {success}");
+            }
+
             if (generation != _generation || Overview is not { } overview)
             {
                 return;
@@ -741,6 +749,12 @@ else
         Guid? created = null;
         async Task<string?> SaveAsync(string? chosen, PasswordSettingsValues values)
         {
+            // The editor may have stayed open past the step-up window, or the host lost the console meanwhile.
+            if (!await ConfirmAgainAsync(stepUp: true))
+            {
+                return ShipText.ConfirmItsYouToSave;
+            }
+
             var result = await Admin.CreatePasswordPolicyAsync(user, chosen ?? name, values, CancellationToken.None);
             if (result.Value is { } value)
             {

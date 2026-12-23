@@ -5,6 +5,9 @@
 @inject ISnackbar Snackbar
 @inject IDialogService Dialogs
 @inject TimeProvider Time
+@inject FrameHost FrameHost
+@inject FramedStepUp StepUp
+@inject FramedAuditor FramedAudit
 
 @* My family: a parent's kids (those whose account names them as a parent). Each change runs as the parent, and the broker
    checks again that it's their kid. One kid's form is open at a time, and nothing can be pressed while a change is going. *@
@@ -98,17 +101,17 @@
                     }
                     @if (kid.ExtensionUntil is not null)
                     {
-                        <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="() => EndExtensionAsync(kid)">End the extra time</MudButton>
+                        <MudButton data-guard="family" Variant="Variant.Text" Disabled="_busy" OnClick="() => EndExtensionAsync(kid)">End the extra time</MudButton>
                     }
                     @if (kid.Paused)
                     {
-                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PlayCircle" Disabled="_busy" OnClick="() => PauseAsync(kid, false)">
+                        <MudButton data-guard="family" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PlayCircle" Disabled="_busy" OnClick="() => PauseAsync(kid, false)">
                             @(_busyKid == kid.Id ? "Unpausing…" : "Unpause")
                         </MudButton>
                     }
                     else if (kid.Enabled || kid.AtBedtime)
                     {
-                        <MudButton Variant="Variant.Outlined" Color="Color.Warning" StartIcon="@Icons.Material.Outlined.PauseCircle" Disabled="_busy" OnClick="() => PauseAsync(kid, true)">
+                        <MudButton data-guard="family" Variant="Variant.Outlined" Color="Color.Warning" StartIcon="@Icons.Material.Outlined.PauseCircle" Disabled="_busy" OnClick="() => PauseAsync(kid, true)">
                             @(_busyKid == kid.Id ? "Pausing…" : "Pause")
                         </MudButton>
                     }
@@ -125,7 +128,7 @@
                             <MudLink Href="@AdminText.SignInAgainUrl(Navigation)">Sign in again</MudLink> and come back here.
                         </MudAlert>
                     }
-                    else if (Embed?.Framed == true)
+                    else if (!OwnWindowDialog.SetsPasswordsHere(Embed, FrameHost))
                     {
                         <OwnWindowNote />
                     }
@@ -151,7 +154,7 @@
                                     <MudAlert Severity="Severity.Error" Dense="true">@_formError</MudAlert>
                                 }
                                 <MudStack Row="true" Spacing="2">
-                                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Saving…" : "Set password")</MudButton>
+                                    <MudButton data-guard="password" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Saving…" : "Set password")</MudButton>
                                     <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="Close">Cancel</MudButton>
                                 </MudStack>
                             </MudStack>
@@ -180,7 +183,7 @@
                             <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">@_formError</MudAlert>
                         }
                         <MudStack Row="true" Spacing="2" Class="mt-3">
-                            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Saving…" : "Give more time")</MudButton>
+                            <MudButton data-guard="family" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Saving…" : "Give more time")</MudButton>
                             <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="Close">Cancel</MudButton>
                         </MudStack>
                     </form>
@@ -191,7 +194,8 @@
 </div>
 
 @code {
-    // In a home portal's frame, setting someone else's password opens in SHIP's own window (OwnWindowDialog).
+    // In a home portal's frame, setting someone else's password opens in SHIP's own window (OwnWindowDialog), unless the
+    // host is allowed both the console and the account and password pages.
     [CascadingParameter]
     private EmbedStart? Embed { get; set; }
 
@@ -309,7 +313,7 @@
 
     private async Task SetPasswordAsync(FamilyKid kid)
     {
-        if (_busy || await OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation))
+        if (_busy || await OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation, FrameHost, passwordForOthers: true))
         {
             return;
         }
@@ -317,6 +321,12 @@
         if (string.IsNullOrEmpty(_password))
         {
             _formError = "Type a password, or suggest a passphrase.";
+            return;
+        }
+
+        // The host may have lost the option while the code was typed.
+        if (!await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs) || !OwnWindowDialog.SetsPasswordsHere(Embed, FrameHost))
+        {
             return;
         }
 
@@ -372,6 +382,12 @@
         {
             var user = (await AuthenticationState).User;
             var result = await change(user, CancellationToken.None);
+            // Recorded once it's done, even if the list was loaded again meanwhile.
+            if (result.Value is not null)
+            {
+                FramedAudit.Record(Embed, user, $"My family: {success}");
+            }
+
             if (generation != _generation || View is not { } view)
             {
                 return;

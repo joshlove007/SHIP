@@ -35,10 +35,11 @@ public sealed class OidcKeysOperation(IOidcKeyStore store, IOptionsMonitor<OidcC
 
 /// <summary>
 /// <see cref="OidcOperations.PrepareNextKey"/> and <see cref="OidcOperations.SwitchKey"/>: the two steps of a key rotation,
-/// for an admin with a recent sign-in (like any settings change).
+/// for an admin with a recent sign-in (like any settings change). They hold the directory write lock like a settings save, so
+/// the admin can't lose their rights between being checked and the key changing.
 /// </summary>
 public sealed partial class OidcKeyChangeOperation(
-    string name, IOidcKeyStore store, IOptionsMonitor<OidcClientsPolicy> policy, OidcKeyRing keys, AdminGate gate, ILogger<OidcKeyChangeOperation> logger) : IBrokerOperation
+    string name, IOidcKeyStore store, IOptionsMonitor<OidcClientsPolicy> policy, OidcKeyRing keys, AdminGate gate, ILogger<OidcKeyChangeOperation> logger) : IBrokerOperation, IDirectoryWriteOperation
 {
     public string Name => name;
 

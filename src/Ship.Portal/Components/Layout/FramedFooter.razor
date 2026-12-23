@@ -2,7 +2,8 @@
 
 @* The account essentials of a framed page once the home portal shows SHIP's sections in its own bar (the slim row is
    hidden then): who's signed in, Sign out, "Open in a new tab", and the theme unless the home portal sets it. Hidden
-   until then (CSS on html[data-ship-host]), so a page never shows both. *@
+   until then (CSS on html[data-ship-host]), so a page never shows both. In a portal allowed the account pages
+   (html[data-ship-docked]) SHIP is part of the portal: no "Open in a new tab", and Sign out lives on My profile. *@
 
 <footer class="ship-framed-foot" aria-label="Your SHIP account">
     <AuthorizeView>
@@ -10,14 +11,14 @@
             <span class="ship-framed-foot-name">Signed in as <b>@ShipClaims.DisplayNameOf(context.User)</b></span>
         </Authorized>
     </AuthorizeView>
-    <a href="@CurrentPath" target="_blank" rel="noopener" class="ship-link">Open in a new tab</a>
+    <a href="@CurrentPath" target="_blank" rel="noopener" class="ship-link" data-ship-docked-hide>Open in a new tab</a>
     @if (ShowTheme)
     {
         <span class="ship-framed-theme"><ThemeMenu Choice="@ThemeChoice" OnChoose="OnChooseTheme" ReturnUrl="@CurrentPath" /></span>
     }
     <AuthorizeView>
         <Authorized>
-            <form method="post" action="/auth/signout" class="ship-inline-form">
+            <form method="post" action="/auth/signout" class="ship-inline-form" data-ship-docked-hide>
                 <AntiforgeryToken />
                 <input type="hidden" name="@SignInRedirect.FormField" value="@Redirect.PageId" />
                 <button type="submit" class="ship-framed-signout">Sign out</button>

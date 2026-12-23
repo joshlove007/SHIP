@@ -35,6 +35,18 @@ internal static class ProtectedFile
         Secure = Secure,
     };
 
+    /// <summary>
+    /// Lists of used single-use tokens (<see cref="Sessions.UsedTokenList"/>) in <paramref name="folder"/>, kept the same way:
+    /// encrypted with DPAPI for this machine and <paramref name="entropy"/>, SYSTEM and Administrators only.
+    /// </summary>
+    public static Sessions.UsedTokenStorage UsedTokens(string folder, byte[] entropy) => new(folder)
+    {
+        Protect = plain => ProtectedData.Protect(plain, entropy, DataProtectionScope.LocalMachine),
+        Unprotect = stored => ProtectedData.Unprotect(stored, entropy, DataProtectionScope.LocalMachine),
+        CreateFile = CreateNew,
+        Secure = Secure,
+    };
+
     // Created with its final permissions, so it is never readable by others, even briefly.
     private static FileStream CreateNew(string path) =>
         new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, CreateSecurity());

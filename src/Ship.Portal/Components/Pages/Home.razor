@@ -112,8 +112,9 @@
 {
     var groups = AppGroups(apps);
     var hasCategories = groups.Any(group => group.Category is not null);
-    @* The admin's links to the household's other apps, grouped by category. Each opens in a new tab. *@
-    <section class="ship-apps" aria-labelledby="ship-apps-heading">
+    @* The admin's links to the household's other apps, grouped by category. Each opens in a new tab. Docked in a portal
+       allowed the account pages, the portal is the launcher, so they're hidden there (data-ship-docked-hide). *@
+    <section class="ship-apps" aria-labelledby="ship-apps-heading" data-ship-docked-hide>
         <MudText Typo="Typo.h5" HtmlTag="h2" id="ship-apps-heading" Class="ship-apps-heading">Your apps</MudText>
         @foreach (var group in groups)
         {

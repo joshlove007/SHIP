@@ -187,11 +187,11 @@ public class ImportExportPortalTests
         var links = portal.Factory.Services.GetRequiredService<ExportLinks>();
         var josh = Principal(FakeDirectory.Josh.Sid);
 
-        using var csv = await browser.GetAsync(new Uri(links.UrlFor(josh, new ExportSpec(AdminObjectFilter.User, null, null, ["sAMAccountName", "title"], AdminExportFormat.Csv)), UriKind.Relative), ct);
+        using var csv = await PortalWithBroker.PostDownloadAsync(browser, links.UrlFor(josh, new ExportSpec(AdminObjectFilter.User, null, null, ["sAMAccountName", "title"], AdminExportFormat.Csv)));
         var csvText = await csv.Content.ReadAsStringAsync(ct);
-        var ldif = await browser.GetStringAsync(new Uri(links.UrlFor(josh, new ExportSpec(AdminObjectFilter.User, "bob", null, ["title"], AdminExportFormat.Ldif)), UriKind.Relative), ct);
-        using var secret = await browser.GetAsync(new Uri(links.UrlFor(josh, new ExportSpec(AdminObjectFilter.User, null, null, ["unicodePwd"], AdminExportFormat.Csv)), UriKind.Relative), ct);
-        using var others = await browser.GetAsync(new Uri(links.UrlFor(Principal("S-1-5-21-1-2-3-4444"), new ExportSpec(AdminObjectFilter.User, null, null, ["title"], AdminExportFormat.Csv)), UriKind.Relative), ct);
+        var ldif = await PortalWithBroker.DownloadStringAsync(browser, links.UrlFor(josh, new ExportSpec(AdminObjectFilter.User, "bob", null, ["title"], AdminExportFormat.Ldif)));
+        using var secret = await PortalWithBroker.PostDownloadAsync(browser, links.UrlFor(josh, new ExportSpec(AdminObjectFilter.User, null, null, ["unicodePwd"], AdminExportFormat.Csv)));
+        using var others = await PortalWithBroker.PostDownloadAsync(browser, links.UrlFor(Principal("S-1-5-21-1-2-3-4444"), new ExportSpec(AdminObjectFilter.User, null, null, ["title"], AdminExportFormat.Csv)));
 
         Assert.Equal(HttpStatusCode.OK, csv.StatusCode);
         Assert.Equal("text/csv", csv.Content.Headers.ContentType?.MediaType);

@@ -17,7 +17,7 @@ else if (Notice is not null)
         <MudTextField @ref="_field" @bind-Value="_code" Label="@($"{CodeLength}-digit code")" Variant="Variant.Outlined" Immediate="true" Class="ship-code-input"
                       Error="@(_attempted && !Complete)" ErrorText="@($"Enter the {CodeLength}-digit code from the {Source}.")"
                       Disabled="Busy" UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code", ["inputmode"] = "numeric", ["maxlength"] = "20", ["spellcheck"] = "false" })" />
-        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="Busy">
+        <MudButton data-guard="confirm" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="Busy">
             @if (Busy)
             {
                 <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />

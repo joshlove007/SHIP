@@ -187,7 +187,7 @@
                 }
             </MudPaper>
 
-            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(!CanSubmit)">
+            <MudButton data-guard="copy" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(!CanSubmit)">
                 @if (_busy)
                 {
                     <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
@@ -448,8 +448,12 @@
             return;
         }
 
-        // Like every new user, a copy gets a password, which needs a recent sign-in.
-        if (!await EnsureRecentSignInAsync(required: true))
+        // Like every new user, a copy gets a password, which needs a recent sign-in. The page may have moved to another source
+        // while that (or a code) was asked for: then the form in front of the admin isn't this one any more.
+        var shownId = Id;
+        var shownVersion = _version;
+        if (!await EnsureRecentSignInAsync(required: true) || !await StillSetsPasswordsHereAsync() ||
+            shownId != Id || shownVersion != _version || !ReferenceEquals(Template, template) || !ReferenceEquals(_container, container) || !CanSubmit)
         {
             return;
         }
@@ -489,6 +493,7 @@
             var result = await Admin.CopyUserAsync(principal, request, CancellationToken.None);
             if (result.Value is { } created)
             {
+                await RecordFramedAsync("copied a user into a new account");
                 _password = null;
                 _refusal = null;
                 DirectoryChanges.Notify();

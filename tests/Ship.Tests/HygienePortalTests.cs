@@ -65,12 +65,12 @@ public class HygienePortalTests
         var ct = TestContext.Current.CancellationToken;
 
         var page = await browser.GetStringAsync(new Uri("/admin/stale", UriKind.Relative), ct);
-        using var export = await browser.GetAsync(new Uri("/admin/stale/export?inactive=90", UriKind.Relative), ct);
+        using var export = await PortalWithBroker.PostDownloadAsync(browser, "/admin/stale/export?inactive=90");
         var csv = await export.Content.ReadAsStringAsync(ct);
-        using var invalid = await browser.GetAsync(new Uri("/admin/stale/export?inactive=1", UriKind.Relative), ct);
+        using var invalid = await PortalWithBroker.PostDownloadAsync(browser, "/admin/stale/export?inactive=1");
 
         Assert.Contains("=Long Gone", WebUtility.HtmlDecode(page), StringComparison.Ordinal);
-        Assert.Contains("href=\"/admin/stale/export\"", page, StringComparison.Ordinal);
+        Assert.Contains("<form method=\"post\" action=\"/admin/stale/export\"", page, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, export.StatusCode);
         Assert.Contains("no-store", export.Headers.CacheControl?.ToString(), StringComparison.Ordinal);
         Assert.Contains("\"'=Long Gone\"", csv, StringComparison.Ordinal);
@@ -80,7 +80,7 @@ public class HygienePortalTests
         portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Clear();
         var outsider = portal.CreateBrowser();
         (await PortalWithBroker.PostSignInAsync(outsider, "josh.lovelace", FakeDirectory.Password)).Dispose();
-        using var refused = await outsider.GetAsync(new Uri("/admin/stale/export", UriKind.Relative), ct);
+        using var refused = await PortalWithBroker.PostDownloadAsync(outsider, "/admin/stale/export");
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
         Assert.DoesNotContain("Long Gone", await refused.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
         browser.Dispose();
@@ -117,8 +117,9 @@ public class HygienePortalTests
         var ct = TestContext.Current.CancellationToken;
 
         var page = await browser.GetStringAsync(new Uri("/admin/reports", UriKind.Relative), ct);
-        var enrollment = await browser.GetStringAsync(new Uri("/admin/reports/enrollment/export", UriKind.Relative), ct);
-        using var badScope = await browser.GetAsync(new Uri("/admin/reports/enrollment/export?scope=nope", UriKind.Relative), ct);
+        using var download = await PortalWithBroker.PostDownloadAsync(browser, "/admin/reports/enrollment/export");
+        var enrollment = await download.Content.ReadAsStringAsync(ct);
+        using var badScope = await PortalWithBroker.PostDownloadAsync(browser, "/admin/reports/enrollment/export?scope=nope");
 
         Assert.Contains("Recovery email", page, StringComparison.Ordinal);
         Assert.StartsWith("\"OU\",\"Users\",\"Recovery email\"", enrollment.TrimStart('\uFEFF'), StringComparison.Ordinal);

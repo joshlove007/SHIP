@@ -51,6 +51,9 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
       attribute editor without S4U are a follow-up)
 - [~] "Install the broker for me" over WinRM from the setup page (HTTPS first with certificate confirmation, HTTP with
       message encryption only when allowed; NTLM from .NET itself, no Kerberos libraries in the container)
+- [~] Dock status reads (Dock 1.2 §8.4): `GET /api/dock/v1/status` for paired hosts granted `status`; self for anyone,
+      others for admins and the helpdesk (within its rules) where the host may show the console; one batch LDAP search
+      as the person (S4U). Next: a label for `status` on the pairing page, and a live test of the batch search on the DC
 
 ## Next up (wave 4 candidates, best value first)
 
@@ -191,7 +194,9 @@ Beyond:
 - [~] S3 Sessions survive broker restarts and upgrades: the ticket key is kept in `ticket-key.bin` (DPAPI, SYSTEM and
       Administrators only; direct LDAP: the portal's key folder) with a current and a previous key,
       `ship-broker sessions rotate-key` (twice signs everyone out), `Sessions:PersistentKey=false` for memory only, a damaged
-      file set aside as `.bad-<time>`, events 5230 to 5234. The upgrade that brings it signs everyone out once
+      file set aside as `.bad-<time>`, events 5230 to 5234. The upgrade that brings it signs everyone out once. Forgot
+      password reset tokens and registration email proofs survive a restart too, still once each: their used lists are kept
+      in `reset-tokens-used.bin` and `registration-proofs-used.bin` (hashes and expiry only, fail closed, 5235 to 5240; #348)
 - [~] S2 Ticket v2 (`t2.`): records `amr` (`pwd`, `otp`, `mfa`), the objectGUID and when a second factor was proven, and the
       portal keeps them as session claims for step-up and the OIDC provider (still to build); `t1.` is read for one release
 - [~] S4 OpenID Connect provider, signing key (part 1 of a stack): the broker makes an RSA-3072 key in the DC's machine key
@@ -206,7 +211,14 @@ Beyond:
 - [~] Web hardening (#335): no GET changes anything. Starting Sign in with Microsoft and "I've saved them" after new
       recovery codes are form posts with antiforgery (loading the codes page only looks, so a framed load can't use them
       up), and the Entra certificate is made only by Settings' Create certificate. Over https the session, second-step,
-      Microsoft flow and antiforgery cookies are `__Host-` cookies, so sibling hosts can't toss them (one sign-out on upgrade)
+      Microsoft flow and antiforgery cookies are `__Host-` cookies, so sibling hosts can't toss them (one sign-out on upgrade).
+      Admin downloads (CSV and LDIF exports, the cleanup report) are form posts with antiforgery, and the BitLocker key ID
+      search runs on Find, not from the address (#344). Still to do: pages that record a "looked at" event while the server
+      renders a GET (Activity, stale accounts, Reports, a cleanup report)
+- [~] Dock 1.1 surfaces for SHIP 1.3: the manifest lists `surfaces` (`admin.user` takes `user` subjects), and pairing
+      approves each surface per host (`Dock:Hosts[].Surfaces`, `admin.user` only with the console) and returns
+      `surfaces=`; the three surface pages (`/dock/surface/...`) with their own handshake, `dock:resize`, `dock:open` and
+      `dock:context`, built from My profile's cards and the user page's actions
 
 ## Known issues (from review)
 
@@ -308,6 +320,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Settings: policy.json write keeps its ACL, file watcher, pickers, SMTP password file with endpoint binding
 - [ ] People search as the user; Entra sign-in end to end with the real tenant (the form post's page going on to
       Microsoft, from a framed sign-in's popup too, and `__Host-` cookies behind the proxy)
+- [ ] Docked in HomePort: SHIP's buttons, links and focus rings take HomePort's accent in light and dark mode; with
+      HomePort's "which account" choice on, signed in to HomePort and SHIP as different people shows Switch account
 - [ ] One-paste installer, upgrade, uninstall from a real release
 - [ ] Install it for me: HTTPS listener with an enterprise CA certificate, with a self-signed one (confirm the thumbprint),
       HTTP with encryption, a wrong password, NTLM blocked; from the Linux container (managed NTLM)
@@ -320,7 +334,9 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] PWM import with the real PwmConfiguration.xml: preview, import, then recovery with imported questions and pwmResponseSet answers; `import-pwm --dry-run` on the DC
 - [ ] Session ticket key: `ticket-key.bin` created by the service with SYSTEM and Administrators only, sessions surviving a
       service restart and an upgrade, `sessions rotate-key` from an elevated window picked up within 5 seconds (5231),
-      twice signing everyone out, no `ticket-key.bin.lock` left behind, the data folder still trusted at the next start
+      twice signing everyone out, no `ticket-key.bin.lock` left behind, the data folder still trusted at the next start;
+      a Forgot password code verified, the service restarted, the reset still working once; `reset-tokens-used.bin` and
+      `registration-proofs-used.bin` with SYSTEM and Administrators only
 - [ ] Authenticator apps: broker write of pwmOtpSecret and admin reset as the admin, allowedAttributesEffective check as the
       user (SELF write on pwmOtpSecret refuses sign-in), DPAPI key and files under ProgramData, PWM-written pwmOtpSecret
       values (JSON with recovery codes) signing in, Entra amr=mfa skip, forced set-up after the deadline
@@ -424,9 +440,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Re-enter the SMTP password on the demo broker after Settings lands (new endpoint binding)
 - [ ] Tear down the live demo on WIN25VM01 when Josh is done
 - [ ] Stop reading `t1.` session tickets in the release after S2 (SessionTicketService.PrefixV1)
-- [ ] Forgot password reset tokens and registration email proofs still end at a broker restart (their used lists are
-      in memory, so their keys mix in a per-start value); keep the used lists on disk, like `secure-links-used.json`, to
-      let them survive one
+- [x] Forgot password reset tokens and registration email proofs still end at a broker restart: their used lists are now
+      kept on disk (#348)
 - [ ] Offer the Renew-Certificate.ps1 fix (re-apply MailPlus package certificate assignments)
 - [ ] Install it for me: find DCs through DNS SRV records; create the KDS root key and the SHIP-SelfService gMSA in the
       same step; offer remote upgrades from the broker update notice
