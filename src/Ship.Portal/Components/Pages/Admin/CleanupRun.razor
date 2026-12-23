@@ -210,7 +210,7 @@ else
 
     private async Task ActAsync()
     {
-        if (_acting || _selected.Count == 0 || Run is not { } current || !await EnsureRecentSignInAsync(required: true))
+        if (_acting || _selected.Count == 0 || Run is not { } current || await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(required: true))
         {
             return;
         }

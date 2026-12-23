@@ -159,7 +159,7 @@
 
         var names = removing.Count == 1 ? removing[0].Name : $"{removing.Count} groups";
         if (!await GuardedConfirmDialog.AskAsync(Dialogs, "Remove from groups?", $"{TargetName} will be removed from {names}.", "Remove", "admin") ||
-            !await EnsureRecentSignInAsync(IsProtected) || !await ConfirmAgainAsync(stepUp: false))
+            !await EnsureRecentSignInAsync(IsProtected) || !await ConfirmAgainAsync(stepUp: true))
         {
             return;
         }

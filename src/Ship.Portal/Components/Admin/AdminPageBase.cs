@@ -46,9 +46,9 @@ public abstract partial class AdminPageBase : ComponentBase
     private Embedding.FramedAuditor FramedAudit { get; set; } = default!;
 
     /// <summary>
-    /// For actions that only work in SHIP's own window (LAPS and BitLocker secrets, and another person's password unless the
-    /// host is allowed both the console and the account and password pages): in a frame, says so and returns true, so the
-    /// caller stops.
+    /// For actions that only work in SHIP's own window (LAPS and BitLocker secrets; deleting, renaming and restoring objects,
+    /// and bulk changes; and another person's password unless the host is allowed both the console and the account and
+    /// password pages): in a frame, says so and returns true, so the caller stops.
     /// </summary>
     private protected Task<bool> RefuseInFrameAsync(bool passwordForOthers = false) =>
         Common.OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation, FrameHost, passwordForOthers);
@@ -281,7 +281,7 @@ public abstract partial class AdminPageBase : ComponentBase
             { x => x.Exclude, items.Where(item => AdminObjectUi.IsContainer(item.Kind)).Select(item => item.Id).ToHashSet() },
         }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
         if (await dialog.Result is not { Canceled: false, Data: AdminObjectSummary destination } ||
-            !await ConfirmAgainAsync(stepUp: items.Any(item => item.IsProtected)))
+            !await ConfirmAgainAsync(stepUp: items.Any(item => item.IsProtected || AdminObjectUi.IsContainer(item.Kind))))
         {
             return false;
         }

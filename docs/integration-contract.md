@@ -104,7 +104,7 @@ What a host may rely on besides the protocol itself:
 - **Console:** the admin console and the helpdesk only for hosts allowed it at pairing, within `Ship__Hosting__FrameScope`.
   For hosts allowed both the console and the account and password pages, also password resets for others, creating and
   copying users, kids' accounts and the Settings sections that don't change trust. The setup wizard, Delegate control,
-  BitLocker key search, importing users, the "Wasn't me" link page, revealing LAPS or BitLocker secrets and the trust
+  BitLocker key search, importing users, the "Wasn't me" link page, revealing LAPS or BitLocker secrets, deleting, renaming or restoring objects, bulk changes and the trust
   Settings (Docking, Directory admin, Sign in with Microsoft, Authenticator app, Audit forwarding, General, Notifications,
   the broker or Direct LDAP connection, Import from PWM) always open in SHIP's own window.
 - **Inside a frame** sensitive buttons only take a click a person made, with the frame focused and the button in plain
