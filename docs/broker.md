@@ -3494,7 +3494,7 @@ an object's history or activity doesn't name it as a target.
 | 8400 | Information | The broker made its signing key, with its `kid` and where it's kept |
 | 8401 | Information | An admin announced the next signing key (Prepare next key), with its `kid` and from when Switch now is allowed |
 | 8402 | Information | An admin switched to the announced key (Switch now), with the new and old `kid` and until when the old one stays published |
-| 8403 | Information | A replaced key was retired: no longer published, and deleted from the key store |
+| 8403 | Information | A replaced key was retired: no longer published, and whether it was deleted from the key store (if not, 8406 says why) |
 | 8404 | Error | A key `oidc-keys.json` names isn't in the key store any more (a rebuilt or restored DC), so it was dropped; if it was the current key, apps that pin keys must pin the new one |
 | 8405 | Error | Nothing is signed for apps: `oidc-keys.json` can't be read, is damaged or couldn't be saved, a key isn't the one it lists, or a key couldn't be made or opened, with why. Written once until it works again; the broker tries again at most every 30 seconds |
 | 8406 | Warning | A retired key couldn't be deleted from the key store; it's no longer published or used |

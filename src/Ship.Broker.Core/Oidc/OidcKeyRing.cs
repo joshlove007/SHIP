@@ -351,8 +351,7 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
                 key.Key.Dispose();
             }
 
-            TryDelete(entry.Name);
-            LogRetired(logger, entry.Kid);
+            LogRetired(logger, entry.Kid, TryDelete(entry.Name) ? "and was deleted from the key store" : "but couldn't be deleted from the key store (event 8406)");
         }
     }
 
@@ -404,15 +403,17 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
         }
     }
 
-    private void TryDelete(string name)
+    private bool TryDelete(string name)
     {
         try
         {
             store.DeleteKey(name);
+            return true;
         }
         catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException)
         {
             LogNotDeleted(logger, name, ex.Message.TrimEnd('.'));
+            return false;
         }
     }
 
@@ -487,8 +488,8 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
     [LoggerMessage(EventId = 8402, Level = LogLevel.Information, Message = "{Admin} switched the OpenID Connect signing key to {KeyId}. The replaced key {Replaced} stays published until {Until:u}.")]
     private static partial void LogSwitched(ILogger logger, string admin, string keyId, string replaced, DateTimeOffset until);
 
-    [LoggerMessage(EventId = 8403, Level = LogLevel.Information, Message = "The replaced OpenID Connect signing key {KeyId} was retired: it's no longer published and was deleted.")]
-    private static partial void LogRetired(ILogger logger, string keyId);
+    [LoggerMessage(EventId = 8403, Level = LogLevel.Information, Message = "The replaced OpenID Connect signing key {KeyId} was retired: it's no longer published, {Deleted}.")]
+    private static partial void LogRetired(ILogger logger, string keyId, string deleted);
 
     [LoggerMessage(EventId = 8404, Level = LogLevel.Error, Message = "The {Status} OpenID Connect signing key {KeyId} isn't {Location} any more (a rebuilt or restored server), so it was dropped. If it was the current key, apps that pin keys must pin the new one.")]
     private static partial void LogMissing(ILogger logger, string keyId, string status, string location);
