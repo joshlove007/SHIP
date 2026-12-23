@@ -63,22 +63,25 @@ Counters start again at 0 when the portal restarts.
 
 ## Docking (contract version 2)
 
-SHIP implements **Dock protocol 1, revision 1.1.0** (wire version 1) as an app: a home portal that implements the
+SHIP implements **Dock protocol 1, revision 1.2.0** (wire version 1) as an app: a home portal that implements the
 protocol (a Dock host, for example HomePort) can show SHIP as one of its tabs. The protocol, the manifest schema and an
-illustrative example based on SHIP's manifest are in [dock/](dock/protocol.md), unchanged from the protocol's canonical
-copy.
+illustrative example based on SHIP's manifest live in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock); [dock/](dock/README.md)
+says which commit SHIP was built against.
 
-Of 1.1.0's additions, SHIP offers the framed-password exception (§12.2, per host: "Account and password pages"), shows
-the browser `permissions` a 1.1 host sends on its approval page, starts re-approval from a paired host's current approval
-(§10.9), and docks with a transparent background and compact spacing (§2.8). With `theme` granted it follows the host's
-`accent` on the page (validated, derived with SHIP's own contrast rules, never saved), and when the welcome's `subject`
-names someone other than the person signed in to SHIP, it shows "You're signed in to SHIP as" with "Switch account" instead
-of the page (A18; a hint only, and only for a session whose ticket carries the objectGUID). It doesn't yet offer surfaces,
-status reads or the manifest's `agent` field; those are optional and coming.
+Of the additions in 1.1.0 and 1.2.0, SHIP offers the framed-password exception (§12.2, per host: "Account and password
+pages"), shows the browser `permissions` a 1.1 host sends on its approval page, starts re-approval from a paired host's
+current approval (§10.9), and docks with a transparent background and compact spacing (§2.8). With `theme` granted it
+follows the host's `accent` on the page (validated, derived with SHIP's own contrast rules, never saved), and when the
+welcome's `subject` names someone other than the person signed in to SHIP, it shows "You're signed in to SHIP as" with
+"Switch account" instead of the page (A18; a hint only, and only for a session whose ticket carries the objectGUID). It
+doesn't yet offer surfaces, status reads, badges without a frame (§8.5) or the manifest's `agent` field; those are
+optional and coming. Its manifest says `hostGate: "refused"`: SHIP is never docked through a host's own gate. One 1.2.0
+rule is also still open: answering `result=denied` to a pairing request that carries `gated=1` (§10.3). HomePort doesn't
+send it for SHIP, whose manifest refuses gated docking.
 
 | Path | What it is | Signed in? |
 |---|---|---|
-| `/.well-known/dock-app.json` | SHIP's Dock manifest: static, public and the same for everyone (`application/json`, `Access-Control-Allow-Origin: *`, `Cache-Control: max-age=300`). It matches the illustrative [dock/example-dock-app.json](dock/example-dock-app.json) without the planned `surfaces`, `status` and `agent` fields and capabilities, and apart from `version` and `name` (the site name set in Settings) | No |
+| `/.well-known/dock-app.json` | SHIP's Dock manifest: static, public and the same for everyone (`application/json`, `Access-Control-Allow-Origin: *`, `Cache-Control: max-age=300`). It matches the illustrative [example-dock-app.json](https://github.com/joshlove007/OwnWaters-Dock/blob/main/example-dock-app.json) without the planned `surfaces`, `status`, `badges` and `agent` fields and capabilities, and apart from `version` and `name` (the site name set in Settings) | No |
 | `/connect/dock` | The pairing page a host opens top-level with the §10 parameters (`dock=1`, `host_origin`, `host_name`, `return_uri`, `state`, `capabilities`). A SHIP admin with a recent sign-in approves all or some capabilities; SHIP answers with a 303 to `return_uri` carrying `state`, `result` (`allowed`, `denied` or `error`) and the approved `capabilities`. For a host already paired the page starts from its current approval (§10.9): capabilities, directory search, the console and the account and password pages as stored, and anything newly asked for unticked; `denied` or `error` leave the pairing as it was. An optional `permissions` parameter (Dock 1.1) is shown to the admin as the features the frame will be allowed, and never sent back. Never framed | Yes, an admin |
 
 What a host may rely on besides the protocol itself:

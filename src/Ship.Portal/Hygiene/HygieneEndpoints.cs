@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http.Extensions;
 using Ship.Channel;
 using Ship.Portal.Broker;
 using Ship.Portal.Components.Common;
+using Ship.Portal.Hosting;
 
 namespace Ship.Portal.Hygiene;
 
@@ -31,10 +32,10 @@ internal static class HygieneEndpoints
 
     public static void MapShipHygiene(this WebApplication app)
     {
-        app.MapGet(StaleExportPath, StaleExportAsync).RequireAuthorization();
-        app.MapGet(StalePath + "/runs/{id:guid}/export", RunExportAsync).RequireAuthorization();
-        app.MapGet(EnrollmentExportPath, EnrollmentExportAsync).RequireAuthorization();
-        app.MapGet(UsageExportPath, UsageExportAsync).RequireAuthorization();
+        app.MapShipDownload(StaleExportPath, StaleExportAsync);
+        app.MapShipDownload(StalePath + "/runs/{id:guid}/export", RunExportAsync);
+        app.MapShipDownload(EnrollmentExportPath, EnrollmentExportAsync);
+        app.MapShipDownload(UsageExportPath, UsageExportAsync);
     }
 
     public static string RunPath(Guid id) => $"{StalePath}/runs/{id:D}";

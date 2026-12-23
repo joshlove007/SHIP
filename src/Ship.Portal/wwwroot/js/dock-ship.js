@@ -1,4 +1,4 @@
-// SHIP's side of the Dock protocol, wire version 1 (docs/dock/protocol.md): the handshake, and the messages SHIP sends and
+// SHIP's side of the Dock protocol, wire version 1 (OwnWaters-Dock protocol.md): the handshake, and the messages SHIP sends and
 // accepts. Names come from dock-protocol.js, the checks on who may send what and how much from dock-transport.js, and
 // what SHIP does with a message (navigation, theme, search as the signed-in user) from frame.js.
 (() => {

@@ -1,0 +1,46 @@
+@inject AntiforgeryStateProvider Antiforgery
+@inject IJSRuntime Browser
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
+@* A download: a form post with antiforgery, never a GET (Hosting/PostedDownloads.cs). Until the page is live the form
+   posts as it is; once it is, the file is fetched without leaving the page (Downloads.StartAsync). *@
+
+<form method="post" action="@Url" class="ship-download-form" @onsubmit="DownloadAsync" @onsubmit:preventDefault="true">
+    <AntiforgeryToken />
+    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Outlined" Size="@Size" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
+               Disabled="@(Disabled || _busy)">@ChildContent</MudButton>
+</form>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Url { get; set; } = default!;
+
+    [Parameter]
+    public Size Size { get; set; } = Size.Medium;
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    private bool _busy;
+
+    private async Task DownloadAsync()
+    {
+        if (_busy || Disabled)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await Downloads.StartAsync(Browser, Antiforgery, Snackbar, Navigation, Url);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
