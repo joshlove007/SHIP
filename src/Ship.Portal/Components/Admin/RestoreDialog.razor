@@ -170,9 +170,9 @@
     [Parameter, EditorRequired]
     public AdminDeletedObject Target { get; set; } = default!;
 
-    /// <summary>Called once something was restored, however the dialog is closed afterwards.</summary>
+    /// <summary>Called as soon as something was restored, however the dialog is closed afterwards.</summary>
     [Parameter]
-    public Action? Restored { get; set; }
+    public Func<Task>? Restored { get; set; }
 
     /// <summary>Asked right before the restore is sent (a frame's step-up); false stops.</summary>
     [Parameter]
@@ -281,7 +281,11 @@
             if (result.Value is { } done)
             {
                 _done = done;
-                Restored?.Invoke();
+                if (Restored is { } restored)
+                {
+                    await restored();
+                }
+
                 return;
             }
 

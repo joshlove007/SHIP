@@ -388,19 +388,15 @@ else
             { x => x.Target, item },
             { x => x.Confirm, ConfirmDangerousAsync },
             // The tree reads its open levels again right away, so a restored OU is there while the dialog still shows the result.
-            { x => x.Restored, () =>
+            { x => x.Restored, async () =>
                 {
                     restored = true;
                     DirectoryChanges.Notify();
+                    await RecordFramedAsync($"restored the deleted object {item.Name}");
                 }
             },
         }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true, BackdropClick = false });
         var closed = await dialog.Result;
-        if (restored)
-        {
-            await RecordFramedAsync($"restored the deleted object {item.Name}");
-        }
-
         if (closed is { Canceled: false, Data: BrokerResult<AdminRestoreResult> { Value: null } failed })
         {
             if (TryHandleSessionError(principal, failed.ErrorCode))

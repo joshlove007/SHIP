@@ -580,6 +580,10 @@ else
                 {
                     notes.Add($"linking the parent failed ({ShipText.Describe(linked.ErrorCode, linked.ErrorMessage)})");
                 }
+                else
+                {
+                    await RecordFramedAsync($"linked parents to the kid's account {created.Created.Name}");
+                }
             }
 
             if (draft.Schedules.Count > 0)
@@ -588,6 +592,10 @@ else
                 if (hours.Value is null)
                 {
                     notes.Add($"applying the schedules failed ({ShipText.Describe(hours.ErrorCode, hours.ErrorMessage)})");
+                }
+                else
+                {
+                    await RecordFramedAsync($"set sign-in hours of the kid's account {created.Created.Name}");
                 }
             }
 

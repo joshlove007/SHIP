@@ -1,4 +1,5 @@
 using System.Net;
+using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -16,6 +17,7 @@ using Ship.Broker.Core.SecureAccount;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
 using Ship.Portal.Auth;
+using Ship.Portal.Components.Admin;
 using Ship.Portal.Components.Common;
 using Ship.Portal.Components.Layout;
 using Ship.Portal.Components.Pages;
@@ -530,6 +532,152 @@ public class DockFullAppTests
         Assert.Equal("/secure-account?result=own-window", refused);
         // The link wasn't used up: it still works outside the frame.
         Assert.Equal("/secure-account?result=done", outside);
+    }
+
+    [Fact]
+    public async Task A_hand_edit_that_turns_everything_on_gets_a_security_phrase_and_without_one_nothing_widens()
+    {
+        const string off = """{ "Admin": { "Group": "SHIP Admins" }, "Dock": { "Hosts": [ { "Origin": "https://full.example.com", "AllowConsole": true, "AccountPages": true } ] } }""";
+        var on = off.Replace("\"AccountPages\": true", "\"AccountPages\": true, \"FullApp\": true", StringComparison.Ordinal);
+        var file = new FlakyPolicyFile(off);
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        var hosts = portal.Factory.Services.GetRequiredService<DockHosts>();
+        var ancestors = portal.Factory.Services.GetRequiredService<FrameAncestors>();
+
+        // The phrase can't be written just now: the portal does no more than before.
+        file.FailWrites = true;
+        file.Edit(on);
+        await hosts.RefreshNowAsync();
+        var withheld = hosts.Find(Full)!;
+        Assert.Equal((false, null), (withheld.FullApp, withheld.SecurityPhrase));
+        Assert.DoesNotContain(Full, ancestors.FullAppOrigins);
+
+        file.FailWrites = false;
+        file.Edit(off);
+        file.Edit(on);
+        await hosts.RefreshNowAsync();
+        var granted = hosts.Find(Full)!;
+        Assert.True(granted.FullApp);
+        Assert.Equal(3, granted.SecurityPhrase!.Split(' ').Length);
+        Assert.Contains(granted.SecurityPhrase, file.Read(), StringComparison.Ordinal);
+        Assert.Contains(Full, ancestors.FullAppOrigins);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Clearing_deletion_protection_is_recorded_at_once_though_nothing_is_then_deleted(bool unreadable)
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(Policy));
+        var ou = portal.Directory.AddOu($"OU=Empty,{FakeDirectory.DomainDn}", protectedFromDeletion: true);
+        using var browser = await DockPortalTests.SignInAsync(portal);
+        await using var scope = portal.Factory.Services.CreateAsyncScope();
+        ((Microsoft.AspNetCore.Components.Routing.IHostEnvironmentNavigationManager)scope.ServiceProvider.GetRequiredService<NavigationManager>())
+            .Initialize("http://localhost/", "http://localhost/admin/browse");
+        var user = await DockPortalTests.SignedInUserAsync(portal, scope);
+        ((IHostEnvironmentAuthenticationStateProvider)scope.ServiceProvider.GetRequiredService<AuthenticationStateProvider>())
+            .SetAuthenticationState(Task.FromResult(new AuthenticationState(user)));
+        var target = (await scope.ServiceProvider.GetRequiredService<Ship.Portal.Broker.AdminClient>().GetObjectAsync(user, ou, Ct)).Value!.Summary;
+        if (unreadable)
+        {
+            // Saved, but the object can't be read afterwards (SavedButUnreadable).
+            void FailAfterClearing() => portal.Directory.BeforeProtectionRead = () =>
+            {
+                if (!portal.Directory.LifecycleCalls.Any(call => call.StartsWith("unprotect", StringComparison.Ordinal)))
+                {
+                    FailAfterClearing();
+                    return;
+                }
+
+                throw new InvalidOperationException("The connection to the DC dropped.");
+            };
+            FailAfterClearing();
+        }
+
+        await using var renderer = new HtmlRenderer(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<ILoggerFactory>());
+        var opened = System.Threading.Channels.Channel.CreateUnbounded<IDialogReference>();
+        scope.ServiceProvider.GetRequiredService<IDialogService>().DialogInstanceAddedAsync += dialog =>
+        {
+            opened.Writer.TryWrite(dialog);
+            return Task.CompletedTask;
+        };
+        async Task<IDialogReference> NextAsync() => await opened.Reader.ReadAsync(Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        var (cleared, deleted) = (0, 0);
+        var parameters = new DialogParameters<DeleteDialog>
+        {
+            { x => x.Principal, user },
+            { x => x.Target, target },
+            { x => x.ProtectionCleared, (Func<Task>)(() => { cleared++; return Task.CompletedTask; }) },
+            { x => x.Deleted, (Func<Task>)(() => { deleted++; return Task.CompletedTask; }) },
+        };
+        await renderer.Dispatcher.InvokeAsync(async () => await renderer.RenderComponentAsync<Asking>(ParameterView.FromDictionary(new Dictionary<string, object?>
+        {
+            [nameof(Asking.Ask)] = (Func<IDialogService, Task<bool>>)(async dialogs => (await dialogs.ShowAsync<DeleteDialog>("Delete", parameters)) is not null),
+        })));
+        var dialog = await NextAsync();
+        for (var i = 0; i < 100 && dialog.Dialog is null; i++)
+        {
+            await Task.Delay(50, Ct);
+        }
+
+        var clearing = await renderer.Dispatcher.InvokeAsync(() => new
+        {
+            Task = (Task)typeof(DeleteDialog).GetMethod("ClearProtectionAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(dialog.Dialog, null)!,
+        });
+        var confirm = await NextAsync();
+        await renderer.Dispatcher.InvokeAsync(() => confirm.Close(DialogResult.Ok(true)));
+        await clearing.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await renderer.Dispatcher.InvokeAsync(() => dialog.Close(DialogResult.Cancel()));
+
+        Assert.Equal((1, 0), (cleared, deleted));
+        Assert.Equal(["unprotect"], portal.Directory.LifecycleCalls.Select(call => call.Split(' ')[0]));
+    }
+
+    [Fact]
+    // With two such portals no single host is known on the first load: the page offers to load again naming the welcomed one
+    // (frame.js does that), and only that load has the form, whose post says which host it was.
+    public async Task The_Wasnt_me_page_in_one_of_several_portals_names_its_host_before_it_can_post()
+    {
+        IServiceProvider? brokerServices = null;
+        var policy = Policy.Replace($"\"Origin\": \"{Both}\", \"Capabilities\": [ \"theme\" ], \"AllowConsole\": true, \"AccountPages\": true",
+            $"\"Origin\": \"{Both}\", \"Capabilities\": [ \"theme\" ], \"AllowConsole\": true, \"AccountPages\": true, \"FullApp\": true", StringComparison.Ordinal);
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(policy),
+            brokerServices: services => services.AddSingleton<ISecureLinkKey>(new FixedSecureLinkKey(3)), brokerBuilt: provider => brokerServices = provider);
+        await portal.Factory.Services.GetRequiredService<DockHosts>().RefreshNowAsync();
+        Assert.Equal([Full, Both], portal.Factory.Services.GetRequiredService<FrameAncestors>().FullAppOrigins);
+        var token = brokerServices!.GetRequiredService<SecureAccountLinks>().CreateToken(FakeDirectory.Josh, TimeSpan.FromDays(7));
+        using var visitor = portal.CreateBrowser();
+
+        async Task<string> OpenAsync(string? hint)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"/secure-account?t={Uri.EscapeDataString(token)}", UriKind.Relative));
+            request.Headers.Add("Sec-Fetch-Dest", "iframe");
+            request.Headers.Add("Sec-Fetch-Site", "same-origin");
+            if (hint is not null)
+            {
+                request.Headers.Add("Cookie", $"{FrameAncestors.HostHintCookie}={Uri.EscapeDataString(hint)}");
+            }
+
+            using var response = await visitor.SendAsync(request, Ct);
+            return await response.Content.ReadAsStringAsync(Ct);
+        }
+
+        var first = await OpenAsync(null);
+        var named = await OpenAsync(Both);
+
+        Assert.DoesNotContain("Secure my account", first, StringComparison.Ordinal);
+        Assert.Contains("data-ship-frame-check=\"full-app\"", first, StringComparison.Ordinal);
+        var frameHost = WebUtility.HtmlDecode(Regex.Match(named, "name=\"frameHost\" value=\"([^\"]+)\"").Groups[1].Value);
+        using var post = new HttpRequestMessage(HttpMethod.Post, new Uri(SecureAccountEndpoints.PostPath, UriKind.Relative))
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(named), ["token"] = token, ["frameHost"] = frameHost,
+            }),
+        };
+        post.Headers.Add("Sec-Fetch-Dest", "iframe");
+        using var done = await visitor.SendAsync(post, Ct);
+        Assert.Equal("/secure-account?result=done", done.Headers.Location?.OriginalString);
     }
 
     [Fact]

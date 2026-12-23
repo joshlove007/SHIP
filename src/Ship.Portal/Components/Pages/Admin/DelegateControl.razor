@@ -518,7 +518,7 @@
             var result = await Admin.ApplyDelegationAsync(principal, request, CancellationToken.None);
             if (result.Value is not null || result.ErrorCode == AdminErrorCodes.SavedButUnreadable)
             {
-                await RecordFramedAsync($"delegated control of {Id:D}");
+                await RecordFramedAsync($"delegated control of {request.Target}");
             }
 
             if (version != _version)

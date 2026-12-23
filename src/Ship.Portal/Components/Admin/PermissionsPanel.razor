@@ -297,6 +297,11 @@ else
         {
             var user = await GetUserAsync();
             var result = await Admin.RemoveDelegationAsync(user, id, [.. delegation.Entries.Select(entry => entry.Spec)], permissions.Version, CancellationToken.None);
+            if (result.Value is not null || result.ErrorCode == AdminErrorCodes.SavedButUnreadable)
+            {
+                await RecordFramedAsync($"took back delegated control of {id:D}");
+            }
+
             if (generation != _generation)
             {
                 return;

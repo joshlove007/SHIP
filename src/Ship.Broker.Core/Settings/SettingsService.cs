@@ -28,6 +28,7 @@ public sealed partial class SettingsService : IDisposable
     private readonly IReadOnlyList<ISettingsSaved> _saved;
     private readonly ILogger<SettingsService> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly IReadOnlyList<ISettingsUpgrade> _upgrades;
     private readonly IDisposable _watch;
     private string? _reportedProblem;
 
@@ -69,12 +70,13 @@ public sealed partial class SettingsService : IDisposable
         }
 
         _reportedProblem = document.Problem;
-        Upgrade(upgrades);
+        _upgrades = [.. upgrades];
+        Upgrade(_upgrades);
         _watch = ChangeToken.OnChange(document.File.Watch, OnFileChanged);
     }
 
-    // One-time changes to what's written, before anything reads it; never over a file that couldn't be read or has a hand
-    // edit the broker refused.
+    // The broker's own changes to what's written; never over a file that couldn't be read or has a hand edit the broker
+    // refused, or that changed since it was read.
     private void Upgrade(IEnumerable<ISettingsUpgrade> upgrades)
     {
         foreach (var upgrade in upgrades)
@@ -110,11 +112,17 @@ public sealed partial class SettingsService : IDisposable
             var text = PolicyJson.Serialize(document);
             try
             {
+                if (_document.File.Read() != _document.Text)
+                {
+                    // Edited meanwhile: that edit is read (and upgraded) on its own.
+                    continue;
+                }
+
                 _document.File.Write(text);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Not written, so not applied either: it stays off, and the next start tries again.
+                // Not written, so not applied either: the next start tries again.
                 LogUpgradeFailed(_logger, ex, BrokerPolicy.FileName, section.Name);
                 continue;
             }
@@ -685,6 +693,7 @@ public sealed partial class SettingsService : IDisposable
         _document.Apply(document, text);
         _reportedProblem = null;
         LogReloaded(_logger, BrokerPolicy.FileName);
+        Upgrade(_upgrades.Where(upgrade => upgrade.AfterEdits));
     }
 
     private void Reject(string problem)

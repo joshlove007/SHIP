@@ -159,6 +159,16 @@
     [Parameter]
     public Func<Task<bool>>? Confirm { get; set; }
 
+    /// <summary>
+    /// Told as soon as protection is cleared, and as soon as something is deleted (not when the dialog closes: the page may be
+    /// gone by then).
+    /// </summary>
+    [Parameter]
+    public Func<Task>? ProtectionCleared { get; set; }
+
+    [Parameter]
+    public Func<Task>? Deleted { get; set; }
+
     private AdminDeletePreview? _preview;
     private string? _confirm;
     private string? _count;
@@ -214,6 +224,12 @@
             }
 
             var result = await Admin.ClearDeletionProtectionAsync(Principal, Target.Id, CancellationToken.None);
+            // Its own directory write: recorded whether or not the delete goes ahead.
+            if ((result.Value is not null || result.ErrorCode == AdminErrorCodes.SavedButUnreadable) && ProtectionCleared is { } cleared)
+            {
+                await cleared();
+            }
+
             if (result.Value is { } preview && preview.Target.Id == Target.Id)
             {
                 _preview = preview;
@@ -261,6 +277,11 @@
             }
 
             var result = await Admin.DeleteAsync(Principal, Target.Id, _confirm!.Trim(), HasChildren && _subtree, HasChildren ? preview.ChildCount : null, CancellationToken.None);
+            if (result.Value?.Objects.Any(item => item.Done) == true && Deleted is { } deleted)
+            {
+                await deleted();
+            }
+
             if (result.Value is not null || PageErrors.Contains(result.ErrorCode ?? string.Empty))
             {
                 if (result.Value?.Objects.Any(item => item.Done) == true && preview.RecycleBinEnabled == true)

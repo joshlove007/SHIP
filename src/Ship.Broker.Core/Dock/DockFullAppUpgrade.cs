@@ -9,8 +9,7 @@ namespace Ship.Broker.Core.Dock;
 /// Portals paired before <see cref="DockHost.FullApp"/> existed: where an admin approved both the admin console and the account
 /// and password pages (on SHIP's pairing page, which records who, or in Settings, Docking), it's turned on, once, and recorded
 /// (event 8010). Every other pairing made on SHIP's page gets it written as off, so a later change never turns it on by itself.
-/// Entries the pairing page didn't make are left alone, and so are off. Any portal where everything works without a security
-/// phrase gets one (<see cref="DockSecurityPhrase"/>).
+/// Entries the pairing page didn't make are left alone, and so are off. Only at start: a hand edit is left as written.
 /// </summary>
 internal sealed partial class DockFullAppUpgrade(ILogger<DockFullAppUpgrade> logger) : ISettingsUpgrade
 {
@@ -38,13 +37,6 @@ internal sealed partial class DockFullAppUpgrade(ILogger<DockFullAppUpgrade> log
                 {
                     turnedOn.Add((origin, admin));
                 }
-            }
-
-            // A portal where everything works always has its security phrase.
-            if (IsTrue(host, nameof(DockHost.FullApp)) && string.IsNullOrWhiteSpace(Text(host, nameof(DockHost.SecurityPhrase))))
-            {
-                host[PolicyJson.FindKey(host, nameof(DockHost.SecurityPhrase)) ?? nameof(DockHost.SecurityPhrase)] = DockSecurityPhrase.New();
-                changed = true;
             }
         }
 

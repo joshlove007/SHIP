@@ -718,6 +718,21 @@ public class DockScriptTests
     }
 
     [Fact]
+    public void A_page_for_hosts_where_everything_works_loads_again_naming_the_welcomed_one()
+    {
+        RunInNode(Page + AccountHosts + """
+            const page = accountPage({ pathname: '/secure-account', search: '?t=abc',
+              dataset: { shipFullAppOrigins: JSON.stringify(['https://homepage.example.com', 'https://other.example.com']) },
+              elements: { '[data-ship-frame-check]': { dataset: { shipFrameCheck: 'full-app' } } } });
+            tick(0);
+            assert.strictEqual(page.location.reloaded, 0, 'no host known yet');
+            page.window.shipFrame.setHost('https://homepage.example.com', false);
+            assert.strictEqual(page.location.reloaded, 1);
+            assert.ok(page.document.cookie.startsWith('ship-frame-host=' + encodeURIComponent('https://homepage.example.com')));
+            """);
+    }
+
+    [Fact]
     public void A_host_is_never_told_a_token_or_secret_in_an_address()
     {
         RunInNode(Page + """

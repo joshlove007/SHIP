@@ -211,6 +211,13 @@
     [Parameter]
     public Func<bool>? StillAllowed { get; set; }
 
+    /// <summary>
+    /// Told as soon as the first part changes something (not when the dialog closes, which may never happen: the rest goes
+    /// on if the page is left).
+    /// </summary>
+    [Parameter]
+    public Func<Task>? Applied { get; set; }
+
     private Step _step;
     // Nothing is chosen at first: a bulk change is never one click away from a default the admin didn't pick.
     private AdminBulkAction? _action;
@@ -419,10 +426,16 @@
                     break;
                 }
 
+                var changedBefore = _changed;
                 foreach (var outcome in applied.Items)
                 {
                     _outcomes[outcome.Id] = outcome;
                     _changed |= outcome.State == AdminBulkOutcomeState.Done || outcome.PartlyDone;
+                }
+
+                if (_changed && !changedBefore && Applied is { } record)
+                {
+                    await record();
                 }
 
                 _summary = applied.Summary;

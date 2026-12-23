@@ -97,6 +97,18 @@ public class FramedStepUpOrderTests
         }
     }
 
+    [Fact]
+    public void A_framed_change_is_recorded_for_what_was_sent_not_the_page_shown_now()
+    {
+        // The page can move on (another Id, a field cleared) while the change is on its way.
+        var current = new Regex(@"(RecordFramedAsync|FramedAudit\.Record)\(.*\{(Id|_\w+)\b");
+
+        foreach (var (path, text) in Sources())
+        {
+            Assert.True(!current.IsMatch(text), $"{path}: \"{current.Match(text).Value}\" records the page's current value; use what was sent.");
+        }
+    }
+
     // Each component's methods, a method's lines running to the next one's signature.
     private static IEnumerable<(string Path, List<string> Lines)> Methods()
     {

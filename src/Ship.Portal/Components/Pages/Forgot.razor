@@ -834,10 +834,11 @@
         await RunAsync(async () =>
         {
             var attempted = _new!;
-            var result = await Recovery.ResetAsync(Client.Value, _verified!.ResetToken!, _portalSessionId, attempted, CancellationToken.None, _verified.SamAccountName);
+            var account = _verified!.SamAccountName;
+            var result = await Recovery.ResetAsync(Client.Value, _verified.ResetToken!, _portalSessionId, attempted, CancellationToken.None, account);
             if (result.Value is { } reset)
             {
-                FramedAudit.Record(Embed, null, $"reset the forgotten password of {_verified.SamAccountName}");
+                FramedAudit.Record(Embed, null, $"reset the forgotten password of {account}");
                 _new = _confirm = null;
                 _refusal = null;
                 _verified = null;

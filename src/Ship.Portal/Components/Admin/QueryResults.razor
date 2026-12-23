@@ -374,15 +374,11 @@
                 { x => x.Options, Catalog.Bulk },
                 { x => x.Confirm, ConfirmDangerousAsync },
                 { x => x.StillAllowed, () => StillEverythingHere },
+                { x => x.Applied, () => RecordFramedAsync($"made a bulk change to {targets.Count} objects") },
             }, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseOnEscapeKey = false, BackdropClick = false });
             if (await dialog.Result is not { Canceled: false, Data: BulkActionDialog.Outcome outcome })
             {
                 return;
-            }
-
-            if (outcome.Changed)
-            {
-                await RecordFramedAsync($"made a bulk change to {targets.Count} objects");
             }
 
             if (outcome.ErrorCode is { } code && TryHandleSessionError(user, code))

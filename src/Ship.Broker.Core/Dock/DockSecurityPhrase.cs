@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Ship.Broker.Core.Settings;
 using Ship.Core.Passwords;
 
@@ -15,6 +17,41 @@ internal static class DockSecurityPhrase
     {
         var words = Passphrase.Vocabulary;
         return string.Join(' ', Enumerable.Range(0, 3).Select(_ => words[RandomNumberGenerator.GetInt32(words.Count)].ToLowerInvariant()));
+    }
+}
+
+/// <summary>
+/// Gives a portal where everything works but that has no phrase one, when the broker starts and after a hand edit. Until it
+/// has one, everything doesn't work inside it (<see cref="DockHostsOperation"/>).
+/// </summary>
+internal sealed class DockSecurityPhraseUpgrade : ISettingsUpgrade
+{
+    public string Section => DockPolicy.SectionName;
+
+    public bool AfterEdits => true;
+
+    public Action? Upgrade(JsonObject section)
+    {
+        ArgumentNullException.ThrowIfNull(section);
+        if (PolicyJson.FindKey(section, nameof(DockPolicy.Hosts)) is not { } key || section[key] is not JsonArray hosts)
+        {
+            return null;
+        }
+
+        var changed = false;
+        foreach (var host in hosts.OfType<JsonObject>())
+        {
+            var phraseKey = PolicyJson.FindKey(host, nameof(DockHost.SecurityPhrase));
+            var phrase = phraseKey is null ? null : host[phraseKey];
+            if (PolicyJson.FindKey(host, nameof(DockHost.FullApp)) is { } full && host[full]?.GetValueKind() == JsonValueKind.True &&
+                (phrase is null || (phrase.GetValueKind() == JsonValueKind.String && string.IsNullOrWhiteSpace(phrase.GetValue<string>()))))
+            {
+                host[phraseKey ?? nameof(DockHost.SecurityPhrase)] = DockSecurityPhrase.New();
+                changed = true;
+            }
+        }
+
+        return changed ? static () => { } : null;
     }
 }
 
