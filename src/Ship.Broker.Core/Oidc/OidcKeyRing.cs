@@ -79,6 +79,21 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
     }
 
     /// <summary>
+    /// Whether <paramref name="signature"/> is an RS256 signature of <paramref name="input"/> by the published key
+    /// <paramref name="kid"/> (current, announced or not yet retired).
+    /// </summary>
+    /// <exception cref="OidcKeyException">The keys can't be read.</exception>
+    internal bool Verify(string kid, byte[] input, byte[] signature)
+    {
+        lock (_gate)
+        {
+            Load();
+            return _entries.FirstOrDefault(entry => string.Equals(entry.Kid, kid, StringComparison.Ordinal)) is { } entry &&
+                _open[entry.Name].Key.VerifyData(input, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        }
+    }
+
+    /// <summary>
     /// Signs <paramref name="payload"/> with the current key as a compact JWS. The header is always
     /// <c>{"alg":"RS256","typ":"JWT","kid":...}</c>; nothing else can be put in it.
     /// </summary>

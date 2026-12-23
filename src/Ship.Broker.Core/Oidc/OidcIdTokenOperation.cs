@@ -14,17 +14,21 @@ namespace Ship.Broker.Core.Oidc;
 /// way anything is signed with the provider's key, and it signs only what it builds itself: the header is fixed
 /// (RS256, JWT, the current key), the issuer is the broker's own setting, the subject is the objectGUID from the broker's own
 /// session ticket, and the app must be registered, with a secret, and allow the account. A portal can name an app and pass
-/// on the app's nonce, <c>max_age</c> and <c>acr_values</c>; a request with anything more is refused, never trimmed.
+/// on the app's redirect URI, scopes, nonce, <c>max_age</c>, <c>acr_values</c> and <c>id_token_hint</c>; a request with
+/// anything more is refused, never trimmed.
 /// </summary>
 /// <remarks>
-/// This release has no authorization endpoint yet: the operation exists for the next one (S6), which adds the profile,
-/// email and group claims (S7) here, from the same ticket and registration.
+/// The answers follow the suite sign-in profile's renewal rules (§2.7) in their order: a hint that isn't this provider's for
+/// the app, then no session, then a session for someone other than the hint's <c>sub</c> (the person isn't looked at), then a
+/// status that can't be read (never a "no"), then a status read as "no" (deleted, disabled, expired, not allowed), then
+/// <c>max_age</c>, then the second factor. The profile, email and group claims come with S7.
 /// </remarks>
 public sealed partial class OidcIdTokenOperation(
     IOidcKeyStore store,
     IOptionsMonitor<OidcClientsPolicy> policy,
     OidcKeyRing keys,
-    SessionResolver sessions,
+    SessionTicketService tickets,
+    IAccountDirectory people,
     IAdminDirectory directory,
     IEntraDirectory accounts,
     TimeProvider time,
@@ -53,21 +57,65 @@ public sealed partial class OidcIdTokenOperation(
             return refused;
         }
 
-        if (await sessions.ResolveSessionAsync(input.Session, cancellationToken) is not { } session)
+        var (registered, error) = OidcAuthorizeRules.Check(settings!, input.ClientId, input.RedirectUri, input.Scopes);
+        if (error is not null || registered is not { } client)
+        {
+            return Refuse(request, error ?? OidcErrorCodes.UnknownClient, null, input.ClientId, error == OidcErrorCodes.InvalidScope ? "scopes the app may not have" : "no such app, or a redirect URI it didn't register");
+        }
+
+        // Rule 1: a hint has to be this provider's, for this app, before anything about the session counts.
+        string? hintSubject = null;
+        try
+        {
+            if (input.IdTokenHint is { } hint && (hintSubject = OidcAuthorizeRules.HintSubject(keys, settings!.Issuer!, client.ClientId, hint)) is null)
+            {
+                return Refuse(request, OidcErrorCodes.InvalidHint, null, client.ClientId, "the id_token_hint isn't one SHIP signed for this app");
+            }
+        }
+        catch (OidcKeyException ex)
+        {
+            return Refuse(request, ex.ErrorCode, null, client.ClientId, ex.Message);
+        }
+
+        // Rule 2: no session.
+        if (input.Session is null || tickets.Validate(input.Session.Ticket, input.Session.PortalSessionId) is not { } ticket)
         {
             return SessionResolver.InvalidSession(request);
         }
 
-        var account = session.Account;
-        var ticket = session.Ticket;
-        if (settings!.Find(input.ClientId) is not { ClientSecretHash: not null } client)
+        // Rule 3: someone else is signed in to SHIP in this browser. Their account isn't looked at for this app.
+        if (hintSubject is not null && ticket.ObjectGuid is { } ticketGuid && !string.Equals(ticketGuid.ToString("D"), hintSubject, StringComparison.OrdinalIgnoreCase))
         {
-            return Refuse(request, OidcErrorCodes.UnknownClient, account, input.ClientId, "no app with that client ID has a secret");
+            return Refuse(request, OidcErrorCodes.LoginRequired, null, client.ClientId, "someone other than the hint's subject is signed in");
         }
 
+        // Rules 4 and 5: the account as the directory says now. A lookup that fails is never a "no"; one that finds nothing is.
+        DirectoryAccount? account;
+        try
+        {
+            account = await people.FindBySidAsync(ticket.Sid, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogMembershipUnknown(logger, ex, ticket.SamAccountName, "the account");
+            return Refuse(request, OidcErrorCodes.TemporarilyUnavailable, null, client.ClientId, "the account couldn't be read");
+        }
+
+        if (account is null || !AccountPolicy.CanSignIn(account) ||
+            (ticket.ObjectGuid is { } issuedFor && account.ObjectGuid is { } current && issuedFor != current))
+        {
+            return Refuse(request, OidcErrorCodes.AccessDenied, null, client.ClientId, $"{ticket.SamAccountName} no longer exists or may not sign in");
+        }
+
+        AuditScope.SetActor(account);
         if ((ticket.ObjectGuid ?? account.ObjectGuid) is not { } objectGuid || objectGuid == Guid.Empty)
         {
             return Refuse(request, OidcErrorCodes.TemporarilyUnavailable, account, client.ClientId, "the account's objectGUID couldn't be read");
+        }
+
+        if (hintSubject is not null && !string.Equals(objectGuid.ToString("D"), hintSubject, StringComparison.OrdinalIgnoreCase))
+        {
+            return Refuse(request, OidcErrorCodes.LoginRequired, account, client.ClientId, "someone other than the hint's subject is signed in");
         }
 
         // No password logon happens here, so what Windows would check at one (expiry, lockout, password) is read now, as
@@ -136,7 +184,7 @@ public sealed partial class OidcIdTokenOperation(
         var expires = now + OidcKeyRing.IdTokenLifetime;
         var claims = new JsonObject
         {
-            ["iss"] = settings.Issuer,
+            ["iss"] = settings!.Issuer,
             ["sub"] = objectGuid.ToString("D"),
             ["aud"] = client.ClientId,
             ["iat"] = now.ToUnixTimeSeconds(),
@@ -164,8 +212,7 @@ public sealed partial class OidcIdTokenOperation(
     }
 
     private static bool IsValid(OidcIdTokenRequest input) =>
-        input.Session is not null &&
-        input.ClientId is { Length: > 0 and <= OidcClient.MaxClientIdLength } clientId && !clientId.Any(char.IsControl) &&
+        OidcAuthorizeRules.IsValidRequest(input.ClientId, input.RedirectUri, input.Scopes, input.IdTokenHint) &&
         input.Nonce is { Length: > 0 and <= OidcIdTokenRequest.MaxNonceLength } nonce && !nonce.Any(char.IsControl) &&
         input.MaxAge is null or (>= 0 and <= MaxMaxAgeSeconds) &&
         (input.AcrValues is null || (input.AcrValues.Count <= OidcIdTokenRequest.MaxAcrValues && input.AcrValues.All(value => value is { Length: > 0 and <= 32 })));
@@ -193,9 +240,9 @@ public sealed partial class OidcIdTokenOperation(
         return unknown ? null : false;
     }
 
-    private BrokerResponse Refuse(BrokerRequest request, string errorCode, DirectoryAccount account, string client, string reason)
+    private BrokerResponse Refuse(BrokerRequest request, string errorCode, DirectoryAccount? account, string client, string reason)
     {
-        LogRefused(logger, account.SamAccountName, client, reason);
+        LogRefused(logger, account?.SamAccountName ?? "someone", client, reason);
         return BrokerResponse.Fail(request.Id, errorCode, $"SHIP didn't sign in to this app: {reason}.");
     }
 

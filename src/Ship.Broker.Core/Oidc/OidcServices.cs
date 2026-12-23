@@ -30,6 +30,8 @@ internal static class OidcServices
         services.AddSingleton<IBrokerOperation, OidcKeysOperation>();
         services.AddSingleton<IBrokerOperation, OidcClientSecretOperation>();
         services.AddSingleton<IBrokerOperation, OidcIdTokenOperation>();
+        services.AddSingleton<IBrokerOperation, OidcAuthorizeCheckOperation>();
+        services.AddSingleton<IBrokerOperation, OidcClientAuthenticateOperation>();
         services.AddSingleton<IBrokerOperation>(provider => KeyChange(provider, OidcOperations.PrepareNextKey));
         services.AddSingleton<IBrokerOperation>(provider => KeyChange(provider, OidcOperations.SwitchKey));
         return services;

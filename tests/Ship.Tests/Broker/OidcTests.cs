@@ -399,6 +399,8 @@ public class OidcTests
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
     }
 
+    private string? _secret;
+
     private static readonly Guid JoshGuid = Guid.Parse("6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11");
 
     // A broker with HomePort registered (with a secret) and Josh's objectGUID known, and Josh signed in.
@@ -410,12 +412,75 @@ public class OidcTests
         var session = await broker.SignInAsync(_time);
         Assert.True((await SaveAppsAsync(broker, session, $"[ {client ?? HomePort} ]")).Saved);
         var clientId = JsonNode.Parse(client ?? HomePort)!["ClientId"]!.GetValue<string>();
-        Assert.True((await broker.SendAsync(_time, OidcOperations.NewClientSecret, new OidcClientSecretRequest(session, clientId))).Success);
+        var secret = await broker.SendAsync(_time, OidcOperations.NewClientSecret, new OidcClientSecretRequest(session, clientId));
+        Assert.True(secret.Success);
+        _secret = secret.PayloadAs<OidcClientSecretResult>()!.Secret;
         return (broker, session);
     }
 
-    private Task<BrokerResponse> SignAsync(IBrokerRequestHandler broker, SessionRequest session, string clientId = "homeport", long? maxAge = null, IReadOnlyList<string>? acr = null) =>
-        broker.SendAsync(_time, OidcOperations.SignIdToken, new OidcIdTokenRequest(session, clientId, "nonce-123", maxAge, acr));
+    private const string Callback = "https://home.example.test/auth/callback";
+
+    private Task<BrokerResponse> SignAsync(
+        IBrokerRequestHandler broker, SessionRequest session, string clientId = "homeport", long? maxAge = null, IReadOnlyList<string>? acr = null,
+        string? hint = null, string redirectUri = Callback, IReadOnlyList<string>? scopes = null) =>
+        broker.SendAsync(_time, OidcOperations.SignIdToken, new OidcIdTokenRequest(session, clientId, redirectUri, scopes ?? ["openid"], "nonce-123", maxAge, acr, hint));
+
+    [Fact]
+    public async Task Signing_follows_the_renewal_rules_in_order_for_a_hint()
+    {
+        var (broker, session) = await SignerAsync();
+        var hint = (await SignAsync(broker, session)).PayloadAs<OidcIdTokenResult>()!.IdToken;
+        var forged = hint[..^4] + (hint.EndsWith("AAAA", StringComparison.Ordinal) ? "BBBB" : "AAAA");
+
+        Assert.Equal(OidcErrorCodes.InvalidHint, (await SignAsync(broker, session, hint: forged)).ErrorCode);
+        Assert.Equal(OidcErrorCodes.InvalidHint, (await SignAsync(broker, new SessionRequest("t2.none.x", TestBroker.PortalSession), hint: forged)).ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidSession, (await SignAsync(broker, new SessionRequest("t2.none.x", TestBroker.PortalSession), hint: hint)).ErrorCode);
+        _time.Advance(TimeSpan.FromHours(1));
+        Assert.True((await SignAsync(broker, session, hint: hint)).Success, "an expired hint is fine");
+
+        // Someone else signed in to SHIP in this browser: login_required, and their account isn't judged for the app.
+        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = Guid.NewGuid(), IsEnabled = true });
+        var other = await broker.SignInAsync(_time);
+        _directory.GroupMembers["Family"].Clear();
+        Assert.Equal(OidcErrorCodes.LoginRequired, (await SignAsync(broker, other, hint: hint)).ErrorCode);
+        Assert.Equal(OidcErrorCodes.AccessDenied, (await SignAsync(broker, other)).ErrorCode);
+
+        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid, IsEnabled = false });
+        Assert.Equal(OidcErrorCodes.AccessDenied, (await SignAsync(broker, session, hint: hint)).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Signing_and_the_check_need_an_exact_redirect_uri_and_allowed_scopes()
+    {
+        var (broker, session) = await SignerAsync();
+
+        Assert.Equal(OidcErrorCodes.InvalidRedirectUri, (await SignAsync(broker, session, redirectUri: Callback + "/")).ErrorCode);
+        Assert.Equal(OidcErrorCodes.InvalidRedirectUri, (await SignAsync(broker, session, redirectUri: Callback.ToUpperInvariant())).ErrorCode);
+        Assert.Equal(OidcErrorCodes.InvalidScope, (await SignAsync(broker, session, scopes: ["openid", "groups"])).ErrorCode);
+        Assert.Equal(OidcErrorCodes.InvalidScope, (await SignAsync(broker, session, scopes: ["profile"])).ErrorCode);
+
+        var hint = (await SignAsync(broker, session)).PayloadAs<OidcIdTokenResult>()!.IdToken;
+        var check = await broker.SendAsync(_time, OidcOperations.CheckAuthorize, new OidcAuthorizeCheckRequest("homeport", Callback, ["openid", "email"], hint));
+        Assert.Equal(("HomePort", JoshGuid.ToString("D")), (check.PayloadAs<OidcAuthorizeCheckResult>()!.Name, check.PayloadAs<OidcAuthorizeCheckResult>()!.HintSubject));
+        Assert.Equal(OidcErrorCodes.UnknownClient, (await broker.SendAsync(_time, OidcOperations.CheckAuthorize, new OidcAuthorizeCheckRequest("nobody", Callback, ["openid"]))).ErrorCode);
+        Assert.Equal(OidcErrorCodes.InvalidRedirectUri, (await broker.SendAsync(_time, OidcOperations.CheckAuthorize, new OidcAuthorizeCheckRequest("homeport", "https://evil.example/cb", ["openid"]))).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Client_secrets_are_checked_against_the_stored_hash()
+    {
+        await SignerAsync();
+        var broker = NewBroker();
+
+        var right = await broker.SendAsync(_time, OidcOperations.AuthenticateClient, new OidcClientAuthenticateRequest("homeport", _secret!));
+        var wrong = await broker.SendAsync(_time, OidcOperations.AuthenticateClient, new OidcClientAuthenticateRequest("homeport", _secret! + "x"));
+        var unknown = await broker.SendAsync(_time, OidcOperations.AuthenticateClient, new OidcClientAuthenticateRequest("nobody", _secret!));
+
+        Assert.True(right.Success, right.ErrorMessage);
+        Assert.Equal(OidcErrorCodes.InvalidClient, wrong.ErrorCode);
+        Assert.Equal(OidcErrorCodes.InvalidClient, unknown.ErrorCode);
+        Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(_secret!, StringComparison.Ordinal));
+    }
 
     [Fact]
     public async Task An_id_token_is_built_and_signed_by_the_broker_with_a_fixed_header()
@@ -450,7 +515,7 @@ public class OidcTests
     public async Task Signing_refuses_any_claim_or_header_the_portal_supplies(string extra)
     {
         var (broker, session) = await SignerAsync();
-        var payload = JsonSerializer.SerializeToNode(new OidcIdTokenRequest(session, "homeport", "nonce-123"), ChannelProtocol.JsonOptions)!.AsObject();
+        var payload = JsonSerializer.SerializeToNode(new OidcIdTokenRequest(session, "homeport", Callback, ["openid"], "nonce-123"), ChannelProtocol.JsonOptions)!.AsObject();
         payload[extra] = extra is "claims" or "header" ? new JsonObject { ["sub"] = "someone-else", ["alg"] = "none" } : "https://evil.example";
 
         var response = await broker.SendAsync(_time, OidcOperations.SignIdToken, payload);

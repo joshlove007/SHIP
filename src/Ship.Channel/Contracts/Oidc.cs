@@ -29,6 +29,19 @@ public static class OidcOperations
     /// can't supply any.
     /// </summary>
     public const string SignIdToken = "oidc.idtoken.sign";
+
+    /// <summary>
+    /// <see cref="OidcAuthorizeCheckRequest"/> → <see cref="OidcAuthorizeCheckResult"/>: whether an authorization request names a
+    /// registered app, one of its exact redirect URIs and scopes it may ask for, and whether its <c>id_token_hint</c> is one this
+    /// provider signed for that app. Anonymous: the portal asks before it knows who's signed in.
+    /// </summary>
+    public const string CheckAuthorize = "oidc.authorize.check";
+
+    /// <summary>
+    /// <see cref="OidcClientAuthenticateRequest"/> → <see cref="OidcClientAuthenticateResult"/>: whether a client secret is the
+    /// app's (compared with its stored hash in constant time). Anonymous: the token endpoint's client authentication.
+    /// </summary>
+    public const string AuthenticateClient = "oidc.clients.authenticate";
 }
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to the OpenID Connect provider.</summary>
@@ -60,6 +73,18 @@ public static class OidcErrorCodes
 
     /// <summary>The app needs a second factor this session didn't prove (in time).</summary>
     public const string InteractionRequired = "oidc_interaction_required";
+
+    /// <summary>The redirect URI isn't one the app registered exactly. Never redirected to.</summary>
+    public const string InvalidRedirectUri = "oidc_invalid_redirect_uri";
+
+    /// <summary>The scopes don't include <c>openid</c>, or ask for one the app may not have.</summary>
+    public const string InvalidScope = "oidc_invalid_scope";
+
+    /// <summary>The <c>id_token_hint</c> isn't an ID token this provider signed for this app (an expired one is fine).</summary>
+    public const string InvalidHint = "oidc_invalid_hint";
+
+    /// <summary>The client secret isn't the app's, or the app is unknown.</summary>
+    public const string InvalidClient = "oidc_invalid_client";
 }
 
 /// <summary>Where a signing key is in its life.</summary>
@@ -118,10 +143,25 @@ public sealed record OidcClientSecretResult(string ClientId, string Secret)
 /// <param name="MaxAge">The app's <c>max_age</c> in seconds, if it sent one.</param>
 /// <param name="AcrValues">The app's <c>acr_values</c>, if it sent any (<c>mfa</c> asks for a second factor).</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record OidcIdTokenRequest(SessionRequest Session, string ClientId, string Nonce, long? MaxAge = null, IReadOnlyList<string>? AcrValues = null)
+/// <param name="RedirectUri">Where the code goes: refused unless it's exactly one the app registered.</param>
+/// <param name="Scopes">The scopes the app asked for: <c>openid</c> and only ones it may have.</param>
+/// <param name="IdTokenHint">The app's <c>id_token_hint</c>, if it sent one: the token must be this provider's for this app, and the
+/// session's person must be its <c>sub</c> (suite sign-in profile §2.7).</param>
+public sealed record OidcIdTokenRequest(
+    SessionRequest Session,
+    string ClientId,
+    string RedirectUri,
+    IReadOnlyList<string> Scopes,
+    string Nonce,
+    long? MaxAge = null,
+    IReadOnlyList<string>? AcrValues = null,
+    string? IdTokenHint = null)
 {
     public const int MaxNonceLength = 256;
     public const int MaxAcrValues = 5;
+    public const int MaxScopes = 10;
+    public const int MaxRedirectUriLength = 2000;
+    public const int MaxHintLength = 8192;
 
     public override string ToString() => $"{nameof(OidcIdTokenRequest)} {{ ClientId = {ClientId} }}";
 }
@@ -132,3 +172,19 @@ public sealed record OidcIdTokenResult(string IdToken, string Kid, DateTimeOffse
 {
     public override string ToString() => $"{nameof(OidcIdTokenResult)} {{ Kid = {Kid}, ExpiresAt = {ExpiresAt:u} }}";
 }
+
+/// <summary>Payload of <see cref="OidcOperations.CheckAuthorize"/>.</summary>
+public sealed record OidcAuthorizeCheckRequest(string ClientId, string RedirectUri, IReadOnlyList<string> Scopes, string? IdTokenHint = null);
+
+/// <summary>The app an authorization request is for, as registered.</summary>
+/// <param name="HintSubject">The <c>sub</c> of the request's <c>id_token_hint</c>, when it sent one that checked out.</param>
+public sealed record OidcAuthorizeCheckResult(string ClientId, string Name, string? HintSubject);
+
+/// <summary>Payload of <see cref="OidcOperations.AuthenticateClient"/>.</summary>
+public sealed record OidcClientAuthenticateRequest(string ClientId, string Secret)
+{
+    public override string ToString() => $"{nameof(OidcClientAuthenticateRequest)} {{ ClientId = {ClientId} }}";
+}
+
+/// <summary>The app whose secret checked out.</summary>
+public sealed record OidcClientAuthenticateResult(string ClientId);
