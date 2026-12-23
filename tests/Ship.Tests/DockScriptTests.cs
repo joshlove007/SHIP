@@ -239,6 +239,8 @@ public class DockScriptTests
             const shown = (page) => page.document.documentElement.dataset.shipOtherPerson === undefined && ofType(page, 'dock:sections').pop().data.items.length === 1;
 
             assert.ok(shown(start({ shipPerson: me }, { kind: 'user', id: me })), 'the same person: the page as usual');
+            assert.strictEqual(start({ shipPerson: me }, { kind: 'user', id: other, name: 'Ann' }).document.documentElement.dataset.shipOtherPerson, '1',
+              'fields SHIP doesn\'t know are ignored (§6)');
 
             const someoneElse = start({ shipPerson: me }, { kind: 'user', id: other });
             assert.strictEqual(someoneElse.document.documentElement.dataset.shipOtherPerson, '1');
@@ -248,7 +250,7 @@ public class DockScriptTests
             assert.deepStrictEqual(ofType(someoneElse, 'dock:results').map((m) => m.data.items), [[]], 'nor its search');
 
             for (const subject of [{ kind: 'user', id: other.toUpperCase() }, { kind: 'user', id: `{${other}}` }, { kind: 'user', id: other.replace(/-/g, '') },
-                { kind: 'group', id: other }, { kind: 'user', id: other, name: 'Ann' }, { id: other }, [other], other, null]) {
+                { kind: 'group', id: other }, { id: other }, [other], other, null]) {
               assert.ok(shown(start({ shipPerson: me }, subject)), `${JSON.stringify(subject)} is no subject`);
             }
 

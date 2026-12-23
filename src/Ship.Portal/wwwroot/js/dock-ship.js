@@ -209,9 +209,9 @@
     }
   };
 
-  // §6, §8.1: { kind: 'user', id: <objectGUID> } and nothing else, or no subject at all.
+  // §6, §8.1: { kind: 'user', id: <objectGUID> } (other fields ignored, §6), or no subject at all.
   const subjectOf = (value) => {
-    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 2 ||
+    if (!value || typeof value !== 'object' || Array.isArray(value) ||
         value.kind !== dock.subjectUser || typeof value.id !== 'string' || !dock.objectGuid.test(value.id)) {
       return null;
     }
