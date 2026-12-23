@@ -325,7 +325,7 @@
         }
 
         // The host may have lost the option while the code was typed.
-        if (!await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs) || !OwnWindowDialog.SetsPasswordsHere(Embed, FrameHost))
+        if (!await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs, FramedGrant.AccountConsole))
         {
             return;
         }

@@ -2810,7 +2810,8 @@ restoring objects, bulk changes, and the Settings that change trust: `Dock`, `Ad
 `AllowedNetworks`), `EntraSignIn`, `OidcClients` (apps that sign in with SHIP), `Authenticator`, `AuditForwarding`, General
 (the site and its home portal address), `Notifications` (the portal address emails link to), the broker or Direct LDAP
 connection, and Import from PWM. With `FullApp` they do, and before each dangerous change there SHIP asks for a current
-authenticator code, or the password without an authenticator app, then checks the grant again and records it (event
+authenticator code, or the password without an authenticator app, then checks the grant again (after the last dialog,
+right before the change; changes the portal makes itself are authorized again then too) and records it (event
 8028). Whatever a host may do, pairing (`/connect`) and the Microsoft sign-in and OpenID Connect endpoints (`/auth`,
 `/oidc`) never show inside it. Changing `AccountPages` in Settings, Docking is recorded with events 8026 and 8027, and
 `FullApp` with 8033 and 8034 (besides 8001). A section that breaks its rules (a hand edit, or `AccountPages` that isn't

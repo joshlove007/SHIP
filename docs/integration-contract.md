@@ -139,8 +139,10 @@ What a host may rely on besides the protocol itself:
   objects and bulk changes, and Settings is one of SHIP's sections and search results. Those pages list only such hosts in
   their `frame-ancestors`, with the host hint and welcome rules below. Right before a dangerous change (trust settings,
   delegation, secret reveals, delete, rename, restore, bulk, import) SHIP asks for a current authenticator code, or the
-  password for someone without an authenticator app, checks the grant again afterwards, and records the change with the host
-  (event 8028). Only pairing (`/connect/dock`) and the `/auth` and `/oidc` endpoints (including Microsoft sign-in, which
+  password for someone without an authenticator app, and records the change with the host (event 8028). Dialogs can stay
+  open, so the host's grant is checked (and, for changes the portal makes itself, that the person is still an admin with a
+  recent sign-in) after the last one, right before the change; a "Wasn't me" form left open in a frame does nothing once
+  its host loses this. Only pairing (`/connect/dock`) and the `/auth` and `/oidc` endpoints (including Microsoft sign-in, which
   stays a popup that returns to the same page) stay out of the frame. A browser never offers to install SHIP (PWA) from a
   frame, and after the broker is unpaired or direct LDAP turned off, the pairings (kept in the broker policy) are gone
   within five minutes, so setup finishes in SHIP's own window.

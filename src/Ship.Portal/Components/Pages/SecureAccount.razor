@@ -33,6 +33,13 @@
                 @NextSteps()
                 break;
 
+            case SecureAccountEndpoints.OwnWindow:
+                <div class="ship-auth-alert" role="alert">
+                    This home portal can't do this, so nothing has changed. Open the link in your email in a browser window of
+                    its own.
+                </div>
+                break;
+
             default:
                 @if (Result == SecureAccountEndpoints.Unavailable)
                 {

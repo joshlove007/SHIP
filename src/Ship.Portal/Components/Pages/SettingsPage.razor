@@ -738,7 +738,7 @@
     private async Task<bool> ConfirmWriteAsync(string section) =>
         Embedding.FramePaths.IsTrustSetting(section)
             ? await StepUp.ConfirmDangerousAsync(_user, Embed, Dialogs)
-            : await StepUp.ConfirmAsync(_user, Embed, Dialogs) && FramedWriteAllowed();
+            : await StepUp.ConfirmAsync(_user, Embed, Dialogs, FramedGrant.AccountConsole);
 
     /// <summary>Sends the draft. Editors are locked meanwhile, and an answer for a section the admin has left is dropped.</summary>
     private async Task SaveAsync(SettingsSection details)
@@ -811,19 +811,6 @@
             _saving = false;
             _state.Disabled = EditorsLocked;
         }
-    }
-
-    // Inside a home portal's frame, Settings change only while the host that welcomed the page may still show them (it may
-    // have lost that while a dialog was open; the page itself is hidden then, but the dialog isn't).
-    private bool FramedWriteAllowed()
-    {
-        if (Embed?.Framed != true || FrameHost.AccountConsole)
-        {
-            return true;
-        }
-
-        Snackbar.Add("This portal can't change settings any more. Open SHIP in its own window.", Severity.Warning);
-        return false;
     }
 
     // Which paired portals may show the account and password pages is recorded on its own (besides event 8001), and the

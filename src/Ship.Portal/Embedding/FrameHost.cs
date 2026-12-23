@@ -2,6 +2,22 @@ using Ship.Portal.Components.Layout;
 
 namespace Ship.Portal.Embedding;
 
+/// <summary>What the frame's host must still be allowed when a change is sent, after every dialog.</summary>
+internal enum FramedGrant
+{
+    /// <summary>It may still frame SHIP: a person's changes to their own account.</summary>
+    Framing,
+
+    /// <summary>The admin console and the helpdesk.</summary>
+    Console,
+
+    /// <summary>Both the console and the account and password pages: other people's passwords and Settings.</summary>
+    AccountConsole,
+
+    /// <summary>Everything works inside it: dangerous changes.</summary>
+    Everything,
+}
+
 /// <summary>
 /// The home portal this live page (one Blazor circuit) is framed by, and what SHIP allows it now. Dock 1.1 §12.2: whether a
 /// sensitive action runs inside the frame is decided by the origin of the <c>dock:welcome</c> the page received (frame.js
@@ -41,6 +57,22 @@ internal sealed class FrameHost(DockHosts hosts, FrameAncestors ancestors)
 
     /// <summary>Everything works inside the welcoming host now (both grants and <c>FullApp</c>).</summary>
     public bool FullApp => _welcomed is { } origin && ancestors.FullAppOrigins.Contains(origin, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether the host still has <paramref name="grant"/>, with the pairings read again: for right before a change is sent,
+    /// after the last dialog.
+    /// </summary>
+    public async Task<bool> StillAsync(FramedGrant grant)
+    {
+        await hosts.RefreshNowAsync();
+        return grant switch
+        {
+            FramedGrant.Framing => Origin is { } origin ? ancestors.Origins.Contains(origin, StringComparer.OrdinalIgnoreCase) : ancestors.Origins.Count > 0,
+            FramedGrant.Console => StillConsole,
+            FramedGrant.AccountConsole => AccountConsole,
+            _ => FullApp,
+        };
+    }
 
     /// <summary>The page was asked for in a frame whose CSP names one host: that's the host.</summary>
     public void Start(EmbedStart? embed)

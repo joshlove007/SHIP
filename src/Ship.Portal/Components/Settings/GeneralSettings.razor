@@ -150,7 +150,7 @@
         _error = null;
         try
         {
-            if (!await AuthorizeAsync() || !await StepUp.ConfirmDangerousAsync(User, Embed, Dialogs))
+            if (!await StepUp.ConfirmPortalChangeAsync(User, Embed, Dialogs, AuthorizeAsync))
             {
                 return;
             }
@@ -228,7 +228,7 @@
 
     private async Task RemoveLogoAsync()
     {
-        if (await AuthorizeAsync() && await StepUp.ConfirmDangerousAsync(User, Embed, Dialogs))
+        if (await StepUp.ConfirmPortalChangeAsync(User, Embed, Dialogs, AuthorizeAsync))
         {
             Branding.RemoveLogo();
             FramedAudit.Record(Embed, User, "removed the logo");

@@ -11,8 +11,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
 using MudBlazor;
+using Ship.Broker.Core;
+using Ship.Broker.Core.SecureAccount;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
+using Ship.Portal.Auth;
 using Ship.Portal.Components.Common;
 using Ship.Portal.Components.Layout;
 using Ship.Portal.Components.Pages;
@@ -392,6 +395,141 @@ public class DockFullAppTests
         };
 
         Assert.Equal(offered, DockPairing.OffersFullApp(new SettingsSection("Dock", "Docking", null, 77, "v1", [hosts], [])));
+    }
+
+    [Fact]
+    public async Task The_portals_own_change_is_authorized_after_the_last_dialog_and_the_host_checked_again()
+    {
+        var file = new InMemoryPolicyFile(Policy);
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        var hosts = portal.Factory.Services.GetRequiredService<DockHosts>();
+        await hosts.RefreshNowAsync();
+        using var browser = await DockPortalTests.SignInAsync(portal);
+        await using var scope = portal.Factory.Services.CreateAsyncScope();
+        ((Microsoft.AspNetCore.Components.Routing.IHostEnvironmentNavigationManager)scope.ServiceProvider.GetRequiredService<NavigationManager>())
+            .Initialize("http://localhost/", "http://localhost/settings/general");
+        var user = await DockPortalTests.SignedInUserAsync(portal, scope);
+        ((IHostEnvironmentAuthenticationStateProvider)scope.ServiceProvider.GetRequiredService<AuthenticationStateProvider>())
+            .SetAuthenticationState(Task.FromResult(new AuthenticationState(user)));
+        var host = scope.ServiceProvider.GetRequiredService<FrameHost>();
+        var stepUp = scope.ServiceProvider.GetRequiredService<FramedStepUp>();
+        var framed = new EmbedStart(true, true, true, true, null, true);
+        await using var renderer = new HtmlRenderer(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<ILoggerFactory>());
+        var opened = System.Threading.Channels.Channel.CreateUnbounded<IDialogReference>();
+        scope.ServiceProvider.GetRequiredService<IDialogService>().DialogInstanceAddedAsync += dialog =>
+        {
+            opened.Writer.TryWrite(dialog);
+            return Task.CompletedTask;
+        };
+        Assert.True(host.Welcomed(Full));
+
+        var authorized = 0;
+        var admin = true;
+        Func<Task> whileAuthorizing = () => Task.CompletedTask;
+        async Task<bool> AuthorizeAsync()
+        {
+            authorized++;
+            await whileAuthorizing();
+            return admin;
+        }
+
+        async Task<Task<bool>> StartAsync() => await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            await renderer.RenderComponentAsync<Asking>(ParameterView.FromDictionary(new Dictionary<string, object?>
+            {
+                [nameof(Asking.Ask)] = (Func<IDialogService, Task<bool>>)(dialogs => stepUp.ConfirmPortalChangeAsync(user, framed, dialogs, AuthorizeAsync)),
+            }));
+            return Asking.Last!;
+        });
+        async Task AnswerNextAsync()
+        {
+            var dialog = await opened.Reader.ReadAsync(Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            await renderer.Dispatcher.InvokeAsync(() => dialog.Close(DialogResult.Ok(true)));
+        }
+
+        // The admin loses the right while the password dialog is open: authorization is asked only afterwards, and refuses.
+        var asked = await StartAsync();
+        Assert.Equal(0, authorized);
+        admin = false;
+        await AnswerNextAsync();
+        Assert.False(await asked.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+        Assert.Equal(1, authorized);
+
+        admin = true;
+        asked = await StartAsync();
+        await AnswerNextAsync();
+        Assert.True(await asked.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+
+        // The host loses everything while the broker answers: the change still doesn't go ahead.
+        whileAuthorizing = async () =>
+        {
+            file.Edit(Policy.Replace("\"AccountPages\": true, \"FullApp\": true }", "\"AccountPages\": true }", StringComparison.Ordinal));
+            for (var i = 0; i < 100 && host.FullApp; i++)
+            {
+                await Task.Delay(50, Ct);
+                await hosts.RefreshNowAsync();
+            }
+        };
+        asked = await StartAsync();
+        await AnswerNextAsync();
+        // "This portal can't do this any more".
+        await AnswerNextAsync();
+        Assert.False(await asked.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+        Assert.Equal(3, authorized);
+    }
+
+    [Fact]
+    public async Task A_Wasnt_me_form_already_open_in_a_frame_does_nothing_once_the_host_loses_everything()
+    {
+        IServiceProvider? brokerServices = null;
+        var file = new InMemoryPolicyFile(Policy);
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file,
+            brokerServices: services => services.AddSingleton<ISecureLinkKey>(new FixedSecureLinkKey(3)), brokerBuilt: provider => brokerServices = provider);
+        var hosts = portal.Factory.Services.GetRequiredService<DockHosts>();
+        await hosts.RefreshNowAsync();
+        var token = brokerServices!.GetRequiredService<SecureAccountLinks>().CreateToken(FakeDirectory.Josh, TimeSpan.FromDays(7));
+        using var visitor = portal.CreateBrowser();
+
+        async Task<string> OpenAsync()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"/secure-account?t={Uri.EscapeDataString(token)}", UriKind.Relative));
+            request.Headers.Add("Sec-Fetch-Dest", "iframe");
+            request.Headers.Add("Sec-Fetch-Site", "same-origin");
+            request.Headers.Add("Cookie", $"{FrameAncestors.HostHintCookie}={Uri.EscapeDataString(Full)}");
+            using var response = await visitor.SendAsync(request, Ct);
+            return await response.Content.ReadAsStringAsync(Ct);
+        }
+
+        async Task<string?> PostAsync(string page, bool framed)
+        {
+            var fields = new Dictionary<string, string> { ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(page), ["token"] = token };
+            if (framed)
+            {
+                fields["frameHost"] = WebUtility.HtmlDecode(Regex.Match(page, "name=\"frameHost\" value=\"([^\"]+)\"").Groups[1].Value);
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(SecureAccountEndpoints.PostPath, UriKind.Relative)) { Content = new FormUrlEncodedContent(fields) };
+            request.Headers.Add("Sec-Fetch-Dest", framed ? "iframe" : "document");
+            using var response = await visitor.SendAsync(request, Ct);
+            return response.Headers.Location?.OriginalString;
+        }
+
+        var open = await OpenAsync();
+        file.Edit(Policy.Replace("\"AccountPages\": true, \"FullApp\": true }", "\"AccountPages\": true }", StringComparison.Ordinal));
+        for (var i = 0; i < 100 && portal.Factory.Services.GetRequiredService<FrameAncestors>().FullAppOrigins.Contains(Full); i++)
+        {
+            await Task.Delay(50, Ct);
+            await hosts.RefreshNowAsync();
+        }
+
+        Assert.DoesNotContain(Full, portal.Factory.Services.GetRequiredService<FrameAncestors>().FullAppOrigins);
+
+        var refused = await PostAsync(open, framed: true);
+        var outside = await PostAsync(open, framed: false);
+
+        Assert.Equal("/secure-account?result=own-window", refused);
+        // The link wasn't used up: it still works outside the frame.
+        Assert.Equal("/secure-account?result=done", outside);
     }
 
     [Fact]

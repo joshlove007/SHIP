@@ -11,6 +11,7 @@
 @inject ISnackbar Snackbar
 @inject FramedStepUp StepUp
 @inject FramedAuditor FramedAudit
+@inject FrameHost FrameHost
 
 @if (ShowIntro)
 {
@@ -306,7 +307,8 @@
         _applying = true;
         try
         {
-            var outcome = await Import.ApplyAsync(User, id, [.. picked.Select(change => change.Id)], PicksMail ? _smtpPassword : null, CancellationToken.None);
+            var outcome = await Import.ApplyAsync(User, id, [.. picked.Select(change => change.Id)], PicksMail ? _smtpPassword : null, CancellationToken.None,
+                Embed?.Framed == true ? () => FrameHost.FullApp : null);
             if (outcome.Sections.Any(section => section.Saved))
             {
                 FramedAudit.Record(Embed, User, "imported settings from PWM");

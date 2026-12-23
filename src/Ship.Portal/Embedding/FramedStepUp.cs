@@ -19,6 +19,12 @@ namespace Ship.Portal.Embedding;
 /// from how it was requested (Sec-Fetch-Dest, carried into the live page by the server), never from the browser later. A
 /// confirmation counts for <see cref="Window"/> in this page, except where a fresh one is asked for. Pages outside a frame
 /// skip all of this.
+/// <para>
+/// The order matters: dialogs can stay open for as long as the person likes, so what the host is allowed
+/// (<see cref="FramedGrant"/>) is checked after the last of them, and the caller sends the change next. A change the broker
+/// makes is authorized by the broker as it arrives; a change the portal makes itself must use
+/// <see cref="ConfirmPortalChangeAsync"/>, which asks the broker to authorize it after the dialogs too.
+/// </para>
 /// </summary>
 internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerClient broker, ClientAddress client, FrameHost host, TimeProvider time)
 {
@@ -33,9 +39,10 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
     /// <summary>
     /// True when the change may go ahead: not framed, no authenticator to ask for, or a code from it checked out (now, or
     /// within <see cref="Window"/> unless <paramref name="fresh"/>; a fresh one may be the code just given for the click
-    /// that started this). False when it was cancelled or can't be checked: the caller stops, and the person was told why.
+    /// that started this), and the host still has <paramref name="grant"/> afterwards. False when it was cancelled, can't be
+    /// checked, or the host lost it: the caller stops, and the person was told why. For changes the broker authorizes.
     /// </summary>
-    public async Task<bool> ConfirmAsync(ClaimsPrincipal user, EmbedStart? embed, IDialogService dialogs, bool fresh = false)
+    public async Task<bool> ConfirmAsync(ClaimsPrincipal user, EmbedStart? embed, IDialogService dialogs, FramedGrant grant, bool fresh = false)
     {
         ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(dialogs);
@@ -44,6 +51,11 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
             return true;
         }
 
+        return await StepUpAsync(user, dialogs, fresh) && await StillGrantedAsync(grant, dialogs);
+    }
+
+    private async Task<bool> StepUpAsync(ClaimsPrincipal user, IDialogService dialogs, bool fresh)
+    {
         var now = time.GetUtcNow();
         if (fresh ? now - _guarded < GuardedFresh : now < _until || SignedInWithMfa(user, now))
         {
@@ -92,7 +104,7 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
     /// deleting, bulk changes, imports): the host still does everything, the person proves it's them again (a code from their
     /// authenticator app, or their current password when they have none), and the host is checked once more. A code or
     /// password given for the guarded click that started it counts. With <paramref name="fresh"/> false, one given within
-    /// <see cref="Window"/> (or at sign-in) counts too. Always true outside a frame.
+    /// <see cref="Window"/> (or at sign-in) counts too. Always true outside a frame. For changes the broker authorizes.
     /// </summary>
     public async Task<bool> ConfirmDangerousAsync(ClaimsPrincipal user, EmbedStart? embed, IDialogService dialogs, bool fresh = true)
     {
@@ -103,6 +115,7 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
             return true;
         }
 
+        // Nothing is asked for when the host can't do it anyway.
         if (!host.FullApp)
         {
             return await RefuseAsync(dialogs);
@@ -112,16 +125,29 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
         if (fresh ? now - _guarded < GuardedFresh : now < _until || SignedInWithMfa(user, now))
         {
             _guarded = DateTimeOffset.MinValue;
-            return true;
         }
-
-        if (await ProofFor(user, dialogs) is not { } proof || !await AskForAsync(user, dialogs, proof, guarded: false))
+        else if (await ProofFor(user, dialogs) is not { } proof || !await AskForAsync(user, dialogs, proof, guarded: false))
         {
             return false;
         }
 
-        return host.FullApp || await RefuseAsync(dialogs);
+        return await StillGrantedAsync(FramedGrant.Everything, dialogs);
     }
+
+    /// <summary>
+    /// For a dangerous change the portal makes itself, so the broker doesn't check it (the look, unpairing the broker, turning
+    /// direct LDAP off): <see cref="ConfirmDangerousAsync"/>, then <paramref name="authorize"/> (the broker says this is an
+    /// admin with a recent sign-in now, and the person is told when it isn't), then the host once more. Every dialog comes
+    /// before these checks; make the change next, with nothing awaited in between.
+    /// </summary>
+    public async Task<bool> ConfirmPortalChangeAsync(ClaimsPrincipal user, EmbedStart? embed, IDialogService dialogs, Func<Task<bool>> authorize)
+    {
+        ArgumentNullException.ThrowIfNull(authorize);
+        return await ConfirmDangerousAsync(user, embed, dialogs) && await authorize() &&
+               (embed?.Framed != true || await StillGrantedAsync(FramedGrant.Everything, dialogs));
+    }
+
+    private async Task<bool> StillGrantedAsync(FramedGrant grant, IDialogService dialogs) => await host.StillAsync(grant) || await RefuseAsync(dialogs);
 
     private static async Task<bool> RefuseAsync(IDialogService dialogs)
     {

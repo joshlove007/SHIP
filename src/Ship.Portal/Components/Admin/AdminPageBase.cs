@@ -60,7 +60,7 @@ public abstract partial class AdminPageBase : ComponentBase
     /// Always true outside a frame.
     /// </summary>
     private protected async Task<bool> ConfirmDangerousAsync() =>
-        Embed?.Framed != true || (StillShownHere && await StepUp.ConfirmDangerousAsync(await GetUserAsync(), Embed, Dialogs));
+        Embed?.Framed != true || (StillShownHere && await StepUp.ConfirmDangerousAsync(await GetUserAsync(), Embed, Dialogs) && StillShownHere);
 
     /// <summary>Whether everything still works where this page is shown: true outside a frame (checked between the parts of a long change).</summary>
     private protected bool StillEverythingHere => Embed?.Framed != true || FrameHost.FullApp;
@@ -75,7 +75,16 @@ public abstract partial class AdminPageBase : ComponentBase
     /// Right before a password for someone else is sent (after any code was typed): whether this frame's host may still set
     /// one (Dock 1.1 §12.2). When it may not, says so the usual way and returns false. Always true outside a frame.
     /// </summary>
-    private protected async Task<bool> StillSetsPasswordsHereAsync() => !await RefuseInFrameAsync(passwordForOthers: true);
+    private protected async Task<bool> StillSetsPasswordsHereAsync()
+    {
+        if (Embed?.Framed == true)
+        {
+            // The pairings are read again: the host may have lost the option while the dialogs were open.
+            await FrameHost.StillAsync(Embedding.FramedGrant.AccountConsole);
+        }
+
+        return !await RefuseInFrameAsync(passwordForOthers: true);
+    }
 
     /// <summary>
     /// Right before a change is sent, after its confirmation (which may have stayed open a while): inside a home portal's
@@ -102,7 +111,8 @@ public abstract partial class AdminPageBase : ComponentBase
             return false;
         }
 
-        if (!FrameHost.StillConsole)
+        // Checked after the last dialog, right before the change.
+        if (!await FrameHost.StillAsync(Embedding.FramedGrant.Console) || !StillShownHere)
         {
             Snackbar.Add("This portal can't use SHIP's admin console any more. Open SHIP in its own window to do this.", Severity.Warning);
             return false;
@@ -118,7 +128,7 @@ public abstract partial class AdminPageBase : ComponentBase
     private protected virtual bool StillShownHere => true;
 
     /// <summary>Inside a home portal's frame, a code from the admin's authenticator app when the last one is too old (FramedStepUp).</summary>
-    private protected Task<bool> ConfirmStepUpAsync(ClaimsPrincipal user) => StepUp.ConfirmAsync(user, Embed, Dialogs);
+    private protected Task<bool> ConfirmStepUpAsync(ClaimsPrincipal user) => StepUp.ConfirmAsync(user, Embed, Dialogs, Embedding.FramedGrant.Console);
 
     /// <summary>The broker call, with event 8028 recorded as soon as it succeeds inside a home portal's frame (even if the page moved on).</summary>
     private protected async Task<BrokerResult<T>> RecordedAsync<T>(Task<BrokerResult<T>> call, string action)
@@ -194,7 +204,7 @@ public abstract partial class AdminPageBase : ComponentBase
     /// </summary>
     private protected async Task<bool> EnsureRecentSignInAsync(bool required) =>
         await EnsureRecentSignInAsync(required ? Capabilities?.RecentSignInUntil : DateTimeOffset.MaxValue) &&
-        (!required || await StepUp.ConfirmAsync(await GetUserAsync(), Embed, Dialogs));
+        (!required || await StepUp.ConfirmAsync(await GetUserAsync(), Embed, Dialogs, Embedding.FramedGrant.Console));
 
     /// <summary>The same, for actions with their own recent sign-in limit (showing LAPS passwords and BitLocker keys): <paramref name="until"/> is when the session stops counting as recent.</summary>
     private protected async Task<bool> EnsureRecentSignInAsync(DateTimeOffset? until)

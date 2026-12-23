@@ -632,7 +632,7 @@ else
         var version = _loadVersion;
         bool StillShown() => version == _loadVersion && Id == shown && Card?.Summary.Id == shown;
         // Inside a home portal's frame, what needs a recent sign-in also needs a code from the operator's authenticator app.
-        if ((state.NeedsRecentSignIn && (!await EnsureRecentSignInAsync() || !await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs))) ||
+        if ((state.NeedsRecentSignIn && (!await EnsureRecentSignInAsync() || !await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs, FramedGrant.Console))) ||
             !StillShown())
         {
             return;
@@ -664,13 +664,13 @@ else
         }
 
         // The confirmation may have stayed open past the step-up window: asked again then, for the user still shown.
-        if ((state.NeedsRecentSignIn && !await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs)) || !StillShown())
+        if ((state.NeedsRecentSignIn && !await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs, FramedGrant.Console)) || !StillShown())
         {
             return;
         }
 
         // The host may also have lost the console while the confirmation was open.
-        if (Embed?.Framed == true && !FrameHost.StillConsole)
+        if (Embed?.Framed == true && !await FrameHost.StillAsync(FramedGrant.Console))
         {
             Snackbar.Add("This portal can't use SHIP's helpdesk any more. Open SHIP in its own window to do this.", Severity.Warning);
             return;
@@ -771,8 +771,8 @@ else
         var shown = card.Summary.Id;
         var version = _loadVersion;
         // The host may also have lost the option while the code was typed.
-        if (!await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs) || version != _loadVersion || Id != shown || Card?.Summary.Id != shown ||
-            !OwnWindowDialog.SetsPasswordsHere(Embed, FrameHost))
+        if (!await StepUp.ConfirmAsync((await AuthenticationState).User, Embed, Dialogs, FramedGrant.AccountConsole) || version != _loadVersion || Id != shown ||
+            Card?.Summary.Id != shown)
         {
             return;
         }

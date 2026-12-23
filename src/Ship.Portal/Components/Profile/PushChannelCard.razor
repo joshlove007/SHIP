@@ -250,7 +250,7 @@
     private async Task ConfirmAsync(string code)
     {
         // Inside a home portal's frame, a code from the authenticator app too (changing where reset codes go needs a recent sign-in).
-        if (_busy || _pending is not { } pending || !await StepUp.ConfirmAsync(User, Embed, Dialogs) || _pending != pending)
+        if (_busy || _pending is not { } pending || !await StepUp.ConfirmAsync(User, Embed, Dialogs, FramedGrant.Framing) || _pending != pending)
         {
             return;
         }
@@ -291,7 +291,7 @@
         }
 
         if (!await GuardedConfirmDialog.AskAsync(Dialogs, "Remove your push channel?", "Reset codes and security notices will only go to your email.", "Remove", "push") ||
-            !await StepUp.ConfirmAsync(User, Embed, Dialogs))
+            !await StepUp.ConfirmAsync(User, Embed, Dialogs, FramedGrant.Framing))
         {
             return;
         }

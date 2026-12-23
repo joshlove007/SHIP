@@ -141,33 +141,7 @@ else
         _error = null;
         try
         {
-            var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(User, CancellationToken.None);
-            if (!allowed)
-            {
-                switch (errorCode)
-                {
-                    case BrokerErrorCodes.InvalidSession:
-                        ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
-                        return;
-                    case AdminErrorCodes.ReauthenticationRequired:
-                        if (await Dialogs.ShowMessageBoxAsync("Confirm it's you",
-                                "For your security, this needs a recent sign-in. Sign in again and you'll come straight back here.",
-                                yesText: "Sign in again", cancelText: "Cancel") == true)
-                        {
-                            Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
-                        }
-
-                        return;
-                    default:
-                        _error = errorCode == AdminErrorCodes.OutsideAllowedNetworks ? ShipText.OutsideAllowedNetworks
-                            : errorCode == AdminErrorCodes.NotAdmin
-                            ? "Your account can no longer change settings."
-                            : $"SHIP can't reach the directory to confirm it's you. To stop anyway, delete {LdapModeStore.FileName} from the portal's config folder and restart the container.";
-                        return;
-                }
-            }
-
-            if (!await StepUp.ConfirmDangerousAsync(User, Embed, Dialogs))
+            if (!await StepUp.ConfirmPortalChangeAsync(User, Embed, Dialogs, AuthorizeStopAsync))
             {
                 return;
             }
@@ -180,6 +154,40 @@ else
         {
             _busy = false;
         }
+    }
+
+    // The directory says, now, that it's an admin with a recent sign-in asking; else why not.
+    private async Task<bool> AuthorizeStopAsync()
+    {
+        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(User, CancellationToken.None);
+        if (allowed)
+        {
+            return true;
+        }
+
+        switch (errorCode)
+        {
+            case BrokerErrorCodes.InvalidSession:
+                ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+                break;
+            case AdminErrorCodes.ReauthenticationRequired:
+                if (await Dialogs.ShowMessageBoxAsync("Confirm it's you",
+                        "For your security, this needs a recent sign-in. Sign in again and you'll come straight back here.",
+                        yesText: "Sign in again", cancelText: "Cancel") == true)
+                {
+                    Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
+                }
+
+                break;
+            default:
+                _error = errorCode == AdminErrorCodes.OutsideAllowedNetworks ? ShipText.OutsideAllowedNetworks
+                    : errorCode == AdminErrorCodes.NotAdmin
+                    ? "Your account can no longer change settings."
+                    : $"SHIP can't reach the directory to confirm it's you. To stop anyway, delete {LdapModeStore.FileName} from the portal's config folder and restart the container.";
+                break;
+        }
+
+        return false;
     }
 
     public void Dispose() => Hub.StatusChanged -= OnStatusChanged;

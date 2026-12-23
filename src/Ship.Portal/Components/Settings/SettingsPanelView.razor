@@ -3,7 +3,6 @@
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
 @inject FramedStepUp StepUp
-@inject FrameHost FrameHost
 @inject FramedAuditor FramedAudit
 
 <MudPaper Class="@($"pa-6 mt-4 ship-settings-panel{(Content.Actions?.Any(action => action.Live) == true ? " live" : null)}")" Outlined="true">
@@ -134,13 +133,14 @@
 
         // Inside a home portal's frame, something that does real work also takes a code from the admin's authenticator app
         // (for a section that changes trust, a code or their password, only where everything works), and only while the host
-        // may still show Settings.
+        // may still show Settings once it's given.
         if (action.Live && Embed?.Framed == true)
         {
             _asking = true;
             try
             {
-                if (!(Trust ? await StepUp.ConfirmDangerousAsync(Context.User, Embed, Dialogs) : await StepUp.ConfirmAsync(Context.User, Embed, Dialogs)))
+                if (!(Trust ? await StepUp.ConfirmDangerousAsync(Context.User, Embed, Dialogs)
+                        : await StepUp.ConfirmAsync(Context.User, Embed, Dialogs, FramedGrant.AccountConsole)))
                 {
                     return;
                 }
@@ -148,12 +148,6 @@
             finally
             {
                 _asking = false;
-            }
-
-            if (!FrameHost.AccountConsole)
-            {
-                Snackbar.Add("This portal can't change settings any more. Open SHIP in its own window.", Severity.Warning);
-                return;
             }
         }
 

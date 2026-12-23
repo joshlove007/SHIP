@@ -388,8 +388,8 @@ public class FramedAccountTests
                 DateTimeOffset.UtcNow.Add(-ago).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)),
         ], "test"));
 
-        Assert.True(await stepUp.ConfirmAsync(SignedIn(TimeSpan.FromHours(1)), new EmbedStart(false), dialogs));
-        Assert.True(await stepUp.ConfirmAsync(SignedIn(TimeSpan.FromMinutes(1)), new EmbedStart(true), dialogs));
+        Assert.True(await stepUp.ConfirmAsync(SignedIn(TimeSpan.FromHours(1)), new EmbedStart(false), dialogs, FramedGrant.Framing));
+        Assert.True(await stepUp.ConfirmAsync(SignedIn(TimeSpan.FromMinutes(1)), new EmbedStart(true), dialogs, FramedGrant.Framing));
     }
 
     [Theory]
