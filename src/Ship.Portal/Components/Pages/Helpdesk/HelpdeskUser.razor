@@ -676,6 +676,12 @@ else
             return;
         }
 
+        // That check waits on the broker, so the frame may have moved to someone else meanwhile.
+        if (!StillShown())
+        {
+            return;
+        }
+
         var action = state.Action;
         // Recorded as soon as it's done, even if the page has moved on to someone else meanwhile.
         if (await RunAsync(async (user, id) =>
