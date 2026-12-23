@@ -431,6 +431,32 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.Contains("alex.admin", await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_late_silent_answer_leaves_a_clicked_sign_in_waiting_for_its_code_alone()
+    {
+        var policy = Silent();
+        policy["Authenticator:Enabled"] = "true";
+        var files = new FakeAuthenticatorFiles();
+        var key = new FixedAuthenticatorKey(6);
+        var sid = FakeDirectory.Josh.Sid;
+        files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(Authenticators.NewSecret(), DateTimeOffset.UtcNow, [], OtpFormat.Ship), sid, key.Value.Span);
+        await using var portal = await StartAsync(policy, withCertificate: true, [], services =>
+        {
+            services.AddSingleton<IAuthenticatorStore>(files);
+            services.AddSingleton<IAuthenticatorKey>(key);
+        });
+        using var browser = portal.CreateBrowser();
+        using var signIn = await LoadAsync(browser, "/signin?returnUrl=%2Fme");
+        var authorize = await AuthorizeUrlAsync(signIn);
+        using var password = await PortalWithBroker.PostSignInAsync(browser, FakeDirectory.Josh.SamAccountName, FakeDirectory.Password);
+
+        using var callback = await LoadAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}", site: "cross-site");
+
+        Assert.StartsWith("/signin/code", password.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.Equal("/signin?returnUrl=%2Fme&auto=off", callback.Headers.Location?.OriginalString);
+        Assert.DoesNotContain(callback.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.signin2=", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("/dock/surface/account-security#authenticator", "/dock/surface/account-security?auto=off#authenticator")]
     [InlineData("/signin?returnUrl=%2Fme", "/signin?returnUrl=%2Fme&auto=off")]

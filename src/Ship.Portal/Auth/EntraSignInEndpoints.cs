@@ -196,6 +196,12 @@ internal static partial class EntraSignInEndpoints
                 return await QuietlyAsync(context, Results.LocalRedirect(flow.ReturnUrl), fallback);
             }
 
+            // A clicked sign-in waiting for its code keeps its cookie, so the code form stays good.
+            if (SecondFactorSignIn.ReadPending(context) is { Silent: false })
+            {
+                return await QuietlyAsync(context, Results.Empty, fallback);
+            }
+
             context.Items[SilentSignInMark.SilentItem] = true;
             // Signed out in another tab since this attempt started: it goes no further.
             var result = SilentSignInMark.IsSignedOut(context)
