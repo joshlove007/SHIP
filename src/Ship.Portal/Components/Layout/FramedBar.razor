@@ -20,9 +20,10 @@
 @* SHIP's one slim row inside a portal's frame, instead of the top bar: SHIP's sections, search, "Open in a new tab", the
    theme and the account menu. Once a Dock host welcomes the page, frame.js hides it (CSS on html[data-ship-host]) and the
    account essentials move to FramedFooter. Its data attributes are what frame.js and dock-ship.js read: the sections and
-   the current one, where the page is, whether someone is signed in, and the badge. *@
+   the current one, where the page is, whether someone is signed in (and their objectGUID, to notice a host's different
+   person), and the badge. *@
 
-<div class="ship-framed-bar" data-ship-framed-bar data-ship-signed-in="@(_signedIn ? "true" : "false")" data-ship-path="@CurrentPath"
+<div class="ship-framed-bar" data-ship-framed-bar data-ship-signed-in="@(_signedIn ? "true" : "false")" data-ship-person="@_person" data-ship-path="@CurrentPath"
      data-ship-sections="@SectionsJson" data-ship-current="@(_current ?? string.Empty)" data-ship-badge="@BadgeJson"
      data-ship-live="@(RendererInfo.IsInteractive ? "1" : null)">
     <nav class="ship-framed-sections" aria-label="Sections">
@@ -92,6 +93,7 @@
 
     private bool _signedIn;
     private string _name = string.Empty;
+    private string? _person;
     private IReadOnlyList<FramedSection> _sections = [];
     private string? _current;
     private FramedBadge? _badge;
@@ -114,6 +116,7 @@
         if (_signedIn)
         {
             _name = ShipClaims.DisplayNameOf(user);
+            _person = ShipClaims.DockPersonOf(user);
             var admin = Admin.GetCapabilitiesAsync(user, CancellationToken.None);
             var helpdesk = Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None);
             var people = People.GetOptionsAsync(user, CancellationToken.None);

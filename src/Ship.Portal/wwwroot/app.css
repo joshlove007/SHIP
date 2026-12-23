@@ -5160,6 +5160,23 @@ html[data-ship-docked] .ship-docked-only {
   display: block !important;
 }
 
+/* Docked for someone other than the person signed in here (dock-ship.js sets data-ship-other-person, Dock A18): "You're
+   signed in as" with "Switch account" instead of the page and SHIP's sections. */
+.ship-other-person {
+  display: none;
+}
+
+html[data-ship-other-person] .ship-other-person {
+  display: block;
+  max-width: 36rem;
+  margin: 2rem auto;
+}
+
+html[data-ship-other-person] .ship-main-container > :not(.ship-other-person),
+html[data-ship-other-person] .ship-framed-sections {
+  display: none !important;
+}
+
 /* A page that offers SHIP's own window instead, while frame.js finds out whether this frame may load the page itself
    (data-ship-frame-deciding, at most 2.5 s), or when the portal is known to be allowed it and the page is loading again
    (.ship-frame-wait, shown after 2.5 s only if that didn't happen). */
