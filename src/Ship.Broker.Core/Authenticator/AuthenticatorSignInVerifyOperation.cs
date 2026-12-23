@@ -120,7 +120,8 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
                     LogSignedIn(logger, account.SamAccountName);
                 }
 
-                return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt, pending.ProvenMfa, authenticatorConfirmed: true);
+                return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt, pending.ProvenMfa,
+                    authenticatorConfirmed: true, justProven: pending.JustProven);
             case AuthenticatorCheck.NotSaved:
                 // A right code that couldn't be used isn't a wrong one.
                 throttle.Release(AuthenticatorUse.SignIn, account.Sid, reservation);
@@ -180,7 +181,8 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
         setups.RemoveAll(account.Sid);
         LogSetUpAtSignIn(logger, account.SamAccountName, authenticators.Policy.Storage, record.Format);
         notices.ByOwner(SecurityEvent.AuthenticatorAdded, account, request);
-        return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt, pending.ProvenMfa, codes, authenticatorConfirmed: true);
+        return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt, pending.ProvenMfa, codes,
+            authenticatorConfirmed: true, justProven: pending.JustProven);
     }
 
     private BrokerResponse Wrong(

@@ -1495,7 +1495,9 @@ password or Microsoft sign-in, `otp` for a code from the authenticator app (or a
 second factor was proven, with when it was (`mfaAt`): a password and an authenticator code is `pwd otp mfa`, and a
 Microsoft sign-in that asked for MFA is `pwd mfa`, proven at its `auth_time`, as long as `Authenticator:TrustEntraMfa` trusts it (otherwise it's just `pwd`).
 The portal keeps these with the session for later features (step-up for framed pages, an OIDC provider's `amr`, `acr` and
-`auth_time`). Tickets issued by the version before (`t1.`) are still accepted for one release, as "no second factor known".
+`auth_time`). When a code from the authenticator app finishes a sign-in whose password (or Microsoft authentication) was
+at most 2 minutes old, the ticket also records that moment, which only the ID token's `auth_time` and `max_age` use.
+Tickets issued by the version before (`t1.`) are still accepted for one release, as "no second factor known".
 
 ### Admin: the directory admin console
 
@@ -2755,7 +2757,7 @@ Each host:
 | `Surfaces` | `[]` | With `surfaces`, which of SHIP's surfaces it may show: `account.profile` (the person's profile and photo, on its account page), `account.security` (their password, authenticator, security questions and recovery, on its account page) and `admin.user` (a user's status and actions, in its user editor; only with `AllowConsole` too, or the section is refused). Anything else is refused. Missing means none |
 | `Search` | `Pages` | What its search covers: `Pages` (SHIP's pages the person may open) or `PagesAndDirectory` (also users, groups and devices, as the signed-in person, for hosts allowed the console) |
 | `AllowConsole` | `false` | The admin console and the helpdesk may show there too (never beyond `Ship__Hosting__FrameScope=SelfService`). The pairing page starts with it ticked |
-| `AccountPages` | `false` | "Account and password pages": the pages that take a password (sign-in and its steps, change, forgotten and set password, registration) may show there too, and with `AllowConsole` also password resets for others, creating and copying users, kids' accounts and the Settings that don't change trust (below). Missing means `false`, so pairings made before it existed keep sending those pages to SHIP's own window. The pairing page starts with it ticked only for an https host on SHIP's own site (same parent domain), and unticked for anything else. Approving a host that's already paired again starts from its current settings, this one included |
+| `AccountPages` | `false` | "Account and password pages": the pages that take a password (sign-in and its steps, change, forgotten and set password, registration) may show there too, and with `AllowConsole` also password resets for others, creating and copying users, kids' accounts and the Settings that don't change trust (below). Missing means `false`, so pairings made before it existed keep sending those pages to SHIP's own window. The pairing page starts with it ticked only for the exact same DNS host as SHIP over https (ports may differ; a trailing dot must match). Different DNS names, IP addresses and single-label hosts start unticked: without the Public Suffix List SHIP can't reliably tell whether different names share a site, even when they end alike. An admin can still opt in after checking the host. Approving a host that's already paired again starts from its current settings, this one included |
 | `PairedAt`, `PairedBy` | none | When and by whom. Information only |
 
 Without `AccountPages`, these always open in SHIP's own window: every page that takes a password, resetting someone
@@ -2888,7 +2890,7 @@ then is deleted (event 8403). Only one key is announced at a time.
 **What it signs.** Only ID tokens, and only ones it builds itself (`oidc.idtoken.sign`, which `/oidc/authorize` uses): the header is always `{"alg":"RS256","typ":"JWT","kid":...}` with the current key, the issuer is
 `Issuer`, `sub` is the account's objectGUID from the broker's own session ticket, `aud` is a registered app with a secret,
 and `amr`, `acr` (`mfa` or `pwd`) and `auth_time` come from the ticket. The portal can only name the app and pass on its
-redirect URI and scopes (checked against the registration exactly), `nonce`, `max_age`, `acr_values` and `id_token_hint`; a request carrying anything else, such as claims or a header, is refused. No
+redirect URI and scopes (checked against the registration exactly), `nonce`, `max_age`, `acr_values` and `id_token_hint`; a request carrying anything else, such as claims or a header, is refused. `max_age=0` is never met by an existing sign-in (the portal signs the person in again and then asks with the time since). No
 password logon happens, so the broker reads the account's state each time, as for a Microsoft sign-in: an expired or
 locked-out account gets nothing, a password that must be changed sends the person to sign in again, and a state that can't
 be read is never a yes. The account must be in the app's `AllowedGroups` (a membership that can't be read is never a "no", and never a "yes" either), and
@@ -2896,7 +2898,7 @@ be read is never a yes. The account must be in the app's `AllowedGroups` (a memb
 ([oidc-provider.md](oidc-provider.md#what-the-app-is-told)). Tokens live 5 minutes. Events 8420 to 8427.
 
 **Userinfo** (`oidc.userinfo`) reads nothing on the portal's word alone: with each ID token the broker issues a random
-proof for that person, app and scopes, keeps only its hash, in memory, for 7 minutes, and refuses a userinfo request
+proof for that person, app and scopes, keeps only its hash, in memory, for 7 minutes (at most 20 a person), and refuses a userinfo request
 without it (event 8425). A broker restart forgets them, so apps sign in again. It then reads the account and the app's
 groups as they are now. Sign-out (`oidc.logout`) only checks the app's hint and exact sign-out redirect URI.
 
@@ -3553,14 +3555,14 @@ an object's history or activity doesn't name it as a target.
 | 8416 | Information | An admin was shown a new client secret, once |
 | 8420 | Information | The broker signed an ID token for an account to an app, with the key's `kid` |
 | 8421 | Warning | No ID token was signed for an account to an app, with why (no such app or no secret, the account expired or locked out, its password must be changed, not in its allowed groups, account state, membership or objectGUID unreadable, sign-in older than `max_age`, no second factor, the key can't be used) |
-| 8422 | Warning | Whether an account may use an app couldn't be read (the account, its state or a group in `AllowedGroups`), so nothing was sent to the app |
+| 8422 | Warning | The account, its state or a group in `AllowedGroups` couldn't be read; nothing is signed or sent to the app, unless only a group couldn't be read and another allowed group confirmed the person |
 | 8423 | Warning | The token endpoint refused an app's client secret (never the secret) |
 | 8424 | Warning | A group in an app's `AllowedGroups` wasn't found, or more than one group has that name, so nothing was sent to the app (`temporarily_unavailable`, never a definite no) unless another of its groups confirmed the person |
 | 8425 | Warning | Userinfo was refused: the broker issued no sign-in for that person, app and scopes, or it expired (also expected just after a broker restart) |
 | 8426 | Warning | The claims of an account couldn't be read (the profile, a role or group), so nothing was sent to the app |
 | 8427 | Warning | Recovery readiness or authenticator enrolment couldn't be read, so the app isn't told it |
 | 8440 | Warning | (Portal) The signing keys couldn't be read from the broker, with why; the last key set read is served for at most an hour. Once per outage |
-| 8441 | Warning | (Portal) Discovery and the key set answer 404, with why (`Ship__Hosting__PublicUrl` not set or not a valid issuer, or the broker's issuer differs from it). Once per reason |
+| 8441 | Warning | (Portal) The provider (discovery, key set, sign-in, userinfo, sign-out) answers 404, with why (`Ship__Hosting__PublicUrl` not set or not a valid issuer, or the broker's issuer differs from it). Once per reason |
 | **9000s** | | **People search** |
 | 9001 | Debug | Someone searched for people, with how many they found (never the search text). Not written to the Application log, which only gets Information and above |
 | 9002 | Information | Someone opened a person's card, naming the person by objectGUID |

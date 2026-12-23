@@ -125,6 +125,7 @@ public sealed partial class SignInSecondStep(
     /// <summary>The finished sign-in's ticket, with any recovery codes of an authenticator just set up.</summary>
     /// <param name="provenMfa">The first proof included a second factor the policy trusts (Entra's MFA), proven at <paramref name="signedInAt"/>.</param>
     /// <param name="authenticatorConfirmed">A code from the account's authenticator (stored, or just set up) checked out, just now.</param>
+    /// <param name="justProven">The first proof was made for this sign-in (<see cref="SignInChallenges.Pending.JustProven"/>), so the code finishes it.</param>
     public BrokerResponse Ticket(
         BrokerRequest request,
         DirectoryAccount account,
@@ -133,14 +134,16 @@ public sealed partial class SignInSecondStep(
         DateTimeOffset? signedInAt,
         bool provenMfa,
         IReadOnlyList<string>? recoveryCodes = null,
-        bool authenticatorConfirmed = false)
+        bool authenticatorConfirmed = false,
+        bool justProven = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(account);
         var secondFactor = authenticatorConfirmed ? new SecondFactorProof(OneTimeCode: true, timeProvider.GetUtcNow())
             : provenMfa ? new SecondFactorProof(OneTimeCode: false, signedInAt)
             : null;
-        var (ticket, expiresAt, session) = tickets.Issue(account, portalSessionId, method, signedInAt, secondFactor);
+        var (ticket, expiresAt, session) = tickets.Issue(
+            account, portalSessionId, method, signedInAt, secondFactor, authenticatorConfirmed && justProven ? timeProvider.GetUtcNow() : null);
         return BrokerResponse.Ok(request.Id, new SignInResult(
             ticket, expiresAt, account.ToSummary(), RecoveryCodes: recoveryCodes, AuthenticatorConfirmed: authenticatorConfirmed,
             Amr: session.Amr, ObjectGuid: session.ObjectGuid, MfaAt: session.MfaAt));

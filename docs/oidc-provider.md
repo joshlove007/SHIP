@@ -63,12 +63,29 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
   `openid`), `state`, `nonce` and `code_challenge` with `code_challenge_method=S256`, and optionally `prompt`, `max_age`,
   `acr_values` and `id_token_hint`. The broker checks the app, that the redirect URI is exactly one it registered, the
   scopes and the hint before anything else; until then nothing is ever sent to the redirect URI (a plain error page
-  instead). People who aren't signed in to SHIP sign in first and come back; `prompt=login`, a `max_age` that's run out or
-  an app that needs a second factor send them to sign in again once.
+  instead). People who aren't signed in to SHIP sign in first and come back; `prompt=login`, `max_age=0`, a `max_age`
+  that's run out or an app that needs a second factor send them to sign in again, once per request.
+- **Signing in again** must really happen. SHIP puts a data-protected demand for that one request in the return address
+  (`ship_reauth`), and only a sign-in finished with it marks its new session. An older session (even from the same
+  second), a made-up or edited parameter, or one borrowed from another request or browser gets `login_required`, never a
+  code. The new sign-in counts for that request however long its second step takes (up to 15 minutes), and once. So
+  reloading that address after the code was issued is `login_required` too. A demand from before the portal last started
+  proves nothing either.
+- **Sign in with Microsoft** needs Entra's optional [`auth_time` claim](entra.md) for this: without it SHIP can't tell
+  when the person entered their credentials, so `prompt=login`, `max_age=0` (and any `max_age`) can't succeed for
+  Microsoft sign-ins. While an app's demand is pending, the sign-in page has Microsoft ask again, also after a failed or
+  cancelled attempt.
+- **`auth_time`** is when the whole sign-in finished: with a password and then an authenticator code (or setting one up),
+  when the code checked out. With Microsoft it's Entra's `auth_time`, moved to the code only when Microsoft had
+  authenticated within the 2 minutes before SHIP asked for the code, so an older single sign-on never looks new. It never
+  changes after that. SHIP's own recent sign-in rules still count from the password or Microsoft step.
+- **`prompt=consent` and `prompt=select_account`** are refused with `consent_required` and `account_selection_required`:
+  SHIP has no consent screen or account chooser yet.
 - **`prompt=none`** (renewal) follows the profile's rules in order: no or a bad `id_token_hint` is `invalid_request`, no
   SHIP session is `login_required`, someone else signed in to SHIP is `login_required`, a status that can't be read is
   `temporarily_unavailable` (never a "no"), a person who may no longer use the app (deleted, disabled, expired, locked out,
-  not in its groups) is `access_denied`, a sign-in older than `max_age` is `login_required`, and `acr_values=mfa` without
+  not in its groups) is `access_denied`, a sign-in older than `max_age` (any sign-in, for `max_age=0`) is
+  `login_required`, and `acr_values=mfa` without
   a second factor is `interaction_required`. Use top-level navigation for renewal, not a hidden iframe: `/oidc` is never
   framed, and its return page would be refused in an iframe. The suite profile does not require iframe-based renewal.
 - The broker signs the ID token while the person is at SHIP; the portal keeps it behind a code that works once, within
@@ -80,6 +97,9 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
   hash in constant time; only a request with a live code reaches it. A wrong redirect URI or verifier uses the code up.
   The answer has the ID token and an opaque access token for five minutes. Codes and
   access tokens live in the portal's memory only, so a restart means signing in again; SHIP runs as one instance.
+- Both, like discovery, userinfo, the picture and sign-out, answer `404` while the provider is off, including when the
+  broker's issuer isn't exactly `Ship__Hosting__PublicUrl`, so the `iss` in the answer is always the ID token's (and `503`
+  while SHIP can't tell). A form over 32 KiB is refused, whether or not it says its length.
 
 ## What the app is told
 
@@ -111,14 +131,16 @@ shows at the next sign-in.
 **The portal can't choose who's read.** When the broker signs an ID token, and only after all of its checks, it also
 gives the portal a random proof for that person, app and scopes. It lasts seven minutes (the code's one and the access
 token's five), the broker holds only its hash, in memory, and userinfo reads nothing without it. The app never sees it.
-After the broker restarts, access tokens already given out answer `invalid_token` and the app signs in again.
+One person has at most 20 at a time, so a flood of sign-ins pushes out only their own. After the broker restarts, access
+tokens already given out answer `invalid_token` and the app signs in again.
 
 **The picture.** `picture` is an address at `/oidc/picture` with its own unguessable value, so an app's page can show it
-in an image tag, from another site too. It works while the access token does.
+in an image tag, from another site too. It works while the access token does. The portal keeps one copy of each person's
+photo, at most 64 MB of them in all; past that the oldest go, and their pictures until the next sign-in.
 
 ## Signing out
 
-`/oidc/logout` (GET, or a form POST of at most 32 KB) takes `id_token_hint`, `client_id`, `post_logout_redirect_uri` and
+`/oidc/logout` (GET, or a form POST of at most 32 KiB) takes `id_token_hint`, `client_id`, `post_logout_redirect_uri` and
 `state`. The broker checks that the hint is one SHIP signed for the app (an expired one is fine) and that the redirect URI
 is exactly one the app registered, before anything happens.
 

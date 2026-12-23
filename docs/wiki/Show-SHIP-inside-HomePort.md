@@ -12,6 +12,7 @@ It's off until you pair a portal.
 - **Same parent domain.** Put both under one domain, for example `homepage.example.com` and `ship.example.com`. Browsers
   only share SHIP's sign-in with a frame on the same site, and only then can the frame hear that a sign-in popup finished.
   On different sites people would have to sign in every time, or couldn't at all, so SHIP opens itself in a new tab there.
+  Names a provider hands to different people (for example `alice.gitlab.io` and `bob.gitlab.io`) are different sites.
 - **https for both.** Plain http is only accepted for a portal at a private IP address (a test setup at home).
 - **Separate addresses.** Never put SHIP on a path of the portal (`homepage.example.com/ship`): they would share cookies and
   storage.
@@ -42,8 +43,9 @@ It's off until you pair a portal.
    - **Also allow account and password pages in HomePort:** signing in, changing a password and the other pages that take
      a password, inside the tab, so SHIP feels like part of HomePort. With the console allowed too, password resets for
      others, new and copied users, kids' accounts and most Settings work in the tab as well. On by default only when
-     HomePort is on https and on SHIP's own site (for example `homepage.example.com` and `ship.example.com`); off for
-     anything else.
+     HomePort uses https and has the exact same DNS host as SHIP (ports may differ). Different DNS names start off,
+     including `homepage.example.com` and `ship.example.com`: without the Public Suffix List, SHIP can't reliably confirm
+     they share a site. An admin can tick it after checking that both names are under a domain they control.
 4. Choose **Allow**. SHIP saves the pairing in its policy (Settings, Docking), records who did it (event 8001 on the DC and
    8021 in the portal's log), and sends you back to HomePort, which checks that SHIP really lets it frame SHIP before it
    creates the tab.

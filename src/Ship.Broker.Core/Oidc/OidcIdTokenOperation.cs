@@ -184,9 +184,11 @@ public sealed partial class OidcIdTokenOperation(
             }
         }
 
-        // Tickets keep whole seconds, so ages are compared in whole seconds too: max_age=0 is met by a sign-in this second.
+        // Tickets keep whole seconds, so ages are compared in whole seconds too. max_age=0 asks for a sign-in made for this
+        // request, which a ticket can't show (even one from this second): the portal signs the person in again and then asks
+        // with the time since.
         var nowSeconds = now.ToUnixTimeSeconds();
-        if (input.MaxAge is { } maxAge && (ticket.SignedInAt is not { } signedInAt || nowSeconds - signedInAt.ToUnixTimeSeconds() > maxAge))
+        if (input.MaxAge is { } maxAge && (maxAge == 0 || ticket.AuthTime is not { } signedInAt || nowSeconds - signedInAt.ToUnixTimeSeconds() > maxAge))
         {
             return Refuse(request, OidcErrorCodes.LoginRequired, account, client.ClientId, "the sign-in is older than max_age");
         }
@@ -214,7 +216,7 @@ public sealed partial class OidcIdTokenOperation(
             ["amr"] = new JsonArray([.. ticket.Amr.Select(method => (JsonNode)JsonValue.Create(method))]),
             ["acr"] = ticket.HasMfa ? AcrMfa : AcrPassword,
         };
-        if (ticket.SignedInAt is { } authTime)
+        if (ticket.AuthTime is { } authTime)
         {
             claims["auth_time"] = authTime.ToUnixTimeSeconds();
         }
@@ -296,9 +298,9 @@ public sealed partial class OidcIdTokenOperation(
     [LoggerMessage(EventId = 8421, Level = LogLevel.Warning, Message = "No ID token for {Account} to the app {Client}: {Reason}.")]
     private static partial void LogRefused(ILogger logger, string account, string client, string reason);
 
-    [LoggerMessage(EventId = 8424, Level = LogLevel.Warning, Message = "The group '{Group}' in an app's AllowedGroups wasn't found (or more than one group has that name), so whether {Account} may use the app is unknown and nothing was sent to it.")]
+    [LoggerMessage(EventId = 8424, Level = LogLevel.Warning, Message = "The group '{Group}' in an app's AllowedGroups wasn't found (or more than one group has that name), so whether {Account} is in it is unknown.")]
     private static partial void LogGroupUnresolved(ILogger logger, string group, string account);
 
-    [LoggerMessage(EventId = 8422, Level = LogLevel.Warning, Message = "Whether {Account} may use an app couldn't be read ({Subject}), so nothing was sent to it.")]
+    [LoggerMessage(EventId = 8422, Level = LogLevel.Warning, Message = "Something that decides whether {Account} may use an app couldn't be read ({Subject}).")]
     internal static partial void LogMembershipUnknown(ILogger logger, Exception exception, string account, string subject);
 }

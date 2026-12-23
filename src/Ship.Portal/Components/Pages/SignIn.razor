@@ -152,9 +152,11 @@
     private string ReturnUrl => ShipAuthentication.SafeReturnUrl(ReturnUrlQuery);
 
     // A re-sign-in for something that needs a recent sign-in (a protected admin action, changing security answers) makes
-    // Microsoft ask again too, so the sign-in time is fresh.
+    // Microsoft ask again too, so the sign-in time is fresh. So does an app's demand in the return address, which stays there
+    // when a failed or cancelled attempt at Microsoft replaces the error.
     private bool Reauthenticate =>
-        Error is AdminErrorCodes.ReauthenticationRequired or QuestionsErrorCodes.ReauthenticationRequired or AuthenticatorErrorCodes.ReauthenticationRequired or PushChannelErrorCodes.ReauthenticationRequired;
+        Error is AdminErrorCodes.ReauthenticationRequired or QuestionsErrorCodes.ReauthenticationRequired or AuthenticatorErrorCodes.ReauthenticationRequired or PushChannelErrorCodes.ReauthenticationRequired ||
+        Ship.Portal.Oidc.OidcReauthentication.DemandIn(ReturnUrl) is not null;
 
     [CascadingParameter]
     private EmbedStart? Embed { get; set; }

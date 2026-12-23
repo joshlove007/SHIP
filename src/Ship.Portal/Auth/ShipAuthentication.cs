@@ -32,6 +32,9 @@ internal static class ShipClaims
     /// <summary>When a second factor was proven (Unix seconds), as the broker's ticket records it.</summary>
     public const string MfaAt = "ship:mfa_at";
 
+    /// <summary>The app sign-in request this session was signed in for again (<see cref="Oidc.OidcReauthentication"/>).</summary>
+    public const string SignedInFor = "ship:reauth";
+
     public static SessionRequest ToSessionRequest(ClaimsPrincipal user) =>
         new(user.FindFirstValue(Ticket) ?? string.Empty, user.FindFirstValue(PortalSession) ?? string.Empty);
 
@@ -329,8 +332,10 @@ internal static class ShipAuthentication
     /// </summary>
     /// <param name="method">How the user signed in (<see cref="SignInMethods"/>), shown in "Where you're signed in".</param>
     /// <param name="provedAt">When the sign-in's first step started.</param>
+    /// <param name="returnUrl">Where the sign-in goes on to, as it was when the first step started.</param>
     /// <returns>False, with no session created, when the account's sessions were ended after <paramref name="provedAt"/>.</returns>
-    internal static async Task<bool> CompleteSignInAsync(HttpContext context, Channel.SignInResult signIn, string portalSessionId, string method, DateTimeOffset provedAt)
+    internal static async Task<bool> CompleteSignInAsync(
+        HttpContext context, Channel.SignInResult signIn, string portalSessionId, string method, DateTimeOffset provedAt, string returnUrl)
     {
         // Registered before the cookie is issued, so a sign-in the account's sessions were ended during gets no cookie at all.
         var address = context.Connection.RemoteIpAddress is { } ip ? (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString() : null;
@@ -358,6 +363,11 @@ internal static class ShipAuthentication
                 .. ShipClaims.SignInFactClaims(signIn),
             ],
             CookieAuthenticationDefaults.AuthenticationScheme);
+        if (Oidc.OidcReauthentication.DemandIn(returnUrl) is { } demand)
+        {
+            identity.AddClaim(new Claim(ShipClaims.SignedInFor, demand));
+        }
+
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
         await KnownBrowser.AfterSignInAsync(context, signIn, portalSessionId);
         return true;

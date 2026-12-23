@@ -32,8 +32,13 @@ public sealed class SessionTicketService(ITicketKey key, TimeProvider timeProvid
     /// <c>auth_time</c>, or null when that isn't known, which never counts as a recent sign-in).
     /// </summary>
     /// <param name="secondFactor">The second factor the sign-in proved, if any.</param>
+    /// <param name="finishedAt">
+    /// <see cref="SessionTicket.FinishedAt"/>. Never worked out here, so a ticket issued again carries what it had and its
+    /// <c>auth_time</c> doesn't move.
+    /// </param>
     public (string Ticket, DateTimeOffset ExpiresAt, SessionTicket Session) Issue(
-        DirectoryAccount account, string portalSessionId, string method, DateTimeOffset? signedInAt, SecondFactorProof? secondFactor = null)
+        DirectoryAccount account, string portalSessionId, string method, DateTimeOffset? signedInAt, SecondFactorProof? secondFactor = null,
+        DateTimeOffset? finishedAt = null)
     {
         ArgumentNullException.ThrowIfNull(account);
         ArgumentException.ThrowIfNullOrEmpty(portalSessionId);
@@ -61,7 +66,8 @@ public sealed class SessionTicketService(ITicketKey key, TimeProvider timeProvid
             signedInAt is { } at ? Math.Min(at.ToUnixTimeSeconds(), nowSeconds) : 0,
             amr,
             account.ObjectGuid,
-            secondFactor?.ProvedAt is { } mfaAt ? Math.Min(mfaAt.ToUnixTimeSeconds(), nowSeconds) : null);
+            secondFactor?.ProvedAt is { } mfaAt ? Math.Min(mfaAt.ToUnixTimeSeconds(), nowSeconds) : null,
+            finishedAt is { } done ? Math.Min(done.ToUnixTimeSeconds(), nowSeconds) : null);
         var body = Prefix + Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(wire, ChannelProtocol.JsonOptions));
         var ticket = body + "." + Base64Url.EncodeToString(Sign(keys.Current.Span, body));
         return (ticket, DateTimeOffset.FromUnixTimeSeconds(wire.Exp), ToSession(wire));
@@ -122,7 +128,8 @@ public sealed class SessionTicketService(ITicketKey key, TimeProvider timeProvid
         wire.At > 0 ? DateTimeOffset.FromUnixTimeSeconds(wire.At) : null,
         [.. wire.Amr],
         wire.Guid,
-        wire.MfaAt is { } mfaAt && mfaAt > 0 ? DateTimeOffset.FromUnixTimeSeconds(mfaAt) : null);
+        wire.MfaAt is { } mfaAt && mfaAt > 0 ? DateTimeOffset.FromUnixTimeSeconds(mfaAt) : null,
+        wire.Done is { } done && done > 0 ? DateTimeOffset.FromUnixTimeSeconds(done) : null);
 
     private static byte[] Sign(ReadOnlySpan<byte> key, string body) => HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(body));
 
@@ -132,7 +139,8 @@ public sealed class SessionTicketService(ITicketKey key, TimeProvider timeProvid
     /// <param name="Amr">How, in order (<see cref="AuthenticationMethodReferences"/>); always starts with <c>pwd</c>.</param>
     /// <param name="Guid">The account's objectGUID; absent when unknown.</param>
     /// <param name="MfaAt">When a second factor was proven (Unix seconds); absent when none was, or it isn't known when.</param>
-    private sealed record Wire(string Sid, string Sam, string M, long Iat, long Exp, string Psh, long At, IReadOnlyList<string> Amr, Guid? Guid, long? MfaAt);
+    /// <param name="Done"><see cref="SessionTicket.FinishedAt"/> (Unix seconds); absent when it isn't set.</param>
+    private sealed record Wire(string Sid, string Sam, string M, long Iat, long Exp, string Psh, long At, IReadOnlyList<string> Amr, Guid? Guid, long? MfaAt, long? Done = null);
 
     /// <summary>A <c>t1.</c> ticket: no second factor known, objectGUID unknown.</summary>
     private sealed record WireV1(string Sid, string Sam, string M, long Iat, long Exp, string Psh, long At)

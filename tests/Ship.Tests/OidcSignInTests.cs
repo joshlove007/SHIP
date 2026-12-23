@@ -1,13 +1,17 @@
 using System.Buffers.Text;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Oidc;
+using Ship.Portal.Auth;
 using Ship.Portal.Oidc;
 using Ship.Tests.Broker;
 
@@ -27,20 +31,35 @@ public class OidcSignInTests
 
     private static string ChallengeFor(string verifier) => Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
 
-    private static async Task<PortalWithBroker> StartAsync()
+    private static async Task<PortalWithBroker> StartAsync(
+        TimeProvider? time = null, string brokerIssuer = Issuer, Action<IServiceCollection>? brokerServices = null, Dictionary<string, string?>? extraPolicy = null)
     {
+        var policy = new Dictionary<string, string?>
+        {
+            ["OidcClients:Issuer"] = brokerIssuer,
+            ["OidcClients:Clients:0:ClientId"] = "homeport",
+            ["OidcClients:Clients:0:Name"] = "HomePort",
+            ["OidcClients:Clients:0:RedirectUris:0"] = Callback,
+            ["OidcClients:Clients:0:AllowedGroups:0"] = "everyone",
+            ["OidcClients:Clients:0:ClientSecretHash"] = OidcClientSecrets.Hash(Secret),
+        };
+        foreach (var (key, value) in extraPolicy ?? [])
+        {
+            policy[key] = value;
+        }
+
         var portal = await PortalWithBroker.StartAsync(
-            policy: new Dictionary<string, string?>
+            portalTime: time,
+            policy: policy,
+            brokerServices: services =>
             {
-                ["OidcClients:Issuer"] = Issuer,
-                ["OidcClients:Clients:0:ClientId"] = "homeport",
-                ["OidcClients:Clients:0:Name"] = "HomePort",
-                ["OidcClients:Clients:0:RedirectUris:0"] = Callback,
-                ["OidcClients:Clients:0:AllowedGroups:0"] = "everyone",
-                ["OidcClients:Clients:0:ClientSecretHash"] = OidcClientSecrets.Hash(Secret),
+                services.AddSingleton<IOidcKeyStore>(new FakeOidcKeyStore());
+                brokerServices?.Invoke(services);
             },
-            brokerServices: services => services.AddSingleton<IOidcKeyStore>(new FakeOidcKeyStore()),
-            factory: new PortalFactory(("Ship:Hosting:PublicUrl", Issuer)));
+            factory: new PortalFactory(("Ship:Hosting:PublicUrl", Issuer))
+            {
+                TestServices = time is null ? null : services => services.AddSingleton(time),
+            });
         portal.Directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid });
         return portal;
     }
@@ -210,5 +229,253 @@ public class OidcSignInTests
         Assert.True(Query(renewed).ContainsKey("code"));
         Assert.Equal(("invalid_request", "state-1"), (Query(noPkce)["error"], Query(noPkce)["state"]));
         browser.Dispose();
+    }
+
+    // Where SHIP's "sign in again" redirect comes back to.
+    private static string SignInAgainTo(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var location = response.Headers.Location!.OriginalString;
+        Assert.StartsWith("/signin?error=", location, StringComparison.Ordinal);
+        return QueryHelpers.ParseQuery(location[location.IndexOf('?', StringComparison.Ordinal)..])["returnUrl"].ToString();
+    }
+
+    private static async Task<string> SignInToAsync(HttpClient browser, string returnUrl)
+    {
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, returnUrl);
+        Assert.Equal(returnUrl, signIn.Headers.Location?.OriginalString);
+        return returnUrl;
+    }
+
+    private static Task<HttpResponseMessage> GetAsync(HttpClient browser, string url) => browser.GetAsync(new Uri(url, UriKind.Relative), Ct);
+
+    [Theory]
+    [InlineData("&prompt=login")]
+    [InlineData("&max_age=0")]
+    public async Task A_session_from_this_very_second_signs_in_again_and_the_new_sign_in_counts_later(string demand)
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var portal = await StartAsync(time);
+        using var browser = await SignedInAsync(portal);
+
+        using var first = await GetAsync(browser, Authorize(demand));
+        var returnUrl = await SignInToAsync(browser, SignInAgainTo(first));
+        time.Advance(TimeSpan.FromSeconds(45));
+        using var back = await GetAsync(browser, returnUrl);
+        using var reused = await GetAsync(browser, returnUrl);
+
+        Assert.True(Query(back).ContainsKey("code"));
+        Assert.Equal("login_required", Query(reused)["error"]);
+    }
+
+    [Theory]
+    [InlineData("&prompt=login")]
+    [InlineData("&max_age=0")]
+    public async Task A_person_with_no_session_signs_in_once(string demand)
+    {
+        await using var portal = await StartAsync();
+        using var browser = portal.CreateBrowser();
+
+        using var first = await GetAsync(browser, Authorize(demand));
+        using var back = await GetAsync(browser, await SignInToAsync(browser, SignInAgainTo(first)));
+
+        Assert.True(Query(back).ContainsKey("code"));
+    }
+
+    [Fact]
+    public async Task A_made_up_or_borrowed_sign_in_proof_never_gets_a_code()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var portal = await StartAsync(time);
+        using var browser = await SignedInAsync(portal);
+        using var other = await SignedInAsync(portal);
+
+        using var oldMarker = await GetAsync(browser, Authorize("&prompt=login&ship_signed_in_again=1"));
+        using var otherCase = await GetAsync(browser, Authorize("&prompt=login&SHIP_REAUTH=forged"));
+        using var forged = await GetAsync(browser, Authorize("&prompt=login&ship_reauth=forged"));
+        using var forgedMaxAge = await GetAsync(browser, Authorize("&max_age=0&ship_reauth=forged"));
+        using var first = await GetAsync(browser, Authorize("&prompt=login"));
+        var returnUrl = SignInAgainTo(first);
+        using var withoutSigningIn = await GetAsync(browser, returnUrl);
+        await SignInToAsync(browser, returnUrl);
+        using var otherSession = await GetAsync(other, returnUrl);
+        using var otherRequest = await GetAsync(browser, returnUrl.Replace("nonce=nonce-1", "nonce=nonce-2", StringComparison.Ordinal));
+        using var own = await GetAsync(browser, returnUrl);
+
+        SignInAgainTo(oldMarker);
+        Assert.DoesNotContain("SHIP_REAUTH", SignInAgainTo(otherCase), StringComparison.Ordinal);
+        Assert.Equal(
+            ["login_required", "login_required", "login_required", "login_required", "login_required"],
+            new[] { forged, forgedMaxAge, withoutSigningIn, otherSession, otherRequest }.Select(response => Query(response)["error"]));
+        Assert.True(Query(own).ContainsKey("code"));
+    }
+
+    [Fact]
+    public async Task A_silent_request_with_max_age_zero_is_login_required_even_in_the_sign_ins_second()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var portal = await StartAsync(time);
+        var (code, browser) = await CodeAsync(portal);
+        using var app = portal.Factory.CreateClient();
+        using var tokens = await TokenAsync(app, code, _verifier);
+        var hint = JsonNode.Parse(await tokens.Content.ReadAsStringAsync(Ct))!["id_token"]!.GetValue<string>();
+
+        using var response = await GetAsync(browser, Authorize($"&prompt=none&max_age=0&id_token_hint={hint}"));
+
+        Assert.Equal("login_required", Query(response)["error"]);
+        browser.Dispose();
+    }
+
+    [Fact]
+    public async Task A_max_age_that_ran_out_is_met_by_signing_in_again_and_a_missing_second_factor_ends_the_trip()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var portal = await StartAsync(time);
+        using var browser = await SignedInAsync(portal);
+        time.Advance(TimeSpan.FromMinutes(10));
+
+        using var stale = await GetAsync(browser, Authorize("&max_age=60"));
+        var returnUrl = await SignInToAsync(browser, SignInAgainTo(stale));
+        time.Advance(TimeSpan.FromMinutes(2));
+        using var back = await GetAsync(browser, returnUrl);
+        using var mfa = await GetAsync(browser, Authorize("&prompt=login&acr_values=mfa"));
+        using var stillNoMfa = await GetAsync(browser, await SignInToAsync(browser, SignInAgainTo(mfa)));
+
+        Assert.True(Query(back).ContainsKey("code"));
+        Assert.Equal("access_denied", Query(stillNoMfa)["error"]);
+    }
+
+    [Fact]
+    public async Task The_second_sign_in_step_keeps_the_proof_however_long_it_takes()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var files = new FakeAuthenticatorFiles();
+        var key = new FixedAuthenticatorKey(6);
+        await using var portal = await StartAsync(
+            time,
+            brokerServices: services =>
+            {
+                services.AddSingleton<IAuthenticatorStore>(files);
+                services.AddSingleton<IAuthenticatorKey>(key);
+            },
+            extraPolicy: new Dictionary<string, string?> { ["Authenticator:Enabled"] = "true", ["Authenticator:SignIn"] = "Optional" });
+        using var browser = await SignedInAsync(portal);
+        var secret = Authenticators.NewSecret();
+        var sid = FakeDirectory.Josh.Sid;
+        files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(secret, time.GetUtcNow(), [], OtpFormat.Ship), sid, key.Value.Span);
+
+        using var first = await GetAsync(browser, Authorize("&max_age=0&acr_values=mfa"));
+        var returnUrl = SignInAgainTo(first);
+        using var password = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, returnUrl);
+        var page = await browser.GetStringAsync(password.Headers.Location, Ct);
+        time.Advance(TimeSpan.FromMinutes(2));
+        using var content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(page),
+            ["code"] = Totp.Compute(secret, Totp.StepAt(time.GetUtcNow())),
+        });
+        using var verified = await browser.PostAsync(new Uri("/auth/signin/code", UriKind.Relative), content, Ct);
+        var finished = time.GetUtcNow().ToUnixTimeSeconds();
+        time.Advance(TimeSpan.FromSeconds(5));
+        using var back = await GetAsync(browser, verified.Headers.Location!.OriginalString);
+        using var app = portal.Factory.CreateClient();
+        using var token = await TokenAsync(app, Query(back)["code"], _verifier);
+
+        // The app checks now - auth_time against max_age, so auth_time is when the code finished the sign-in.
+        var idToken = JsonNode.Parse(await token.Content.ReadAsStringAsync(Ct))!["id_token"]!.GetValue<string>();
+        Assert.Equal(finished, JsonNode.Parse(Base64Url.DecodeFromChars(idToken.Split('.')[1]))!["auth_time"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public async Task A_sign_in_proof_from_before_the_portal_restarted_proves_nothing()
+    {
+        await using var portal = await StartAsync();
+        // The same keys and clock with nothing remembered, as after a restart.
+        var before = ActivatorUtilities.CreateInstance<OidcReauthentication>(portal.Factory.Services);
+        var after = ActivatorUtilities.CreateInstance<OidcReauthentication>(portal.Factory.Services);
+        var demand = before.Ask("request");
+        var user = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ShipClaims.SignedInFor, OidcReauthentication.DemandIn($"{OidcEndpoints.AuthorizePath}?{OidcReauthentication.Parameter}={demand}")!)]));
+
+        Assert.NotNull(before.Check(user, demand, "request"));
+        Assert.Null(after.Check(user, demand, "request"));
+    }
+
+    [Theory]
+    [InlineData("consent", "consent_required")]
+    [InlineData("select_account", "account_selection_required")]
+    [InlineData("login consent", "consent_required")]
+    public async Task A_prompt_ship_cant_show_is_refused(string prompt, string error)
+    {
+        await using var portal = await StartAsync();
+        using var browser = await SignedInAsync(portal);
+
+        using var response = await GetAsync(browser, Authorize($"&prompt={Uri.EscapeDataString(prompt)}"));
+
+        Assert.Equal((error, "state-1"), (Query(response)["error"], Query(response)["state"]));
+        Assert.False(Query(response).ContainsKey("code"));
+    }
+
+    [Fact]
+    public async Task Sign_in_is_off_unless_the_broker_and_public_url_agree_on_the_issuer()
+    {
+        await using var portal = await StartAsync(brokerIssuer: "https://other.example.test");
+        using var browser = await SignedInAsync(portal);
+        using var app = portal.Factory.CreateClient();
+
+        using var authorize = await GetAsync(browser, Authorize());
+        using var token = await TokenAsync(app, "not-a-code", _verifier);
+
+        Assert.Equal((HttpStatusCode.NotFound, HttpStatusCode.NotFound), (authorize.StatusCode, token.StatusCode));
+        Assert.Null(authorize.Headers.Location);
+    }
+
+    // A form sent without Content-Length, as chunked HTTP/1.1 and streamed HTTP/2 bodies are.
+    internal sealed class UnsizedForm : HttpContent
+    {
+        private readonly byte[] _body;
+
+        public UnsizedForm(IEnumerable<KeyValuePair<string, string>> fields)
+        {
+            _body = Encoding.ASCII.GetBytes(string.Join('&', fields.Select(field => $"{Uri.EscapeDataString(field.Key)}={Uri.EscapeDataString(field.Value)}")));
+            Headers.ContentType = new MediaTypeHeaderValue("application/x-www-form-urlencoded");
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => stream.WriteAsync(_body).AsTask();
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    [Fact]
+    public async Task Forms_without_a_length_are_read_up_to_32_KiB()
+    {
+        await using var portal = await StartAsync();
+        using var browser = await SignedInAsync(portal);
+        using var app = portal.Factory.CreateClient();
+        var request = QueryHelpers.ParseQuery(Authorize()[OidcEndpoints.AuthorizePath.Length..])
+            .ToDictionary(pair => pair.Key, pair => pair.Value.ToString());
+
+        using var authorizeForm = new UnsizedForm(request);
+        using var authorize = await browser.PostAsync(new Uri(OidcEndpoints.AuthorizePath, UriKind.Relative), authorizeForm, Ct);
+        var fields = new Dictionary<string, string>
+        {
+            ["grant_type"] = "authorization_code", ["code"] = Query(authorize)["code"], ["redirect_uri"] = Callback,
+            ["code_verifier"] = _verifier, ["client_id"] = "homeport", ["client_secret"] = Secret,
+        };
+        using var tooLargeForm = new UnsizedForm(fields.Append(new("padding", new string('x', 32 * 1024))));
+        using var tooLarge = await app.PostAsync(new Uri(OidcEndpoints.TokenPath, UriKind.Relative), tooLargeForm, Ct);
+        using var tokenForm = new UnsizedForm(fields);
+        using var token = await app.PostAsync(new Uri(OidcEndpoints.TokenPath, UriKind.Relative), tokenForm, Ct);
+        request["padding"] = new string('x', 32 * 1024);
+        using var tooLargeAuthorizeForm = new UnsizedForm(request);
+        using var tooLargeAuthorize = await browser.PostAsync(new Uri(OidcEndpoints.AuthorizePath, UriKind.Relative), tooLargeAuthorizeForm, Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, tooLarge.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, token.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, tooLargeAuthorize.StatusCode);
     }
 }
