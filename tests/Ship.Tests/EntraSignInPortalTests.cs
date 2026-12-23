@@ -368,6 +368,70 @@ public sealed class EntraSignInPortalTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_silent_sign_in_never_replaces_an_account_signed_in_by_hand_meanwhile(bool atTheCode)
+    {
+        var policy = Silent();
+        var files = new FakeAuthenticatorFiles();
+        var key = new FixedAuthenticatorKey(6);
+        var secret = Authenticators.NewSecret();
+        if (atTheCode)
+        {
+            var sid = FakeDirectory.Josh.Sid;
+            policy["Authenticator:Enabled"] = "true";
+            files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(secret, DateTimeOffset.UtcNow, [], OtpFormat.Ship), sid, key.Value.Span);
+        }
+
+        await using var portal = await StartAsync(policy, withCertificate: true, [], services =>
+        {
+            services.AddSingleton<IAuthenticatorStore>(files);
+            services.AddSingleton<IAuthenticatorKey>(key);
+        });
+        portal.Directory.Add("1502", "alex.admin", "alex@personal.example");
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+        using var signIn = await LoadAsync(browser, "/signin?returnUrl=%2Fme");
+        var authorize = await AuthorizeUrlAsync(signIn);
+        var callbackUrl = $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}";
+        async Task SignInByHandAsync() => (await PortalWithBroker.PostSignInAsync(browser, "alex.admin", FakeDirectory.Password)).Dispose();
+        HttpResponseMessage last;
+        if (atTheCode)
+        {
+            using var callback = await LoadAsync(browser, callbackUrl, site: "cross-site");
+            var pending = callback.Headers.GetValues("Set-Cookie").Single(cookie => cookie.StartsWith("ship.signin2=", StringComparison.Ordinal)).Split(';')[0];
+            await SignInByHandAsync();
+            // As when the two answers cross: the browser still holds the silent sign-in's second step.
+            using var page = new HttpRequestMessage(HttpMethod.Get, new Uri("/signin/code", UriKind.Relative));
+            page.Headers.Add("Cookie", pending);
+            using var codePage = await browser.SendAsync(page, ct);
+            using var post = new HttpRequestMessage(HttpMethod.Post, new Uri("/auth/signin/code", UriKind.Relative))
+            {
+                Content = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(await BodyAsync(codePage)),
+                    ["code"] = Totp.Compute(secret, Totp.StepAt(DateTimeOffset.UtcNow)),
+                }),
+            };
+            post.Headers.Add("Cookie", pending);
+            last = await browser.SendAsync(post, ct);
+        }
+        else
+        {
+            await SignInByHandAsync();
+            last = await LoadAsync(browser, callbackUrl, site: "cross-site");
+        }
+
+        using (last)
+        {
+            Assert.Equal("/me", last.Headers.Location?.OriginalString);
+            Assert.DoesNotContain(last.Headers.TryGetValues("Set-Cookie", out var set) ? set : [], cookie => cookie.StartsWith("ship.session=", StringComparison.Ordinal));
+        }
+
+        Assert.Contains("alex.admin", await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct), StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("/dock/surface/account-security#authenticator", "/dock/surface/account-security?auto=off#authenticator")]
     [InlineData("/signin?returnUrl=%2Fme", "/signin?returnUrl=%2Fme&auto=off")]
     public void The_mark_against_signing_in_by_itself_goes_before_a_fragment(string url, string marked) =>

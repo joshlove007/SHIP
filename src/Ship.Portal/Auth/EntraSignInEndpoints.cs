@@ -190,6 +190,12 @@ internal static partial class EntraSignInEndpoints
         context.Response.Cookies.Delete(cookieName, FlowCookieOptions(context));
         if (flow.Fallback is { } fallback)
         {
+            // Signed in by a click (in another tab) since this attempt started: that account stays, and this only goes on.
+            if (context.User.Identity?.IsAuthenticated == true)
+            {
+                return await QuietlyAsync(context, Results.LocalRedirect(flow.ReturnUrl), fallback);
+            }
+
             context.Items[SilentSignInMark.SilentItem] = true;
             // Signed out in another tab since this attempt started: it goes no further.
             var result = SilentSignInMark.IsSignedOut(context)

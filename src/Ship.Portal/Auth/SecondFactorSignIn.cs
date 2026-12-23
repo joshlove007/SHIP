@@ -173,6 +173,13 @@ internal static class SecondFactorSignIn
                 Embedding.DockRoutes.SafeSurfaceReturn(returnUrl) ?? "/"));
         }
 
+        // Signed in by a click since this sign-in, made without one, started: that account stays.
+        if (pending.Silent && context.User.Identity?.IsAuthenticated == true)
+        {
+            context.Response.Cookies.Delete(PendingCookie, CookieOptions(context));
+            return Results.LocalRedirect(pending.ReturnUrl);
+        }
+
         // Checked before the broker sees the code: a sign-in that started before the account's sessions were ended (a password
         // reset, "Wasn't me") mustn't finish, and mustn't set up an authenticator on the account either. One from before this
         // check existed names no account and is treated the same. So is one made without a click, once signed out here.

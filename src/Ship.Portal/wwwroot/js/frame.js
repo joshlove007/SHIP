@@ -336,6 +336,15 @@
     return !!element && element.dataset.shipSignedIn === 'true';
   };
 
+  // Goes where a silent sign-in leads. When that's this page again, a reload keeps its #fragment.
+  const goSignedIn = (target) => {
+    if (target.split('#')[0] === `${location.pathname}${location.search}`) {
+      location.reload();
+    } else {
+      location.replace(target);
+    }
+  };
+
   // Tells SHIP's other frames that there's a session now.
   const announceSignedIn = () => {
     silentDone = true;
@@ -383,8 +392,8 @@
         return;
       }
 
-      const target = next ? localPath(next) : null;
-      const secondStep = !!target && under(target.split('?')[0], '/signin');
+      const target = next ? localPath(next, true) : null;
+      const secondStep = !!target && under(target.split(/[?#]/)[0], '/signin');
       // A second step takes a code, which only a frame in a host allowed the password pages may ask for.
       if (!target || (secondStep && !accountOrigins.includes(knownHost()))) {
         return;
@@ -397,7 +406,7 @@
         announceSignedIn();
       }
 
-      location.replace(target);
+      goSignedIn(target);
     };
     frame.src = path;
     document.body.append(frame);
@@ -778,7 +787,7 @@
         const offer = root.dataset.shipSilent;
         const target = offer ? localPath(new URL(offer, location.origin).searchParams.get('returnUrl'), true) : null;
         if (target) {
-          location.replace(target);
+          goSignedIn(target);
         } else if (root.dataset.shipSurface) {
           location.reload();
         }

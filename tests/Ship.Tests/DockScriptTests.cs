@@ -163,6 +163,16 @@ public class DockScriptTests
             answer(other, '/me');
             assert.strictEqual(other.location.replaced, '/me');
 
+            const fragment = silent();
+            answer(fragment, '/me#sessions');
+            assert.strictEqual(fragment.location.replaced, '/me#sessions');
+
+            // Back to the surface itself, at a card: a reload keeps the fragment, where going to the address would drop it.
+            const card = silent({ hash: '#authenticator' });
+            answer(card, '/dock/surface/account-profile');
+            assert.strictEqual(card.location.reloaded, 1);
+            assert.strictEqual(card.location.replaced, undefined);
+
             assert.strictEqual(silent({ keepsCookies: false }).document.body.children.length, 0, 'a portal on another site keeps cookies out');
             assert.strictEqual(silent({ session: { 'ship-silent-started': '0' } }).document.body.children.length, 1);
             now = 100000;
@@ -201,7 +211,7 @@ public class DockScriptTests
             const step = { 'ship-silent-step': String(now) };
             const code = page({ session: step, pathname: '/signin/code' });
             assert.deepStrictEqual(heard, [], 'still none on the code page');
-            const waiting = page({ dataset: offer, session: { 'ship-silent-started': String(now) } });
+            const waiting = page({ pathname: '/signin', dataset: offer, session: { 'ship-silent-started': String(now) } });
             assert.strictEqual(waiting.document.body.children.length, 0);
             page({ session: step, bar: { shipSignedIn: 'true' } });
             assert.deepStrictEqual(heard, ['silent-done']);
