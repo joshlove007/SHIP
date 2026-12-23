@@ -413,7 +413,7 @@ else
 
     private async Task ActAsync()
     {
-        if (Busy || Result is not { } result || _selected.Count == 0 || !await EnsureRecentSignInAsync(required: true))
+        if (Busy || Result is not { } result || _selected.Count == 0 || await RefuseInFrameAsync() || !await EnsureRecentSignInAsync(required: true))
         {
             return;
         }

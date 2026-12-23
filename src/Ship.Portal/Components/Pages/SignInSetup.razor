@@ -23,13 +23,17 @@
 
         <form method="post" action="@SecondFactorSignIn.PostPath" class="ship-auth-form">
             <AntiforgeryToken />
+            @if (SecondFactorSignIn.ProtectFrameHost(HttpContext) is { } frameHost)
+            {
+                <input type="hidden" name="@SecondFactorSignIn.FrameHostField" value="@frameHost" />
+            }
 
             <label for="code">Code from the app</label>
             <input id="code" name="code" class="ship-auth-code" autocomplete="one-time-code" inputmode="numeric" autocapitalize="none" spellcheck="false" maxlength="16"
                    aria-describedby="code-help" required />
             <p id="code-help" class="ship-auth-hint">Enter the 6-digit code the app now shows for @Branding.Current.SiteName, to check it's set up right.</p>
 
-            <button type="submit">Finish setting up</button>
+            <button type="submit" data-guard="authenticator" data-guard-proof>Finish setting up</button>
         </form>
     }
 </AuthShell>

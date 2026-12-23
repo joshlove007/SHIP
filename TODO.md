@@ -305,6 +305,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Settings: policy.json write keeps its ACL, file watcher, pickers, SMTP password file with endpoint binding
 - [ ] People search as the user; Entra sign-in end to end with the real tenant (the form post's page going on to
       Microsoft, from a framed sign-in's popup too, and `__Host-` cookies behind the proxy)
+- [ ] Docked in HomePort: SHIP's buttons, links and focus rings take HomePort's accent in light and dark mode; with
+      HomePort's "which account" choice on, signed in to HomePort and SHIP as different people shows Switch account
 - [ ] One-paste installer, upgrade, uninstall from a real release
 - [ ] Install it for me: HTTPS listener with an enterprise CA certificate, with a self-signed one (confirm the thumbprint),
       HTTP with encryption, a wrong password, NTLM blocked; from the Linux container (managed NTLM)

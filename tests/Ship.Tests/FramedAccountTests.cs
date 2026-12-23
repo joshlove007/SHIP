@@ -439,6 +439,75 @@ public class FramedAccountTests
     }
 
     [Fact]
+    public void Guarded_buttons_keep_no_filter_opacity_transform_or_blend_inside_a_frame()
+    {
+        // IntersectionObserver v2 reports a button with any of these as not visible, so the click guard would never let it through.
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(directory!.FullName, "Ship.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        var css = System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(Path.Combine(directory.FullName, "src", "Ship.Portal", "wwwroot", "app.css")), @"/\*.*?\*/", " ", System.Text.RegularExpressions.RegexOptions.Singleline);
+        var rules = System.Text.RegularExpressions.Regex.Matches(css, @"(?<selector>[^{}]+)\{(?<body>[^{}]*)\}")
+            .Select(match => (Selectors: match.Groups["selector"].Value.Split(',').Select(selector => System.Text.RegularExpressions.Regex.Replace(selector, @"\s+", " ").Trim()).ToList(),
+                Body: match.Groups["body"].Value))
+            .ToList();
+        const string Guarded = "html[data-ship-embed=\"framed\"] [data-guard]";
+        var reset = Assert.Single(rules, rule => rule.Selectors.Contains(Guarded + ":hover"));
+        foreach (var state in new[] { "", ":hover", ":focus", ":focus-visible", ":active" })
+        {
+            Assert.Contains(Guarded + state, reset.Selectors);
+        }
+
+        Assert.Contains("filter: none !important", reset.Body, StringComparison.Ordinal);
+        Assert.Contains("transform: none !important", reset.Body, StringComparison.Ordinal);
+        Assert.Contains("mix-blend-mode: normal !important", reset.Body, StringComparison.Ordinal);
+        Assert.Contains(rules, rule => rule.Selectors.Contains(Guarded + ":not(:disabled)") && rule.Body.Contains("opacity: 1 !important", StringComparison.Ordinal));
+        // Hover feedback in a frame comes from a shade, never one of the effects above.
+        Assert.All(rules.Where(rule => rule.Selectors.Any(selector => selector.StartsWith("html[data-ship-embed=\"framed\"]", StringComparison.Ordinal) && selector.Contains("[data-guard]", StringComparison.Ordinal)) && rule != reset),
+            rule => Assert.DoesNotMatch(@"(^|[;\s])(filter|transform|mix-blend-mode)\s*:(?!\s*(none|normal)\b)|opacity\s*:(?!\s*1\b)", rule.Body));
+    }
+    [Fact]
+    public async Task The_authenticator_setup_form_carries_the_host_its_page_was_checked_against_into_the_audit()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(Policy));
+        using var scope = portal.Factory.Services.CreateScope();
+        var collector = new Microsoft.Extensions.Logging.Testing.FakeLogCollector();
+        var auditor = new FramedAuditor(scope.ServiceProvider.GetRequiredService<FrameHost>(), new Microsoft.Extensions.Logging.Testing.FakeLogger<FramedAuditor>(collector));
+        Microsoft.AspNetCore.Http.HttpContext Request(string dest, FrameDecision? decision = null)
+        {
+            var context = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            context.Request.Headers["Sec-Fetch-Dest"] = dest;
+            if (decision is not null)
+            {
+                context.Items[typeof(FrameDecision)] = decision;
+            }
+
+            return context;
+        }
+
+        var field = Ship.Portal.Auth.SecondFactorSignIn.ProtectFrameHost(Request("iframe", new FrameDecision("frame-ancestors " + Account, AccountAllowed: true, HostOrigin: Account, Hinted: true)));
+        var unnamed = Ship.Portal.Auth.SecondFactorSignIn.ProtectFrameHost(Request("iframe", new FrameDecision("frame-ancestors " + Account + " " + Console)));
+        var topLevel = Ship.Portal.Auth.SecondFactorSignIn.ProtectFrameHost(Request("document", new FrameDecision("frame-ancestors 'none'", HostOrigin: Account)));
+        var post = Request("iframe");
+        var host = Ship.Portal.Auth.SecondFactorSignIn.FrameHostOf(post, field);
+        auditor.Record(post, host, "ann.example", "set up an authenticator app while signing in");
+        auditor.Record(post, Ship.Portal.Auth.SecondFactorSignIn.FrameHostOf(post, Account), "cy.example", "set up an authenticator app while signing in");
+        auditor.Record(Request("document"), host, "bob.example", "set up an authenticator app while signing in");
+
+        Assert.NotNull(field);
+        Assert.DoesNotContain(Account, field, StringComparison.Ordinal);
+        Assert.Null(unnamed);
+        Assert.Null(topLevel);
+        Assert.Equal(Account, host);
+        var entries = collector.GetSnapshot().Where(record => record.Id.Id == 8028).Select(record => record.Message).ToList();
+        Assert.Equal(2, entries.Count);
+        Assert.Contains($"ann.example made a sensitive change inside a home portal's frame: set up an authenticator app while signing in, in {Account}.", entries[0], StringComparison.Ordinal);
+        Assert.Contains("cy.example", entries[1], StringComparison.Ordinal);
+        Assert.Contains("a home portal not known yet", entries[1], StringComparison.Ordinal);
+    }
+    [Fact]
     public async Task Unpairing_says_what_it_removed_so_the_audit_follows_the_real_change()
     {
         var file = new InMemoryPolicyFile(Policy);
@@ -527,6 +596,74 @@ public class FramedAccountTests
     }
 
     [Fact]
+    public async Task Delete_rename_restore_and_bulk_changes_open_in_SHIPs_own_window_even_for_a_host_allowed_everything()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(Policy));
+        await portal.Factory.Services.GetRequiredService<DockHosts>().RefreshNowAsync();
+        await using var scope = portal.Factory.Services.CreateAsyncScope();
+        ((Microsoft.AspNetCore.Components.Routing.IHostEnvironmentNavigationManager)scope.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>())
+            .Initialize("http://localhost/", "http://localhost/admin/users");
+        var host = scope.ServiceProvider.GetRequiredService<FrameHost>();
+        Assert.True(host.Welcomed(Both));
+        var framed = new EmbedStart(true, ConsoleAllowed: true, AccountAllowed: true, AccountConsoleAllowed: true);
+        await using var renderer = new Microsoft.AspNetCore.Components.Web.HtmlRenderer(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<Microsoft.Extensions.Logging.ILoggerFactory>());
+
+        async Task<(Task<bool> Refused, string Html)> AskAsync(EmbedStart? embed, bool passwordForOthers) => await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var parameters = Microsoft.AspNetCore.Components.ParameterView.FromDictionary(new Dictionary<string, object?>
+            {
+                [nameof(RefusingHost.Embed)] = embed,
+                [nameof(RefusingHost.Host)] = host,
+                [nameof(RefusingHost.PasswordForOthers)] = passwordForOthers,
+            });
+            var rendered = await renderer.RenderComponentAsync<RefusingHost>(parameters);
+            return (RefusingHost.Last!, System.Net.WebUtility.HtmlDecode(rendered.ToHtmlString()));
+        });
+
+        var (ownWindow, html) = await AskAsync(framed, passwordForOthers: false);
+        var (password, _) = await AskAsync(framed, passwordForOthers: true);
+        var (topLevel, _) = await AskAsync(new EmbedStart(false), passwordForOthers: false);
+
+        Assert.Contains("this only works in SHIP's own window", html, StringComparison.Ordinal);
+        Assert.False(ownWindow.IsCompleted, "the action waits for the dialog and then stops");
+        Assert.False(await password, "another person's password stays in the frame of a host allowed both");
+        Assert.False(await topLevel);
+    }
+
+    /// <summary>Asks OwnWindowDialog.RefuseInFrameAsync, as the admin pages do before deleting, renaming, restoring or a bulk change.</summary>
+    private sealed class RefusingHost : Microsoft.AspNetCore.Components.ComponentBase
+    {
+        public static Task<bool>? Last { get; private set; }
+
+        [Microsoft.AspNetCore.Components.Inject]
+        private MudBlazor.IDialogService Dialogs { get; set; } = default!;
+
+        [Microsoft.AspNetCore.Components.Inject]
+        private Microsoft.AspNetCore.Components.NavigationManager Navigation { get; set; } = default!;
+
+        [Microsoft.AspNetCore.Components.Parameter]
+        public EmbedStart? Embed { get; set; }
+
+        [Microsoft.AspNetCore.Components.Parameter]
+        public FrameHost? Host { get; set; }
+
+        [Microsoft.AspNetCore.Components.Parameter]
+        public bool PasswordForOthers { get; set; }
+
+        protected override async Task OnInitializedAsync()
+        {
+            // Once the provider below has rendered and listens for dialogs.
+            await Task.Yield();
+            Last = OwnWindowDialog.RefuseInFrameAsync(Embed, Dialogs, Navigation, Host, PasswordForOthers);
+        }
+
+        protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder)
+        {
+            builder.OpenComponent<MudBlazor.MudDialogProvider>(0);
+            builder.CloseComponent();
+        }
+    }
+    [Fact]
     public async Task Pages_already_open_lose_what_a_host_was_allowed_once_the_pairing_changes()
     {
         var file = new InMemoryPolicyFile(Policy);
@@ -552,6 +689,26 @@ public class FramedAccountTests
         Assert.Equal("Password", MainLayout.FramedViewOf("/password", MainLayout.Still(shared, ancestors, null)).ToString());
         Assert.Equal("Shown", MainLayout.FramedViewOf("/password", MainLayout.Still(shared, ancestors, Account)).ToString());
         Assert.Equal("Shown", MainLayout.FramedViewOf(UserPath, MainLayout.Still(shared, ancestors, null)).ToString());
+    }
+
+    [Fact]
+    public async Task A_framed_page_carries_the_sessions_objectGUID_and_a_ready_switch_account_only_when_the_ticket_has_one()
+    {
+        await using var portal = await StartAsync();
+        using var older = await DockPortalTests.SignInAsync(portal);
+        portal.Directory.Replace(Ship.Tests.Broker.FakeDirectory.Josh with { ObjectGuid = Guid.Parse("6F1C2A3B-4D5E-4F60-8A9B-0C1D2E3F4A5B") });
+        using var browser = await DockPortalTests.SignInAsync(portal);
+
+        using var framed = await FramedAsync(browser, "/me");
+        using var olderFramed = await FramedAsync(older, "/me");
+        var page = WebUtility.HtmlDecode(await framed.Content.ReadAsStringAsync(Ct));
+        var olderPage = WebUtility.HtmlDecode(await olderFramed.Content.ReadAsStringAsync(Ct));
+
+        Assert.Contains("data-ship-person=\"6f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b\"", page, StringComparison.Ordinal);
+        // Hidden until dock-ship.js finds the host's person is someone else.
+        Assert.Matches("<section class=\"ship-other-person\"[\\s\\S]*You're signed in to SHIP as Josh Lovelace[\\s\\S]*action=\"/auth/signout\"[\\s\\S]*Switch account", page);
+        Assert.DoesNotContain("data-ship-person", olderPage, StringComparison.Ordinal);
+        Assert.DoesNotContain("ship-other-person", olderPage, StringComparison.Ordinal);
     }
 
     private static async Task WaitForAsync(Func<Task<bool>> done)

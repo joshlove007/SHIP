@@ -89,6 +89,10 @@
     <MudMainContent>
         <main id="main" tabindex="-1">
             <MudContainer MaxWidth="MaxWidth.Large" Class="py-8 ship-main-container">
+                @if (Framed)
+                {
+                    <FramedOtherPerson />
+                }
                 @switch (FramedView)
                 {
                     case FramedPage.TopLevelOnly:

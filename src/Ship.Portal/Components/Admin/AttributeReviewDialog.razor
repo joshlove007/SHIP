@@ -36,7 +36,7 @@
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()">Back</MudButton>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => Dialog.Close(DialogResult.Ok(true))">
+        <MudButton data-guard="admin" Variant="Variant.Filled" Color="Color.Primary" OnClick="() => Dialog.Close(DialogResult.Ok(true))">
             @(Drafts.Count == 1 ? "Apply the change" : $"Apply {Drafts.Count} changes")
         </MudButton>
     </DialogActions>
