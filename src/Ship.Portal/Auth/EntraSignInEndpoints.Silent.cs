@@ -126,9 +126,11 @@ internal static partial class EntraSignInEndpoints
     /// </summary>
     internal static async Task<bool> TrySilentFirstAsync(HttpContext context, string page)
     {
-        // First, since it's what notices a session someone ended and marks the browser signed out.
-        if ((await context.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme)).Succeeded ||
-            SilentSignInMark.Blocks(context) || context.Request.Headers.ContainsKey("Sec-Purpose"))
+        // A prefetch mustn't touch the session. Then authenticate first, since it's what notices a session someone ended and
+        // marks the browser signed out. A very long address wouldn't fit in the flow's cookie.
+        if (context.Request.Headers.ContainsKey("Sec-Purpose") || page.Length > 1024 ||
+            (await context.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme)).Succeeded ||
+            SilentSignInMark.Blocks(context))
         {
             return false;
         }
