@@ -2779,7 +2779,9 @@ It isn't done for:
 - the same page asked for again within 15 seconds (the `ship-opened-inside` cookie), so the two can't loop;
 - after `?standalone=1`, for the rest of the browser session (the `ship-standalone` cookie; `?standalone=0` ends it).
 
-Each change to it is recorded with events 8031 and 8032 (besides 8001). these always open in SHIP's own window: every page that takes a password, resetting someone
+Each change to it is recorded with events 8031 and 8032 (besides 8001).
+
+Without `AccountPages`, these always open in SHIP's own window: every page that takes a password, resetting someone
 else's password, creating or copying users, kids' accounts and Settings. With it, they show inside that host (and only
 that host: each page's CSP lists only the hosts allowed it), with these on top of SHIP's usual checks:
 

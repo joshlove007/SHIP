@@ -356,6 +356,8 @@ public class OpenInPortalTests
         Assert.Contains("?standalone=1", page, StringComparison.Ordinal);
         Assert.Matches("id=\"ship-open-inside\" name=\"openInside\"\\s*/?>", page);
         Assert.Matches("name=\"tab\" value=\"/tab/SHIP\"", page);
+        // A tab the browser would refuse mustn't stop the admin declining.
+        Assert.Matches("value=\"deny\"[^>]*formnovalidate", page);
         Assert.StartsWith(DockRoutes.PairingPath, bad.Headers.Location?.OriginalString, StringComparison.Ordinal);
         Assert.DoesNotContain("HomePort", afterBad, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.SeeOther, good.StatusCode);
