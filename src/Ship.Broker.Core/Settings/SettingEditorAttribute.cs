@@ -26,6 +26,9 @@ public enum SettingEditor
 
     /// <summary>Shown but never edited in the form: something an action sets (for example an app's client secret hash).</summary>
     ReadOnly,
+
+    /// <summary>Text compared exactly, case included (for example redirect URIs): a list may hold two that differ only in case.</summary>
+    ExactText,
 }
 
 /// <summary>Picks a specific editor for a policy property in the Settings area.</summary>

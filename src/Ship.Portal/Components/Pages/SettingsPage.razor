@@ -15,6 +15,11 @@
 @inject IEnumerable<ISettingsPanel> Panels
 @inject Ship.Portal.DirectLdap.LdapModeStore LdapMode
 @inject ClientAddress Address
+@inject DockHosts DockHosts
+@inject ILogger<DockPairing> DockLogger
+@inject FramedAuditor FramedAudit
+@inject FramedStepUp StepUp
+@inject FrameHost FrameHost
 
 <ShipPageTitle Text="@(CurrentTitle is { } title ? $"{title} · Settings" : "Settings")" />
 
@@ -163,7 +168,7 @@
                                 So they can't be changed here, and nothing in policy.json is touched. Fix policy.json on the domain
                                 controller by hand (the fix applies as soon as the file is saved), or reset this section to its defaults.
                             </MudText>
-                            <MudButton Variant="Variant.Outlined" Color="Color.Error" Class="mt-3" StartIcon="@Icons.Material.Outlined.RestartAlt"
+                            <MudButton data-guard="settings" Variant="Variant.Outlined" Color="Color.Error" Class="mt-3" StartIcon="@Icons.Material.Outlined.RestartAlt"
                                        OnClick="ResetAsync" Disabled="@(_saving || View.Problem is not null)">
                                 @(_saving ? "Resetting…" : "Reset this section to defaults")
                             </MudButton>
@@ -217,7 +222,7 @@
                                     <MudText>You have unsaved changes.</MudText>
                                     <div class="ship-form-actions mt-0">
                                         <MudButton Variant="Variant.Text" OnClick="Discard" Disabled="_saving">Discard</MudButton>
-                                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving">
+                                        <MudButton data-guard="settings" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving">
                                             @(_saving ? "Saving…" : "Save changes")
                                         </MudButton>
                                     </div>
@@ -295,6 +300,9 @@
 
     [CascadingParameter]
     private HttpContext? HttpContext { get; set; }
+
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
 
     // Read once while prerendering and handed to the interactive session, so the broker is asked once per visit.
     [PersistentState]
@@ -716,7 +724,8 @@
         var dialog = await Dialogs.ShowAsync<ChangesDialog>($"Save changes to {details.Title}?",
             new DialogParameters<ChangesDialog> { { x => x.Changes, changes } },
             new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
-        if (await dialog.Result is not { Canceled: false })
+        // Inside a home portal's frame, a code from the admin's authenticator app too (as for the admin console's changes).
+        if (await dialog.Result is not { Canceled: false } || !await StepUp.ConfirmAsync(_user, Embed, Dialogs) || !FramedWriteAllowed())
         {
             return;
         }
@@ -734,6 +743,16 @@
         {
             var secrets = _state.Secrets.Select(entry => new SettingSecretChange(entry.Key, entry.Value)).ToList();
             var result = await SettingsApi.UpdateAsync(_user, details.Key, details.Version, JsonSerializer.SerializeToElement(_draft), secrets, CancellationToken.None);
+            // Saved is saved, even when the admin has moved on meanwhile: recorded, and the framing follows at once.
+            if (result.Value is { Saved: true, Section: { } written })
+            {
+                FramedAudit.Record(Embed, _user, $"saved the {details.Title} settings");
+                if (string.Equals(details.Key, DockPairing.Section, StringComparison.Ordinal))
+                {
+                    await RecordDockChangesAsync(details, written);
+                }
+            }
+
             if (IsStale(generation, details.Key))
             {
                 // The page shows another section now; its own load shows what was saved here.
@@ -787,6 +806,39 @@
         }
     }
 
+    // Inside a home portal's frame, Settings change only while the host that welcomed the page may still show them (it may
+    // have lost that while a dialog was open; the page itself is hidden then, but the dialog isn't).
+    private bool FramedWriteAllowed()
+    {
+        if (Embed?.Framed != true || FrameHost.AccountConsole)
+        {
+            return true;
+        }
+
+        Snackbar.Add("This portal can't change settings any more. Open SHIP in its own window.", Severity.Warning);
+        return false;
+    }
+
+    // Which paired portals may show the account and password pages is recorded on its own (besides event 8001), and the
+    // framing follows at once rather than with the next read of the list.
+    private async Task RecordDockChangesAsync(SettingsSection before, SettingsSection after)
+    {
+        var admin = _user.Identity?.Name ?? "someone";
+        foreach (var (origin, allowed) in DockPairing.AccountPagesChanges(before, after))
+        {
+            if (allowed)
+            {
+                DockEndpoints.LogAccountPagesAllowed(DockLogger, admin, origin);
+            }
+            else
+            {
+                DockEndpoints.LogAccountPagesStopped(DockLogger, admin, origin);
+            }
+        }
+
+        await DockHosts.RefreshNowAsync();
+    }
+
     /// <summary>Removes the open section from policy.json, the way out when what's written there can't be read.</summary>
     private async Task ResetAsync()
     {
@@ -801,10 +853,11 @@
             return;
         }
 
-        if (await Dialogs.ShowMessageBoxAsync(
+        if (!await GuardedConfirmDialog.AskAsync(Dialogs,
                 $"Reset {details.Title} to defaults?",
                 "Everything written for this section in policy.json is removed, so every setting in it goes back to its default right away. Write-only settings such as passwords are kept. This can't be undone.",
-                yesText: "Reset", cancelText: "Cancel") != true)
+                "Reset", "settings") ||
+            !await StepUp.ConfirmAsync(_user, Embed, Dialogs) || !FramedWriteAllowed())
         {
             return;
         }
@@ -820,6 +873,15 @@
         try
         {
             var result = await SettingsApi.ResetAsync(_user, details.Key, details.Version, CancellationToken.None);
+            if (result.Value is { Saved: true, Section: { } reset })
+            {
+                FramedAudit.Record(Embed, _user, $"reset the {details.Title} settings to their defaults");
+                if (string.Equals(details.Key, DockPairing.Section, StringComparison.Ordinal))
+                {
+                    await RecordDockChangesAsync(details, reset);
+                }
+            }
+
             if (IsStale(generation, details.Key))
             {
                 return;

@@ -140,7 +140,7 @@
             <MudButton OnClick="() => Dialog.Cancel()" Disabled="_busy">Cancel</MudButton>
             @if (_preview is { Blocker: null })
             {
-                <MudButton ButtonType="ButtonType.Submit" form="ship-restore-form" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!CanRestore)">
+                <MudButton data-guard="admin" ButtonType="ButtonType.Submit" form="ship-restore-form" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!CanRestore)">
                     @(_busy ? "Restoring…" : "Restore")
                 </MudButton>
             }

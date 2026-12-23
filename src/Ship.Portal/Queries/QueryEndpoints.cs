@@ -6,6 +6,7 @@ using Microsoft.Net.Http.Headers;
 using Ship.Channel;
 using Ship.Portal.Broker;
 using Ship.Portal.Components.Common;
+using Ship.Portal.Hosting;
 
 namespace Ship.Portal.Queries;
 
@@ -26,7 +27,7 @@ internal static class QueryEndpoints
         builder.Services.AddSingleton<QueryExportLinks>();
     }
 
-    public static void MapShipQueries(this WebApplication app) => app.MapGet(ExportPath, ExportAsync).RequireAuthorization();
+    public static void MapShipQueries(this WebApplication app) => app.MapShipDownload(ExportPath, ExportAsync);
 
     /// <summary>
     /// The download link for a built-in or saved query's results. A builder definition gets one from

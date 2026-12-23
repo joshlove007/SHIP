@@ -21,13 +21,17 @@ internal static class HostCookies
     /// <summary>The antiforgery cookie's plain name (ASP.NET Core's default name changes with the app name).</summary>
     public const string Antiforgery = "ship.antiforgery";
 
-    /// <summary>The cookies that get the prefix: the session, the second sign-in step, the Microsoft sign-in flow and antiforgery.</summary>
+    /// <summary>
+    /// The cookies that get the prefix: the session, the second sign-in step, the Microsoft sign-in flow, antiforgery, and the
+    /// host a docked frame says it's in (frame.js sets that one itself, prefixed over https).
+    /// </summary>
     public static IReadOnlyList<string> Protected { get; } =
     [
         Auth.ShipAuthentication.SessionCookie,
         Auth.SecondFactorSignIn.PendingCookie,
         Auth.EntraSignInEndpoints.FlowCookie,
         Antiforgery,
+        Embedding.FrameAncestors.HostHintCookie,
     ];
 
     /// <summary>

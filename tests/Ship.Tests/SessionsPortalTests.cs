@@ -88,6 +88,9 @@ public class SessionsPortalTests
         Assert.Empty(older.Amr);
         Assert.Null(older.ObjectGuid);
         Assert.Null(older.MfaAt);
+        Assert.Equal("6f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b", ShipClaims.DockPersonOf(new ClaimsPrincipal(new ClaimsIdentity(ShipClaims.SignInFactClaims(signIn), "test"))));
+        Assert.Null(ShipClaims.DockPersonOf(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, "t1.x.y")], "test"))));
+        Assert.Null(ShipClaims.DockPersonOf(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.ObjectGuid, Guid.Empty.ToString())], "test"))));
     }
 
     [Fact]

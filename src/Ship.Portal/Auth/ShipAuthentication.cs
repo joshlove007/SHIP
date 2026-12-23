@@ -60,6 +60,13 @@ internal static class ShipClaims
                 : null);
     }
 
+    /// <summary>
+    /// The account's objectGUID as Dock writes a <c>user</c> subject (36 characters, lower case), for comparing with the host's
+    /// person (A18); null for a session from before the ticket carried it.
+    /// </summary>
+    public static string? DockPersonOf(ClaimsPrincipal user) =>
+        SignInFactsOf(user).ObjectGuid is { } guid && guid != Guid.Empty ? guid.ToString("D") : null;
+
     /// <summary>The claims for what <paramref name="signIn"/>'s ticket records about the sign-in (see <see cref="SignInFactsOf"/>).</summary>
     public static IEnumerable<Claim> SignInFactClaims(Channel.SignInResult signIn)
     {
@@ -97,6 +104,9 @@ internal static class ShipAuthentication
 
     /// <summary>The session cookie's name; <c>__Host-ship.session</c> over https (see <see cref="Hosting.HostCookies"/>).</summary>
     public const string SessionCookie = "ship.session";
+
+    /// <summary>A sign-out form's field naming the Dock surface it was on, to go back to (only a surface path counts).</summary>
+    public const string SurfaceReturnField = "surface";
 
     /// <param name="dataPath">The portal's data folder, where the list of signed-in sessions is kept (<see cref="SessionStore"/>).</param>
     public static void AddShipAuthentication(this WebApplicationBuilder builder, string dataPath)
@@ -190,7 +200,10 @@ internal static class ShipAuthentication
             var form = context.Request.HasFormContentType ? await context.Request.ReadFormAsync(context.RequestAborted) : null;
             activity.End(context.User.FindFirstValue(ShipClaims.PortalSession), form?[SignInRedirect.FormField]);
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-            return Results.LocalRedirect(SignInPath);
+            // A Dock surface signs out back to itself, where it offers its own sign-in (in its frame or SHIP's window).
+            return Results.LocalRedirect(Embedding.DockRoutes.SurfaceOf(form?[SurfaceReturnField].ToString()) is { } surface
+                ? Embedding.DockRoutes.SurfacePath(surface)
+                : SignInPath);
         }).DisableAntiforgery();
     }
 

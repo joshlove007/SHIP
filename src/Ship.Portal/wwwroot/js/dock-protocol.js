@@ -1,4 +1,4 @@
-// The Dock protocol's names and limits, wire version 1 (docs/dock/protocol.md), in one place: if a name changes, this file
+// The Dock protocol's names and limits, wire version 1 (OwnWaters-Dock protocol.md), in one place: if a name changes, this file
 // and its C# twin (Ship.Core.Dock.DockProtocol) are all that change. Loaded synchronously in <head> on framed pages, before
 // dock-hint.js.
 window.shipDockProtocol = Object.freeze({
@@ -17,6 +17,9 @@ window.shipDockProtocol = Object.freeze({
     badge: 'dock:badge',
     results: 'dock:results',
     shortcut: 'dock:shortcut',
+    resize: 'dock:resize',
+    open: 'dock:open',
+    context: 'dock:context',
   }),
   capabilities: Object.freeze({
     theme: 'theme',
@@ -25,6 +28,8 @@ window.shipDockProtocol = Object.freeze({
     badge: 'badge',
     search: 'search',
     shortcuts: 'shortcuts',
+    surfaces: 'surfaces',
+    status: 'status',
   }),
   // Which capability a message type needs (hello and welcome need none).
   capabilityOf: Object.freeze({
@@ -36,6 +41,9 @@ window.shipDockProtocol = Object.freeze({
     'dock:search': 'search',
     'dock:results': 'search',
     'dock:shortcut': 'shortcuts',
+    'dock:resize': 'surfaces',
+    'dock:open': 'surfaces',
+    'dock:context': 'surfaces',
   }),
   themes: Object.freeze(['light', 'dark']),
   tones: Object.freeze(['info', 'warning', 'danger']),
@@ -54,9 +62,14 @@ window.shipDockProtocol = Object.freeze({
     results: 20,
     capabilities: 16,
     supportedVersions: 8,
+    resizeHeight: 100000,
   }),
   token: /^[a-z0-9][a-z0-9._-]{0,63}$/,
   requestId: /^[A-Za-z0-9_-]{1,32}$/,
+  // §6: a theme accent, and a `user` subject's objectGUID (lower case, the .NET byte order).
+  accent: /^#[0-9a-f]{6}$/,
+  subjectUser: 'user',
+  objectGuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
   // §6 rates: [count, per milliseconds]. Out: what the host accepts; in: what SHIP accepts.
   rates: Object.freeze({
     outAll: Object.freeze({ perSecond: 20, burst: 40 }),
@@ -66,6 +79,8 @@ window.shipDockProtocol = Object.freeze({
     shortcut: Object.freeze([2, 1000]),
     search: Object.freeze([4, 1000]),
     navigate: Object.freeze([4, 1000]),
+    resize: Object.freeze([10, 1000]),
+    open: Object.freeze([2, 1000]),
   }),
   helloRetriesMs: Object.freeze([0, 500, 1000]),
   noWelcomeMs: 1500,

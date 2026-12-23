@@ -13,13 +13,17 @@
 @inject NavigationManager Navigation
 @inject TimeProvider Time
 @inject IJSRuntime Browser
+@inject FrameHost FrameHost
+@inject FramedStepUp StepUp
+@inject IDialogService Dialogs
 
 @* SHIP's one slim row inside a portal's frame, instead of the top bar: SHIP's sections, search, "Open in a new tab", the
    theme and the account menu. Once a Dock host welcomes the page, frame.js hides it (CSS on html[data-ship-host]) and the
    account essentials move to FramedFooter. Its data attributes are what frame.js and dock-ship.js read: the sections and
-   the current one, where the page is, whether someone is signed in, and the badge. *@
+   the current one, where the page is, whether someone is signed in (and their objectGUID, to notice a host's different
+   person), and the badge. *@
 
-<div class="ship-framed-bar" data-ship-framed-bar data-ship-signed-in="@(_signedIn ? "true" : "false")" data-ship-path="@CurrentPath"
+<div class="ship-framed-bar" data-ship-framed-bar data-ship-signed-in="@(_signedIn ? "true" : "false")" data-ship-person="@_person" data-ship-path="@CurrentPath"
      data-ship-sections="@SectionsJson" data-ship-current="@(_current ?? string.Empty)" data-ship-badge="@BadgeJson"
      data-ship-live="@(RendererInfo.IsInteractive ? "1" : null)">
     <nav class="ship-framed-sections" aria-label="Sections">
@@ -36,10 +40,12 @@
         {
             <CommandPalette />
         }
-        <MudTooltip Text="Open in a new tab" Placement="Placement.Bottom">
-            <MudIconButton Href="@CurrentPath" Target="_blank" Rel="noopener" Icon="@Icons.Material.Outlined.OpenInNew" Color="Color.Inherit" Size="Size.Small"
-                           aria-label="Open in a new tab" />
-        </MudTooltip>
+        <span data-ship-docked-hide>
+            <MudTooltip Text="Open in a new tab" Placement="Placement.Bottom">
+                <MudIconButton Href="@CurrentPath" Target="_blank" Rel="noopener" Icon="@Icons.Material.Outlined.OpenInNew" Color="Color.Inherit" Size="Size.Small"
+                               aria-label="Open in a new tab" />
+            </MudTooltip>
+        </span>
         @if (ShowTheme)
         {
             <span class="ship-framed-theme"><ThemeMenu Choice="@ThemeChoice" OnChoose="OnChooseTheme" ReturnUrl="@CurrentPath" /></span>
@@ -68,6 +74,9 @@
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
     /// <summary>This page's address (path and query).</summary>
     [Parameter, EditorRequired]
     public string CurrentPath { get; set; } = "/";
@@ -84,6 +93,7 @@
 
     private bool _signedIn;
     private string _name = string.Empty;
+    private string? _person;
     private IReadOnlyList<FramedSection> _sections = [];
     private string? _current;
     private FramedBadge? _badge;
@@ -106,6 +116,7 @@
         if (_signedIn)
         {
             _name = ShipClaims.DisplayNameOf(user);
+            _person = ShipClaims.DockPersonOf(user);
             var admin = Admin.GetCapabilitiesAsync(user, CancellationToken.None);
             var helpdesk = Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None);
             var people = People.GetOptionsAsync(user, CancellationToken.None);
@@ -191,7 +202,8 @@
         {
             var console = host.AllowConsole && Ancestors.ConsoleOrigins.Contains(host.Origin, StringComparer.OrdinalIgnoreCase);
             var items = await Palette.FindForHostAsync((await AuthenticationState).User, text, host.DirectorySearch && console, AccessTimeout, SearchBudget);
-            return FramedSearchResult.From(items.Where(item => console || !FramePaths.IsConsole(item.Href)), DockEndpoints.SearchMaxResults);
+            var account = host.AccountPages && Ancestors.AccountOrigins.Contains(host.Origin, StringComparer.OrdinalIgnoreCase);
+            return FramedSearchResult.From(items.Where(item => console || !FramePaths.IsConsole(item.Href)), DockEndpoints.SearchMaxResults, account);
         }
         finally
         {
@@ -200,6 +212,25 @@
                 _searching = false;
             }
         }
+    }
+
+    /// <summary>
+    /// A paired host welcomed this page (frame.js passes the welcome's <c>event.origin</c>, which the browser sets). Only a
+    /// paired host is taken; it names the host in the audit trail and lets pages it may show load here (the CSP still checks).
+    /// </summary>
+    [JSInvokable]
+    public void HostWelcomed(string? hostOrigin) => FrameHost.Welcomed(hostOrigin);
+
+    /// <summary>
+    /// A guarded button was clicked in a browser that can't say whether it was really in sight (no IntersectionObserver v2):
+    /// the click only goes on once the person confirms with a code from their authenticator app, or their current password
+    /// when they have none (click-guard.js). False when they cancel, aren't signed in, or it can't be checked.
+    /// </summary>
+    [JSInvokable]
+    public async Task<bool> StepUpForGuard()
+    {
+        var user = (await AuthenticationState).User;
+        return user.Identity?.IsAuthenticated == true && await StepUp.ConfirmGuardedAsync(user, Embed ?? new EmbedStart(true), Dialogs);
     }
 
     // Calls from the browser can overlap, so the limits are kept under a lock.

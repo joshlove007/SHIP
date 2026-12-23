@@ -49,11 +49,16 @@
   };
 
   // Pages a host may never send the frame to (FramePaths on the server): pages that take a password, pages that only open
-  // top-level, sign-in endpoints and sign-out, pairing, and quick actions (?do=).
+  // top-level or set someone else's password, sign-in endpoints and sign-out, pairing, and quick actions (?do=). A host
+  // allowed the account and password pages may open the change password page (never sign-in, sign-up or a set-password link).
   const PASSWORD_AREAS = ['/signin', '/password', '/forgot', '/register', '/set-password'];
+  const HOST_PASSWORD_AREAS = ['/password'];
   const TOP_LEVEL_AREAS = ['/settings', '/setup', '/secure-account', '/admin/computers/bitlocker', '/connect', '/auth', '/admin/new', '/admin/import', '/admin/family'];
   const under = (path, area) => path === area || path.startsWith(`${area}/`);
-  const refusesNavigation = (path) => {
+  const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []);
+  const accountOrigins = strings(parse(root.dataset.shipAccountOrigins, []));
+  const accountConsoleOrigins = strings(parse(root.dataset.shipAccountConsoleOrigins, []));
+  const refusesNavigation = (path, origin) => {
     const resolved = localPath(path);
     if (!resolved) {
       return true;
@@ -67,7 +72,9 @@
       return true;
     }
 
-    return [...PASSWORD_AREAS, ...TOP_LEVEL_AREAS].some((area) => under(bare, area)) ||
+    const accountPages = typeof origin === 'string' && accountOrigins.includes(origin);
+    const password = PASSWORD_AREAS.some((area) => under(bare, area)) && !(accountPages && HOST_PASSWORD_AREAS.some((area) => under(bare, area)));
+    return password || TOP_LEVEL_AREAS.some((area) => under(bare, area)) ||
       (under(bare, '/admin/objects') && bare.endsWith('/delegate')) ||
       (under(bare, '/admin/users') && bare.endsWith('/copy')) ||
       [...url.searchParams.keys()].some((key) => key.toLowerCase() === 'do');
@@ -154,26 +161,226 @@
     return siteName && text.endsWith(suffix) ? text.slice(0, -suffix.length) : text;
   };
 
-  // A console page this frame wasn't cleared for: reload it when the host is one allowed the console (the browser then
-  // checks the CSP again, so this grants nothing by itself). Firefox doesn't tell a frame who its parent is, so with no
-  // Dock host to say so either, it tries too. Once per page and minute, so it never loops.
-  const checkConsole = () => {
-    const notice = document.querySelector('[data-ship-console-check]');
+  // The host this frame is in, as the browser says it (location.ancestorOrigins) or as a Dock host's welcome proved it
+  // (event.origin); null when neither has (Firefox before the welcome).
+  const knownHost = () => {
     const ancestor = location.ancestorOrigins && location.ancestorOrigins.length ? location.ancestorOrigins[0] : null;
-    const origin = hostOrigin || ancestor;
-    if (!notice || !Array.isArray(consoleOrigins) || consoleOrigins.length === 0 || (origin && !consoleOrigins.includes(origin))) {
-      return;
+    return hostOrigin || (typeof ancestor === 'string' ? ancestor : null);
+  };
+  const HINT = 'ship-frame-host';
+
+  // The live page's .NET side learns the host a Dock welcome proved, for the audit trail of what's done in this frame.
+  const tellHost = () => {
+    if (bridge && hostOrigin) {
+      Promise.resolve(bridge.invokeMethodAsync('HostWelcomed', hostOrigin)).catch(() => {});
+    }
+  };
+
+  // A surface's dock:context (Dock 1.1 §8.3), already checked by dock-ship.js: kept until the live page connects.
+  let context = null;
+  const tellContext = () => {
+    if (bridge && context) {
+      Promise.resolve(bridge.invokeMethodAsync('SurfaceContext', context.subject)).catch(() => {});
+    }
+  };
+  const pairedOrigins = () => [...strings(parse(root.dataset.shipDockHosts, []).map((host) => host && host.origin)), ...strings(consoleOrigins), ...accountOrigins];
+
+  // Tells the server which host this frame is in, for the pages it loads by itself (FrameAncestors.HostHintCookie): their
+  // CSP then names that host alone, and they may offer what that host is allowed. Grants nothing by itself: a wrong host
+  // only gets the frame refused. Forgotten when the host isn't known, so another portal's frame never steers this one.
+  // Only for a frame right under the portal's page: frame-ancestors is checked against every ancestor, so naming the
+  // parent alone would shut out a page above it that's allowed too.
+  // Over https the name carries the __Host- prefix, so no other site under the same domain can plant one (HostCookies).
+  const hintName = () => (location.protocol === 'https:' ? `__Host-${HINT}` : HINT);
+  const setHint = () => {
+    let direct = false;
+    try {
+      direct = window.parent === window.top;
+    } catch {
+      direct = false;
     }
 
+    const origin = direct ? knownHost() : null;
+    const secure = location.protocol === 'https:' ? '; Secure' : '';
+    try {
+      document.cookie = origin && pairedOrigins().includes(origin)
+        ? `${hintName()}=${encodeURIComponent(origin)}; Path=/; SameSite=Strict${secure}`
+        : `${hintName()}=; Path=/; Max-Age=0; SameSite=Strict${secure}`;
+    } catch {
+      // No cookies: pages that need the host checked open in SHIP's own window, as before.
+    }
+  };
+
+  const hintKept = (origin) => {
+    try {
+      return typeof document.cookie === 'string' && document.cookie.split(';').some((part) => part.trim() === `${hintName()}=${encodeURIComponent(origin)}`);
+    } catch {
+      return false;
+    }
+  };
+
+  // What the host must be allowed for each kind of check.
+  const checkLists = { console: () => strings(consoleOrigins), account: () => accountOrigins, 'account-console': () => accountConsoleOrigins };
+
+  // Loads the page again (or, from the button page, the page itself) when the host is allowed it, so the browser checks
+  // the host against that page's CSP: this grants nothing by itself. Once per page and minute, so it never loops. For the
+  // console, Firefox doesn't tell a frame who its parent is, so with no Dock host to say so either, it tries too; pages
+  // that take a password or set someone else's only ever load for a host known to be allowed them.
+  const reloadFor = (kind, page) => {
+    const list = checkLists[kind] ? checkLists[kind]() : [];
+    const origin = knownHost();
+    if (list.length === 0 || (origin && !list.includes(origin)) || (!origin && kind !== 'console')) {
+      return false;
+    }
+
+    // Pages that need the host hint only load again when both the once-a-minute note and the hint can be kept: otherwise
+    // the button page and the page would send the frame back and forth.
     const store = memory();
-    const key = `ship-console-check:${location.pathname}`;
-    const last = store ? Number(store.getItem(key)) : 0;
-    if (last && Date.now() - last < 60000) {
-      return;
+    if (!store && kind !== 'console') {
+      return false;
+    }
+
+    const key = `ship-frame-check:${kind}:${page}`;
+    const last = store ? store.getItem(key) : null;
+    if (last !== null && Date.now() - Number(last) < 60000) {
+      return false;
     }
 
     store && store.setItem(key, String(Date.now()));
-    location.reload();
+    setHint();
+    if (kind !== 'console' && !hintKept(origin)) {
+      return false;
+    }
+    if (page === `${location.pathname}${location.search}`) {
+      location.reload();
+    } else {
+      // The fragment goes along: a set-password link carries its token there.
+      location.replace(`${page}${location.hash || ''}`);
+    }
+
+    return true;
+  };
+
+  // A page offering SHIP's own window stays hidden (dock-hint.js) only until it's clear this frame won't load the page
+  // itself: no such offer, a reload under way, or a host known and not allowed it.
+  const checkFrame = () => {
+    const notice = document.querySelector('[data-ship-frame-check]');
+    const reloading = !!notice && reloadFor(notice.dataset.shipFrameCheck, localPath(notice.dataset.shipFramePage) || `${location.pathname}${location.search}`);
+    if (!reloading && (!notice || knownHost())) {
+      delete root.dataset.shipFrameDeciding;
+    }
+  };
+
+  // A host's accent (Dock §8.1) becomes SHIP's accent the way ShipTheme.cs makes an admin's: shaded until it shows against
+  // the page (a lighter shade in dark mode), the text that reads on it, and the end of the button gradient. Keep the two in
+  // step (DockScriptTests compares them). Set on <html> itself, so it wins over the palettes and leaves no preference behind.
+  const WHITE = '#ffffff';
+  const NAVY = '#0f172a';
+  const BLACK = '#000000';
+  const channels = (color) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16));
+  const hexOf = (rgb) => `#${rgb.map((value) => value.toString(16).padStart(2, '0')).join('')}`;
+  // .NET's Math.Round: a half goes to the even neighbour.
+  const roundEven = (value) => {
+    const down = Math.floor(value);
+    const rest = value - down;
+    return rest > 0.5 || (rest === 0.5 && down % 2 !== 0) ? down + 1 : down;
+  };
+  const blend = (from, to, amount) => {
+    const [a, b] = [channels(from), channels(to)];
+    return hexOf(a.map((start, at) => roundEven(start + ((b[at] - start) * amount))));
+  };
+  const luminance = (color) => {
+    const [r, g, b] = channels(color).map((value) => {
+      const c = value / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return (0.2126 * r) + (0.7152 * g) + (0.0722 * b);
+  };
+  const contrast = (first, second) => {
+    const [a, b] = [luminance(first), luminance(second)];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  };
+  const readableTextOn = (color) => {
+    const text = contrast(color, WHITE) >= contrast(color, NAVY) ? WHITE : NAVY;
+    return contrast(color, text) < 4.5 && contrast(color, BLACK) > contrast(color, text) ? BLACK : text;
+  };
+  const shade = (color, toward, background) => {
+    let shaded = color;
+    for (let step = 1; step <= 20 && contrast(shaded, background) < 3; step++) {
+      shaded = blend(color, toward, step * 0.05);
+    }
+
+    return shaded;
+  };
+  const gradientEnd = (primary, text, teal) => {
+    for (let step = 0; step <= 20; step++) {
+      if (contrast(blend(primary, teal, step / 20), text) < 4.5) {
+        return primary;
+      }
+    }
+
+    return teal;
+  };
+  const accentTokens = (accent, dark) => {
+    const primary = dark ? shade(blend(accent, WHITE, 0.35), WHITE, '#111a2e') : shade(accent, BLACK, '#f6f8fb');
+    const text = readableTextOn(primary);
+    return { primary, text, secondary: gradientEnd(primary, text, text === WHITE ? '#0f766e' : dark ? '#2dd4bf' : '#0d9488') };
+  };
+
+  // MudBlazor's lighter and darker shades: the color's HSL lightness moved by 0.075.
+  const lightness = (color, amount) => {
+    const [r, g, b] = channels(color).map((value) => value / 255);
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const l = (max + min) / 2;
+    const d = max - min;
+    const s = d === 0 ? 0 : d / (1 - Math.abs((2 * l) - 1));
+    const h = d === 0 ? 0 : max === r ? (((g - b) / d) + 6) % 6 : max === g ? ((b - r) / d) + 2 : ((r - g) / d) + 4;
+    const nl = Math.min(1, Math.max(0, l + amount));
+    const c = (1 - Math.abs((2 * nl) - 1)) * s;
+    const x = c * (1 - Math.abs((h % 2) - 1));
+    const [r1, g1, b1] = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x];
+    const m = nl - (c / 2);
+    return `rgb(${[r1, g1, b1].map((value) => Math.round((value + m) * 255)).join(',')})`;
+  };
+  const paletteVariables = (name, color, text) => {
+    const rgb = channels(color).join(',');
+    return {
+      [`--mud-palette-${name}`]: color,
+      [`--mud-palette-${name}-rgb`]: rgb,
+      [`--mud-palette-${name}-text`]: text,
+      [`--mud-palette-${name}-darken`]: lightness(color, -0.075),
+      [`--mud-palette-${name}-lighten`]: lightness(color, 0.075),
+      [`--mud-palette-${name}-hover`]: `rgba(${rgb},0.06)`,
+    };
+  };
+  const accentVariables = (accent, dark) => {
+    const tokens = accentTokens(accent, dark);
+    return {
+      ...paletteVariables('primary', tokens.primary, tokens.text),
+      ...paletteVariables('secondary', tokens.secondary, tokens.text),
+      // As ShipTheme.AccentActionCss: filled main buttons in the accent's own gradient.
+      '--ship-action-start': 'var(--mud-palette-primary)',
+      '--ship-action-end': 'var(--mud-palette-secondary)',
+      '--ship-action-text': 'var(--mud-palette-primary-text)',
+      '--ship-action-hover': 'brightness(1.08)',
+    };
+  };
+  let accentSet = [];
+  const showAccent = (accent, mode) => {
+    const style = root.style;
+    if (!style) {
+      return;
+    }
+
+    accentSet.forEach((name) => style.removeProperty(name));
+    accentSet = [];
+    if (accent) {
+      Object.entries(accentVariables(accent, mode === 'dark')).forEach(([name, value]) => {
+        style.setProperty(name, value);
+        accentSet.push(name);
+      });
+    }
   };
 
   window.shipFrame = {
@@ -185,6 +392,8 @@
     // The live page's .NET side (FramedBar), for search as the signed-in user. Plain-HTML pages have none.
     connect: (owner) => {
       bridge = owner;
+      tellHost();
+      tellContext();
     },
     disconnect: (owner) => {
       if (bridge === owner) {
@@ -200,6 +409,8 @@
       const sections = parse(data.shipSections, []);
       return {
         signedIn: data.shipSignedIn === 'true',
+        // The signed-in account's objectGUID (absent for a session from before the ticket carried it).
+        person: typeof data.shipPerson === 'string' && data.shipPerson ? data.shipPerson : null,
         sections: Array.isArray(sections) ? sections : [],
         current: data.shipCurrent || null,
         badge: parse(data.shipBadge, null),
@@ -240,28 +451,57 @@
         delete root.dataset.shipHost;
       }
 
+      // Docked in a portal allowed the account and password pages, SHIP is part of the portal: no "Open in a new tab", no
+      // apps of its own (the portal is the launcher), and Sign out on My profile (CSS on html[data-ship-docked]).
+      if (hostOrigin && accountOrigins.includes(hostOrigin)) {
+        root.dataset.shipDocked = '1';
+      } else {
+        delete root.dataset.shipDocked;
+      }
+
       if (hostOrigin) {
-        checkConsole();
+        setHint();
+        tellHost();
+        checkFrame();
       }
     },
 
+    // For a guarded click in a browser that can't say whether the button was in sight (click-guard.js): the live page asks
+    // the person to confirm (a code from their authenticator app, or their current password). Resolves true when they did,
+    // false when not, and null when there's no live page to ask yet.
+    stepUp: () => (bridge
+      ? Promise.resolve(bridge.invokeMethodAsync('StepUpForGuard')).then((confirmed) => confirmed === true, () => false)
+      : Promise.resolve(null)),
+
     // The host's light or dark choice, for this page only: the palettes the server scoped to html[data-ship-host-theme]
-    // take over, and SHIP's own theme cookie isn't touched.
-    applyTheme: (mode) => {
+    // take over, and SHIP's own theme cookie isn't touched. With the host's accent (#rrggbb in lower case, anything else
+    // ignored) SHIP's accent follows it on this page too; without one, SHIP's own comes back.
+    applyTheme: (mode, accent) => {
       if (mode !== 'light' && mode !== 'dark') {
         return false;
       }
 
       root.dataset.shipHostTheme = mode;
       root.dataset.theme = mode;
+      showAccent(typeof accent === 'string' && /^#[0-9a-f]{6}$/.test(accent) ? accent : null, mode);
       return true;
+    },
+
+    // Docked for someone other than the person signed in here (Dock A18): the page shows "You're signed in as" with
+    // "Switch account" instead (CSS on html[data-ship-other-person]).
+    setOtherPerson: (other) => {
+      if (other) {
+        root.dataset.shipOtherPerson = '1';
+      } else {
+        delete root.dataset.shipOtherPerson;
+      }
     },
 
     // Goes to a SHIP page a host asked for, unless it's one a host may never send the frame to: inside the live page when
     // there is one (like a click on a link), otherwise a page load (which asks for the page as a frame again).
-    navigate: (path) => {
+    navigate: (path, origin) => {
       const resolved = localPath(path);
-      if (!resolved || refusesNavigation(resolved)) {
+      if (!resolved || refusesNavigation(resolved, origin)) {
         return false;
       }
 
@@ -283,6 +523,12 @@
 
       const items = await bridge.invokeMethodAsync('Search', query, origin);
       return Array.isArray(items) ? items : [];
+    },
+
+    // A surface's context from its host: the subject's objectGUID, or null.
+    surfaceContext: (subject) => {
+      context = { subject: typeof subject === 'string' ? subject : null };
+      tellContext();
     },
 
     // Set by the message layer: asked on Ctrl+K whether the host's palette takes it ('leave' to do nothing at all).
@@ -334,7 +580,7 @@
   // on another site the popup's message can't reach this frame at all). Only then can being asked to sign in again mean
   // the browser kept SHIP's session out of the frame.
   const finish = (signedIn) => {
-    const link = document.querySelector('a[data-ship-popup]');
+    const link = document.querySelector('a[data-ship-popup]') || document.querySelector('form[data-ship-popup]');
     const store = memory();
     if (signedIn && link && link.dataset.shipPopupKind === 'signin') {
       store && store.setItem(FINISHED, String(Date.now()));
@@ -350,19 +596,35 @@
   }
 
   // Asked to sign in again right after a popup said it was done: on a portal on another site the browser keeps SHIP's
-  // session cookie out of the frame, so say so and offer SHIP in its own tab.
-  const finishedAt = memory() ? Number(memory().getItem(FINISHED)) : 0;
+  // session cookie out of the frame, so say so and offer SHIP in its own tab. Only for this page, which may render its
+  // sign-in prompt later (a Dock surface's live page): checked now and whenever the page changes, within the minute.
+  let finishedAt = memory() ? Number(memory().getItem(FINISHED)) : 0;
   if (finishedAt) {
     memory().removeItem(FINISHED);
+  }
+
+  const showCrossSite = () => {
+    if (!finishedAt) {
+      return;
+    }
+
+    if (Date.now() - finishedAt >= 60000) {
+      finishedAt = 0;
+      return;
+    }
+
+    const link = document.querySelector('a[data-ship-popup][href]');
     const crossSite = document.querySelector('[data-ship-popup-cross-site]');
-    if (crossSite && launcher && launcher.dataset.shipPopupKind === 'signin' && Date.now() - finishedAt < 60000) {
+    if (crossSite && link && link.dataset.shipPopupKind === 'signin') {
+      finishedAt = 0;
       crossSite.hidden = false;
     }
-  }
+  };
+  showCrossSite();
   try {
     const channel = new BroadcastChannel(AUTH_CHANNEL);
     channel.onmessage = (event) => {
-      if (isDone(event.data) && document.querySelector('a[data-ship-popup]')) {
+      if (isDone(event.data) && (document.querySelector('a[data-ship-popup]') || document.querySelector('form[data-ship-popup]'))) {
         finish(event.data.kind === 'signin');
       }
     };
@@ -407,7 +669,31 @@
     }
   }, true);
 
-  // A console page reached inside the live page (no new load) shows its notice later.
-  checkConsole();
-  window.shipFrame.watch(checkConsole);
+  // A form that starts a sign-in elsewhere (Sign in with Microsoft is a POST, never a link) posts into the same small
+  // window, opened here first so it's a popup rather than a tab; with popups blocked, the form's own target opens a tab.
+  document.addEventListener('submit', (event) => {
+    const form = event.target instanceof Element ? event.target.closest('form[data-ship-popup]') : null;
+    if (!form) {
+      return;
+    }
+
+    popup = window.open('', 'ship-popup', 'popup,width=520,height=760') || popup;
+    form.setAttribute('target', 'ship-popup');
+    const again = document.querySelector('[data-ship-popup-reload]');
+    if (again) {
+      again.hidden = false;
+    }
+  }, true);
+
+  // Every page this frame loads from here says which host it's in (or that it isn't known).
+  // The frame someone is using says so again, in case another portal's frame of SHIP said otherwise meanwhile.
+  setHint();
+  window.addEventListener('focus', setHint);
+  window.addEventListener('beforeunload', setHint);
+  document.addEventListener('pointerdown', setHint, true);
+
+  // A page reached inside the live page (no new load) shows its notice later.
+  checkFrame();
+  window.shipFrame.watch(checkFrame);
+  window.shipFrame.watch(showCrossSite);
 })();

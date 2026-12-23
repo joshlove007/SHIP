@@ -155,11 +155,11 @@ public class DockPortalTests
         var manifest = JsonNode.Parse(text)!.AsObject();
         Assert.Empty(DockSchema.Validate(manifest));
 
-        // The example in docs/dock is SHIP's manifest, illustrative since 1.1: it also lists what SHIP plans to serve. Drop
+        // The example in OwnWaters-Dock (pinned test data) is SHIP's manifest, illustrative since 1.1: it also lists what SHIP plans to serve. Drop
         // those planned parts (remove each from this list as it ships); then only the version and the site's name may differ.
         var example = JsonNode.Parse(File.ReadAllText(DockSchema.DocPath("example-dock-app.json")))!.AsObject();
         Assert.Empty(DockSchema.Validate(example));
-        string[] planned = ["surfaces", "status", "agent"];
+        string[] planned = ["badges", "agent"];
         foreach (var name in planned)
         {
             Assert.Null(manifest[name]);
@@ -376,19 +376,20 @@ public class DockPortalTests
         Assert.Equal($"{DockRoutes.LauncherPath}?{DockRoutes.LauncherPageParameter}=%2Fsignin", landing);
         Assert.Equal($"'self' {Host} {Console}", FrameAncestorsOf(page));
     }
-    private static string PairingQuery(string origin = Host, string returnUri = Host + "/admin/tabs/dock-return", string state = "s7ate_value-123",
-        string capabilities = "theme navigate sections badge search shortcuts") =>
+    internal static string PairingQuery(string origin = Host, string returnUri = Host + "/admin/tabs/dock-return", string state = "s7ate_value-123",
+        string capabilities = "theme navigate sections badge search shortcuts", string? surfaces = null) =>
         $"{DockRoutes.PairingPath}?dock=1&host_origin={Uri.EscapeDataString(origin)}&host_name=HomePort&return_uri={Uri.EscapeDataString(returnUri)}" +
-        $"&state={Uri.EscapeDataString(state)}&capabilities={Uri.EscapeDataString(capabilities)}";
+        $"&state={Uri.EscapeDataString(state)}&capabilities={Uri.EscapeDataString(capabilities)}" +
+        (surfaces is null ? string.Empty : $"&surfaces={Uri.EscapeDataString(surfaces)}");
 
-    private static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
+    internal static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
     {
         var browser = portal.CreateBrowser();
         (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
         return browser;
     }
 
-    private static async Task<HttpResponseMessage> AnswerAsync(HttpClient browser, string page, string decision, params string[] approve)
+    internal static async Task<HttpResponseMessage> AnswerAsync(HttpClient browser, string page, string decision, params string[] approve)
     {
         var html = await browser.GetStringAsync(new Uri(page, UriKind.Relative), Ct);
         string Hidden(string name) => WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Match(html, $"name=\"{name}\" value=\"([^\"]*)\"").Groups[1].Value);
@@ -401,9 +402,12 @@ public class DockPortalTests
             new("return_uri", Hidden("return_uri")),
             new("state", Hidden("state")),
             new("capabilities", Hidden("capabilities")),
+            new("surfaces", Hidden("surfaces")),
             new(DockRoutes.DecisionField, decision),
         };
-        form.AddRange(approve.Select(token => token.StartsWith('+') ? new KeyValuePair<string, string>(token[1..], "on") : new(DockRoutes.ApproveField, token)));
+        form.AddRange(approve.Select(token => token.StartsWith('+') ? new KeyValuePair<string, string>(token[1..], "on")
+            : token.StartsWith("surface:", StringComparison.Ordinal) ? new(DockRoutes.SurfaceField, token["surface:".Length..])
+            : new(DockRoutes.ApproveField, token)));
         using var content = new FormUrlEncodedContent(form);
         return await browser.PostAsync(new Uri(DockRoutes.PairingAnswerPath, UriKind.Relative), content, Ct);
     }
@@ -451,7 +455,7 @@ public class DockPortalTests
         Assert.Empty(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray());
     }
 
-    private static async Task<System.Security.Claims.ClaimsPrincipal> SignedInUserAsync(PortalWithBroker portal, IServiceScope scope)
+    internal static async Task<System.Security.Claims.ClaimsPrincipal> SignedInUserAsync(PortalWithBroker portal, IServiceScope scope)
     {
         var signIn = (await scope.ServiceProvider.GetRequiredService<Ship.Portal.Broker.BrokerClient>()
             .SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, Ct)).Value!;
@@ -478,6 +482,70 @@ public class DockPortalTests
         Assert.Equal($"{local}/cb?state=s7ate_value-123&result=allowed&capabilities=theme", answer.Headers.Location?.OriginalString);
         Assert.Null(portal.Factory.Services.GetRequiredService<Ship.Portal.Settings.BrandingStore>().Current.HomePortalUrl);
         Assert.Contains(local, file.Read(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Surfaces_are_approved_one_by_one_stored_and_returned_and_re_approval_starts_from_them()
+    {
+        var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        using var browser = await SignInAsync(portal);
+        var query = PairingQuery(capabilities: "theme surfaces", surfaces: "admin.user made.up account.profile account.security");
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
+        using var answer = await AnswerAsync(browser, query, DockRoutes.Allow, "theme", "surfaces", "surface:account.profile", "surface:admin.user",
+            "surface:made.up", "+console");
+
+
+        Assert.Contains("Profile, on HomePort's account page", page, StringComparison.Ordinal);
+        Assert.Contains("User actions, in HomePort's user editor", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("value=\"made.up\"", page, StringComparison.Ordinal);
+        Assert.Equal($"{Host}/admin/tabs/dock-return?state=s7ate_value-123&result=allowed&capabilities=theme%20surfaces&surfaces=account.profile%20admin.user",
+            answer.Headers.Location?.OriginalString);
+        var host = Assert.Single(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray())!;
+        Assert.Equal("""["theme","surfaces"]""", host["Capabilities"]!.ToJsonString());
+        Assert.Equal("""["account.profile","admin.user"]""", host["Surfaces"]!.ToJsonString());
+        var grant = Assert.Single(portal.Factory.Services.GetRequiredService<DockHosts>().Current);
+        Assert.Equal(["account.profile", "admin.user"], grant.Surfaces);
+
+        // Asked again: what's approved now starts ticked, the rest unticked.
+        var again = await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct);
+        Assert.Matches("id=\"ship-surface-account-profile\" name=\"surface\" value=\"account.profile\"\\s+checked", again);
+        Assert.Matches("id=\"ship-surface-admin-user\" name=\"surface\" value=\"admin.user\"\\s+checked", again);
+        Assert.DoesNotMatch("id=\"ship-surface-account-security\" name=\"surface\" value=\"account.security\"\\s+checked", again);
+
+        // Without the surfaces capability approved no surface is, and the return still says so.
+        using var narrower = await AnswerAsync(browser, query, DockRoutes.Allow, "theme", "surface:account.profile");
+        Assert.EndsWith("&capabilities=theme&surfaces=", narrower.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.Equal("[]", Assert.Single(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray())!["Surfaces"]!.ToJsonString());
+
+        // admin.user only with the admin console allowed too.
+        using var noConsole = await AnswerAsync(browser, query, DockRoutes.Allow, "surfaces", "surface:account.security", "surface:admin.user");
+        Assert.EndsWith("&capabilities=surfaces&surfaces=account.security", noConsole.Headers.Location?.OriginalString, StringComparison.Ordinal);
+
+        // A host that doesn't ask for surfaces gets no surfaces parameter back.
+        using var plain = await AnswerAsync(browser, PairingQuery(capabilities: "theme"), DockRoutes.Allow, "theme");
+        Assert.EndsWith("&capabilities=theme", plain.Headers.Location?.OriginalString, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_gated_pairing_request_is_denied_at_once_without_showing_the_approval()
+    {
+        var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        using var anonymous = portal.CreateBrowser();
+        using var browser = await SignInAsync(portal);
+
+        using var signedOut = await GetAsync(anonymous, PairingQuery() + "&gated=1");
+        using var admin = await GetAsync(browser, PairingQuery() + "&gated=yes");
+
+        foreach (var answer in new[] { signedOut, admin })
+        {
+            Assert.True(answer.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.SeeOther, answer.StatusCode.ToString());
+            Assert.Equal($"{Host}/admin/tabs/dock-return?state=s7ate_value-123&result=denied", answer.Headers.Location?.OriginalString);
+        }
+
+        Assert.DoesNotContain("Dock", file.Read(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -555,7 +623,100 @@ public class DockPortalTests
         Assert.Null(DockPairingRequest.Read("0", "https://homepage.example.com", null, "https://homepage.example.com/cb", "s", null, out _));
         Assert.Null(DockPairingRequest.Read("1", "https://homepage.example.com", null, "https://homepage.example.com/cb", "with space", null, out _));
         Assert.NotNull(DockPairingRequest.Read("1", "http://192.168.1.10:3000", null, "http://192.168.1.10:3000/cb", "s", null, out _));
+
+        // Surfaces: only the ones SHIP offers, in its order, and only with the surfaces capability asked for.
+        var withSurfaces = DockPairingRequest.Read("1", Host, null, Host + "/cb", "s", "surfaces", out _)!.WithSurfaces("admin.user Account.Profile x account.profile");
+        Assert.Equal(["account.profile", "admin.user"], withSurfaces.Surfaces);
+        Assert.Empty(request.WithSurfaces("account.profile").Surfaces);
+        Assert.Equal($"{Host}/cb?state=s&result=allowed&capabilities=surfaces&surfaces=admin.user", withSurfaces.ReturnWith("allowed", ["surfaces"], ["admin.user"]));
+        Assert.Equal($"{Host}/cb?state=s&result=denied", withSurfaces.ReturnWith("denied"));
+        Assert.Contains("&surfaces=account.profile%20admin.user", withSurfaces.PagePath, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("""["account.profile","admin.user"]""", true)]
+    [InlineData("""["account.profile","account.profile"]""", false)]
+    [InlineData("""["account.made-up"]""", false)]
+    [InlineData("""["admin.user"]""", false, false)]
+    public void A_hosts_surfaces_are_only_the_ones_SHIP_offers_each_once_and_admin_user_needs_the_console(string surfaces, bool valid, bool console = true)
+    {
+        var host = new Ship.Broker.Core.Dock.DockHost
+        {
+            Origin = Host,
+            Capabilities = ["surfaces"],
+            AllowConsole = console,
+            Surfaces = System.Text.Json.JsonSerializer.Deserialize<string[]>(surfaces)!,
+        };
+
+        Assert.Equal(valid, !host.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(host)).Any());
+    }
+
+    [Fact]
+    public async Task Each_surface_page_lets_in_only_the_hosts_granted_it_and_admin_user_only_with_the_console()
+    {
+        const string Third = "https://family.example.com";
+        var file = new InMemoryPolicyFile($$"""
+            { "Admin": { "Group": "SHIP Admins" },
+              "Dock": { "Hosts": [
+                { "Origin": "{{Host}}", "Capabilities": [ "theme", "surfaces" ], "Surfaces": [ "account.profile", "admin.user" ], "AllowConsole": true },
+                { "Origin": "{{Console}}", "Capabilities": [ "sections" ], "Surfaces": [ "account.profile" ], "AllowConsole": true },
+                { "Origin": "{{Third}}", "Capabilities": [ "surfaces" ], "Surfaces": [ "account.security" ] } ] } }
+            """);
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file, factory: new PortalFactory(("Ship:Hosting:FrameAncestors:0", Configured)));
+        using var client = portal.CreateBrowser();
+
+        using var profile = await GetAsync(client, "/dock/surface/account-profile", framed: true);
+        using var security = await GetAsync(client, "/dock/surface/account-security", framed: true);
+        using var adminUser = await GetAsync(client, "/dock/surface/admin-user", framed: true);
+        using var topLevel = await GetAsync(client, "/dock/surface/account-profile", destination: "document");
+        using var probe = await GetAsync(client, "/dock/surface/account-profile");
+        using var fetch = await GetAsync(client, "/dock/surface/account-profile", destination: "empty");
+
+        // The surfaces capability and the surface itself; never a host only configured on the container.
+        Assert.Equal($"'self' {Host}", FrameAncestorsOf(profile));
+        Assert.Equal($"'self' {Third}", FrameAncestorsOf(security));
+        Assert.Equal($"'self' {Host}", FrameAncestorsOf(adminUser));
+        Assert.Equal("same-origin", Assert.Single(profile.Headers.GetValues("Cross-Origin-Resource-Policy")));
+        Assert.Equal(HttpStatusCode.Redirect, topLevel.StatusCode);
+        Assert.Equal("/me", topLevel.Headers.Location?.PathAndQuery);
+        foreach (var neutral in new[] { probe, fetch })
+        {
+            Assert.Equal(HttpStatusCode.OK, neutral.StatusCode);
+            Assert.Null(neutral.Headers.Location);
+            Assert.Equal($"'self' {Host}", FrameAncestorsOf(neutral));
+            Assert.Contains("data-ship-surface-content", await neutral.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
+        var page = await profile.Content.ReadAsStringAsync(Ct);
+        Assert.Contains("data-ship-surface=\"account.profile\"", page, StringComparison.Ordinal);
+        Assert.Contains(WebUtility.HtmlEncode("[{\"origin\":\"https://homepage.example.com\",\"capabilities\":[\"theme\",\"surfaces\"]}]"), page, StringComparison.Ordinal);
+        Assert.DoesNotContain("class=\"ship-framed-bar\"", page, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("account.profile", false, false, true, false, null, null, "Waiting")]
+    [InlineData("account.profile", false, true, false, false, null, null, "SignIn")]
+    [InlineData("account.profile", false, true, true, false, null, null, "NotAvailable")]
+    [InlineData("account.profile", true, false, false, false, null, null, "SignIn")]
+    [InlineData("account.profile", true, false, true, false, null, null, "Profile")]
+    [InlineData("account.security", true, false, true, false, null, null, "Security")]
+    [InlineData("admin.user", true, false, true, true, "6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11", null, "Waiting")]
+    [InlineData("admin.user", true, false, true, false, null, true, "Waiting")]
+    [InlineData("admin.user", true, false, true, true, null, true, "NotAvailable")]
+    [InlineData("admin.user", true, false, true, true, "6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11", false, "NotAvailable")]
+    [InlineData("admin.user", true, false, true, true, "6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11", true, "AdminUser")]
+    public void A_surface_shows_nothing_before_a_granted_welcome_nobodys_data_signed_out_and_a_subject_only_to_admins(
+        string surface, bool granted, bool noWelcome, bool signedIn, bool received, string? subject, bool? admin, string expected) =>
+        Assert.Equal(expected, Ship.Portal.Components.Pages.DockSurface.Decide(surface, granted, noWelcome, signedIn, received, subject is null ? null : Guid.Parse(subject), admin).ToString());
+
+    [Theory]
+    [InlineData("6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11", true)]
+    [InlineData("6F1C0D9E-6F0C-4A7E-9A59-1F2D6E8C9B11", false)]
+    [InlineData("{6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11}", false)]
+    [InlineData("6f1c0d9e6f0c4a7e9a591f2d6e8c9b11", false)]
+    [InlineData("00000000-0000-0000-0000-000000000000", false)]
+    [InlineData(null, false)]
+    public void A_surface_subject_is_only_a_lower_case_objectGUID(string? id, bool valid) =>
+        Assert.Equal(valid, DockSurfaceContext.ParseObjectGuid(id) is not null);
 
     [Theory]
     [InlineData("Home\tPort\r\nHub", "Home Port Hub")]
@@ -666,4 +827,214 @@ public class DockPortalTests
     [InlineData("http://[fd00::5]", null)]
     [InlineData("https://[2001:db8::1]", null)]
     public void Dock_host_origins_are_canonical(string value, string? expected) => Assert.Equal(expected, DockOrigin.Parse(value));
+
+    private const string NoStatusHost = "https://other.example.com";
+
+    // HomePort reads status without the console; the console host may read others' too; a third host wasn't granted status.
+    private static string PolicyWithStatusHosts() => $$"""
+        { "Admin": { "Group": "SHIP Admins" },
+          "Dock": { "Hosts": [
+            { "Origin": "{{Host}}", "Capabilities": [ "theme", "status" ], "AllowConsole": false },
+            { "Origin": "{{Console}}", "Capabilities": [ "status" ], "AllowConsole": true },
+            { "Origin": "{{NoStatusHost}}", "Capabilities": [ "theme" ], "AllowConsole": true } ] } }
+        """;
+
+    private static async Task<HttpResponseMessage> StatusAsync(HttpClient client, string origin, string query, bool dockHeader = true, string? site = "same-site")
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"{DockStatusEndpoints.Path}?{query}", UriKind.Relative));
+        request.Headers.Add("Origin", origin);
+        if (dockHeader)
+        {
+            request.Headers.Add(DockProtocol.RequestHeader, "1");
+        }
+
+        if (site is not null)
+        {
+            request.Headers.Add("Sec-Fetch-Site", site);
+        }
+
+        return await client.SendAsync(request, Ct);
+    }
+
+    private static async Task<JsonArray> UsersAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        return JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!["users"]!.AsArray();
+    }
+
+    private static void AssertCors(HttpResponseMessage response, string? origin)
+    {
+        if (origin is null)
+        {
+            Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
+            Assert.False(response.Headers.Contains("Access-Control-Allow-Credentials"));
+            return;
+        }
+
+        Assert.Equal(origin, Assert.Single(response.Headers.GetValues("Access-Control-Allow-Origin")));
+        Assert.Equal("true", Assert.Single(response.Headers.GetValues("Access-Control-Allow-Credentials")));
+        Assert.Contains("Origin", response.Headers.Vary);
+    }
+
+    [Theory]
+    [InlineData(Host, "GET", "dock-request", true)]
+    [InlineData(Console, "GET", "Dock-Request", true)]
+    [InlineData(NoStatusHost, "GET", "dock-request", false)]
+    [InlineData("https://evil.example.com", "GET", "dock-request", false)]
+    [InlineData(Host + "/", "GET", "dock-request", false)]
+    [InlineData(Host, "POST", "dock-request", false)]
+    [InlineData(Host, "GET", "dock-request,content-type", false)]
+    [InlineData(Host, "GET", "", false)]
+    public async Task A_status_preflight_answers_only_a_paired_origin_granted_status_for_a_GET_with_the_dock_header(
+        string origin, string method, string headers, bool allowed)
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(PolicyWithStatusHosts()));
+        using var client = portal.CreateBrowser();
+        using var request = new HttpRequestMessage(HttpMethod.Options, new Uri(DockStatusEndpoints.Path, UriKind.Relative));
+        request.Headers.Add("Origin", origin);
+        request.Headers.Add("Access-Control-Request-Method", method);
+        if (headers.Length > 0)
+        {
+            request.Headers.Add("Access-Control-Request-Headers", headers);
+        }
+
+        using var response = await client.SendAsync(request, Ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        AssertCors(response, allowed ? origin : null);
+        Assert.Equal(allowed, response.Headers.Contains("Access-Control-Allow-Methods"));
+        if (allowed)
+        {
+            Assert.Equal("GET", Assert.Single(response.Headers.GetValues("Access-Control-Allow-Methods")));
+            Assert.Equal("Dock-Request", Assert.Single(response.Headers.GetValues("Access-Control-Allow-Headers")));
+        }
+    }
+
+    [Fact]
+    public async Task A_status_read_needs_the_dock_header_a_same_site_request_and_a_session_and_is_rate_limited()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(PolicyWithStatusHosts()));
+        using var anonymous = portal.CreateBrowser();
+
+        using var noHeader = await StatusAsync(anonymous, Host, "ids=self", dockHeader: false);
+        using var crossSite = await StatusAsync(anonymous, Host, "ids=self", site: "cross-site");
+        using var sameOrigin = await StatusAsync(anonymous, Host, "ids=self", site: "same-origin");
+        using var noSite = await StatusAsync(anonymous, Host, "ids=self", site: null);
+        using var notGranted = await StatusAsync(anonymous, NoStatusHost, "ids=self");
+        using var signedOut = await StatusAsync(anonymous, Host, "ids=self");
+
+        foreach (var refused in new[] { noHeader, crossSite, sameOrigin, noSite })
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            AssertCors(refused, Host);
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest, notGranted.StatusCode);
+        AssertCors(notGranted, null);
+        Assert.Equal(HttpStatusCode.Unauthorized, signedOut.StatusCode);
+        AssertCors(signedOut, Host);
+        Assert.Equal("no-store", signedOut.Headers.CacheControl?.ToString());
+
+        using var browser = await SignInAsync(portal);
+        for (var i = 0; i < DockStatusLimiter.PermitsPerMinute; i++)
+        {
+            using var malformed = await StatusAsync(browser, Host, "ids=SELF");
+            Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+        }
+
+        using var limited = await StatusAsync(browser, Host, "ids=self");
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        AssertCors(limited, Host);
+        Assert.Equal("Retry-After", Assert.Single(limited.Headers.GetValues("Access-Control-Expose-Headers")));
+        Assert.True(int.Parse(Assert.Single(limited.Headers.GetValues("Retry-After")), System.Globalization.CultureInfo.InvariantCulture) > 0);
+    }
+
+    [Fact]
+    public async Task Self_status_is_the_signed_in_persons_own_with_only_the_protocols_fields()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(PolicyWithStatusHosts()));
+        using var browser = await SignInAsync(portal);
+
+        using var response = await StatusAsync(browser, Host, "ids=self");
+        AssertCors(response, Host);
+        var user = Assert.Single(await UsersAsync(response))!.AsObject();
+
+        Assert.Equal(FakeDirectory.JoshAsTarget.Summary.Id.ToString("D"), user["id"]!.GetValue<string>());
+        string[] allowed = ["id", "locked", "lockedUntil", "disabled", "passwordExpiresAt", "mustChangePassword", "recoveryReady", "mfaEnrolled", "lastSignIn", "protected"];
+        Assert.All(user.Select(field => field.Key), key => Assert.Contains(key, allowed));
+        Assert.False(user["locked"]!.GetValue<bool>());
+        Assert.False(user["disabled"]!.GetValue<bool>());
+        Assert.False(user["mustChangePassword"]!.GetValue<bool>());
+        Assert.Matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$", user["passwordExpiresAt"]!.GetValue<string>());
+        Assert.Matches("^\\d{4}-\\d{2}-\\d{2}$", user["lastSignIn"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Recovery_readiness_requires_the_global_switch_even_with_mail_and_a_recovery_email(bool enabled)
+    {
+        var policy = new Dictionary<string, string?>
+        {
+            ["Admin:Group"] = FakeDirectory.AdminGroup,
+            ["Dock:Hosts:0:Origin"] = Host,
+            ["Dock:Hosts:0:Capabilities:0"] = "status",
+            ["Recovery:Enabled"] = enabled ? "true" : "false",
+        };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy,
+            brokerServices: services => services.AddSingleton<Ship.Broker.Core.IBrokerMailer>(new FakeMailer()));
+        using var browser = await SignInAsync(portal);
+        using var response = await StatusAsync(browser, Host, "ids=self");
+        var user = Assert.Single(await UsersAsync(response))!.AsObject();
+
+        Assert.Equal(enabled, user["recoveryReady"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task Others_status_needs_someone_who_manages_them_and_a_host_allowed_the_console_and_the_rest_is_absent()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(PolicyWithStatusHosts()));
+        using var browser = await SignInAsync(portal);
+        var ann = FakeDirectory.Ann.Summary.Id;
+        var bob = FakeDirectory.LockedBob.Summary.Id;
+        var query = $"ids={ann:D},{bob:D},{Guid.NewGuid():D}";
+
+        using var console = await StatusAsync(browser, Console, query);
+        using var noConsole = await StatusAsync(browser, Host, query);
+        var users = await UsersAsync(console);
+
+        Assert.Equal(new[] { ann.ToString("D"), bob.ToString("D") }, users.Select(user => user!["id"]!.GetValue<string>()).Order(StringComparer.Ordinal));
+        Assert.True(users.Single(user => user!["id"]!.GetValue<string>() == bob.ToString("D"))!["locked"]!.GetValue<bool>());
+        Assert.Empty(await UsersAsync(noConsole));
+
+        // Someone who isn't an admin (or on the helpdesk) sees nobody else, even from the console host.
+        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Clear();
+        using var notAdmin = await StatusAsync(browser, Console, query);
+        Assert.Empty(await UsersAsync(notAdmin));
+    }
+
+    [Theory]
+    [InlineData(100, HttpStatusCode.OK)]
+    [InlineData(101, HttpStatusCode.BadRequest)]
+    public async Task A_status_read_takes_at_most_100_ids(int count, HttpStatusCode expected)
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(PolicyWithStatusHosts()));
+        using var browser = await SignInAsync(portal);
+
+        using var response = await StatusAsync(browser, Console, "ids=" + string.Join(',', Enumerable.Range(1, count).Select(i => $"00000000-0000-0000-0000-{i:D12}")));
+
+        Assert.Equal(expected, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("ids=")]
+    [InlineData("ids=self,00000000-0000-0000-0000-000000000001")]
+    [InlineData("ids=00000000-0000-0000-0000-00000000000A")]
+    [InlineData("ids=00000000-0000-0000-0000-000000000000")]
+    [InlineData("ids=self&extra=1")]
+    [InlineData("ids=self&ids=self")]
+    [InlineData("")]
+    public void Malformed_status_ids_are_refused(string query) =>
+        Assert.Null(DockStatusEndpoints.ParseIds(new Microsoft.AspNetCore.Http.QueryCollection(Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(query))));
 }

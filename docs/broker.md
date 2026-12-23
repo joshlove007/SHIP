@@ -663,7 +663,7 @@ Here is a complete example with every section. Copy the parts you need:
   "Dock": {
     "Hosts": [
       { "Origin": "https://homepage.example.com", "Name": "HomePort", "Capabilities": [ "theme", "navigate", "sections", "badge" ],
-        "Search": "Pages", "AllowConsole": false, "PairedAt": "2026-12-21T22:00:00Z", "PairedBy": "jane.admin" }
+        "Search": "Pages", "AllowConsole": false, "AccountPages": false, "PairedAt": "2026-12-21T22:00:00Z", "PairedBy": "jane.admin" }
     ]
   },
   "EntraSignIn": {
@@ -1439,13 +1439,24 @@ answer, "This link can't be used", which names nobody. The page shares the sign-
 |---|---|---|
 | `PersistentKey` | `true` | Keep the key session tickets are signed with in a file, so restarting or upgrading the broker doesn't sign anyone out. `false` keeps it in the broker's memory only (every restart signs everyone out) and removes the file. Read when the service starts, so restart it after changing this. Not shown in Settings |
 
-The broker signs every session ticket with a key only it has. (The reset tokens of Forgot password and registration's
-email proofs are signed with keys derived from it and a value that changes at every start: they work once, and which
-ones were used is only kept in memory, so they still end when the broker restarts.) It's kept in `ticket-key.bin` in
+The broker signs every session ticket with a key only it has. It's kept in `ticket-key.bin` in
 `C:\ProgramData\SHIP Broker`, encrypted with DPAPI for this machine plus SHIP's own entropy and readable only by SYSTEM and
 Administrators, like `secure-link-key.bin`. In direct LDAP mode it's `ticket-key.bin` in the portal's key folder, readable
 only by the app. The file holds the **current** key, which signs new tickets, and after a rotation the **previous** one,
 which still verifies the tickets it signed until they expire (8 hours at most).
+
+**Reset tokens and registration email proofs.** Forgot password's reset tokens (10 minutes) and registration's email
+proofs (30 minutes) are signed with keys derived from it, so they survive a restart too, and each still works once: the
+ones used are listed until they expire in `reset-tokens-used.bin` and `registration-proofs-used.bin` next to it (DPAPI,
+SYSTEM and Administrators only; in direct LDAP mode in the portal's key folder, readable only by the app). The lists hold
+only a hash of each token's ID and its expiry, at most 10,000 each. Checking and marking a token is one step under a lock
+(`<list>.lock`, which goes away again), and each list is replaced in one step. Nothing is ever taken as unused when it
+can't be known: a list that can't be opened refuses those tokens until it can (event 5235); one that can't be decrypted
+(for example the data folder was restored on other hardware) or isn't such a list is started again and refuses every token
+issued before that moment (5236), and so is one that went missing after tokens were issued (5239, or 5240 when a new token is
+issued first; each list is made before the first token is issued); a use that can't be saved is refused (5237); and a full list refuses new uses until
+older ones expire (5238). In each case the person asks for a new code. A host that keeps no such lists (the tests) mixes a
+value that changes at every start into these keys instead, so there they still end at a restart.
 
 **Rotating the key.** From PowerShell opened with **Run as administrator** on the DC:
 
@@ -1556,7 +1567,8 @@ Besides users, the console has:
   the key ID and when it was backed up) and **Show recovery key** for each, read as the admin the same way (event 7301
   names the key ID). **Find a BitLocker recovery key** (Computers) finds keys anywhere in the domain by the first 8
   characters of the key ID, like ADUC's BitLocker Recovery Password Viewer, and lists them with their computer. A key is
-  only shown for the computer it's stored under.
+  only shown for the computer it's stored under. Each search is recorded (event 7306), so it only runs when **Find** is
+  pressed: opening the page's address with a key ID in it (`?id=`, a link, a bookmark, back or forward) fills it in and waits.
 - Both need a sign-in at most `RevealMaxSignInAge` old to show anything, follow `AllowProtectedAccounts` for protected
   computers, and never show or change anything for domain controllers (their DSRM password included). In direct LDAP mode
   they aren't offered, like the rest of the computer pages.
@@ -1861,7 +1873,10 @@ shared with every admin.
   out because their objectGUID can't be read, the file's name ends in `-incomplete`, as the page warns. "Select all" gets only the objects, up to `MaxBulkObjects`. A query
   from the builder can be longer than a URL may be, so its download link carries a random token the portal keeps for 30
   minutes for the admin it was made for, made (or renewed) each time Export CSV is clicked; built-in and saved queries
-  keep plain links.
+  keep plain links. Like every download in the console (Activity, stale accounts, cleanup reports, Reports, Export…), it's
+  a form post with the page's antiforgery token, never a GET: another page can make a signed-in admin's browser open any
+  address, and downloads make the broker work and are often recorded (7501, 7656, 7680). Opening a download's address
+  downloads nothing.
 - Saved queries are kept in `queries.json` in the broker's data folder (SYSTEM and Administrators only), written in one step.
   Personal ones are only visible to the admin who saved them; shared ones can be changed or deleted by any admin, but only
   the one who saved it can make it personal again. A file that can't be read is reported (event 7355) and never written over.
@@ -2721,7 +2736,7 @@ Who sees what, and what can't go wrong:
 ### Dock: showing SHIP inside a home portal
 
 The home portals (Dock hosts, for example HomePort) that may show SHIP in one of their tabs, and what each may do there
-(the [Dock protocol](dock/protocol.md)). A host is normally added when its admin presses Connect and a SHIP admin approves
+(the [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock)). A host is normally added when its admin presses Connect and a SHIP admin approves
 it on SHIP's pairing page (`/connect/dock`); Settings, Docking lists them with **Unpair**. It lives here, not on the portal,
 so a change needs a SHIP admin with a recent sign-in and is recorded (event 8001), and a compromised portal can't add one by
 itself. The portal adds these origins to its CSP `frame-ancestors`, next to `Ship__Hosting__FrameAncestors`.
@@ -2736,15 +2751,51 @@ Each host:
 |---|---|---|
 | `Origin` | (required) | The portal's origin only, lowercase, like `https://homepage.example.com`: https, or plain http only to a private or loopback IPv4 address; nothing after the host name. Never an IPv6 literal (a CSP can't name one) |
 | `Name` | none | What the portal calls itself. Information only |
-| `Capabilities` | `[]` | What it may do: any of `theme`, `navigate`, `sections`, `badge`, `search`, `shortcuts`. Anything else is refused; anything not listed is ignored at runtime |
+| `Capabilities` | `[]` | What it may do: any of `theme`, `navigate`, `sections`, `badge`, `search`, `shortcuts`, `surfaces` (Dock 1.1: SHIP's small pages on the portal's own pages) and `status` (Dock 1.2: account status reads). Anything else is refused; anything not listed is ignored at runtime |
+| `Surfaces` | `[]` | With `surfaces`, which of SHIP's surfaces it may show: `account.profile` (the person's profile and photo, on its account page), `account.security` (their password, authenticator, security questions and recovery, on its account page) and `admin.user` (a user's status and actions, in its user editor; only with `AllowConsole` too, or the section is refused). Anything else is refused. Missing means none |
 | `Search` | `Pages` | What its search covers: `Pages` (SHIP's pages the person may open) or `PagesAndDirectory` (also users, groups and devices, as the signed-in person, for hosts allowed the console) |
 | `AllowConsole` | `false` | The admin console and the helpdesk may show there too (never beyond `Ship__Hosting__FrameScope=SelfService`). The pairing page starts with it ticked |
+| `AccountPages` | `false` | "Account and password pages": the pages that take a password (sign-in and its steps, change, forgotten and set password, registration) may show there too, and with `AllowConsole` also password resets for others, creating and copying users, kids' accounts and the Settings that don't change trust (below). Missing means `false`, so pairings made before it existed keep sending those pages to SHIP's own window. The pairing page starts with it ticked only for an https host on SHIP's own site (same parent domain), and unticked for anything else. Approving a host that's already paired again starts from its current settings, this one included |
 | `PairedAt`, `PairedBy` | none | When and by whom. Information only |
 
-Whatever a host may do, these always open in SHIP's own window: every page that takes a password (sign-in and its steps,
-change, forgotten and set password, registration), resetting someone else's password, showing LAPS passwords and BitLocker
-keys, Delegate control, creating, copying or importing users, kids' accounts, Settings and the setup wizard. A section that breaks its rules (a hand edit) pairs nothing: framing
-only ever gets narrower.
+Without `AccountPages`, these always open in SHIP's own window: every page that takes a password, resetting someone
+else's password, creating or copying users, kids' accounts and Settings. With it, they show inside that host (and only
+that host: each page's CSP lists only the hosts allowed it), with these on top of SHIP's usual checks:
+
+- Sensitive buttons (password changes and resets, new and copied users, family passwords, authenticator and recovery
+  changes, unlock, enable and disable, Settings saves) only take a click a person made, with the frame focused and the
+  button in plain sight for at least half a second; otherwise they ask to click again. Where the browser can't say
+  whether a button is covered (no IntersectionObserver v2: Firefox, Safari), every such click also asks the person to
+  confirm it's them: a code from their authenticator app, or their current password when they have none.
+- Inside a frame, a change that needs a recent sign-in (resets for others, changes to protected accounts and the like),
+  removing an authenticator app and making new recovery codes also take a current code from the person's authenticator
+  app, when they have one (events 1225 and 1226). A code counts for five minutes in that page, and so does a second factor
+  given when signing in; removing the app and new recovery codes always take a fresh one. Wrong codes count towards the
+  sign-in pause, wrong passwords like a wrong sign-in.
+- On a page several hosts may frame (an admin page with a reset button, for example), setting someone else's password
+  works in the frame only after the page got a Dock welcome from a host allowed both the console and the account and
+  password pages (Dock 1.1 §12.2). Until then, or for any other host, it opens in SHIP's own window as before.
+- The portal's log records each such change with the host it was made in (event 8028).
+
+Whatever a host may do, these never show inside it: pairing (`/connect`), the setup wizard, "Wasn't me" links, Delegate
+control, importing users, BitLocker key search, the Microsoft sign-in endpoints (`/auth`, Microsoft refuses frames anyway)
+and the Settings that change trust: `Dock`, `Admin` (the admin group and `AllowedNetworks`), `EntraSignIn`,
+`OidcClients` (apps that sign in with SHIP), `Authenticator`, `AuditForwarding`, General (the site and its home portal address), `Notifications` (the portal address
+emails link to), the broker or Direct LDAP connection, and Import from PWM. LAPS passwords and BitLocker keys are only
+shown in SHIP's own window. Changing `AccountPages` in Settings, Docking is recorded with events 8026 and 8027 (besides
+8001). A section that breaks its rules (a hand edit, or `AccountPages` that isn't `true` or `false`) pairs nothing:
+framing only ever gets narrower.
+
+**Status reads** (`status`, Dock 1.2 §8.4): a host granted it may read a few facts about accounts from its own pages, in
+the person's browser, with their SHIP session (`/api/dock/v1/status`, see [integration-contract.md](integration-contract.md)).
+The broker's `dock.status` operation answers. The person's own account is read as them; other accounts only when the host
+has `AllowConsole` (within `Ship__Hosting__FrameScope`) and the person is an admin (every account they can read) or on
+the helpdesk (accounts in its scope it may act on, never protected ones). Those are read as the person (S4U) in one LDAP
+search, an OR of `objectGUID` matches. Whether each is protected (adminCount, or a protected group), ready for recovery
+(it has everything its recovery profile needs, as Forgotten passwords' **Check a user** decides) and has an authenticator
+app is read with the broker's rights, as the admin and helpdesk pages do. `lockedUntil` isn't given yet: a fine-grained
+password policy can set its own lockout duration, and whether one applies can't be told reliably with the person's rights. Anything else is left out without an error, and what couldn't be read is left out of that
+account's answer (event 8040).
 ### EntraSignIn: sign in with Microsoft
 
 Adds **Sign in with Microsoft** to the sign-in page, for users synced to Entra ID with Entra Connect. It needs an app
@@ -3058,6 +3109,8 @@ an object's history or activity doesn't name it as a target.
 | 1222 | Warning | Authenticator apps are on but the authenticator key didn't exist when the broker started: expected before anyone set one up, otherwise everyone's authenticators were lost with it (also shown in Settings) |
 | 1223 | Error | Portal: `authenticators.json` (the accounts it saw with an authenticator) can't be read, so it was set aside and nothing is remembered |
 | 1224 | Warning | Portal: `authenticators.json` couldn't be saved; the change is kept in memory and saved with the next one |
+| 1225 | Information | Someone confirmed a sensitive change made inside a home portal's frame with a code from their authenticator app, or with their password when they have none |
+| 1226 | Warning | A code to confirm a change made inside a home portal's frame was refused, with the reason (wrong, already used, paused, none set up or can't be read) |
 | **1300s** | | **Password rules** (SHIP's own rules for new passwords, 1300 to 1349) |
 | 1300 | Information | A new password breaks the [password rules](#passwordrules-rules-for-new-passwords), naming the account, where (password change, recovery, registration, admin reset, new user or copy, by whom) and which rules (`banned_word`, `breached`, ...), never the password. The feature's own refusal event follows (1006, 6007, 4002, 7002, 7251) |
 | 1301 | Error | A new password was refused because the `PasswordRules` settings can't be used, naming the account and where |
@@ -3158,7 +3211,7 @@ an object's history or activity doesn't name it as a target.
 | 5114 | Information | A registrant confirmed their recovery email |
 | 5115 | Warning | A registrant's code was refused (wrong, expired, used up, or for another address or browser session) |
 | 5116 | Warning | A registrant asked for or entered a code while registration, `Registration:VerifyRecoveryEmail` or mail is off |
-| **5200s** | | **Signed-in sessions and "Wasn't me" links** (5210 to 5221 are written by the portal to its own log, `docker logs ship`; 5230 to 5234, the session ticket key, by the broker, or by the portal in direct LDAP mode) |
+| **5200s** | | **Signed-in sessions and "Wasn't me" links** (5210 to 5221 are written by the portal to its own log, `docker logs ship`; 5230 to 5240, the session ticket key and the used reset token and email proof lists, by the broker, or by the portal in direct LDAP mode) |
 | 5200 | Warning | An admin signed a user out of SHIP everywhere (the portal ends the sessions) |
 | 5201 | Critical | Someone used a "Wasn't me" link: the account's owner says they didn't make a change. SHIP signs it out everywhere; check the account |
 | 5202 | Warning | A "Wasn't me" link was refused, with the reason (damaged or not from this broker, expired, already used, links off). Never the link itself |
@@ -3172,6 +3225,12 @@ an object's history or activity doesn't name it as a target.
 | 5232 | Error | `ticket-key.bin` can't be decrypted or isn't a key file: it was renamed to `ticket-key.bin.bad-<date>-<time>` and a new key made, so everyone signs in again |
 | 5233 | Error | `ticket-key.bin` can't be opened (permissions, another program holds it), with the exception. It's left alone; a broker that has the key keeps using it, one that's starting signs nobody in until it can be read. Written once until it can |
 | 5234 | Warning | Session tickets are signed with a key kept in memory only, so a restart signs everyone out, with why: `Sessions:PersistentKey` is `false` (and whether `ticket-key.bin` was removed), or `policy.json` couldn't be used when the service started |
+| 5235 | Error | `reset-tokens-used.bin` or `registration-proofs-used.bin` can't be opened (permissions, another program holds it), with the exception: reset tokens or registration email proofs are refused until it can |
+| 5236 | Error | A list of used reset tokens or registration email proofs can't be decrypted or isn't such a list, so it was started again: every token issued until then is refused |
+| 5237 | Error | A list of used reset tokens or registration email proofs couldn't be saved, with the exception, so the token being used was refused |
+| 5238 | Warning | A reset token or registration email proof was refused because 10,000 used ones are remembered already |
+| 5239 | Error | A list of used reset tokens or registration email proofs is missing although tokens were issued (it was deleted), so it was started again: every token issued until then is refused |
+| 5240 | Warning | A list of used reset tokens or registration email proofs was made because there was none, before a token was issued: the first one since this version, or the list was lost, and then every token issued before is refused |
 | 5210 | Information | A user signed out one of their other sessions (portal) |
 | 5211 | Information | A user signed out everywhere else, with how many sessions ended (portal) |
 | 5212 | Information | A password change ended the account's other sessions (portal) |
@@ -3440,11 +3499,15 @@ an object's history or activity doesn't name it as a target.
 | 8008 | Warning | The SMTP password wasn't sent because the Mail settings now name a different server or username than it was saved for. Enter it again |
 | 8009 | Error | Settings were saved, but a feature's own audit event for the change (such as 8410) couldn't be written |
 | 8020 | Information | (Portal) An admin changed the site's look in Settings › General: which of the site name, tagline, accent color and home portal link changed, and the home portal link's origin now (never its path or query, which can hold a share token) |
-| 8021 | Information | (Portal) An admin paired a Dock host on SHIP's pairing page: its origin and name, the approved capabilities, what its search covers and whether the console is allowed |
+| 8021 | Information | (Portal) An admin paired a Dock host on SHIP's pairing page: its origin and name, the approved capabilities and surfaces, what its search covers, whether the console is allowed and whether the account and password pages are |
 | 8022 | Information | (Portal) An admin unpaired a Dock host in Settings, Docking |
 | 8023 | Information | (Portal) Someone declined a Dock host's pairing request |
 | 8024 | Warning | (Portal) Pairing a Dock host was refused (not an admin, sign-in too old, Settings refused it), with the reason |
 | 8025 | Warning | (Portal) The paired Dock hosts couldn't be read from the broker; the last list read stays in use for at most five minutes |
+| 8026 | Information | (Portal) An admin allowed a Dock host the account and password pages in Settings, Docking |
+| 8027 | Information | (Portal) An admin stopped a Dock host showing the account and password pages in Settings, Docking (or unpaired it there while it had them) |
+| 8028 | Information | (Portal) A sensitive change was made inside a home portal's frame: what, by whom, and the host's origin when known |
+| 8040 | Warning | A Dock status read couldn't read something for an account (its recovery and authenticator status); that part is left out of the answer |
 | **8100s** | | **Importing settings from PWM** |
 | 8101 | Information | An admin uploaded a PWM configuration in Settings (Import from PWM): how many SHIP settings it can set and how many PWM settings it can't import. Nothing is saved until the admin imports (event 8001) |
 | 8102 | Warning | A PWM import was refused, with the reason (not a PWM configuration, a DTD, sign-in too old) |

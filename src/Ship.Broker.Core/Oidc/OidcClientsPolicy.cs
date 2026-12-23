@@ -43,11 +43,13 @@ public sealed class OidcClient : IValidatableObject
     /// [::1], for setting an app up), with no wildcards and no fragment.
     /// </summary>
     [Display(Name = "Redirect URIs", Description = "The app's callback addresses, exactly as it sends them, for example https://home.example.com/auth/callback. https only (http only to localhost while setting up), no wildcards.", Order = 3)]
+    [SettingEditor(SettingEditor.ExactText)]
     [MaxLength(MaxUris)]
     public IReadOnlyList<string> RedirectUris { get; set; } = [];
 
     /// <summary>Where SHIP may send people after signing out, with the same rules as <see cref="RedirectUris"/>.</summary>
     [Display(Name = "Sign-out redirect URIs", Description = "Where the app may send people after they sign out (post_logout_redirect_uri). Same rules as the redirect URIs.", Order = 4)]
+    [SettingEditor(SettingEditor.ExactText)]
     [MaxLength(MaxUris)]
     public IReadOnlyList<string> PostLogoutRedirectUris { get; set; } = [];
 

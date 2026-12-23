@@ -321,6 +321,22 @@ public class OidcTests
     }
 
     [Fact]
+    public async Task Redirect_uris_are_told_apart_exactly_case_included()
+    {
+        var broker = NewBroker();
+        var session = await broker.SignInAsync(_time);
+        var both = HomePort.Replace("\"https://home.example.test/auth/callback\"", "\"https://home.example.test/Callback\", \"https://home.example.test/callback\"", StringComparison.Ordinal);
+
+        var saved = await SaveAppsAsync(broker, session, $"[ {both} ]");
+        var clients = (await broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, OidcClientsPolicy.SectionName)))
+            .PayloadAs<SettingsOverview>()!.Details.Single().Fields.Single(field => field.Key == "Clients");
+
+        Assert.True(saved.Saved, string.Join(" ", saved.Errors.Select(error => error.Message)));
+        Assert.Equal(SettingEditorKind.ExactText, clients.Fields!.Single(field => field.Key == "RedirectUris").Editor);
+        Assert.Equal(SettingEditorKind.ExactText, clients.Fields!.Single(field => field.Key == "PostLogoutRedirectUris").Editor);
+    }
+
+    [Fact]
     public async Task Two_home_portals_or_two_apps_with_one_client_id_are_refused()
     {
         var broker = NewBroker();

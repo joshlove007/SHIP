@@ -1,4 +1,4 @@
-// SHIP's side of the Dock protocol, wire version 1 (docs/dock/protocol.md): the handshake, and the messages SHIP sends and
+// SHIP's side of the Dock protocol, wire version 1 (OwnWaters-Dock protocol.md): the handshake, and the messages SHIP sends and
 // accepts. Names come from dock-protocol.js, the checks on who may send what and how much from dock-transport.js, and
 // what SHIP does with a message (navigation, theme, search as the signed-in user) from frame.js.
 (() => {
@@ -12,6 +12,8 @@
   const T = dock.types;
   const C = dock.capabilities;
   const root = document.documentElement;
+  // A surface page (Dock 1.1 §8.3): its own handshake, then only dock:resize, dock:open and dock:context.
+  const surface = transport.isToken(root.dataset.shipSurface) ? root.dataset.shipSurface : null;
   const parse = (text, fallback) => {
     try {
       const value = JSON.parse(text);
@@ -39,6 +41,8 @@
   }
 
   let host = null;
+  // The welcome's subject (A18): the objectGUID of the person signed in to the host, a hint only. Null without one.
+  let subject = null;
   const granted = new Set();
   const sent = {};
   const navigations = transport.limiter(...dock.rates.navigate);
@@ -48,19 +52,22 @@
     [T.location]: transport.limiter(...dock.rates.location),
     [T.badge]: transport.limiter(...dock.rates.badge),
     [T.shortcut]: transport.limiter(...dock.rates.shortcut),
+    [T.resize]: transport.limiter(...dock.rates.resize),
+    [T.open]: transport.limiter(...dock.rates.open),
   };
   const trailing = {};
 
   const envelope = (type, fields) => ({ [dock.field]: link.version() || dock.versions[dock.versions.length - 1], type, ...fields });
 
-  // A granted message, within its own rate. A location or badge over its rate goes out once the window allows (the latest one).
+  // A granted message, within its own rate. A state update that couldn't go out (over its own rate, or over the shared one
+  // that many hellos can use up) is tried again shortly, with whatever is latest then.
   const send = (type, fields, retry) => {
     if (!host || !granted.has(dock.capabilityOf[type])) {
       return false;
     }
 
     const limit = outLimits[type];
-    if (limit && !limit()) {
+    if ((limit && !limit()) || !link.send(envelope(type, fields))) {
       if (retry) {
         clearTimeout(trailing[type]);
         trailing[type] = setTimeout(retry, 250);
@@ -69,8 +76,11 @@
       return false;
     }
 
-    return link.send(envelope(type, fields));
+    return true;
   };
+
+  // Docked for someone else: the host's person isn't the one signed in here (both known).
+  const otherPerson = (page) => subject !== null && page.signedIn && page.person !== null && page.person !== subject;
 
   // Sends what changed (everything right after welcome): the address and title, the sections, the badge.
   const publish = (page, force) => {
@@ -88,6 +98,10 @@
       return true;
     };
     const again = () => publish(frame.page(), false);
+    // Docked for someone else, SHIP shows that account nothing: no sections, no badge, as if signed out.
+    const other = otherPerson(page);
+    frame.setOtherPerson(other);
+    const signedIn = page.signedIn && !other;
 
     const path = transport.checkPath(page.path);
     if (path) {
@@ -104,7 +118,7 @@
 
     // Live and rights-filtered; console sections only for a host allowed the console; none when signed out.
     const console = frame.consoleOrigins.includes(host.origin);
-    const items = page.signedIn
+    const items = signedIn
       ? page.sections
         .filter((section) => section && transport.isToken(section.id) && transport.checkPath(section.path) && (console || section.console !== true))
         .map((section) => ({ id: section.id, label: transport.cleanText(section.label, dock.limits.label), path: transport.checkPath(section.path) }))
@@ -113,11 +127,11 @@
       : [];
     const current = items.some((section) => section.id === page.current) ? page.current : null;
     const sections = { items, current };
-    if (changed('sections', sections)) {
-      send(T.sections, sections);
+    if (changed('sections', sections) && !send(T.sections, sections, again)) {
+      sent.sections = null;
     }
 
-    const badge = page.signedIn && page.badge && dock.tones.includes(page.badge.tone) && transport.cleanText(page.badge.label, dock.limits.badgeLabel)
+    const badge = signedIn && page.badge && dock.tones.includes(page.badge.tone) && transport.cleanText(page.badge.label, dock.limits.badgeLabel)
       ? {
           tone: page.badge.tone,
           label: transport.cleanText(page.badge.label, dock.limits.badgeLabel),
@@ -134,6 +148,11 @@
   const search = (data) => {
     if (!transport.isRequestId(data.requestId) || typeof data.query !== 'string' || data.query.length > dock.limits.query ||
         searching || !searches()) {
+      return;
+    }
+
+    if (otherPerson(frame.page())) {
+      send(T.results, { requestId: data.requestId, items: [] });
       return;
     }
 
@@ -154,7 +173,7 @@
           detail: transport.cleanText(item.detail, dock.limits.detail),
           path: transport.checkPath(item.path),
         }))
-        .filter((item) => item && item.kind && item.label && item.path && !frame.refusesNavigation(item.path))
+        .filter((item) => item && item.kind && item.label && item.path && !frame.refusesNavigation(item.path, host && host.origin))
         .slice(0, dock.limits.results)
         .map((item) => (item.detail ? item : { kind: item.kind, label: item.label, path: item.path }));
       send(T.results, { requestId, items: results });
@@ -176,22 +195,35 @@
     switch (data.type) {
       case T.theme:
         if (dock.themes.includes(data.mode)) {
-          frame.applyTheme(data.mode);
+          frame.applyTheme(data.mode, data.accent);
         }
 
         break;
       case T.navigate:
         if (typeof data.path === 'string' && navigations()) {
-          frame.navigate(data.path);
+          frame.navigate(data.path, host.origin);
         }
 
         break;
       case T.search:
         search(data);
         break;
+      case T.context:
+        context(data);
+        break;
       default:
         break;
     }
+  };
+
+  // §6, §8.1: { kind: 'user', id: <objectGUID> } (other fields ignored, §6), or no subject at all.
+  const subjectOf = (value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value) ||
+        value.kind !== dock.subjectUser || typeof value.id !== 'string' || !dock.objectGuid.test(value.id)) {
+      return null;
+    }
+
+    return value.id;
   };
 
   // §7: record the version and the grants (only what SHIP approved for this host), apply the theme, hide the slim row when
@@ -205,7 +237,8 @@
     }
 
     const approved = hosts.find((candidate) => candidate.origin === origin);
-    if (!approved || !link.pin(origin, data.version)) {
+    if (!approved || (surface && (!approved.capabilities.includes(C.surfaces) || !data.granted.includes(C.surfaces))) ||
+        !link.pin(origin, data.version)) {
       return;
     }
 
@@ -213,12 +246,166 @@
     data.granted.filter((token) => approved.capabilities.includes(token)).forEach((token) => granted.add(token));
     clearTimeout(noWelcome);
     if (granted.has(C.theme) && data.theme && dock.themes.includes(data.theme.mode)) {
-      frame.applyTheme(data.theme.mode);
+      frame.applyTheme(data.theme.mode, data.theme.accent);
+    }
+
+    subject = subjectOf(data.subject);
+    if (surface) {
+      // A surface for someone else shows that account nothing either (A18).
+      frame.setOtherPerson(otherPerson(frame.page()));
+      frame.setHost(origin, false);
+      resize();
+      return;
     }
 
     frame.setHost(origin, granted.has(C.sections));
     publish(frame.page(), true);
   };
+
+  // dock:context (§8.1): for this surface only; a subject must be { kind: 'user', id: <lower-case objectGUID> }, a subject
+  // of the wrong type drops the message, and one of a kind SHIP doesn't know counts as none. A hint: the live page reads it
+  // with the signed-in person's rights.
+  const contexts = transport.limiter(...dock.rates.navigate);
+  let lastContext;
+  const context = (data) => {
+    if (!surface || data.surface !== surface) {
+      return;
+    }
+
+    const subject = data.subject;
+    if (subject !== undefined && (typeof subject !== 'object' || subject === null || Array.isArray(subject) ||
+        typeof subject.kind !== 'string' || typeof subject.id !== 'string')) {
+      return;
+    }
+
+    const id = subject && subject.kind === dock.subjectUser && dock.objectGuid.test(subject.id) ? subject.id : null;
+    // The same subject again changes nothing; a new one at most 4 times a second (each is a directory read).
+    if (id === lastContext || !contexts()) {
+      return;
+    }
+
+    lastContext = id;
+    frame.surfaceContext(id);
+  };
+
+  // dock:resize (§8.3): the content's height in whole CSS pixels, when it changes, at most 10 a second (the latest one goes
+  // out once the rate allows). Dialogs and menus count, so they fit in the frame. A sign-in started in the frame asks for
+  // room first (TALL), since the sign-in pages don't resize.
+  const TALL = 640;
+  let lastHeight = null;
+  let tall = false;
+  let pendingTall = null;
+  const heightOf = (element) => (element && typeof element.getBoundingClientRect === 'function' ? element.getBoundingClientRect().height : 0);
+  const contentHeight = () => {
+    let height = heightOf(document.querySelector('[data-ship-surface-content]'));
+    const all = (selector) => (typeof document.querySelectorAll === 'function' ? document.querySelectorAll(selector) : []);
+    // A dialog fits with a margin; one that already fills the frame (narrow frames make them full-screen) keeps the frame as
+    // it is, so its own height never feeds back into a bigger one.
+    const viewport = typeof window.innerHeight === 'number' ? window.innerHeight : 0;
+    Array.prototype.forEach.call(all('.mud-dialog'), (dialog) => {
+      const own = heightOf(dialog);
+      height = Math.max(height, own >= viewport - 1 ? viewport : own + 32);
+    });
+    // A menu fits down to its bottom edge, wherever it opens.
+    Array.prototype.forEach.call(all('.mud-popover-open'), (popover) => {
+      if (popover && typeof popover.getBoundingClientRect === 'function') {
+        height = Math.max(height, popover.getBoundingClientRect().bottom + (window.scrollY || 0) + 8);
+      }
+    });
+    if (tall) {
+      height = Math.max(height, TALL);
+    }
+
+    return Math.min(dock.limits.resizeHeight, Math.max(0, Math.ceil(height)));
+  };
+  const resize = () => {
+    if (!surface || !host || !granted.has(C.surfaces)) {
+      return false;
+    }
+
+    const height = contentHeight();
+    if (height === lastHeight) {
+      return true;
+    }
+
+    if (send(T.resize, { height }, resize)) {
+      lastHeight = height;
+      if (tall && height >= TALL && pendingTall) {
+        const anchor = pendingTall;
+        pendingTall = null;
+        if (typeof anchor.click === 'function') {
+          anchor.click();
+        } else {
+          const path = frame.localPath(anchor.getAttribute('href'));
+          if (path) {
+            location.assign(path);
+          }
+        }
+      }
+      return true;
+    }
+
+    return false;
+  };
+
+  if (surface) {
+    let pending = null;
+    const soon = () => {
+      if (pending === null) {
+        pending = setTimeout(() => {
+          pending = null;
+          resize();
+        }, 50);
+      }
+    };
+    // The body, never the content element: the live page replaces the prerendered one.
+    if (typeof ResizeObserver === 'function' && document.body) {
+      new ResizeObserver(soon).observe(document.body);
+    }
+
+    window.addEventListener('resize', soon);
+
+    if (typeof MutationObserver === 'function' && document.body) {
+      new MutationObserver(soon).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style'] });
+    }
+
+    // Links (§2.8): SHIP's pages go to its docked tab through dock:open; the pages a host may never send the frame to open
+    // at the top level, as from the docked tab. Popups, new tabs and the frame's own sign-in are left alone.
+    document.addEventListener('click', (event) => {
+      const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+      if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+        return;
+      }
+
+      if (link.hasAttribute('data-ship-surface-tall')) {
+        tall = true;
+        lastHeight = null;
+        if (host && granted.has(C.surfaces) && !resize()) {
+          pendingTall = link;
+          event.preventDefault();
+          return;
+        }
+      }
+
+      if (link.hasAttribute('data-ship-popup') || link.hasAttribute('data-ship-surface-stay') || link.hasAttribute('download') ||
+          (link.getAttribute('target') || '') === '_blank') {
+        return;
+      }
+
+      const path = frame.localPath((link.getAttribute('href') || '').split('#')[0]);
+      if (!path) {
+        return;
+      }
+
+      event.preventDefault();
+      if (frame.refusesNavigation(path, host && host.origin) || !host || !granted.has(C.surfaces)) {
+        window.open(path, '_blank', 'noopener');
+        return;
+      }
+
+      send(T.open, { path });
+    }, true);
+  }
 
   const link = transport.open({ origins: hosts.map((candidate) => candidate.origin), parent: window.parent, receive });
 
@@ -256,7 +443,9 @@
     }
   }, true);
 
-  frame.watch((page) => publish(page, false));
+  if (!surface) {
+    frame.watch((page) => publish(page, false));
+  }
 
   // §7: hello to each paired host (the browser delivers it only to the real parent), at 0, 500 and 1,000 ms until welcome.
   const hellos = new Map();

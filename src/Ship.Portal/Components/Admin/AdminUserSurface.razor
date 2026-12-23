@@ -1,0 +1,258 @@
+@inherits AdminPageBase
+@using Ship.Core.Dock
+@inject Ship.Portal.Profile.EnrolledAuthenticators EnrolledAuthenticators
+@inject FrameAncestors Ancestors
+@inject DockSurfaceContext Context
+
+@* The admin.user surface (Dock 1.1 §8.3): one user's status and actions inside a home portal's user editor. The user is
+   the host's dock:context subject, a hint: it's read as the signed-in admin (S4U), through the same admin read as
+   /admin/users/{id}, and a user that can't be read or doesn't exist shows the same "Not available here". The actions are
+   the user page's own, with its rules, click guard and step-up. Protected and system accounts are shown read-only, with
+   "Manage in SHIP" opening their page in SHIP's own window. *@
+
+@if (_loading)
+{
+    <ListSkeleton Rows="2" />
+}
+else if (User is not { } user || user.Summary.Id != Id)
+{
+    <MudText Typo="Typo.body2" Class="mud-text-secondary ship-surface-none">Not available here.</MudText>
+}
+else
+{
+    <div class="ship-surface-user">
+        <MudText Typo="Typo.subtitle1" HtmlTag="h1">@user.Summary.DisplayName</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">@user.Summary.UserPrincipalName</MudText>
+        <UserStatusChips Summary="user.Summary" Details="user" AuthenticatorLost="@AuthenticatorLost(user)" />
+        <dl class="ship-details mt-2">
+            <dt>Password expires</dt>
+            <dd>@ExpiryText(user)</dd>
+            <dt>Last sign-in</dt>
+            <dd>@(user.LastLogon is { } last ? $"About {ShipText.Date(last)}" : "Never")</dd>
+        </dl>
+        <div class="ship-surface-actions mt-2">
+            @if (!CanAct(user))
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                    @(user.IsCritical ? "This is a system account. SHIP never changes it." : "This is a protected account. Changes to it happen in SHIP itself.")
+                </MudText>
+                <MudButton Href="@PagePath(user)" Target="_blank" Rel="noopener" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                           EndIcon="@Icons.Material.Outlined.OpenInNew">Manage in SHIP</MudButton>
+            }
+            else
+            {
+                @if (user.Summary.LockedOut)
+                {
+                    <MudButton data-guard="account" Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.LockOpen"
+                               Disabled="_busy" OnClick="UnlockAsync">Unlock</MudButton>
+                }
+                @if (Common.OwnWindowDialog.SetsPasswordsHere(Frame, FrameHost))
+                {
+                    <MudButton data-guard="reset" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.LockReset"
+                               Disabled="_busy" OnClick="ResetPasswordAsync">Reset password</MudButton>
+                }
+                else
+                {
+                    @* Another person's password is only set in SHIP's own window for this host (Dock 1.1 §12.2). *@
+                    <MudButton Href="@($"{PagePath(user)}?{PaletteCatalog.ActionParameter}=reset")" Target="_blank" Rel="noopener" Variant="Variant.Outlined" Color="Color.Primary"
+                               Size="Size.Small" StartIcon="@Icons.Material.Outlined.LockReset" EndIcon="@Icons.Material.Outlined.OpenInNew">Reset password</MudButton>
+                }
+                <MudButton data-guard="account" Variant="Variant.Text" Color="@(user.Summary.Enabled ? Color.Error : Color.Primary)" Size="Size.Small"
+                           StartIcon="@(user.Summary.Enabled ? Icons.Material.Outlined.Block : Icons.Material.Outlined.CheckCircle)"
+                           Disabled="_busy" OnClick="() => SetEnabledAsync(!user.Summary.Enabled)">@(user.Summary.Enabled ? "Disable" : "Enable")</MudButton>
+                @if (user.AuthenticatorSet == true || AuthenticatorLost(user))
+                {
+                    <MudButton data-guard="authenticator" Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Autorenew"
+                               Disabled="_busy" OnClick="ResetAuthenticatorAsync">Reset authenticator app</MudButton>
+                }
+                @* Opens SHIP's docked tab at the user's groups (dock:open). *@
+                <MudButton Href="@($"{PagePath(user)}?tab=groups")" Variant="Variant.Text" Color="Color.Primary" Size="Size.Small"
+                           StartIcon="@Icons.Material.Outlined.Groups">Groups</MudButton>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>The subject from the host's dock:context.</summary>
+    [Parameter, EditorRequired]
+    public Guid Id { get; set; }
+
+    private AdminUserDetails? User { get; set; }
+    private Guid? _readId;
+    private bool _loading = true;
+    private bool _busy;
+
+    // As on the user page: the portal saw an authenticator the broker no longer has, so their sign-ins are refused until reset.
+    private bool AuthenticatorLost(AdminUserDetails user) => user.AuthenticatorSet == false && EnrolledAuthenticators.Contains(user.Summary.Sid);
+
+    // The welcoming host still has this surface (a grant removed while a dialog is open stops the change).
+    // And the action's user is still the one on screen (a new dock:context may have replaced it while a dialog was open).
+    private protected override bool StillShownHere =>
+        FrameHost.WelcomedOrigin is { } origin && Ancestors.SurfaceOrigins(DockProtocol.SurfaceNames.AdminUser).Contains(origin, StringComparer.Ordinal) &&
+        (_actionTarget is null || (_actionTarget == Id && _actionTarget == Context.Subject));
+
+    // The user an action started on, until it ends.
+    private Guid? _actionTarget;
+
+    private static string PagePath(AdminUserDetails user) => $"/admin/users/{user.Summary.Id:D}";
+
+    // Read-only for system and protected accounts, whatever the broker allows: changes to those happen in SHIP itself.
+    private static bool CanAct(AdminUserDetails user) => !user.IsCritical && !user.Summary.IsProtected;
+
+    private static string ExpiryText(AdminUserDetails user) => user switch
+    {
+        { PasswordMustChange: true } => "Must be changed at next sign-in",
+        { PasswordNeverExpires: true } => "Never",
+        { PasswordExpires: { } expires } => ShipText.Date(expires),
+        _ => "Unknown",
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Once per subject, whatever the read found: re-renders never read the directory again.
+        if (_readId == Id)
+        {
+            return;
+        }
+
+        var id = Id;
+        _readId = id;
+        _loading = true;
+        User = null;
+        var principal = await GetUserAsync();
+        var result = await Admin.GetUserAsync(principal, id, CancellationToken.None);
+        if (id != Id)
+        {
+            // The host moved on to another user meanwhile.
+            return;
+        }
+
+        // Anything but the user itself (not found, no rights, an error) is the same neutral answer.
+        User = result.Value is { } value && value.Summary.Id == id ? value : null;
+        _loading = false;
+    }
+
+    private async Task UnlockAsync()
+    {
+        if (User is not { } user || !CanAct(user) || !await StartAsync(user, () => ConfirmUserCommandAsync(user.Summary, AdminUserCommand.Unlock)))
+        {
+            return;
+        }
+
+        await RunAsync(user.Summary.Id, principal => RunUserCommandAsync(principal, user.Summary.Id, AdminUserCommand.Unlock),
+            UserCommandDone(user.Summary.DisplayName, AdminUserCommand.Unlock));
+    }
+
+    private async Task SetEnabledAsync(bool enabled)
+    {
+        var command = enabled ? AdminUserCommand.Enable : AdminUserCommand.Disable;
+        if (User is not { } user || !CanAct(user) || !await StartAsync(user, () => ConfirmUserCommandAsync(user.Summary, command)))
+        {
+            return;
+        }
+
+        await RunAsync(user.Summary.Id, principal => RunUserCommandAsync(principal, user.Summary.Id, command), UserCommandDone(user.Summary.DisplayName, command));
+    }
+
+    private async Task ResetPasswordAsync()
+    {
+        if (User is not { } user || !CanAct(user))
+        {
+            return;
+        }
+
+        ResetPasswordDialog.Outcome? shown;
+        _actionTarget = user.Summary.Id;
+        try
+        {
+            shown = await ShowResetPasswordAsync(user);
+        }
+        finally
+        {
+            _actionTarget = null;
+        }
+
+        if (shown is not { } outcome)
+        {
+            return;
+        }
+
+        if (!outcome.Receipt)
+        {
+            await ApplyAsync(user.Summary.Id, outcome.Result, $"The password for {user.Summary.DisplayName} has been reset.");
+        }
+        else if (user.Summary.Id == Id)
+        {
+            User = outcome.Now is { } now && now.Summary.Id == Id ? now : User;
+        }
+    }
+
+    private async Task ResetAuthenticatorAsync()
+    {
+        if (User is not { } user || !CanAct(user) || !await StartAsync(user, async () => await EnsureRecentSignInAsync(required: true) &&
+            await GuardedConfirmDialog.AskAsync(Dialogs,
+                "Reset authenticator app?",
+                $"{user.Summary.DisplayName}'s authenticator app and recovery codes will be removed, for example after a lost phone. They set up a new one in My profile, or while signing in if your organization requires one.",
+                "Reset", "authenticator") && await ConfirmAgainAsync(stepUp: true)))
+        {
+            return;
+        }
+
+        await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.ResetAuthenticatorAsync(principal, user.Summary.Id, CancellationToken.None), $"reset the authenticator app of {user.Summary.SamAccountName}"),
+            $"{user.Summary.DisplayName}'s authenticator app was reset.");
+    }
+
+    // Runs an action's confirmations for the user on screen; false when they were declined or the user changed meanwhile.
+    private async Task<bool> StartAsync(AdminUserDetails user, Func<Task<bool>> confirm)
+    {
+        _actionTarget = user.Summary.Id;
+        try
+        {
+            return await confirm() && StillShownHere;
+        }
+        finally
+        {
+            _actionTarget = null;
+        }
+    }
+
+    private async Task RunAsync(Guid target, Func<System.Security.Claims.ClaimsPrincipal, Task<BrokerResult<AdminUserDetails>>> action, string success)
+    {
+        // The host's live context too: one cleared meanwhile removes this component without changing Id.
+        if (target != Id || target != Context.Subject || !StillShownHere)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await ApplyAsync(target, await action(await GetUserAsync()), success);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // Shows the result only while the surface is still on that user.
+    private async Task ApplyAsync(Guid target, BrokerResult<AdminUserDetails> result, string success)
+    {
+        if (result.Value is { } updated)
+        {
+            if (target == Id)
+            {
+                User = updated;
+            }
+
+            Snackbar.Add(success, Severity.Success);
+            return;
+        }
+
+        if (!TryHandleSessionError(await GetUserAsync(), result.ErrorCode))
+        {
+            Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+        }
+    }
+}

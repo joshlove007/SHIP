@@ -39,11 +39,11 @@ else
             {
                 @if (summary.Enabled == true)
                 {
-                    <MudButton Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Block" Disabled="_busy" OnClick="() => SetEnabledAsync(false)">Disable</MudButton>
+                    <MudButton data-guard="admin" Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Block" Disabled="_busy" OnClick="() => SetEnabledAsync(false)">Disable</MudButton>
                 }
                 else
                 {
-                    <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.CheckCircle" Disabled="_busy" OnClick="() => SetEnabledAsync(true)">Enable</MudButton>
+                    <MudButton data-guard="admin" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.CheckCircle" Disabled="_busy" OnClick="() => SetEnabledAsync(true)">Enable</MudButton>
                 }
             }
             <LifecycleMenu Target="summary" IsCritical="details.IsCritical" Disabled="_busy" OnChanged="ReloadAsync" />
@@ -347,7 +347,7 @@ else
         var (title, message, yes) = enabled
             ? ("Enable computer?", $"{name} will be able to sign in to the domain again.", "Enable")
             : ("Disable computer?", $"{name} won't be able to sign in to the domain, and people can't sign in on it with domain accounts until it's enabled again.", "Disable");
-        if (await Dialogs.ShowMessageBoxAsync(title, message, yesText: yes, cancelText: "Cancel") != true)
+        if (!await GuardedConfirmDialog.AskAsync(Dialogs, title, message, yes, "admin") || !await ConfirmAgainAsync(stepUp: details.Summary.IsProtected))
         {
             return;
         }

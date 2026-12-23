@@ -110,6 +110,13 @@ internal sealed partial class DirectLdapHost(
             CreateFile = PrivateFile.Create,
             Secure = PrivateFile.Secure,
         });
+        // Reset tokens and registration email proofs are signed with keys derived from it; with their used lists kept next to it,
+        // they keep working across a restart too, once each.
+        services.AddSingleton(new UsedTokenStorage(options.KeysPath)
+        {
+            CreateFile = PrivateFile.Create,
+            Secure = PrivateFile.Secure,
+        });
         var document = new BrokerPolicyDocument(policyFile);
         services.AddShipBrokerCore(document);
         services.AddDirectLdap(settings, password, document.Configuration);
