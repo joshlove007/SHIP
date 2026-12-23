@@ -7,6 +7,7 @@
       data-ship-account-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.AccountOrigins) : null)"
       data-ship-account-console-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.AccountConsoleOrigins) : null)"
       data-ship-surface="@(_framed ? _surface : null)"
+      data-ship-surface-signin="@(_framed && _surfaceSignIn ? "1" : null)"
       data-ship-app="@(_framed ? JsonSerializer.Serialize(new { id = DockEndpoints.AppId, name = Branding.Current.SiteName, version = DockEndpoints.AppVersion }) : null)">
 
 <head>
@@ -72,6 +73,7 @@
     private static readonly string[] SurfaceCapabilities = [Ship.Core.Dock.DockProtocol.Capabilities.Surfaces, Ship.Core.Dock.DockProtocol.Capabilities.Theme];
 
     private string? _surface;
+    private bool _surfaceSignIn;
 
     // The remembered theme is known before anything renders, so the first paint is already the right one. So is whether a
     // home portal asked for the page in a frame.
@@ -83,8 +85,18 @@
         // What the CSP sent with this page lets in (SecurityHeaders decided it for this request); outside a frame, nothing.
         if (_framed)
         {
-            _surface = DockRoutes.SurfaceOf(HttpContext.Request.Path.Value);
             _frame = HttpContext.Items[typeof(FrameDecision)] as FrameDecision ?? Ancestors.DecideFor(HttpContext.Request);
+            _surface = DockRoutes.SurfaceOf(HttpContext.Request.Path.Value);
+            if (_surface is null)
+            {
+                _surface = DockRoutes.SignInSurface(HttpContext.Request, HttpContext);
+                if (_surface is { } surface && (Ancestors.SurfaceOrigins(surface).Count == 0 ||
+                    (_frame.HostOrigin is { } origin && !Ancestors.SurfaceOrigins(surface).Contains(origin, StringComparer.Ordinal))))
+                {
+                    _surface = null;
+                }
+                _surfaceSignIn = _surface is not null;
+            }
         }
 
         if (Ancestors.AllowsFraming && !HttpContext.Response.HasStarted)

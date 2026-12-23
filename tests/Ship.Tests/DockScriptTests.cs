@@ -289,6 +289,7 @@ public class DockScriptTests
             page.send(welcome(['navigate']));
             for (const path of ['//evil.example', '/a/..//x.example', '/./%2e%2e//x.example', '/\\evil.example', '/\t/evil.example', 'https://evil.example/', 'javascript:alert(1)', '/me x',
                 '/signin', '/Sign%69n', '/password', '/forgot', '/register', '/set-password?token=x', '/auth/signout', '/connect/dock?dock=1',
+                '/oidc/jwks', '/OIDC/authorize', '/%6fidc/token', '/.well-known/openid-configuration', '/.WELL-KNOWN/openid-configuration',
                 '/settings', '/secure-account?t=abc', '/admin/objects/1/delegate', '/admin/users/1?do=reset', '/admin/users/1?%64o=unlock', '/x'.repeat(1100)]) {
               page.send({ dock: 1, type: 'dock:navigate', path });
               tick(300);
@@ -551,6 +552,37 @@ public class DockScriptTests
             const third = docked({ pathname: '/in-own-window', elements: { 'a[data-ship-popup]': { dataset: { shipPopup: '/' } } } });
             makePage({ framed: false, pathname: '/password', elements: { '[data-ship-popup-done]': { dataset: { shipPopupDone: 'done' } } } });
             assert.strictEqual(third.location.assigned, null);
+            """);
+    }
+
+    [Fact]
+    public void Popup_completion_and_finished_reload_keep_validated_card_fragments()
+    {
+        RunInNode(Page + """
+            const link = { dataset: { shipPopup: '/me', shipPopupKind: 'signin' } };
+            const reload = { hidden: false };
+            const frame = docked({ pathname: '/in-own-window', elements: { 'a[data-ship-popup]': link, '[data-ship-popup-reload]': reload } });
+            const clickReload = () => {
+              const target = Object.assign(new frame.context.Element(), { closest: (selector) => selector === '[data-ship-popup-reload]' ? reload : null });
+              frame.docListeners.click.forEach((handler) => handler({ button: 0, target }));
+            };
+            for (const card of ['questions', 'authenticator', 'push']) {
+              const path = `/dock/surface/account-security?view=1#${card}`;
+              link.dataset.shipPopup = path;
+              const sender = new BroadcastChannel('ship-dock-auth');
+              sender.postMessage({ ship: 'popup-done', kind: 'signin' });
+              sender.close();
+              assert.strictEqual(frame.location.assigned, path, 'the channel keeps the card');
+              frame.location.assigned = null;
+              clickReload();
+              assert.strictEqual(frame.location.assigned, path, 'Finished? Reload keeps the card');
+              assert.notStrictEqual(frame.store.getItem('ship-popup-finished'), null);
+            }
+            for (const invalid of ['//evil.example/#questions', '/a/..//evil.example/#questions', '/me#bad fragment', '/me#bad\\fragment']) {
+              link.dataset.shipPopup = invalid;
+              clickReload();
+              assert.strictEqual(frame.location.assigned, '/', 'invalid targets never navigate');
+            }
             """);
     }
 
@@ -1006,6 +1038,36 @@ public class DockScriptTests
             tick(250);
             assert.strictEqual(ofType(page, 'dock:resize').at(-1).data.height, 640);
             assert.strictEqual(clicked, 1, 'navigation runs only after the tall resize went out');
+            """);
+    }
+
+    [Fact]
+    public void Sign_in_pages_in_a_surface_keep_640_pixels_and_report_larger_content_changes()
+    {
+        RunInNode(Page + """
+            let height = 180;
+            const content = { getBoundingClientRect: () => ({ height }) };
+            const surfaceHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['surfaces'] }]);
+            const page = makePage({ pathname: '/signin', elements: { '[data-ship-surface-content]': content },
+              dataset: { shipDockHosts: surfaceHosts, shipSurface: 'account.security', shipSurfaceSignin: '1', shipConsoleOrigins: '[]', shipApp: '{}' } });
+            tick(0);
+            page.send(welcome(['surfaces']));
+            assert.deepStrictEqual(ofType(page, 'dock:resize').map((m) => m.data.height), [640]);
+            assert.strictEqual(ofType(page, 'dock:location').length, 0);
+            height = 720.4;
+            page.changed();
+            tick(1000);
+            assert.strictEqual(ofType(page, 'dock:resize').at(-1).data.height, 721);
+            height = 180;
+            page.changed();
+            tick(1000);
+            assert.strictEqual(ofType(page, 'dock:resize').at(-1).data.height, 640);
+            const link = Object.assign(new page.context.Element(), { getAttribute: () => '/forgot', hasAttribute: () => false });
+            link.closest = () => link;
+            const event = { target: link, button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+            page.docListeners.click.forEach((handler) => handler(event));
+            assert.strictEqual(event.defaultPrevented, false, 'sign-in links still navigate in their own frame');
+            assert.strictEqual(ofType(page, 'dock:open').length, 0);
             """);
     }
 
