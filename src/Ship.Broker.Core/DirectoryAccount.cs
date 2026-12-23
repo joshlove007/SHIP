@@ -16,5 +16,12 @@ public sealed record DirectoryAccount(
     bool IsEnabled,
     Guid? ObjectGuid = null)
 {
+    /// <summary>
+    /// Whether the account's status (userAccountControl) couldn't be read, so <see cref="IsEnabled"/> is false as the stricter
+    /// reading rather than because the account is disabled. Code that must tell "no" from "don't know" (an OpenID Connect
+    /// renewal, where "no" ends every session) checks this.
+    /// </summary>
+    public bool StatusUnreadable { get; init; }
+
     public AccountSummary ToSummary() => new(Sid, SamAccountName, UserPrincipalName, DisplayName);
 }
