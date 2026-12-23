@@ -82,6 +82,13 @@ public sealed class DockHost : IValidatableObject
     public bool FullApp { get; set; }
 
     /// <summary>
+    /// With <see cref="FullApp"/>: whether SHIP shows its "SHIP inside …" banner, with the security phrase, on the pages
+    /// inside this portal. Default: on; missing means on, so earlier entries keep it.
+    /// </summary>
+    [Display(Name = "Show the security phrase inside the portal", Description = "Where everything works inside the portal: the banner naming the portal, with your security phrase, on SHIP's trust pages there. Off: no banner inside this portal, so nothing there tells SHIP's pages from a copy.", Order = 7)]
+    public bool ShowSecurityPhrase { get; set; } = true;
+
+    /// <summary>
     /// With <see cref="FullApp"/>: words SHIP shows on its trust pages inside this portal, never sent to it, so a copy stands
     /// out. SHIP picks them when empty (<see cref="DockSecurityPhrase"/>).
     /// </summary>

@@ -153,8 +153,10 @@ What a host may rely on besides the protocol itself:
   - **Security phrase:** SHIP makes one up for each such host (three words, no setup step), shows it in Settings, Docking
     (where an admin can change it) and, to SHIP admins, on trust, setup, admin, profile and password pages and step-up
     dialogs inside that host, with the host's name and, on Settings, Docking, a note that changes there affect the portal
-    in use. It can't be dismissed and is never sent to a host: not in messages, addresses or titles. The "Wasn't me" link
-    page, which has no live session, shows no phrase.
+    in use. It can't be dismissed on the page and is never sent to a host: not in messages, addresses or titles. The "Wasn't
+    me" link page, which has no live session, shows no phrase. An admin can switch the whole banner off for a host in
+    Settings, Docking ("Show the security phrase inside the portal", on by default); inside that host there's then no
+    in-frame identity cue (Dock §12.2) at all.
   - **MFA isn't lowered:** the authenticator app (or, without one, the password) asked for at the top level is asked for
     in the frame; an authenticator SHIP can't read refuses the action. Microsoft's own MFA happens in its popup.
 - **Without it**, the setup wizard, Delegate control, BitLocker key search, importing users, the "Wasn't me" link page,

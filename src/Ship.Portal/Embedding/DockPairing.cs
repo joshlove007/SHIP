@@ -76,9 +76,11 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
         var everything = false;
         var outcome = await ChangeAsync(user, list =>
         {
-            // Re-approval keeps the portal's security phrase, and "Everything works inside" when it wasn't offered.
+            // Re-approval keeps the portal's security phrase and whether it shows, and "Everything works inside" when it
+            // wasn't offered.
             var earlier = list.FirstOrDefault(host => IsOrigin(host, request.Origin));
             var phrase = earlier is null ? null : Field(earlier, "SecurityPhrase")?.DeepClone();
+            var shown = earlier is null ? null : Field(earlier, "ShowSecurityPhrase")?.DeepClone();
             var kept = earlier is null ? null : Field(earlier, "FullApp")?.DeepClone();
             list.RemoveAll(host => IsOrigin(host, request.Origin));
             // Only one portal can have it: ticked here, it's off for the others.
@@ -95,6 +97,11 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
             if (phrase is not null)
             {
                 added["SecurityPhrase"] = phrase;
+            }
+
+            if (shown is not null)
+            {
+                added["ShowSecurityPhrase"] = shown;
             }
 
             if (fullApp is null && kept is not null)
@@ -256,25 +263,41 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
     internal static IReadOnlyList<(string Origin, bool Allowed)> FullAppChanges(SettingsSection? before, SettingsSection after) =>
         Changes(before, after, "FullApp");
 
+    /// <summary>
+    /// The same for "Show the security phrase inside the portal", which is on unless it's a JSON false. Removing a host isn't
+    /// a change to it.
+    /// </summary>
+    internal static IReadOnlyList<(string Origin, bool Shown)> ShowSecurityPhraseChanges(SettingsSection? before, SettingsSection after)
+    {
+        ArgumentNullException.ThrowIfNull(after);
+        var old = Flags(before, "ShowSecurityPhrase", missing: true);
+        return [.. Flags(after, "ShowSecurityPhrase", missing: true)
+            .Where(host => host.Value != old.GetValueOrDefault(host.Key, true))
+            .Select(host => (host.Key, host.Value))];
+    }
+
     private static IReadOnlyList<(string Origin, bool Allowed)> Changes(SettingsSection? before, SettingsSection after, string name)
     {
         ArgumentNullException.ThrowIfNull(after);
-        Dictionary<string, bool> Read(SettingsSection? section) =>
-            (section is null ? [] : Current(section))
-                .Select(host => (Origin: Field(host, "Origin") is JsonValue origin && origin.TryGetValue<string>(out var text) ? text : null,
-                                 Allowed: Field(host, name) is JsonValue flag && flag.GetValueKind() == JsonValueKind.True))
-                .Where(host => host.Origin is not null)
-                .DistinctBy(host => host.Origin, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(host => host.Origin!, host => host.Allowed, StringComparer.OrdinalIgnoreCase);
-
-        var old = Read(before);
-        var now = Read(after);
+        var old = Flags(before, name, missing: false);
+        var now = Flags(after, name, missing: false);
         return
         [
             .. now.Where(host => host.Value != old.GetValueOrDefault(host.Key)).Select(host => (host.Key, host.Value)),
             .. old.Where(host => host.Value && !now.ContainsKey(host.Key)).Select(host => (host.Key, false)),
         ];
     }
+
+    // Each host's yes-or-no setting: a JSON true or false, else what missing means.
+    private static Dictionary<string, bool> Flags(SettingsSection? section, string name, bool missing) =>
+        (section is null ? [] : Current(section))
+            .Select(host => (Origin: Field(host, "Origin") is JsonValue origin && origin.TryGetValue<string>(out var text) ? text : null,
+                             On: Field(host, name) is JsonValue flag && flag.GetValueKind() is JsonValueKind.True or JsonValueKind.False
+                                 ? flag.GetValueKind() == JsonValueKind.True
+                                 : missing))
+            .Where(host => host.Origin is not null)
+            .DistinctBy(host => host.Origin, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(host => host.Origin!, host => host.On, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// What changed between two copies of the section in "Always open SHIP inside": each origin with the tab SHIP now opens

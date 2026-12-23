@@ -135,6 +135,10 @@ setup in SHIP's own window (the paired portals were kept there).
 trust, setup, admin, profile and password pages and when confirming a change. The portal is never told it, so if a
 "SHIP" page inside the portal asks for your password or a code without your phrase, it isn't SHIP.
 
+If you don't want that banner inside HomePort, switch off **Show the security phrase inside the portal** for it in
+**Settings, Docking** (next to Everything works inside; it's on unless you switch it off, and each change is recorded,
+events 8035 and 8036). The whole banner then goes, and nothing inside HomePort tells SHIP's own pages from a copy.
+
 A new pairing has it off: tick **Everything works inside HomePort** on SHIP's pairing page (it shows once the console and
 account and password pages are both ticked), or **Everything works inside the portal** in Settings, Docking. A portal an
 admin had already allowed both, on SHIP's pairing page, has it turned on once when the broker is updated (event 8010 on

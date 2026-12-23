@@ -843,6 +843,18 @@
             }
         }
 
+        foreach (var (origin, shown) in DockPairing.ShowSecurityPhraseChanges(before, after))
+        {
+            if (shown)
+            {
+                DockEndpoints.LogSecurityPhraseShown(DockLogger, admin, origin);
+            }
+            else
+            {
+                DockEndpoints.LogSecurityPhraseHidden(DockLogger, admin, origin);
+            }
+        }
+
         await DockHosts.RefreshNowAsync();
     }
 

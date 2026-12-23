@@ -302,6 +302,12 @@ internal static partial class DockEndpoints
     [LoggerMessage(EventId = 8034, Level = LogLevel.Information, Message = "{Admin} turned off \"Everything works inside the portal\" for the Dock host {Origin}: trust settings, secrets, deleting, bulk changes and imports open in SHIP's own window again.")]
     public static partial void LogFullAppOff(ILogger logger, string admin, string origin);
 
+    [LoggerMessage(EventId = 8035, Level = LogLevel.Information, Message = "{Admin} turned on \"Show the security phrase inside the portal\" for the Dock host {Origin}.")]
+    public static partial void LogSecurityPhraseShown(ILogger logger, string admin, string origin);
+
+    [LoggerMessage(EventId = 8036, Level = LogLevel.Information, Message = "{Admin} turned off \"Show the security phrase inside the portal\" for the Dock host {Origin}: SHIP shows no banner naming the portal or the phrase there.")]
+    public static partial void LogSecurityPhraseHidden(ILogger logger, string admin, string origin);
+
     /// <summary>Records each change to "Always open SHIP inside" a paired portal, however it was made.</summary>
     public static void LogOpenInsideChanges(ILogger logger, string admin, IReadOnlyList<(string Origin, string? Tab)> changes)
     {
