@@ -33,8 +33,28 @@ public static class DockProtocol
         public const string Search = "search";
         public const string Shortcuts = "shortcuts";
 
-        /// <summary>All six, in the order the approval page lists them.</summary>
-        public static readonly IReadOnlyList<string> All = [Theme, Navigate, Sections, Badge, Search, Shortcuts];
+        /// <summary>Surface frames (§8.3), granted per surface at pairing. Since 1.1.</summary>
+        public const string Surfaces = "surfaces";
+
+        /// <summary>All of them, in the order the approval page lists them.</summary>
+        public static readonly IReadOnlyList<string> All = [Theme, Navigate, Sections, Badge, Search, Shortcuts, Surfaces];
+    }
+
+    /// <summary>The surfaces SHIP offers (§8.3, §17), with the page each one is.</summary>
+    public static class SurfaceNames
+    {
+        public const string AccountProfile = "account.profile";
+        public const string AccountSecurity = "account.security";
+        public const string AdminUser = "admin.user";
+
+        /// <summary>All three, in the order the manifest and the approval page list them.</summary>
+        public static readonly IReadOnlyList<string> All = [AccountProfile, AccountSecurity, AdminUser];
+    }
+
+    /// <summary>The <c>subject.kind</c> values (§17).</summary>
+    public static class SubjectKinds
+    {
+        public const string User = "user";
     }
 
     /// <summary>Result kinds SHIP sends (§15).</summary>
@@ -100,6 +120,12 @@ public static class DockProtocol
         public const string ReturnUri = "return_uri";
         public const string State = "state";
         public const string Capabilities = "capabilities";
+
+        /// <summary>The surfaces asked for, and in the return the ones approved (since 1.1).</summary>
+        public const string Surfaces = "surfaces";
+
+        /// <summary>Since 1.2: the host's own gate serves the app. SHIP never allows that, so such a request is denied.</summary>
+        public const string Gated = "gated";
         public const string Result = "result";
         public const string Allowed = "allowed";
         public const string Denied = "denied";
@@ -120,5 +146,6 @@ public static class DockProtocol
         public const int MaxResults = 20;
         public const int MaxCapabilities = 16;
         public const int MaxMessageLength = 16 * 1024;
+        public const int MaxSurfaces = 8;
     }
 }

@@ -27,6 +27,30 @@ internal sealed record DockPairingRequest(string Origin, string Name, Uri Return
     /// </summary>
     public IReadOnlyList<string> Permissions { get; init; } = [];
 
+    /// <summary>
+    /// The surfaces the host has a place for and asks for (the optional <c>surfaces</c> parameter, Dock 1.1 §10): only the ones
+    /// SHIP offers, in its own order, and only with the <c>surfaces</c> capability asked for.
+    /// </summary>
+    public IReadOnlyList<string> Surfaces { get; init; } = [];
+
+    /// <summary>Whether the host asked for surfaces, so the return says which were approved (possibly none).</summary>
+    public bool AsksForSurfaces => Capabilities.Contains(DockProtocol.Capabilities.Surfaces);
+
+    /// <summary>The surfaces a <c>surfaces</c> parameter names that SHIP offers; empty when there's none or it's too long.</summary>
+    public static IReadOnlyList<string> ReadSurfaces(string? surfaces)
+    {
+        if (surfaces is null || surfaces.Length > MaxCapabilitiesLength)
+        {
+            return [];
+        }
+
+        var asked = surfaces.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return [.. DockProtocol.SurfaceNames.All.Where(asked.Contains)];
+    }
+
+    /// <summary>This request with the surfaces it asks for, which count only when it asks for the <c>surfaces</c> capability.</summary>
+    public DockPairingRequest WithSurfaces(string? surfaces) => this with { Surfaces = AsksForSurfaces ? ReadSurfaces(surfaces) : [] };
+
     /// <summary>The tokens of a <c>permissions</c> parameter: lowercase letters, digits and hyphens, at most 64 each; empty when there's none or it's too long.</summary>
     public static IReadOnlyList<string> ReadPermissions(string? permissions) =>
         permissions is null || permissions.Length > MaxPermissionsLength
@@ -84,10 +108,14 @@ internal sealed record DockPairingRequest(string Origin, string Name, Uri Return
         return new DockPairingRequest(canonical, label, back, state, [.. DockProtocol.Capabilities.All.Where(asked.Contains)]);
     }
 
-    /// <summary>The return address with the state, the result and (when allowed) the approved capabilities.</summary>
-    public string ReturnWith(string result, IReadOnlyList<string>? approved = null) =>
+    /// <summary>
+    /// The return address with the state, the result and (when allowed) the approved capabilities, and the approved surfaces
+    /// when the host asked for surfaces (possibly none).
+    /// </summary>
+    public string ReturnWith(string result, IReadOnlyList<string>? approved = null, IReadOnlyList<string>? surfaces = null) =>
         $"{Return.AbsoluteUri}?{DockProtocol.Pairing.State}={Uri.EscapeDataString(State)}&{DockProtocol.Pairing.Result}={result}" +
-        (approved is null ? string.Empty : $"&{DockProtocol.Pairing.Capabilities}={Uri.EscapeDataString(string.Join(' ', approved))}");
+        (approved is null ? string.Empty : $"&{DockProtocol.Pairing.Capabilities}={Uri.EscapeDataString(string.Join(' ', approved))}") +
+        (approved is null || !AsksForSurfaces ? string.Empty : $"&{DockProtocol.Pairing.Surfaces}={Uri.EscapeDataString(string.Join(' ', surfaces ?? []))}");
 
     /// <summary>The pairing page's own address for this request (after signing in, SHIP comes back to it).</summary>
     public string PagePath =>
@@ -96,6 +124,7 @@ internal sealed record DockPairingRequest(string Origin, string Name, Uri Return
         (Name.Length > 0 ? $"&{DockProtocol.Pairing.HostName}={Uri.EscapeDataString(Name)}" : string.Empty) +
         $"&{DockProtocol.Pairing.ReturnUri}={Uri.EscapeDataString(Return.AbsoluteUri)}&{DockProtocol.Pairing.State}={Uri.EscapeDataString(State)}" +
         $"&{DockProtocol.Pairing.Capabilities}={Uri.EscapeDataString(string.Join(' ', Capabilities))}" +
+        (Surfaces.Count > 0 ? $"&{DockProtocol.Pairing.Surfaces}={Uri.EscapeDataString(string.Join(' ', Surfaces))}" : string.Empty) +
         (Permissions.Count > 0 ? $"&{DockRoutes.PermissionsParameter}={Uri.EscapeDataString(string.Join(' ', Permissions))}" : string.Empty);
 
     /// <summary>The name to show: the one given, else the host name.</summary>

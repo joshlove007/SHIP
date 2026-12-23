@@ -74,6 +74,10 @@
                 <input type="hidden" name="@DockProtocol.Pairing.ReturnUri" value="@request.Return.AbsoluteUri" />
                 <input type="hidden" name="@DockProtocol.Pairing.State" value="@request.State" />
                 <input type="hidden" name="@DockProtocol.Pairing.Capabilities" value="@string.Join(' ', request.Capabilities)" />
+                @if (request.Surfaces.Count > 0)
+                {
+                    <input type="hidden" name="@DockProtocol.Pairing.Surfaces" value="@string.Join(' ', request.Surfaces)" />
+                }
 
                 @if (request.Capabilities.Count > 0)
                 {
@@ -81,7 +85,7 @@
                         <legend>What it may do</legend>
                         @foreach (var token in request.Capabilities)
                         {
-                            var (label, shares) = Describe(token);
+                            var (label, shares) = Describe(token, request.DisplayName);
                             var id = $"ship-cap-{token}";
                             <label class="ship-connect-cap" for="@id">
                                 <input type="checkbox" id="@id" name="@DockRoutes.ApproveField" value="@token" checked="@(_current is not { } stored || stored.Capabilities.Contains(token))" />
@@ -99,6 +103,26 @@
                                         <span class="ship-auth-muted">Users, groups and devices, for admins searching there (with the admin console allowed below). Otherwise only SHIP's pages.</span>
                                     </span>
                                 </label>
+                            }
+                            @if (token == DockProtocol.Capabilities.Surfaces)
+                            {
+                                @if (request.Surfaces.Count == 0)
+                                {
+                                    <p class="ship-auth-muted ship-connect-sub">It hasn't said where it would show them, so none can be approved now.</p>
+                                }
+                                @foreach (var surface in request.Surfaces)
+                                {
+                                    var (where, what) = DescribeSurface(surface, request.DisplayName);
+                                    var surfaceId = $"ship-surface-{surface.Replace('.', '-')}";
+                                    <label class="ship-connect-cap ship-connect-sub" for="@surfaceId">
+                                        <input type="checkbox" id="@surfaceId" name="@DockRoutes.SurfaceField" value="@surface"
+                                               checked="@(_current is not { } approval || approval.Surfaces.Contains(surface))" />
+                                        <span>
+                                            <span class="ship-connect-cap-label">@where</span>
+                                            <span class="ship-auth-muted">@what</span>
+                                        </span>
+                                    </label>
+                                }
                             }
                         }
                     </fieldset>
@@ -174,6 +198,13 @@
     [SupplyParameterFromQuery(Name = DockRoutes.PermissionsParameter)]
     public string? Permissions { get; set; }
 
+    [SupplyParameterFromQuery(Name = DockProtocol.Pairing.Surfaces)]
+    public string? Surfaces { get; set; }
+
+    // Dock 1.2 §10.3: a host whose own gate serves SHIP. SHIP's manifest refuses gated docking, so any value is denied.
+    [SupplyParameterFromQuery(Name = DockProtocol.Pairing.Gated)]
+    public string? Gated { get; set; }
+
     private DockPairingRequest? _request;
     private string? _problem;
     private string? _refusal;
@@ -188,7 +219,7 @@
     protected override async Task OnInitializedAsync()
     {
         _request = DockPairingRequest.Read(Marker, HostOrigin, HostName, ReturnUri, State, Capabilities, out _problem) is { } read
-            ? read with { Permissions = DockPairingRequest.ReadPermissions(Permissions) }
+            ? (read with { Permissions = DockPairingRequest.ReadPermissions(Permissions) }).WithSurfaces(Surfaces)
             : null;
         if (_request is not { } request)
         {
@@ -198,6 +229,13 @@
         _appHost = new Uri(Navigation.BaseUri).Host;
         _sameSite = DockOrigin.LooksSameSite(request.Origin, _appHost);
         _accountPagesByDefault = AccountPagesByDefault(request.Origin, _appHost);
+        // A gated request is answered at once, before signing in: nothing is shown or saved, and the pairing stays as it was.
+        if (Gated is not null)
+        {
+            Navigation.NavigateTo(request.ReturnWith(DockProtocol.Pairing.Denied));
+            return;
+        }
+
         var user = (await AuthenticationState).User;
         if (user.Identity?.IsAuthenticated != true)
         {
@@ -242,7 +280,7 @@
     };
 
     // What each capability lets the portal do, and what SHIP shares with it for that.
-    private static (string Label, string Shares) Describe(string token) => token switch
+    private static (string Label, string Shares) Describe(string token, string host) => token switch
     {
         DockProtocol.Capabilities.Theme => ("Use its light or dark mode", "SHIP follows the portal's choice on its pages. Nothing is shared."),
         DockProtocol.Capabilities.Navigate => ("Keep its address in step, and open SHIP pages", "The portal learns which SHIP page is open (its address and title)."),
@@ -250,7 +288,20 @@
         DockProtocol.Capabilities.Badge => ("Flag SHIP's tab", "A short note when a password expires soon or no way to reset it is set up yet."),
         DockProtocol.Capabilities.Search => ("Include SHIP in its search", "What people type in the portal's search is sent to SHIP, which answers with names and links they may open."),
         DockProtocol.Capabilities.Shortcuts => ("Open its search with Ctrl+K inside SHIP", "Only that the shortcut was pressed."),
+        DockProtocol.Capabilities.Surfaces => ($"Show parts of SHIP on {host}'s own pages", "Small SHIP pages inside the portal's pages, chosen below. They show only what the person signed in to SHIP may see there."),
         _ => (token, string.Empty),
+    };
+
+    // Where each surface would appear in the portal, and what it shows there.
+    private static (string Where, string What) DescribeSurface(string surface, string host) => surface switch
+    {
+        DockProtocol.SurfaceNames.AccountProfile => ($"Profile, on {host}'s account page",
+            "The person's own profile details and photo from SHIP, which they can edit there."),
+        DockProtocol.SurfaceNames.AccountSecurity => ($"Password and security, on {host}'s account page",
+            "Their password and when it expires, authenticator app, security questions, recovery email and recovery codes."),
+        DockProtocol.SurfaceNames.AdminUser => ($"User actions, in {host}'s user editor",
+            "For SHIP admins, with the admin console allowed below: the user's status, and unlock, enable or disable, password reset, authenticator reset and groups."),
+        _ => (surface, string.Empty),
     };
 
     private static string SignInAgainUrl(DockPairingRequest request) =>

@@ -73,16 +73,17 @@ pages"), shows the browser `permissions` a 1.1 host sends on its approval page, 
 current approval (§10.9), and docks with a transparent background and compact spacing (§2.8). With `theme` granted it
 follows the host's `accent` on the page (validated, derived with SHIP's own contrast rules, never saved), and when the
 welcome's `subject` names someone other than the person signed in to SHIP, it shows "You're signed in to SHIP as" with
-"Switch account" instead of the page (A18; a hint only, and only for a session whose ticket carries the objectGUID). It
-doesn't yet offer surfaces, status reads, badges without a frame (§8.5) or the manifest's `agent` field; those are
-optional and coming. Its manifest says `hostGate: "refused"`: SHIP is never docked through a host's own gate. One 1.2.0
-rule is also still open: answering `result=denied` to a pairing request that carries `gated=1` (§10.3). HomePort doesn't
-send it for SHIP, whose manifest refuses gated docking.
+"Switch account" instead of the page (A18; a hint only, and only for a session whose ticket carries the objectGUID). Its manifest lists the `surfaces` (`account.profile`,
+`account.security`, and `admin.user`, which takes a `user` subject), and its pairing page approves each per host
+(`admin.user` only with the admin console allowed too); the surface pages themselves are being added in the same release.
+It doesn't yet offer status reads, badges without a frame (§8.5) or the manifest's `agent` field; those are optional and
+coming. Its manifest says `hostGate: "refused"`: SHIP is never docked through a host's own gate, and a pairing request
+carrying `gated=1` (§10.3) is answered `result=denied`.
 
 | Path | What it is | Signed in? |
 |---|---|---|
-| `/.well-known/dock-app.json` | SHIP's Dock manifest: static, public and the same for everyone (`application/json`, `Access-Control-Allow-Origin: *`, `Cache-Control: max-age=300`). It matches the illustrative [example-dock-app.json](https://github.com/joshlove007/OwnWaters-Dock/blob/main/example-dock-app.json) without the planned `surfaces`, `status`, `badges` and `agent` fields and capabilities, and apart from `version` and `name` (the site name set in Settings) | No |
-| `/connect/dock` | The pairing page a host opens top-level with the §10 parameters (`dock=1`, `host_origin`, `host_name`, `return_uri`, `state`, `capabilities`). A SHIP admin with a recent sign-in approves all or some capabilities; SHIP answers with a 303 to `return_uri` carrying `state`, `result` (`allowed`, `denied` or `error`) and the approved `capabilities`. For a host already paired the page starts from its current approval (§10.9): capabilities, directory search, the console and the account and password pages as stored, and anything newly asked for unticked; `denied` or `error` leave the pairing as it was. An optional `permissions` parameter (Dock 1.1) is shown to the admin as the features the frame will be allowed, and never sent back. Never framed | Yes, an admin |
+| `/.well-known/dock-app.json` | SHIP's Dock manifest: static, public and the same for everyone (`application/json`, `Access-Control-Allow-Origin: *`, `Cache-Control: max-age=300`). It matches the illustrative [example-dock-app.json](https://github.com/joshlove007/OwnWaters-Dock/blob/main/example-dock-app.json) without the planned `status`, `badges` and `agent` fields and the `status` capability, and apart from `version` and `name` (the site name set in Settings) | No |
+| `/connect/dock` | The pairing page a host opens top-level with the §10 parameters (`dock=1`, `host_origin`, `host_name`, `return_uri`, `state`, `capabilities`, and since 1.1 `surfaces`). A SHIP admin with a recent sign-in approves all or some capabilities, and each surface the host asked for (only with `surfaces` approved, and `admin.user` only with the admin console allowed); SHIP answers with a 303 to `return_uri` carrying `state`, `result` (`allowed`, `denied` or `error`), the approved `capabilities` and, when the host asked for the `surfaces` capability, the approved `surfaces` (possibly empty). For a host already paired the page starts from its current approval (§10.9): capabilities, surfaces, directory search, the console and the account and password pages as stored, and anything newly asked for unticked; `denied` or `error` leave the pairing as it was. An optional `permissions` parameter (Dock 1.1) is shown to the admin as the features the frame will be allowed, and never sent back. A request carrying `gated` (Dock 1.2 §10.3, `gated=1`) is answered `result=denied` at once, before any sign-in: SHIP is never docked through a host's own gate. Never framed | Yes, an admin |
 
 What a host may rely on besides the protocol itself:
 - **Paired hosts** are kept in the broker policy (`Dock` section), so pairing needs a SHIP admin and is audited. The CSP

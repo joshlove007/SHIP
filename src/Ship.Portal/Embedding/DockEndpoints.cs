@@ -116,6 +116,17 @@ internal static partial class DockEndpoints
             ["timeoutMs"] = SearchTimeoutMs,
             ["minQueryLength"] = Components.Layout.PaletteCatalog.MinSearchLength,
         };
+        manifest["surfaces"] = new JsonObject
+        {
+            [DockProtocol.SurfaceNames.AccountProfile] = new JsonObject { ["path"] = DockRoutes.SurfacePath(DockProtocol.SurfaceNames.AccountProfile), ["minHeight"] = 160 },
+            [DockProtocol.SurfaceNames.AccountSecurity] = new JsonObject { ["path"] = DockRoutes.SurfacePath(DockProtocol.SurfaceNames.AccountSecurity), ["minHeight"] = 160 },
+            [DockProtocol.SurfaceNames.AdminUser] = new JsonObject
+            {
+                ["path"] = DockRoutes.SurfacePath(DockProtocol.SurfaceNames.AdminUser),
+                ["minHeight"] = 200,
+                ["subjects"] = Strings([DockProtocol.SubjectKinds.User]),
+            },
+        };
         manifest["pairing"] = new JsonObject { ["url"] = DockRoutes.PairingPath };
         manifest["homepage"] = "https://github.com/joshlove007/SHIP";
         return manifest;
@@ -135,6 +146,7 @@ internal static partial class DockEndpoints
         [FromForm(Name = DockProtocol.Pairing.ReturnUri)] string? returnUri,
         [FromForm(Name = DockProtocol.Pairing.State)] string? state,
         [FromForm(Name = DockProtocol.Pairing.Capabilities)] string? capabilities,
+        [FromForm(Name = DockProtocol.Pairing.Surfaces)] string? surfaces,
         [FromForm(Name = DockRoutes.DecisionField)] string? decision,
         [FromForm(Name = DockRoutes.ConsoleField)] string? console,
         [FromForm(Name = DockRoutes.AccountField)] string? accountField,
@@ -147,10 +159,12 @@ internal static partial class DockEndpoints
     {
         // The page can't be framed; an answer posted from a frame is refused too.
         if (FramePaths.IsNested(context.Request) ||
-            DockPairingRequest.Read(marker, origin, name, returnUri, state, capabilities, out _) is not { } request)
+            DockPairingRequest.Read(marker, origin, name, returnUri, state, capabilities, out _) is not { } read)
         {
             return Results.BadRequest();
         }
+
+        var request = read.WithSurfaces(surfaces);
 
         if (context.User.Identity?.IsAuthenticated != true)
         {
@@ -172,8 +186,14 @@ internal static partial class DockEndpoints
         // Only what was asked for and ticked; anything else in the form is ignored.
         var ticked = context.Request.Form[DockRoutes.ApproveField].Select(value => value ?? string.Empty).ToHashSet(StringComparer.Ordinal);
         IReadOnlyList<string> approved = [.. request.Capabilities.Where(ticked.Contains)];
-        var directorySearch = directory == "on" && approved.Contains(DockProtocol.Capabilities.Search);
+        // Surfaces count only with the surfaces capability approved, and only the ones the host asked for and the admin ticked;
+        // admin.user only with the admin console allowed too (SHIP never serves it to a host without the console).
+        var tickedSurfaces = context.Request.Form[DockRoutes.SurfaceField].Select(value => value ?? string.Empty).ToHashSet(StringComparer.Ordinal);
         var allowConsole = console == "on";
+        IReadOnlyList<string> approvedSurfaces = approved.Contains(DockProtocol.Capabilities.Surfaces)
+            ? [.. request.Surfaces.Where(tickedSurfaces.Contains).Where(surface => allowConsole || surface != DockProtocol.SurfaceNames.AdminUser)]
+            : [];
+        var directorySearch = directory == "on" && approved.Contains(DockProtocol.Capabilities.Search);
         var accountPages = accountField == "on";
 
         // Asked of the broker now, never from a cache: an admin, signed in recently, from an allowed network. The page says
@@ -185,7 +205,7 @@ internal static partial class DockEndpoints
             return Results.LocalRedirect(request.PagePath);
         }
 
-        var outcome = await pairing.PairAsync(context.User, request, approved, directorySearch, allowConsole, accountPages, context.RequestAborted);
+        var outcome = await pairing.PairAsync(context.User, request, approved, approvedSurfaces, directorySearch, allowConsole, accountPages, context.RequestAborted);
         if (!outcome.Saved)
         {
             LogRefused(logger, request.Origin, account, outcome.Problem ?? outcome.ErrorCode ?? BrokerErrorCodes.BrokerError);
@@ -202,8 +222,8 @@ internal static partial class DockEndpoints
         }
 
         LogPaired(logger, account, request.Origin, request.DisplayName, approved.Count == 0 ? "none" : string.Join(' ', approved),
-            directorySearch ? "pages and directory" : "pages", allowConsole, accountPages);
-        return SeeOther(request.ReturnWith(DockProtocol.Pairing.Allowed, approved));
+            approvedSurfaces.Count == 0 ? "none" : string.Join(' ', approvedSurfaces), directorySearch ? "pages and directory" : "pages", allowConsole, accountPages);
+        return SeeOther(request.ReturnWith(DockProtocol.Pairing.Allowed, approved, approvedSurfaces));
     }
 
     // A tiny page of its own (no layout, no live connection): frame.js tells the frame that opened this popup, then closes it.
@@ -241,8 +261,8 @@ internal static partial class DockEndpoints
         }
     }
 
-    [LoggerMessage(EventId = 8021, Level = LogLevel.Information, Message = "{Admin} paired {Origin} ({Name}) as a Dock host: capabilities {Capabilities}, search covers {Search}, admin console {Console}, account and password pages {AccountPages}.")]
-    private static partial void LogPaired(ILogger logger, string admin, string origin, string name, string capabilities, string search, bool console, bool accountPages);
+    [LoggerMessage(EventId = 8021, Level = LogLevel.Information, Message = "{Admin} paired {Origin} ({Name}) as a Dock host: capabilities {Capabilities}, surfaces {Surfaces}, search covers {Search}, admin console {Console}, account and password pages {AccountPages}.")]
+    private static partial void LogPaired(ILogger logger, string admin, string origin, string name, string capabilities, string surfaces, string search, bool console, bool accountPages);
 
     /// <summary>An admin let a paired Dock host show the account and password pages (in Settings, Docking).</summary>
     [LoggerMessage(EventId = 8026, Level = LogLevel.Information, Message = "{Admin} allowed account and password pages in the Dock host {Origin}: sign-in and password pages can show inside it, and with the admin console allowed too, password resets for others and most Settings.")]

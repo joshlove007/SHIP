@@ -203,6 +203,9 @@ Beyond:
       Admin downloads (CSV and LDIF exports, the cleanup report) are form posts with antiforgery, and the BitLocker key ID
       search runs on Find, not from the address (#344). Still to do: pages that record a "looked at" event while the server
       renders a GET (Activity, stale accounts, Reports, a cleanup report)
+- [~] Dock 1.1 surfaces for SHIP 1.3: the manifest lists `surfaces` (`admin.user` takes `user` subjects), and pairing
+      approves each surface per host (`Dock:Hosts[].Surfaces`, `admin.user` only with the console) and returns
+      `surfaces=`; still to come: the surface pages with resize, context and open
 
 ## Known issues (from review)
 
