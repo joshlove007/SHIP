@@ -18,7 +18,11 @@
 <SessionWatch />
 <SurfaceBridge />
 
+@* What dock-ship.js reads to tell whether the host's person is the one signed in here (as FramedBar's row on other pages). *@
+<div hidden data-ship-framed-bar data-ship-signed-in="@(_signedIn ? "true" : "false")" data-ship-person="@_person"></div>
+
 <main id="main" class="ship-surface" data-ship-surface-content>
+    <FramedOtherPerson />
     @Body
 </main>
 
@@ -29,10 +33,18 @@
     [CascadingParameter]
     private EmbedStart? Embed { get; set; }
 
-    private string? _accent;
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 
-    protected override void OnInitialized()
+    private string? _accent;
+    private string? _person;
+    private bool _signedIn;
+
+    protected override async Task OnInitializedAsync()
     {
+        var user = (await AuthenticationState).User;
+        _signedIn = user.Identity?.IsAuthenticated == true;
+        _person = _signedIn ? ShipClaims.DockPersonOf(user) : null;
         _accent = Branding.Current.AccentColor;
         FrameHost.Start(Embed);
         Branding.Changed += OnBrandingChanged;

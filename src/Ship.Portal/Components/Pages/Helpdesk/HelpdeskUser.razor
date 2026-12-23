@@ -669,6 +669,13 @@ else
             return;
         }
 
+        // The host may also have lost the console while the confirmation was open.
+        if (Embed?.Framed == true && !FrameHost.StillConsole)
+        {
+            Snackbar.Add("This portal can't use SHIP's helpdesk any more. Open SHIP in its own window to do this.", Severity.Warning);
+            return;
+        }
+
         var action = state.Action;
         // Recorded as soon as it's done, even if the page has moved on to someone else meanwhile.
         if (await RunAsync(async (user, id) =>

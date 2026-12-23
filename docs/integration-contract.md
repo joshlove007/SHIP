@@ -70,11 +70,13 @@ copy.
 
 Of 1.1.0's additions, SHIP offers the framed-password exception (§12.2, per host: "Account and password pages"), shows
 the browser `permissions` a 1.1 host sends on its approval page, starts re-approval from a paired host's current approval
-(§10.9), and docks with a transparent background and compact spacing (§2.8). Its manifest lists the `surfaces`
-(`account.profile`, `account.security`, and `admin.user`, which takes a `user` subject), and its pairing page approves each
-per host (`admin.user` only with the admin console allowed too). The surface pages are served at those paths: see
-Surfaces below. It doesn't yet offer status reads, the manifest's `agent` field or the theme `accent` (SHIP keeps its own
-accent), and one app rule is still open: the "signed in as" notice for a host's `subject` hint (#341).
+(§10.9), and docks with a transparent background and compact spacing (§2.8). With `theme` granted it follows the host's
+`accent` on the page (validated, derived with SHIP's own contrast rules, never saved), and when the welcome's `subject`
+names someone other than the person signed in to SHIP, it shows "You're signed in to SHIP as" with "Switch account" instead
+of the page, surfaces included (A18; a hint only, and only for a session whose ticket carries the objectGUID). Its
+manifest lists the `surfaces` (`account.profile`, `account.security`, and `admin.user`, which takes a `user` subject),
+and its pairing page approves each per host (`admin.user` only with the admin console allowed too); the surface pages
+are described below. It doesn't yet offer status reads or the manifest's `agent` field.
 
 | Path | What it is | Signed in? |
 |---|---|---|

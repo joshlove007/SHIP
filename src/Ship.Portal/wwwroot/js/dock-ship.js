@@ -41,6 +41,8 @@
   }
 
   let host = null;
+  // The welcome's subject (A18): the objectGUID of the person signed in to the host, a hint only. Null without one.
+  let subject = null;
   const granted = new Set();
   const sent = {};
   const navigations = transport.limiter(...dock.rates.navigate);
@@ -57,14 +59,15 @@
 
   const envelope = (type, fields) => ({ [dock.field]: link.version() || dock.versions[dock.versions.length - 1], type, ...fields });
 
-  // A granted message, within its own rate. A location or badge over its rate goes out once the window allows (the latest one).
+  // A granted message, within its own rate. A state update that couldn't go out (over its own rate, or over the shared one
+  // that many hellos can use up) is tried again shortly, with whatever is latest then.
   const send = (type, fields, retry) => {
     if (!host || !granted.has(dock.capabilityOf[type])) {
       return false;
     }
 
     const limit = outLimits[type];
-    if (limit && !limit()) {
+    if ((limit && !limit()) || !link.send(envelope(type, fields))) {
       if (retry) {
         clearTimeout(trailing[type]);
         trailing[type] = setTimeout(retry, 250);
@@ -73,8 +76,11 @@
       return false;
     }
 
-    return link.send(envelope(type, fields));
+    return true;
   };
+
+  // Docked for someone else: the host's person isn't the one signed in here (both known).
+  const otherPerson = (page) => subject !== null && page.signedIn && page.person !== null && page.person !== subject;
 
   // Sends what changed (everything right after welcome): the address and title, the sections, the badge.
   const publish = (page, force) => {
@@ -92,6 +98,10 @@
       return true;
     };
     const again = () => publish(frame.page(), false);
+    // Docked for someone else, SHIP shows that account nothing: no sections, no badge, as if signed out.
+    const other = otherPerson(page);
+    frame.setOtherPerson(other);
+    const signedIn = page.signedIn && !other;
 
     const path = transport.checkPath(page.path);
     if (path) {
@@ -108,7 +118,7 @@
 
     // Live and rights-filtered; console sections only for a host allowed the console; none when signed out.
     const console = frame.consoleOrigins.includes(host.origin);
-    const items = page.signedIn
+    const items = signedIn
       ? page.sections
         .filter((section) => section && transport.isToken(section.id) && transport.checkPath(section.path) && (console || section.console !== true))
         .map((section) => ({ id: section.id, label: transport.cleanText(section.label, dock.limits.label), path: transport.checkPath(section.path) }))
@@ -117,11 +127,11 @@
       : [];
     const current = items.some((section) => section.id === page.current) ? page.current : null;
     const sections = { items, current };
-    if (changed('sections', sections)) {
-      send(T.sections, sections);
+    if (changed('sections', sections) && !send(T.sections, sections, again)) {
+      sent.sections = null;
     }
 
-    const badge = page.signedIn && page.badge && dock.tones.includes(page.badge.tone) && transport.cleanText(page.badge.label, dock.limits.badgeLabel)
+    const badge = signedIn && page.badge && dock.tones.includes(page.badge.tone) && transport.cleanText(page.badge.label, dock.limits.badgeLabel)
       ? {
           tone: page.badge.tone,
           label: transport.cleanText(page.badge.label, dock.limits.badgeLabel),
@@ -138,6 +148,11 @@
   const search = (data) => {
     if (!transport.isRequestId(data.requestId) || typeof data.query !== 'string' || data.query.length > dock.limits.query ||
         searching || !searches()) {
+      return;
+    }
+
+    if (otherPerson(frame.page())) {
+      send(T.results, { requestId: data.requestId, items: [] });
       return;
     }
 
@@ -180,7 +195,7 @@
     switch (data.type) {
       case T.theme:
         if (dock.themes.includes(data.mode)) {
-          frame.applyTheme(data.mode);
+          frame.applyTheme(data.mode, data.accent);
         }
 
         break;
@@ -199,6 +214,16 @@
       default:
         break;
     }
+  };
+
+  // §6, §8.1: { kind: 'user', id: <objectGUID> } (other fields ignored, §6), or no subject at all.
+  const subjectOf = (value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value) ||
+        value.kind !== dock.subjectUser || typeof value.id !== 'string' || !dock.objectGuid.test(value.id)) {
+      return null;
+    }
+
+    return value.id;
   };
 
   // §7: record the version and the grants (only what SHIP approved for this host), apply the theme, hide the slim row when
@@ -220,10 +245,13 @@
     data.granted.filter((token) => approved.capabilities.includes(token)).forEach((token) => granted.add(token));
     clearTimeout(noWelcome);
     if (granted.has(C.theme) && data.theme && dock.themes.includes(data.theme.mode)) {
-      frame.applyTheme(data.theme.mode);
+      frame.applyTheme(data.theme.mode, data.theme.accent);
     }
 
+    subject = subjectOf(data.subject);
     if (surface) {
+      // A surface for someone else shows that account nothing either (A18).
+      frame.setOtherPerson(otherPerson(frame.page()));
       frame.setHost(origin, false);
       resize();
       return;
@@ -249,7 +277,7 @@
       return;
     }
 
-    const id = subject && dock.subjectKinds.includes(subject.kind) && dock.objectGuid.test(subject.id) ? subject.id : null;
+    const id = subject && subject.kind === dock.subjectUser && dock.objectGuid.test(subject.id) ? subject.id : null;
     // The same subject again changes nothing; a new one at most 4 times a second (each is a directory read).
     if (id === lastContext || !contexts()) {
       return;

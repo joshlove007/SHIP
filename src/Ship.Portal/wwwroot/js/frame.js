@@ -271,6 +271,118 @@
     }
   };
 
+  // A host's accent (Dock §8.1) becomes SHIP's accent the way ShipTheme.cs makes an admin's: shaded until it shows against
+  // the page (a lighter shade in dark mode), the text that reads on it, and the end of the button gradient. Keep the two in
+  // step (DockScriptTests compares them). Set on <html> itself, so it wins over the palettes and leaves no preference behind.
+  const WHITE = '#ffffff';
+  const NAVY = '#0f172a';
+  const BLACK = '#000000';
+  const channels = (color) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16));
+  const hexOf = (rgb) => `#${rgb.map((value) => value.toString(16).padStart(2, '0')).join('')}`;
+  // .NET's Math.Round: a half goes to the even neighbour.
+  const roundEven = (value) => {
+    const down = Math.floor(value);
+    const rest = value - down;
+    return rest > 0.5 || (rest === 0.5 && down % 2 !== 0) ? down + 1 : down;
+  };
+  const blend = (from, to, amount) => {
+    const [a, b] = [channels(from), channels(to)];
+    return hexOf(a.map((start, at) => roundEven(start + ((b[at] - start) * amount))));
+  };
+  const luminance = (color) => {
+    const [r, g, b] = channels(color).map((value) => {
+      const c = value / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return (0.2126 * r) + (0.7152 * g) + (0.0722 * b);
+  };
+  const contrast = (first, second) => {
+    const [a, b] = [luminance(first), luminance(second)];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  };
+  const readableTextOn = (color) => {
+    const text = contrast(color, WHITE) >= contrast(color, NAVY) ? WHITE : NAVY;
+    return contrast(color, text) < 4.5 && contrast(color, BLACK) > contrast(color, text) ? BLACK : text;
+  };
+  const shade = (color, toward, background) => {
+    let shaded = color;
+    for (let step = 1; step <= 20 && contrast(shaded, background) < 3; step++) {
+      shaded = blend(color, toward, step * 0.05);
+    }
+
+    return shaded;
+  };
+  const gradientEnd = (primary, text, teal) => {
+    for (let step = 0; step <= 20; step++) {
+      if (contrast(blend(primary, teal, step / 20), text) < 4.5) {
+        return primary;
+      }
+    }
+
+    return teal;
+  };
+  const accentTokens = (accent, dark) => {
+    const primary = dark ? shade(blend(accent, WHITE, 0.35), WHITE, '#111a2e') : shade(accent, BLACK, '#f6f8fb');
+    const text = readableTextOn(primary);
+    return { primary, text, secondary: gradientEnd(primary, text, text === WHITE ? '#0f766e' : dark ? '#2dd4bf' : '#0d9488') };
+  };
+
+  // MudBlazor's lighter and darker shades: the color's HSL lightness moved by 0.075.
+  const lightness = (color, amount) => {
+    const [r, g, b] = channels(color).map((value) => value / 255);
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const l = (max + min) / 2;
+    const d = max - min;
+    const s = d === 0 ? 0 : d / (1 - Math.abs((2 * l) - 1));
+    const h = d === 0 ? 0 : max === r ? (((g - b) / d) + 6) % 6 : max === g ? ((b - r) / d) + 2 : ((r - g) / d) + 4;
+    const nl = Math.min(1, Math.max(0, l + amount));
+    const c = (1 - Math.abs((2 * nl) - 1)) * s;
+    const x = c * (1 - Math.abs((h % 2) - 1));
+    const [r1, g1, b1] = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x];
+    const m = nl - (c / 2);
+    return `rgb(${[r1, g1, b1].map((value) => Math.round((value + m) * 255)).join(',')})`;
+  };
+  const paletteVariables = (name, color, text) => {
+    const rgb = channels(color).join(',');
+    return {
+      [`--mud-palette-${name}`]: color,
+      [`--mud-palette-${name}-rgb`]: rgb,
+      [`--mud-palette-${name}-text`]: text,
+      [`--mud-palette-${name}-darken`]: lightness(color, -0.075),
+      [`--mud-palette-${name}-lighten`]: lightness(color, 0.075),
+      [`--mud-palette-${name}-hover`]: `rgba(${rgb},0.06)`,
+    };
+  };
+  const accentVariables = (accent, dark) => {
+    const tokens = accentTokens(accent, dark);
+    return {
+      ...paletteVariables('primary', tokens.primary, tokens.text),
+      ...paletteVariables('secondary', tokens.secondary, tokens.text),
+      // As ShipTheme.AccentActionCss: filled main buttons in the accent's own gradient.
+      '--ship-action-start': 'var(--mud-palette-primary)',
+      '--ship-action-end': 'var(--mud-palette-secondary)',
+      '--ship-action-text': 'var(--mud-palette-primary-text)',
+      '--ship-action-hover': 'brightness(1.08)',
+    };
+  };
+  let accentSet = [];
+  const showAccent = (accent, mode) => {
+    const style = root.style;
+    if (!style) {
+      return;
+    }
+
+    accentSet.forEach((name) => style.removeProperty(name));
+    accentSet = [];
+    if (accent) {
+      Object.entries(accentVariables(accent, mode === 'dark')).forEach(([name, value]) => {
+        style.setProperty(name, value);
+        accentSet.push(name);
+      });
+    }
+  };
+
   window.shipFrame = {
     framed,
     localPath,
@@ -297,6 +409,8 @@
       const sections = parse(data.shipSections, []);
       return {
         signedIn: data.shipSignedIn === 'true',
+        // The signed-in account's objectGUID (absent for a session from before the ticket carried it).
+        person: typeof data.shipPerson === 'string' && data.shipPerson ? data.shipPerson : null,
         sections: Array.isArray(sections) ? sections : [],
         current: data.shipCurrent || null,
         badge: parse(data.shipBadge, null),
@@ -360,15 +474,27 @@
       : Promise.resolve(null)),
 
     // The host's light or dark choice, for this page only: the palettes the server scoped to html[data-ship-host-theme]
-    // take over, and SHIP's own theme cookie isn't touched.
-    applyTheme: (mode) => {
+    // take over, and SHIP's own theme cookie isn't touched. With the host's accent (#rrggbb in lower case, anything else
+    // ignored) SHIP's accent follows it on this page too; without one, SHIP's own comes back.
+    applyTheme: (mode, accent) => {
       if (mode !== 'light' && mode !== 'dark') {
         return false;
       }
 
       root.dataset.shipHostTheme = mode;
       root.dataset.theme = mode;
+      showAccent(typeof accent === 'string' && /^#[0-9a-f]{6}$/.test(accent) ? accent : null, mode);
       return true;
+    },
+
+    // Docked for someone other than the person signed in here (Dock A18): the page shows "You're signed in as" with
+    // "Switch account" instead (CSS on html[data-ship-other-person]).
+    setOtherPerson: (other) => {
+      if (other) {
+        root.dataset.shipOtherPerson = '1';
+      } else {
+        delete root.dataset.shipOtherPerson;
+      }
     },
 
     // Goes to a SHIP page a host asked for, unless it's one a host may never send the frame to: inside the live page when

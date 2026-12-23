@@ -44,9 +44,6 @@ window.shipDockProtocol = Object.freeze({
     'dock:open': 'surfaces',
     'dock:context': 'surfaces',
   }),
-  subjectKinds: Object.freeze(['user']),
-  // A subject id (§6): an objectGUID, lower case.
-  objectGuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
   themes: Object.freeze(['light', 'dark']),
   tones: Object.freeze(['info', 'warning', 'danger']),
   shortcutSearch: 'search',
@@ -68,6 +65,10 @@ window.shipDockProtocol = Object.freeze({
   }),
   token: /^[a-z0-9][a-z0-9._-]{0,63}$/,
   requestId: /^[A-Za-z0-9_-]{1,32}$/,
+  // §6: a theme accent, and a `user` subject's objectGUID (lower case, the .NET byte order).
+  accent: /^#[0-9a-f]{6}$/,
+  subjectUser: 'user',
+  objectGuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
   // §6 rates: [count, per milliseconds]. Out: what the host accepts; in: what SHIP accepts.
   rates: Object.freeze({
     outAll: Object.freeze({ perSecond: 20, burst: 40 }),

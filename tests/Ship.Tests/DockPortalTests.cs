@@ -685,7 +685,7 @@ public class DockPortalTests
         var page = await profile.Content.ReadAsStringAsync(Ct);
         Assert.Contains("data-ship-surface=\"account.profile\"", page, StringComparison.Ordinal);
         Assert.Contains(WebUtility.HtmlEncode("[{\"origin\":\"https://homepage.example.com\",\"capabilities\":[\"theme\",\"surfaces\"]}]"), page, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-ship-framed-bar", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("class=\"ship-framed-bar\"", page, StringComparison.Ordinal);
     }
 
     [Theory]

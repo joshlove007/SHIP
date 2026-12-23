@@ -60,6 +60,13 @@ internal static class ShipClaims
                 : null);
     }
 
+    /// <summary>
+    /// The account's objectGUID as Dock writes a <c>user</c> subject (36 characters, lower case), for comparing with the host's
+    /// person (A18); null for a session from before the ticket carried it.
+    /// </summary>
+    public static string? DockPersonOf(ClaimsPrincipal user) =>
+        SignInFactsOf(user).ObjectGuid is { } guid && guid != Guid.Empty ? guid.ToString("D") : null;
+
     /// <summary>The claims for what <paramref name="signIn"/>'s ticket records about the sign-in (see <see cref="SignInFactsOf"/>).</summary>
     public static IEnumerable<Claim> SignInFactClaims(Channel.SignInResult signIn)
     {
