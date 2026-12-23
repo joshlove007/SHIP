@@ -272,9 +272,9 @@ public sealed partial class OidcIdTokenOperation(
     [LoggerMessage(EventId = 8421, Level = LogLevel.Warning, Message = "No ID token for {Account} to the app {Client}: {Reason}.")]
     private static partial void LogRefused(ILogger logger, string account, string client, string reason);
 
-    [LoggerMessage(EventId = 8424, Level = LogLevel.Warning, Message = "The group '{Group}' in an app's AllowedGroups wasn't found (or more than one group has that name), so whether {Account} may use the app is unknown and nothing was signed.")]
+    [LoggerMessage(EventId = 8424, Level = LogLevel.Warning, Message = "The group '{Group}' in an app's AllowedGroups wasn't found (or more than one group has that name), so whether {Account} is in it is unknown.")]
     private static partial void LogGroupUnresolved(ILogger logger, string group, string account);
 
-    [LoggerMessage(EventId = 8422, Level = LogLevel.Warning, Message = "Whether {Account} may use an app couldn't be read ({Subject}), so no ID token was signed.")]
+    [LoggerMessage(EventId = 8422, Level = LogLevel.Warning, Message = "Something that decides whether {Account} may use an app couldn't be read ({Subject}).")]
     private static partial void LogMembershipUnknown(ILogger logger, Exception exception, string account, string subject);
 }

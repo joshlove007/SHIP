@@ -224,7 +224,8 @@ Beyond:
 - [~] Dock 1.1 surfaces for SHIP 1.3: the manifest lists `surfaces` (`admin.user` takes `user` subjects), and pairing
       approves each surface per host (`Dock:Hosts[].Surfaces`, `admin.user` only with the console) and returns
       `surfaces=`; the three surface pages (`/dock/surface/...`) with their own handshake, `dock:resize`, `dock:open` and
-      `dock:context`, built from My profile's cards and the user page's actions
+      `dock:context`, built from My profile's cards and the user page's actions. Account and password pages start unticked
+      for distinct DNS names without a Public Suffix List; an admin can still opt in (#364)
 
 ## Known issues (from review)
 
