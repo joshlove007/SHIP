@@ -6,7 +6,7 @@ gets a signed token saying who they are. The app never sees a password.
 
 ## Status
 
-**Sign-in works; userinfo, sign-out and the profile claims come next.** It's being built in small steps:
+**Sign-in works; userinfo, sign-out and the profile claims are wired in the S7 slice.** It's being built in small steps:
 
 | Step | What | State |
 |---|---|---|
@@ -15,7 +15,7 @@ gets a signed token saying who they are. The app never sees a password.
 | S5 | The app registry: who may use which app, client secrets | **This release** |
 | | The ID token signing operation on the broker (no endpoint uses it yet) | **This release** |
 | S6 | Sign-in itself: `/oidc/authorize` and `/oidc/token` (code flow with PKCE) | **This release** |
-| S6, S7 | Userinfo, sign-out, and the profile, email and group claims | Later |
+| S6, S7 | Userinfo, sign-out, and the profile, email and group claims | S7 |
 
 Apps follow the suite's [sign-in profile](suite/sign-in-profile.md).
 
@@ -53,8 +53,7 @@ public, anonymous and readable from any site (CORS `*`), never framed, and cache
 portal asks the broker for the keys at most once a minute; when the broker can't be reached it serves the last key set for
 up to an hour, then `503`, never an empty set. Both answer `404` while the provider is off, including when the broker's
 issuer and `Ship__Hosting__PublicUrl` differ by even a slash (Settings, Apps says so). The sign-in endpoints discovery
-names for userinfo and sign-out (`/oidc/userinfo`, `/oidc/logout`) answer `501` until they arrive, and back-channel
-logout is listed as not supported yet.
+names for userinfo and sign-out (`/oidc/userinfo`, `/oidc/logout`) are implemented in S7; back-channel logout is still not supported.
 
 ## Signing in to an app
 
@@ -78,8 +77,10 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
 - **`/oidc/token`** takes `grant_type=authorization_code`, the code, the same redirect URI and the PKCE `code_verifier`,
   with the client secret as HTTP Basic or `client_id` and `client_secret` in the form. The broker compares the secret's
   hash in constant time; only a request with a live code reaches it. A wrong redirect URI or verifier uses the code up.
-  The answer has the ID token and an opaque access token for five minutes (for userinfo, which comes next). Codes and
+  The answer has the ID token and an opaque access token for five minutes. Codes and
   access tokens live in the portal's memory only, so a restart means signing in again; SHIP runs as one instance.
+
+`/oidc/userinfo` takes that bearer token (GET or POST), caches claims for at most five minutes, and returns `sub` (objectGUID), scope-filtered profile/email/groups and SHIP roles, password expiry, recovery readiness and MFA enrollment. `email_verified` is false unless `OidcClients:EmailVerified` is explicitly opted into after independently verifying directory mail. `/oidc/picture` serves a separate short-lived capability for the profile photo. `/oidc/logout` verifies `id_token_hint` and only redirects to an exact registered `post_logout_redirect_uri`; an unhinted request doesn't sign out a current SHIP session.
 
 ## The signing key
 

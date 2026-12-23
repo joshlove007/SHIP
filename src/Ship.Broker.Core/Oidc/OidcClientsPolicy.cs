@@ -225,6 +225,10 @@ public sealed class OidcClientsPolicy : IValidatableObject
     [StringLength(OidcUris.MaxLength)]
     public string? Issuer { get; set; }
 
+    /// <summary>Opt in only when directory mail is independently verified; otherwise apps always get false.</summary>
+    [Display(Name = "Directory email is verified", Description = "Only opt in when you independently verify directory mail. Otherwise SHIP always says email_verified is false.", Order = 5)]
+    public bool EmailVerified { get; set; }
+
     /// <summary>The registered apps. Default: none.</summary>
     [Display(Name = "Apps", Description = "Each app that may sign people in with SHIP. Save a new app, then make its secret with New secret below.", Order = 2)]
     [MaxLength(MaxClients)]
