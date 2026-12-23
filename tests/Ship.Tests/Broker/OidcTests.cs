@@ -408,6 +408,7 @@ public class OidcTests
     {
         _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid });
         _directory.GroupMembers["Family"] = [FakeDirectory.Josh.Sid];
+        _directory.GroupSids["Family"] = "S-1-5-21-100-200-300-2001";
         var broker = NewBroker();
         var session = await broker.SignInAsync(_time);
         Assert.True((await SaveAppsAsync(broker, session, $"[ {client ?? HomePort} ]")).Saved);
@@ -437,6 +438,34 @@ public class OidcTests
         _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid, IsEnabled = false });
 
         Assert.Equal(OidcErrorCodes.LoginRequired, (await SignAsync(broker, unrecorded, hint: hint)).ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("unreadable")]
+    public async Task A_group_that_cant_be_resolved_is_never_a_no_unless_another_group_says_yes(string trouble)
+    {
+        var app = HomePort.Replace("[ \"Family\" ]", "[ \"Family\", \"Gone\" ]", StringComparison.Ordinal);
+        var (broker, session) = await SignerAsync(app);
+        _directory.GroupMembers["Family"].Clear();
+        // "missing" is what AD answers for a name no group has, and for one two groups share (the lookup wants exactly one).
+        if (trouble == "unreadable")
+        {
+            _directory.GroupSids["Gone"] = "S-1-5-21-100-200-300-2002";
+            _directory.FailGroupLookups = true;
+        }
+
+        Assert.Equal(OidcErrorCodes.TemporarilyUnavailable, (await SignAsync(broker, session)).ErrorCode);
+
+        // A group that does resolve and has the person settles it, whatever the other one says.
+        _directory.GroupMembers["Family"].Add(FakeDirectory.Josh.Sid);
+        Assert.True((await SignAsync(broker, session)).Success);
+
+        // Every group resolves and none has the person: a definite no.
+        _directory.FailGroupLookups = false;
+        _directory.GroupSids["Gone"] = "S-1-5-21-100-200-300-2002";
+        _directory.GroupMembers["Family"].Clear();
+        Assert.Equal(OidcErrorCodes.AccessDenied, (await SignAsync(broker, session)).ErrorCode);
     }
 
     [Fact]
