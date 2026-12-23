@@ -1009,6 +1009,36 @@ public class DockScriptTests
             """);
     }
 
+    [Fact]
+    public void Sign_in_pages_in_a_surface_keep_640_pixels_and_report_larger_content_changes()
+    {
+        RunInNode(Page + """
+            let height = 180;
+            const content = { getBoundingClientRect: () => ({ height }) };
+            const surfaceHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['surfaces'] }]);
+            const page = makePage({ pathname: '/signin', elements: { '[data-ship-surface-content]': content },
+              dataset: { shipDockHosts: surfaceHosts, shipSurface: 'account.security', shipSurfaceSignin: '1', shipConsoleOrigins: '[]', shipApp: '{}' } });
+            tick(0);
+            page.send(welcome(['surfaces']));
+            assert.deepStrictEqual(ofType(page, 'dock:resize').map((m) => m.data.height), [640]);
+            assert.strictEqual(ofType(page, 'dock:location').length, 0);
+            height = 720.4;
+            page.changed();
+            tick(1000);
+            assert.strictEqual(ofType(page, 'dock:resize').at(-1).data.height, 721);
+            height = 180;
+            page.changed();
+            tick(1000);
+            assert.strictEqual(ofType(page, 'dock:resize').at(-1).data.height, 640);
+            const link = Object.assign(new page.context.Element(), { getAttribute: () => '/forgot', hasAttribute: () => false });
+            link.closest = () => link;
+            const event = { target: link, button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+            page.docListeners.click.forEach((handler) => handler(event));
+            assert.strictEqual(event.defaultPrevented, false, 'sign-in links still navigate in their own frame');
+            assert.strictEqual(ofType(page, 'dock:open').length, 0);
+            """);
+    }
+
     private static void RunInNode(string script, bool reportsItself = false)
     {
         var node = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)

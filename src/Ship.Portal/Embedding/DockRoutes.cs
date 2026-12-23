@@ -20,6 +20,64 @@ internal static class DockRoutes
     public static string? SurfaceOf(string? path) =>
         Ship.Core.Dock.DockProtocol.SurfaceNames.All.FirstOrDefault(name => string.Equals(SurfacePath(name), path?.TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>The surface a local return URL names, including a card fragment; never an off-site address.</summary>
+    public static string? SurfaceOfReturnUrl(string? target) =>
+        target is { Length: > 0 } && target[0] == '/' && !target.StartsWith("//", StringComparison.Ordinal) &&
+        !target.Contains('\\', StringComparison.Ordinal) && !target.Any(char.IsControl)
+            ? SurfaceOf(target.Split('?', '#')[0])
+            : null;
+
+    /// <summary>The card's return target: itself on the security surface, or its original anchor on My profile.</summary>
+    public static string SecurityReturnTarget(string? surface, string card) =>
+        $"{(surface == Ship.Core.Dock.DockProtocol.SurfaceNames.AccountSecurity ? SurfacePath(surface) : "/me")}#{card}";
+
+    /// <summary>The sign-in URL for a card that needs a fresh sign-in, including the place to return to.</summary>
+    public static string ReauthenticationUrl(string error, string target) =>
+        $"{Auth.ShipAuthentication.SignInPath}?error={Uri.EscapeDataString(error)}&returnUrl={Uri.EscapeDataString(target)}";
+
+    /// <summary>Only a surface target is carried by the sign-in steps; ordinary sign-in keeps its existing paths.</summary>
+    public static string WithSurfaceReturn(string path, string? target) =>
+        SurfaceOfReturnUrl(target) is not null
+            ? $"{path}{(path.Contains('?', StringComparison.Ordinal) ? "&" : "?")}returnUrl={Uri.EscapeDataString(target!)}"
+            : path;
+
+    /// <summary>Whether this sign-in or launcher page belongs to a surface, without trusting a separate surface parameter.</summary>
+    public static string? SignInSurface(Microsoft.AspNetCore.Http.HttpRequest request, Microsoft.AspNetCore.Http.HttpContext context)
+    {
+        var path = request.Path.Value?.TrimEnd('/');
+        if (path == LauncherPath)
+        {
+            var page = request.Query[LauncherPageParameter].ToString();
+            var end = page.IndexOf('?');
+            if (end < 0 || !IsSignInPage(page[..end]))
+            {
+                return null;
+            }
+
+            return SurfaceOfReturnUrl(Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(page[end..])["returnUrl"].ToString());
+        }
+
+        if (string.Equals(path, Auth.ShipAuthentication.SignInPath, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(path, Auth.SecondFactorSignIn.RecoveryCodesPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return SurfaceOfReturnUrl(request.Query["returnUrl"].ToString());
+        }
+
+        if (string.Equals(path, Auth.SecondFactorSignIn.CodePath, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(path, Auth.SecondFactorSignIn.SetupPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return SurfaceOfReturnUrl(request.Query["returnUrl"].ToString()) ?? SurfaceOfReturnUrl(Auth.SecondFactorSignIn.ReadPending(context)?.ReturnUrl);
+        }
+
+        return null;
+    }
+
+    private static bool IsSignInPage(string path) =>
+        string.Equals(path, Auth.ShipAuthentication.SignInPath, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(path, Auth.SecondFactorSignIn.CodePath, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(path, Auth.SecondFactorSignIn.SetupPath, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(path, Auth.SecondFactorSignIn.RecoveryCodesPath, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The approval form's fields besides the protocol's own parameters.</summary>
     public const string DecisionField = "decision";
 

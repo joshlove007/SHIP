@@ -129,6 +129,9 @@
     [Parameter, EditorRequired]
     public ClaimsPrincipal User { get; set; } = default!;
 
+    [Parameter]
+    public string? ReturnTarget { get; set; }
+
     private Mode _mode;
     private bool _busy;
     private bool _attempted;
@@ -343,6 +346,6 @@
         }
     }
 
-    private static string SignInAgainUrl =>
-        $"{ShipAuthentication.SignInPath}?error={PushChannelErrorCodes.ReauthenticationRequired}&returnUrl={Uri.EscapeDataString("/me#push")}";
+    private string SignInAgainUrl =>
+        DockRoutes.ReauthenticationUrl(PushChannelErrorCodes.ReauthenticationRequired, ReturnTarget ?? "/me#push");
 }

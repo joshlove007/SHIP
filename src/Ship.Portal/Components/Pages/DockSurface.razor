@@ -50,7 +50,7 @@
         <MyProfile Surface="@DockProtocol.SurfaceNames.AccountProfile" />
         break;
     case View.Security:
-        <MyProfile Surface="@DockProtocol.SurfaceNames.AccountSecurity" PasswordAction="PasswordAction" PasswordBody="PasswordBody" />
+        <MyProfile Surface="@DockProtocol.SurfaceNames.AccountSecurity" PasswordAction="PasswordAction" ChangingPassword="@(_changingPassword && FrameHost.AccountPages)" />
         break;
     case View.AdminUser:
         <CascadingValue Value="_capabilities">
@@ -218,8 +218,6 @@
     };
 
     private Dictionary<string, object?> PopupAttributes => new() { ["data-ship-popup"] = SurfacePath, ["data-ship-popup-kind"] = "page" };
-
-    private RenderFragment? PasswordBody => _changingPassword && FrameHost.AccountPages ? __builder => { <ChangePassword /> } : null;
 
     public void Dispose()
     {

@@ -75,7 +75,7 @@ internal static class SecondFactorSignIn
             var cookie = CookieOptions(context);
             cookie.MaxAge = lifetime;
             context.Response.Cookies.Append(PendingCookie, Protector(context).Protect(JsonSerializer.Serialize(pending), lifetime), cookie);
-            return Results.LocalRedirect(challenge.SetupRequired ? SetupPath : CodePath);
+            return Results.LocalRedirect(Embedding.DockRoutes.WithSurfaceReturn(challenge.SetupRequired ? SetupPath : CodePath, returnUrl));
         }
 
         context.Response.Cookies.Delete(PendingCookie, CookieOptions(context));
@@ -156,7 +156,8 @@ internal static class SecondFactorSignIn
         }
     }
 
-    public static string PageWithError(bool setup, string error) => $"{(setup ? SetupPath : CodePath)}?error={Uri.EscapeDataString(error)}";
+    public static string PageWithError(bool setup, string error, string? returnUrl = null) =>
+        Embedding.DockRoutes.WithSurfaceReturn($"{(setup ? SetupPath : CodePath)}?error={Uri.EscapeDataString(error)}", returnUrl);
 
     private static async Task<IResult> VerifyAsync(
         [FromForm] string? code, [FromForm(Name = FrameHostField)] string? frameHost, HttpContext context, AuthenticatorClient authenticators, PasswordAttemptLimiter limiter, SessionActivity activity)
@@ -177,12 +178,12 @@ internal static class SecondFactorSignIn
 
         if (!limiter.TryAcquire(context.Connection.RemoteIpAddress?.ToString()))
         {
-            return Results.LocalRedirect(PageWithError(pending.Setup, BrokerErrorCodes.Throttled));
+            return Results.LocalRedirect(PageWithError(pending.Setup, BrokerErrorCodes.Throttled, pending.ReturnUrl));
         }
 
         if (string.IsNullOrWhiteSpace(code) || code.Length > 64)
         {
-            return Results.LocalRedirect(PageWithError(pending.Setup, "missing"));
+            return Results.LocalRedirect(PageWithError(pending.Setup, "missing", pending.ReturnUrl));
         }
 
         var result = await authenticators.SignInVerifyAsync(pending.Challenge, pending.PortalSessionId, code.Trim(), context.Connection.RemoteIpAddress?.ToString(), context.RequestAborted);
@@ -202,7 +203,7 @@ internal static class SecondFactorSignIn
             return Results.LocalRedirect(ShipAuthentication.SignInPage(result.ErrorCode, pending.ReturnUrl));
         }
 
-        return Results.LocalRedirect(PageWithError(pending.Setup, result.ErrorCode ?? BrokerErrorCodes.BrokerError));
+        return Results.LocalRedirect(PageWithError(pending.Setup, result.ErrorCode ?? BrokerErrorCodes.BrokerError, pending.ReturnUrl));
     }
 
     private static ITimeLimitedDataProtector FrameHostProtector(HttpContext context) =>
