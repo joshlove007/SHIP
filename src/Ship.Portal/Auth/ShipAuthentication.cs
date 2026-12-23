@@ -105,6 +105,9 @@ internal static class ShipAuthentication
     /// <summary>The session cookie's name; <c>__Host-ship.session</c> over https (see <see cref="Hosting.HostCookies"/>).</summary>
     public const string SessionCookie = "ship.session";
 
+    /// <summary>A sign-out form's field naming the Dock surface it was on, to go back to (only a surface path counts).</summary>
+    public const string SurfaceReturnField = "surface";
+
     /// <param name="dataPath">The portal's data folder, where the list of signed-in sessions is kept (<see cref="SessionStore"/>).</param>
     public static void AddShipAuthentication(this WebApplicationBuilder builder, string dataPath)
     {
@@ -197,7 +200,10 @@ internal static class ShipAuthentication
             var form = context.Request.HasFormContentType ? await context.Request.ReadFormAsync(context.RequestAborted) : null;
             activity.End(context.User.FindFirstValue(ShipClaims.PortalSession), form?[SignInRedirect.FormField]);
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-            return Results.LocalRedirect(SignInPath);
+            // A Dock surface signs out back to itself, where it offers its own sign-in (in its frame or SHIP's window).
+            return Results.LocalRedirect(Embedding.DockRoutes.SurfaceOf(form?[SurfaceReturnField].ToString()) is { } surface
+                ? Embedding.DockRoutes.SurfacePath(surface)
+                : SignInPath);
         }).DisableAntiforgery();
     }
 

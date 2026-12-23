@@ -208,7 +208,8 @@ Beyond:
       renders a GET (Activity, stale accounts, Reports, a cleanup report)
 - [~] Dock 1.1 surfaces for SHIP 1.3: the manifest lists `surfaces` (`admin.user` takes `user` subjects), and pairing
       approves each surface per host (`Dock:Hosts[].Surfaces`, `admin.user` only with the console) and returns
-      `surfaces=`; still to come: the surface pages with resize, context and open
+      `surfaces=`; the three surface pages (`/dock/surface/...`) with their own handshake, `dock:resize`, `dock:open` and
+      `dock:context`, built from My profile's cards and the user page's actions
 
 ## Known issues (from review)
 

@@ -6,6 +6,7 @@
       data-ship-dock-hosts="@(_framed ? DockHostsJson : null)" data-ship-console-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.ConsoleOrigins) : null)"
       data-ship-account-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.AccountOrigins) : null)"
       data-ship-account-console-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.AccountConsoleOrigins) : null)"
+      data-ship-surface="@(_framed ? _surface : null)"
       data-ship-app="@(_framed ? JsonSerializer.Serialize(new { id = DockEndpoints.AppId, name = Branding.Current.SiteName, version = DockEndpoints.AppVersion }) : null)">
 
 <head>
@@ -61,7 +62,16 @@
     private FrameDecision _frame = new(string.Empty);
 
     // The paired hosts and what SHIP approved for each: dock-ship.js says hello to each with its own capabilities.
-    private string DockHostsJson => JsonSerializer.Serialize(Hosts.Current.Select(host => new { origin = host.Origin, capabilities = host.Capabilities }));
+    // On a surface page (Dock 1.1 §8.3) only the hosts granted that surface, each with just surfaces and theme.
+    private string DockHostsJson => _surface is { } surface
+        ? JsonSerializer.Serialize(Hosts.Current
+            .Where(host => Ancestors.SurfaceOrigins(surface).Contains(host.Origin, StringComparer.Ordinal))
+            .Select(host => new { origin = host.Origin, capabilities = host.Capabilities.Where(SurfaceCapabilities.Contains) }))
+        : JsonSerializer.Serialize(Hosts.Current.Select(host => new { origin = host.Origin, capabilities = host.Capabilities }));
+
+    private static readonly string[] SurfaceCapabilities = [Ship.Core.Dock.DockProtocol.Capabilities.Surfaces, Ship.Core.Dock.DockProtocol.Capabilities.Theme];
+
+    private string? _surface;
 
     // The remembered theme is known before anything renders, so the first paint is already the right one. So is whether a
     // home portal asked for the page in a frame.
@@ -73,6 +83,7 @@
         // What the CSP sent with this page lets in (SecurityHeaders decided it for this request); outside a frame, nothing.
         if (_framed)
         {
+            _surface = DockRoutes.SurfaceOf(HttpContext.Request.Path.Value);
             _frame = HttpContext.Items[typeof(FrameDecision)] as FrameDecision ?? Ancestors.DecideFor(HttpContext.Request);
         }
 

@@ -1,0 +1,74 @@
+@implements IAsyncDisposable
+@inject IJSRuntime Browser
+@inject FrameHost FrameHost
+@inject FramedStepUp StepUp
+@inject IDialogService Dialogs
+@inject DockSurfaceContext Context
+
+@* A surface page's link to frame.js (FramedBar is that link on other framed pages): the host's welcome and context, and
+   the click guard's step-up. Renders nothing. *@
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
+    private DotNetObjectReference<SurfaceBridge>? _self;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || !RendererInfo.IsInteractive)
+        {
+            return;
+        }
+
+        try
+        {
+            _self = DotNetObjectReference.Create(this);
+            await Browser.InvokeVoidAsync("shipFrame.connect", _self);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException)
+        {
+            // Without the link the surface stays in its waiting state.
+        }
+    }
+
+    /// <summary>A paired host welcomed this page (the welcome's <c>event.origin</c>, which the browser sets).</summary>
+    [JSInvokable]
+    public void HostWelcomed(string? hostOrigin) => FrameHost.Welcomed(hostOrigin);
+
+    /// <summary>The host's <c>dock:context</c>, already checked by dock-ship.js (and again here).</summary>
+    [JSInvokable]
+    public void SurfaceContext(string? subjectId) => Context.Set(subjectId);
+
+    /// <summary>A surface offers no search.</summary>
+    [JSInvokable]
+    public Task<IReadOnlyList<FramedSearchResult>> Search(string? query, string? hostOrigin) => Task.FromResult<IReadOnlyList<FramedSearchResult>>([]);
+
+    /// <summary>The click guard's step-up, as on other framed pages (FramedBar.StepUpForGuard).</summary>
+    [JSInvokable]
+    public async Task<bool> StepUpForGuard()
+    {
+        var user = (await AuthenticationState).User;
+        return user.Identity?.IsAuthenticated == true && await StepUp.ConfirmGuardedAsync(user, Embed ?? new EmbedStart(true), Dialogs);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_self is not null)
+        {
+            try
+            {
+                await Browser.InvokeVoidAsync("shipFrame.disconnect", _self);
+            }
+            catch (Exception e) when (e is JSException or JSDisconnectedException)
+            {
+                // The page is gone anyway.
+            }
+
+            _self.Dispose();
+        }
+    }
+}

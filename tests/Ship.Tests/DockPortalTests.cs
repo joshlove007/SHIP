@@ -651,6 +651,73 @@ public class DockPortalTests
         Assert.Equal(valid, !host.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(host)).Any());
     }
 
+    [Fact]
+    public async Task Each_surface_page_lets_in_only_the_hosts_granted_it_and_admin_user_only_with_the_console()
+    {
+        const string Third = "https://family.example.com";
+        var file = new InMemoryPolicyFile($$"""
+            { "Admin": { "Group": "SHIP Admins" },
+              "Dock": { "Hosts": [
+                { "Origin": "{{Host}}", "Capabilities": [ "theme", "surfaces" ], "Surfaces": [ "account.profile", "admin.user" ], "AllowConsole": true },
+                { "Origin": "{{Console}}", "Capabilities": [ "sections" ], "Surfaces": [ "account.profile" ], "AllowConsole": true },
+                { "Origin": "{{Third}}", "Capabilities": [ "surfaces" ], "Surfaces": [ "account.security" ] } ] } }
+            """);
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file, factory: new PortalFactory(("Ship:Hosting:FrameAncestors:0", Configured)));
+        using var client = portal.CreateBrowser();
+
+        using var profile = await GetAsync(client, "/dock/surface/account-profile", framed: true);
+        using var security = await GetAsync(client, "/dock/surface/account-security", framed: true);
+        using var adminUser = await GetAsync(client, "/dock/surface/admin-user", framed: true);
+        using var topLevel = await GetAsync(client, "/dock/surface/account-profile", destination: "document");
+        using var probe = await GetAsync(client, "/dock/surface/account-profile");
+        using var fetch = await GetAsync(client, "/dock/surface/account-profile", destination: "empty");
+
+        // The surfaces capability and the surface itself; never a host only configured on the container.
+        Assert.Equal($"'self' {Host}", FrameAncestorsOf(profile));
+        Assert.Equal($"'self' {Third}", FrameAncestorsOf(security));
+        Assert.Equal($"'self' {Host}", FrameAncestorsOf(adminUser));
+        Assert.Equal("same-origin", Assert.Single(profile.Headers.GetValues("Cross-Origin-Resource-Policy")));
+        Assert.Equal(HttpStatusCode.Redirect, topLevel.StatusCode);
+        Assert.Equal("/me", topLevel.Headers.Location?.PathAndQuery);
+        foreach (var neutral in new[] { probe, fetch })
+        {
+            Assert.Equal(HttpStatusCode.OK, neutral.StatusCode);
+            Assert.Null(neutral.Headers.Location);
+            Assert.Equal($"'self' {Host}", FrameAncestorsOf(neutral));
+            Assert.Contains("data-ship-surface-content", await neutral.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
+        var page = await profile.Content.ReadAsStringAsync(Ct);
+        Assert.Contains("data-ship-surface=\"account.profile\"", page, StringComparison.Ordinal);
+        Assert.Contains(WebUtility.HtmlEncode("[{\"origin\":\"https://homepage.example.com\",\"capabilities\":[\"theme\",\"surfaces\"]}]"), page, StringComparison.Ordinal);
+        Assert.DoesNotContain("class=\"ship-framed-bar\"", page, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("account.profile", false, false, true, false, null, null, "Waiting")]
+    [InlineData("account.profile", false, true, false, false, null, null, "SignIn")]
+    [InlineData("account.profile", false, true, true, false, null, null, "NotAvailable")]
+    [InlineData("account.profile", true, false, false, false, null, null, "SignIn")]
+    [InlineData("account.profile", true, false, true, false, null, null, "Profile")]
+    [InlineData("account.security", true, false, true, false, null, null, "Security")]
+    [InlineData("admin.user", true, false, true, true, "6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11", null, "Waiting")]
+    [InlineData("admin.user", true, false, true, false, null, true, "Waiting")]
+    [InlineData("admin.user", true, false, true, true, null, true, "NotAvailable")]
+    [InlineData("admin.user", true, false, true, true, "6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11", false, "NotAvailable")]
+    [InlineData("admin.user", true, false, true, true, "6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11", true, "AdminUser")]
+    public void A_surface_shows_nothing_before_a_granted_welcome_nobodys_data_signed_out_and_a_subject_only_to_admins(
+        string surface, bool granted, bool noWelcome, bool signedIn, bool received, string? subject, bool? admin, string expected) =>
+        Assert.Equal(expected, Ship.Portal.Components.Pages.DockSurface.Decide(surface, granted, noWelcome, signedIn, received, subject is null ? null : Guid.Parse(subject), admin).ToString());
+
+    [Theory]
+    [InlineData("6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11", true)]
+    [InlineData("6F1C0D9E-6F0C-4A7E-9A59-1F2D6E8C9B11", false)]
+    [InlineData("{6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11}", false)]
+    [InlineData("6f1c0d9e6f0c4a7e9a591f2d6e8c9b11", false)]
+    [InlineData("00000000-0000-0000-0000-000000000000", false)]
+    [InlineData(null, false)]
+    public void A_surface_subject_is_only_a_lower_case_objectGUID(string? id, bool valid) =>
+        Assert.Equal(valid, DockSurfaceContext.ParseObjectGuid(id) is not null);
+
     [Theory]
     [InlineData("Home\tPort\r\nHub", "Home Port Hub")]
     [InlineData("Home\vPort\fHub\u0085X", "HomePortHubX")]

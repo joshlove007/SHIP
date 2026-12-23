@@ -506,6 +506,15 @@ public class DockScriptTests
               elements: { 'a[data-ship-popup][href]': link, '[data-ship-popup-cross-site]': crossSite } });
             assert.strictEqual(crossSite.hidden, false);
 
+            const live = {};
+            const late = docked({ pathname: '/dock/surface/account-profile', session: { 'ship-popup-finished': String(now - 5000) }, elements: live });
+            const lateNotice = { hidden: true };
+            live['a[data-ship-popup][href]'] = link;
+            live['[data-ship-popup-cross-site]'] = lateNotice;
+            late.changed();
+            tick(50);
+            assert.strictEqual(lateNotice.hidden, false, 'the live surface prompt sees the cross-site fallback too');
+
             // On a portal on another site no message arrives; "Finished? Reload" on the sign-in launcher counts.
             const reloadButton = { hidden: false };
             const cross = docked({ pathname: '/in-own-window', elements: { 'a[data-ship-popup]': link, '[data-ship-popup-reload]': reloadButton } });
@@ -569,10 +578,18 @@ public class DockScriptTests
               dataset: { shipPopup: '/me', shipPopupKind: 'signin' }, attributes: {},
               closest(selector) { return selector === 'form[data-ship-popup]' ? this : null; },
               setAttribute(name, value) { this.attributes[name] = value; } });
+            const reload = { hidden: true };
             elements['form[data-ship-popup]'] = form;
+            elements['[data-ship-popup-reload]'] = reload;
             page.docListeners.submit.forEach((handler) => handler({ target: form }));
             assert.deepStrictEqual(JSON.parse(JSON.stringify(page.window.opened)), [{ url: '', name: 'ship-popup', features: 'popup,width=520,height=760' }]);
             assert.strictEqual(form.attributes.target, 'ship-popup');
+            assert.strictEqual(reload.hidden, false, 'Finished? Reload is available even when the popup cannot talk back');
+            const target = Object.assign(new page.context.Element(), { closest: (selector) => selector === '[data-ship-popup-reload]' ? reload : null });
+            page.docListeners.click.forEach((handler) => handler({ button: 0, target }));
+            assert.strictEqual(page.location.assigned, '/me');
+            assert.notStrictEqual(page.store.getItem('ship-popup-finished'), null);
+            page.location.assigned = null;
             new BroadcastChannel('ship-dock-auth').postMessage({ ship: 'popup-done', kind: 'signin' });
             assert.strictEqual(page.location.assigned, '/me', 'where sign-in was meant to lead');
             """);
@@ -884,6 +901,114 @@ public class DockScriptTests
             })().catch((error) => { console.error(error); process.exit(1); });
             """, reportsItself: true);
     }
+    [Fact]
+    public void A_surface_says_hello_with_surfaces_and_theme_resizes_opens_SHIP_pages_in_the_tab_and_checks_its_context()
+    {
+        RunInNode(Page + """
+            let height = 180;
+            const content = { getBoundingClientRect: () => ({ height }) };
+            const surfaceHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['theme', 'surfaces'] }]);
+            const page = makePage({ pathname: '/dock/surface/admin-user', elements: { '[data-ship-surface-content]': content },
+              dataset: { shipDockHosts: surfaceHosts, shipSurface: 'admin.user', shipConsoleOrigins: '[]', shipApp: JSON.stringify({ id: 'io.github.joshlove007.ship', name: 'SHIP' }) } });
+            const contexts = [];
+            page.window.shipFrame.surfaceContext = (id) => contexts.push(id);
+            tick(0);
+            assert.deepStrictEqual(ofType(page, 'dock:hello')[0].data.capabilities, ['theme', 'surfaces']);
+            page.send(welcome(['surfaces', 'theme']));
+            tick(10);
+            assert.deepStrictEqual(ofType(page, 'dock:resize').map((m) => m.data.height), [180], 'its height right after welcome');
+            assert.strictEqual(ofType(page, 'dock:location').length, 0, 'no location or sections from a surface');
+            assert.strictEqual(ofType(page, 'dock:sections').length, 0);
+
+            // Content changes: whole pixels, only when it changed, at most 10 a second with the latest going out after.
+            for (let i = 1; i <= 15; i += 1) { height = 180 + i + 0.4; page.changed(); tick(60); }
+            const heights = ofType(page, 'dock:resize').map((m) => m.data.height);
+            assert.ok(heights.every((h) => Number.isInteger(h)));
+            assert.ok(heights.length <= 11, 'at most 10 a second after the first');
+            tick(1000);
+            assert.strictEqual(ofType(page, 'dock:resize').map((m) => m.data.height).pop(), 196);
+
+            // Context: only for this surface, a lower-case objectGUID subject; a subject of the wrong type drops the message.
+            page.send({ dock: 1, type: 'dock:context', surface: 'admin.user', subject: { kind: 'user', id: '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11' } });
+            page.send({ dock: 1, type: 'dock:context', surface: 'admin.user', subject: { kind: 'user', id: '6F1C0D9E-6F0C-4A7E-9A59-1F2D6E8C9B11' } });
+            page.send({ dock: 1, type: 'dock:context', surface: 'admin.user', subject: 'x' });
+            page.send({ dock: 1, type: 'dock:context', surface: 'account.profile', subject: { kind: 'user', id: '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11' } });
+            page.send({ dock: 1, type: 'dock:context', surface: 'admin.user' });
+            page.send({ dock: 1, type: 'dock:context', surface: 'admin.user', subject: { kind: 'user', id: '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11' } }, { origin: 'https://other.example.com' });
+            assert.deepStrictEqual(contexts, ['6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11', null], 'the same subject twice is passed on once');
+
+            // Links: SHIP pages through dock:open (2 a second), pages a host can't send the frame to at the top level.
+            const click = (href, attributes = {}) => {
+              const link = Object.assign(new page.context.Element(), {
+                getAttribute: (name) => (name === 'href' ? href : attributes[name] ?? null),
+                hasAttribute: (name) => name in attributes,
+              });
+              link.closest = () => link;
+              const event = { target: link, button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+              page.docListeners.click.forEach((handler) => handler(event));
+              return event.defaultPrevented;
+            };
+            assert.strictEqual(click('/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?tab=groups#x'), true);
+            assert.deepStrictEqual(ofType(page, 'dock:open').map((m) => m.data), [{ dock: 1, type: 'dock:open', path: '/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?tab=groups' }]);
+            click('/me');
+            click('/people');
+            assert.strictEqual(ofType(page, 'dock:open').length, 2, 'at most two a second');
+            assert.strictEqual(click('/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?do=reset'), true);
+            assert.strictEqual(click('/password'), true);
+            assert.deepStrictEqual(page.window.opened.map((o) => o.url), ['/admin/users/6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11?do=reset', '/password']);
+            assert.strictEqual(click('/signin', { 'data-ship-surface-stay': '', 'data-ship-surface-tall': '' }), false, 'the frame\'s own sign-in goes ahead');
+            tick(1000);
+            assert.strictEqual(ofType(page, 'dock:resize').map((m) => m.data.height).pop(), 640, 'with room for it');
+            assert.strictEqual(click('/x', { target: '_blank' }), false);
+            assert.strictEqual(click('https://elsewhere.example/'), false);
+
+            // Docked for someone else, a surface shows that account nothing either (A18).
+            const other = makePage({ pathname: '/dock/surface/account-profile', bar: { shipPerson: '11111111-1111-1111-1111-111111111111' },
+              dataset: { shipDockHosts: surfaceHosts, shipSurface: 'account.profile', shipConsoleOrigins: '[]', shipApp: '{}' } });
+            tick(0);
+            other.send(welcome(['surfaces'], { subject: { kind: 'user', id: '22222222-2222-2222-2222-222222222222' } }));
+            assert.strictEqual(other.document.documentElement.dataset.shipOtherPerson, '1');
+            """);
+    }
+
+    [Fact]
+    public void A_surface_refuses_a_welcome_without_surfaces_and_waits_for_a_rate_limited_tall_resize_before_sign_in()
+    {
+        RunInNode(Page + """
+            let height = 180;
+            const content = { getBoundingClientRect: () => ({ height }) };
+            const surfaceHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['theme', 'surfaces'] }]);
+            const page = makePage({ pathname: '/dock/surface/account-profile', elements: { '[data-ship-surface-content]': content },
+              dataset: { shipDockHosts: surfaceHosts, shipSurface: 'account.profile', shipConsoleOrigins: '[]', shipApp: '{}' } });
+            page.document.documentElement.dataset.shipDockPending = '1';
+            tick(0);
+            page.send(welcome(['theme']));
+            assert.strictEqual(page.document.documentElement.dataset.shipDockPending, '1', 'a theme-only welcome cannot pin the host');
+            assert.strictEqual(ofType(page, 'dock:resize').length, 0);
+            page.send(welcome(['surfaces', 'theme']));
+            assert.strictEqual(page.document.documentElement.dataset.shipDockPending, undefined);
+            assert.strictEqual(ofType(page, 'dock:resize').length, 1);
+
+            for (let i = 1; i < 10; i += 1) { height = 180 + i; page.changed(); tick(60); }
+            let clicked = 0;
+            const link = Object.assign(new page.context.Element(), {
+              getAttribute: (name) => name === 'href' ? '/signin?returnUrl=%2Fdock%2Fsurface%2Faccount-profile' : null,
+              hasAttribute: (name) => name === 'data-ship-surface-tall' || name === 'data-ship-surface-stay',
+              click() { clicked++; },
+            });
+            link.closest = () => link;
+            const event = { target: link, button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+            page.docListeners.click.forEach((handler) => handler(event));
+            assert.strictEqual(event.defaultPrevented, true, 'the rate limit holds back sign-in');
+            assert.strictEqual(clicked, 0);
+            tick(250);
+            assert.strictEqual(clicked, 0, 'the retry still waits for the rate limit');
+            tick(250);
+            assert.strictEqual(ofType(page, 'dock:resize').at(-1).data.height, 640);
+            assert.strictEqual(clicked, 1, 'navigation runs only after the tall resize went out');
+            """);
+    }
+
     private static void RunInNode(string script, bool reportsItself = false)
     {
         var node = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)

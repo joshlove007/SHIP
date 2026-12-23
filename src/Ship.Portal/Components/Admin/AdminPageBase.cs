@@ -71,6 +71,12 @@ public abstract partial class AdminPageBase : ComponentBase
             return true;
         }
 
+        if (!StillShownHere)
+        {
+            Snackbar.Add("This portal can't show this part of SHIP any more. Open SHIP in its own window to do this.", Severity.Warning);
+            return false;
+        }
+
         if (stepUp && !await ConfirmStepUpAsync(await GetUserAsync()))
         {
             return false;
@@ -84,6 +90,12 @@ public abstract partial class AdminPageBase : ComponentBase
 
         return true;
     }
+
+    /// <summary>
+    /// Whether the host may still show this page's own part of SHIP (a Dock surface checks its grant); checked again right
+    /// before a change is sent. Always true for normal pages.
+    /// </summary>
+    private protected virtual bool StillShownHere => true;
 
     /// <summary>Inside a home portal's frame, a code from the admin's authenticator app when the last one is too old (FramedStepUp).</summary>
     private protected Task<bool> ConfirmStepUpAsync(ClaimsPrincipal user) => StepUp.ConfirmAsync(user, Embed, Dialogs);

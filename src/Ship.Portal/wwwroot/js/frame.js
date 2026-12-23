@@ -175,6 +175,14 @@
       Promise.resolve(bridge.invokeMethodAsync('HostWelcomed', hostOrigin)).catch(() => {});
     }
   };
+
+  // A surface's dock:context (Dock 1.1 §8.3), already checked by dock-ship.js: kept until the live page connects.
+  let context = null;
+  const tellContext = () => {
+    if (bridge && context) {
+      Promise.resolve(bridge.invokeMethodAsync('SurfaceContext', context.subject)).catch(() => {});
+    }
+  };
   const pairedOrigins = () => [...strings(parse(root.dataset.shipDockHosts, []).map((host) => host && host.origin)), ...strings(consoleOrigins), ...accountOrigins];
 
   // Tells the server which host this frame is in, for the pages it loads by itself (FrameAncestors.HostHintCookie): their
@@ -385,6 +393,7 @@
     connect: (owner) => {
       bridge = owner;
       tellHost();
+      tellContext();
     },
     disconnect: (owner) => {
       if (bridge === owner) {
@@ -516,6 +525,12 @@
       return Array.isArray(items) ? items : [];
     },
 
+    // A surface's context from its host: the subject's objectGUID, or null.
+    surfaceContext: (subject) => {
+      context = { subject: typeof subject === 'string' ? subject : null };
+      tellContext();
+    },
+
     // Set by the message layer: asked on Ctrl+K whether the host's palette takes it ('leave' to do nothing at all).
     onShortcut: null,
   };
@@ -581,15 +596,31 @@
   }
 
   // Asked to sign in again right after a popup said it was done: on a portal on another site the browser keeps SHIP's
-  // session cookie out of the frame, so say so and offer SHIP in its own tab.
-  const finishedAt = memory() ? Number(memory().getItem(FINISHED)) : 0;
+  // session cookie out of the frame, so say so and offer SHIP in its own tab. Only for this page, which may render its
+  // sign-in prompt later (a Dock surface's live page): checked now and whenever the page changes, within the minute.
+  let finishedAt = memory() ? Number(memory().getItem(FINISHED)) : 0;
   if (finishedAt) {
     memory().removeItem(FINISHED);
+  }
+
+  const showCrossSite = () => {
+    if (!finishedAt) {
+      return;
+    }
+
+    if (Date.now() - finishedAt >= 60000) {
+      finishedAt = 0;
+      return;
+    }
+
+    const link = document.querySelector('a[data-ship-popup][href]');
     const crossSite = document.querySelector('[data-ship-popup-cross-site]');
-    if (crossSite && launcher && launcher.dataset.shipPopupKind === 'signin' && Date.now() - finishedAt < 60000) {
+    if (crossSite && link && link.dataset.shipPopupKind === 'signin') {
+      finishedAt = 0;
       crossSite.hidden = false;
     }
-  }
+  };
+  showCrossSite();
   try {
     const channel = new BroadcastChannel(AUTH_CHANNEL);
     channel.onmessage = (event) => {
@@ -648,6 +679,10 @@
 
     popup = window.open('', 'ship-popup', 'popup,width=520,height=760') || popup;
     form.setAttribute('target', 'ship-popup');
+    const again = document.querySelector('[data-ship-popup-reload]');
+    if (again) {
+      again.hidden = false;
+    }
   }, true);
 
   // Every page this frame loads from here says which host it's in (or that it isn't known).
@@ -660,4 +695,5 @@
   // A page reached inside the live page (no new load) shows its notice later.
   checkFrame();
   window.shipFrame.watch(checkFrame);
+  window.shipFrame.watch(showCrossSite);
 })();

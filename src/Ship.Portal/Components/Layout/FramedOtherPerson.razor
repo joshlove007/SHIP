@@ -13,9 +13,19 @@
                 <form method="post" action="/auth/signout" class="ship-inline-form">
                     <AntiforgeryToken />
                     <input type="hidden" name="@SignInRedirect.FormField" value="@Redirect.PageId" />
+                    @if (SurfacePath is { } surface)
+                    {
+                        <input type="hidden" name="@ShipAuthentication.SurfaceReturnField" value="@surface" />
+                    }
                     <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary">Switch account</MudButton>
                 </form>
             </section>
         }
     </Authorized>
 </AuthorizeView>
+
+@code {
+    /// <summary>On a Dock surface: its path, so Switch account comes back to it and signs in from there.</summary>
+    [Parameter]
+    public string? SurfacePath { get; set; }
+}

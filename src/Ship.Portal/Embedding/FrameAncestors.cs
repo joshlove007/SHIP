@@ -81,6 +81,9 @@ internal sealed class FrameAncestors
     /// <summary>Whether anything besides SHIP itself may frame it.</summary>
     public bool AllowsFraming => Origins.Count > 0;
 
+    /// <summary>The paired hosts that may show a surface now (Dock 1.1 §8.3): granted it, and for admin.user the console too.</summary>
+    public IReadOnlyList<string> SurfaceOrigins(string surface) => Current.SurfaceOrigins(surface);
+
     /// <summary>Waits briefly for a current list of paired hosts, for a page about to be framed.</summary>
     public Task EnsureFreshAsync(CancellationToken cancellationToken) => _hosts.EnsureFreshAsync(TimeSpan.FromSeconds(2), cancellationToken);
 
@@ -119,6 +122,15 @@ internal sealed class FrameAncestors
         if (!nested && page is FrameClass.AccountConsole)
         {
             return new FrameDecision(current.SelfOnly);
+        }
+
+        // A surface page (Dock 1.1 §8.3): only the hosts granted that surface (admin.user: and the console), whatever the hint.
+        if (DockRoutes.SurfaceOf(path) is { } surface)
+        {
+            var granted = current.SurfaceOrigins(surface);
+            static string? Only(IReadOnlyList<string> origins) => origins.Count == 1 ? origins[0] : null;
+            return new FrameDecision(current.SurfacePolicy(surface), ConsoleAllowed: surface == Ship.Core.Dock.DockProtocol.SurfaceNames.AdminUser && granted.Count > 0,
+                HostOrigin: Only(granted));
         }
 
         switch (page)
@@ -205,6 +217,15 @@ internal sealed class FrameAncestors
                 // Only a paired host an admin allowed them: an origin configured on the container never gets the password pages.
                 IReadOnlyList<string> account = [.. hosts.Where(host => host.AccountPages).Select(host => host.Origin).Distinct(StringComparer.OrdinalIgnoreCase)];
                 IReadOnlyList<string> both = [.. account.Where(origin => console.Contains(origin, StringComparer.OrdinalIgnoreCase))];
+                // Each surface: the paired hosts granted the surfaces capability and that surface; admin.user also needs the console.
+                var surfaces = Ship.Core.Dock.DockProtocol.SurfaceNames.All.ToDictionary(
+                    name => name,
+                    name => (IReadOnlyList<string>)[.. hosts
+                        .Where(host => host.Capabilities.Contains(Ship.Core.Dock.DockProtocol.Capabilities.Surfaces) && host.Surfaces.Contains(name) &&
+                                       (name != Ship.Core.Dock.DockProtocol.SurfaceNames.AdminUser || console.Contains(host.Origin, StringComparer.OrdinalIgnoreCase)))
+                        .Select(host => host.Origin)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)],
+                    StringComparer.Ordinal);
                 var value = new Policies(
                     all,
                     console,
@@ -215,7 +236,8 @@ internal sealed class FrameAncestors
                     SecurityHeaders.BuildContentSecurityPolicy(account),
                     SecurityHeaders.BuildContentSecurityPolicy(both),
                     SecurityHeaders.BuildContentSecurityPolicy([]),
-                    SecurityHeaders.BuildContentSecurityPolicy([], framingNone: true));
+                    SecurityHeaders.BuildContentSecurityPolicy([], framingNone: true),
+                    surfaces);
                 _cache = (hosts, value);
                 return value;
             }
@@ -232,8 +254,17 @@ internal sealed class FrameAncestors
         string AccountPolicy,
         string AccountConsolePolicy,
         string SelfOnly,
-        string None)
+        string None,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> Surfaces)
     {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _surfacePolicies = new(StringComparer.Ordinal);
+
+        /// <summary>The hosts that may show <paramref name="surface"/> now.</summary>
+        public IReadOnlyList<string> SurfaceOrigins(string surface) => Surfaces.TryGetValue(surface, out var origins) ? origins : [];
+
+        public string SurfacePolicy(string surface) =>
+            _surfacePolicies.GetOrAdd(surface, name => SecurityHeaders.BuildContentSecurityPolicy(SurfaceOrigins(name)));
+
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _single = new(StringComparer.Ordinal);
 
         // One per known origin at most, so this stays as small as the list of hosts.
