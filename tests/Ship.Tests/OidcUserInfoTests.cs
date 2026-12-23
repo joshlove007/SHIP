@@ -217,6 +217,65 @@ public class OidcUserInfoTests
         Assert.False(userInfo.ContainsKey("_ship_groups_truncated"));
     }
 
+    [Fact]
+    public void One_persons_sign_ins_only_push_out_their_own_proofs()
+    {
+        var proofs = new OidcUserInfoProofs(_time);
+        string Issue(string subject) => proofs.Issue(subject, "homeport", ["openid"]);
+        bool Allows(string proof, string subject) => proofs.Allows(proof, subject, "homeport", ["openid"]);
+        var bystander = Issue("bystander");
+        var mine = Enumerable.Range(0, OidcUserInfoProofs.MaxPerSubject).Select(_ => Issue("busy")).ToArray();
+        Assert.All(mine, proof => Assert.True(Allows(proof, "busy")));
+
+        var newest = Issue("busy");
+        Assert.False(Allows(mine[0], "busy"));
+        Assert.True(Allows(mine[1], "busy"));
+        for (var i = 0; i < OidcUserInfoProofs.MaxProofs; i++)
+        {
+            newest = Issue("busy");
+        }
+
+        Assert.True(Allows(newest, "busy"));
+        Assert.True(Allows(bystander, "bystander"));
+
+        // The table itself is still bounded: enough different people push out the oldest.
+        for (var i = 0; i < OidcUserInfoProofs.MaxProofs; i++)
+        {
+            Issue($"person-{i}");
+        }
+
+        Assert.False(Allows(bystander, "bystander"));
+    }
+
+    [Fact]
+    public void Userinfo_keeps_one_photo_a_person_and_a_bounded_total()
+    {
+        const int size = 2 * 1024 * 1024;
+        var photo = "data:image/png;base64," + Convert.ToBase64String(new byte[size]);
+        var cache = new OidcUserInfoCache(_time);
+        var expires = _time.GetUtcNow() + OidcGrants.AccessTokenLifetime;
+        OidcUserInfoCache.Cached Put(string token, string person, string? picture, int later = 0) =>
+            cache.Put(token, expires.AddSeconds(later), new OidcUserInfoResult(new JsonObject { ["sub"] = person }, picture));
+
+        var first = Put("token-1", "josh", photo);
+        var second = Put("token-2", "josh", photo);
+
+        Assert.Equal(size, cache.PhotoBytes);
+        Assert.NotNull(cache.PhotoFor(first));
+        Assert.NotNull(cache.PhotoFor(second));
+
+        var others = Enumerable.Range(1, OidcUserInfoCache.MaxPhotoBytes / size)
+            .Select(i => Put($"other-{i}", $"person-{i}", photo, later: i)).ToList();
+
+        Assert.Equal(OidcUserInfoCache.MaxPhotoBytes, cache.PhotoBytes);
+        Assert.Null(cache.PhotoFor(first));
+        Assert.All(others, entry => Assert.NotNull(cache.PhotoFor(entry)));
+
+        _time.Advance(TimeSpan.FromMinutes(10));
+        Put("after", "josh", null);
+        Assert.Equal(0, cache.PhotoBytes);
+    }
+
     private async Task<PortalWithBroker> PortalAsync()
     {
         var portal = await PortalWithBroker.StartAsync(portalTime: _time, policy: Policy(),
@@ -357,7 +416,7 @@ public class OidcUserInfoTests
         using var crossSite = portal.Factory.CreateClient();
         var form = new Dictionary<string, string> { ["id_token_hint"] = hint, ["post_logout_redirect_uri"] = SignedOut, ["state"] = "done" };
         using var content = new FormUrlEncodedContent(form);
-        using HttpContent body = chunked ? new UnsizedContent(await content.ReadAsByteArrayAsync(Ct)) : content;
+        using HttpContent body = chunked ? new OidcSignInTests.UnsizedForm(form) : content;
 
         using var posted = await crossSite.PostAsync(new Uri(OidcEndpoints.EndSessionPath, UriKind.Relative), body, Ct);
         var page = await posted.Content.ReadAsStringAsync(Ct);
@@ -378,9 +437,8 @@ public class OidcUserInfoTests
     {
         await using var portal = await PortalAsync();
         using var client = portal.Factory.CreateClient();
-        var bytes = Encoding.ASCII.GetBytes("state=" + new string('a', 33 * 1024));
-        using HttpContent body = chunked ? new UnsizedContent(bytes) : new ByteArrayContent(bytes);
-        body.Headers.ContentType = new MediaTypeHeaderValue("application/x-www-form-urlencoded");
+        var form = new Dictionary<string, string> { ["state"] = new string('a', 33 * 1024) };
+        using HttpContent body = chunked ? new OidcSignInTests.UnsizedForm(form) : new FormUrlEncodedContent(form);
 
         using var response = await client.PostAsync(new Uri(OidcEndpoints.EndSessionPath, UriKind.Relative), body, Ct);
 
@@ -417,25 +475,5 @@ public class OidcUserInfoTests
         Assert.Equal(HttpStatusCode.BadRequest, mismatch.StatusCode);
         Assert.Contains("didn't sign you out", await mismatch.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.True(await IsSignedInAsync(other));
-    }
-
-    // Like a chunked or HTTP/2 upload: no Content-Length.
-    private sealed class UnsizedContent : HttpContent
-    {
-        private readonly byte[] _bytes;
-
-        public UnsizedContent(byte[] bytes)
-        {
-            _bytes = bytes;
-            Headers.ContentType = new MediaTypeHeaderValue("application/x-www-form-urlencoded");
-        }
-
-        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => stream.WriteAsync(_bytes).AsTask();
-
-        protected override bool TryComputeLength(out long length)
-        {
-            length = 0;
-            return false;
-        }
     }
 }

@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Buffers.Text;
 using System.Collections.Concurrent;
 using System.Security.Claims;
@@ -9,7 +8,6 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Primitives;
-using Microsoft.Net.Http.Headers;
 using Ship.Channel;
 using Ship.Portal.Auth;
 using Ship.Portal.Broker;
@@ -26,7 +24,6 @@ internal static class OidcUserInfoEndpoints
 
     private const int MaxTokenLength = 128;
     private const int MaxStateLength = 1024;
-    private const int MaxFormBytes = 32 * 1024;
 
     public static IServiceCollection AddShipOidcUserInfo(this IServiceCollection services) =>
         services.AddSingleton<OidcUserInfoCache>();
@@ -34,17 +31,19 @@ internal static class OidcUserInfoEndpoints
     public static IEndpointRouteBuilder MapShipOidcUserInfo(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapMethods(OidcEndpoints.UserInfoPath, [HttpMethods.Get, HttpMethods.Post], UserInfoAsync);
-        endpoints.MapGet(PicturePath, Picture);
+        endpoints.MapGet(PicturePath, PictureAsync);
         endpoints.MapMethods(OidcEndpoints.EndSessionPath, [HttpMethods.Get, HttpMethods.Post], LogoutAsync);
         return endpoints;
     }
 
-    public static async Task<IResult> UserInfoAsync(HttpContext context, OidcIssuer issuer, OidcGrants grants, OidcUserInfoCache cache, BrokerClient broker)
+    public static async Task<IResult> UserInfoAsync(
+        HttpContext context, OidcIssuer issuer, OidcGrants grants, OidcUserInfoCache cache, BrokerClient broker,
+        OidcKeyCache keys, ILogger<OidcKeyCache> logger)
     {
         NoStore(context);
-        if (issuer.Problem is not null)
+        if (await OffAsync(context, issuer, keys, logger) is { } off)
         {
-            return Results.NotFound();
+            return off;
         }
 
         if (Bearer(context) is not { } token || grants.FindAccessToken(token) is not { } grant)
@@ -77,7 +76,7 @@ internal static class OidcUserInfoEndpoints
         }
 
         var claims = (JsonObject)found.Claims.DeepClone();
-        if (found.Photo is not null)
+        if (cache.PhotoFor(found) is not null)
         {
             claims["picture"] = issuer.Value + PicturePath + "?token=" + Uri.EscapeDataString(cache.PictureToken(token));
         }
@@ -89,12 +88,13 @@ internal static class OidcUserInfoEndpoints
     /// The photo from a <c>picture</c> claim: its own unguessable value in the address (an image tag sends no headers), or the
     /// access token as a bearer. Either works only while the userinfo it came with is cached.
     /// </summary>
-    public static IResult Picture(HttpContext context, OidcIssuer issuer, OidcGrants grants, OidcUserInfoCache cache)
+    public static async Task<IResult> PictureAsync(
+        HttpContext context, OidcIssuer issuer, OidcGrants grants, OidcUserInfoCache cache, OidcKeyCache keys, ILogger<OidcKeyCache> logger)
     {
         NoStore(context);
-        if (issuer.Problem is not null)
+        if (await OffAsync(context, issuer, keys, logger) is { } off)
         {
-            return Results.NotFound();
+            return off;
         }
 
         var query = context.Request.Query["token"];
@@ -109,10 +109,7 @@ internal static class OidcUserInfoEndpoints
             cached = cache.Get(bearer);
         }
 
-        return cached?.Photo is { } photo && ShipAuthentication.TryParseDataUrl(photo, out var type, out var bytes) &&
-            type is "image/jpeg" or "image/png" or "image/gif"
-            ? Results.File(bytes, type)
-            : Results.NotFound();
+        return cached is not null && cache.PhotoFor(cached) is { } photo ? Results.File(photo.Bytes, photo.Type) : Results.NotFound();
     }
 
     /// <summary>
@@ -120,12 +117,13 @@ internal static class OidcUserInfoEndpoints
     /// checked, then goes on to the same request as a top-level <c>GET</c> from SHIP's own page, which brings the cookie; only
     /// there is a session looked at, ended, or said to be absent.
     /// </summary>
-    public static async Task<IResult> LogoutAsync(HttpContext context, OidcIssuer issuer, BrokerClient broker, SessionActivity sessions)
+    public static async Task<IResult> LogoutAsync(
+        HttpContext context, OidcIssuer issuer, BrokerClient broker, SessionActivity sessions, OidcKeyCache keys, ILogger<OidcKeyCache> logger)
     {
         NoStore(context);
-        if (issuer.Problem is not null)
+        if (await OffAsync(context, issuer, keys, logger) is { } off)
         {
-            return Results.NotFound();
+            return off;
         }
 
         var posted = HttpMethods.IsPost(context.Request.Method);
@@ -135,9 +133,17 @@ internal static class OidcUserInfoEndpoints
             return Message("Open SHIP's sign-out page in its own window.", StatusCodes.Status400BadRequest);
         }
 
-        var parameters = posted
-            ? await ReadFormAsync(context)
-            : context.Request.Query.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        Dictionary<string, StringValues>? parameters;
+        if (posted)
+        {
+            var form = await OidcSignInEndpoints.ReadFormAsync(context);
+            parameters = form?.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        }
+        else
+        {
+            parameters = context.Request.Query.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        }
+
         if (parameters is null || parameters.Values.Any(values => values.Count != 1 || string.IsNullOrEmpty(values[0])))
         {
             return Results.BadRequest();
@@ -204,20 +210,19 @@ internal static class OidcUserInfoEndpoints
         return Message(signedIn ? "You're signed out of SHIP." : "You aren't signed in to SHIP in this browser.");
     }
 
-    // Chunked and HTTP/2 bodies carry no Content-Length, so the limit is on what's actually read.
-    private static async Task<Dictionary<string, StringValues>?> ReadFormAsync(HttpContext context)
+    // The same issuer-agreement rule as discovery and sign-in: null while the provider is on, else 404, or 503 when that
+    // can't be told.
+    private static async Task<IResult?> OffAsync(HttpContext context, OidcIssuer issuer, OidcKeyCache cache, ILogger logger)
     {
-        if (!MediaTypeHeaderValue.TryParse(context.Request.ContentType, out var type) ||
-            !type.MediaType.Equals("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase))
+        var (keys, status) = await OidcEndpoints.AgreedKeysAsync(issuer, cache, logger, context.RequestAborted);
+        if (keys is not null)
         {
             return null;
         }
 
-        var reader = context.Request.BodyReader;
-        var read = await reader.ReadAtLeastAsync(MaxFormBytes + 1, context.RequestAborted);
-        var form = read.Buffer.Length > MaxFormBytes ? null : Encoding.UTF8.GetString(read.Buffer);
-        reader.AdvanceTo(read.Buffer.End);
-        return form is null ? null : QueryHelpers.ParseQuery(form);
+        return status == StatusCodes.Status503ServiceUnavailable
+            ? Results.Json(new { error = "temporarily_unavailable" }, statusCode: status)
+            : Results.NotFound();
     }
 
     private static string? Bearer(HttpContext context)
@@ -251,22 +256,44 @@ internal static class OidcUserInfoEndpoints
     }
 }
 
-/// <summary>Five-minute portal cache, keyed by the access token's hash; the picture addresses are separate unguessable values.</summary>
+/// <summary>
+/// Five-minute portal cache, keyed by the access token's hash; the picture addresses are separate unguessable values. Photos
+/// are large, so there's one copy a person, however many tokens they have, and a bound on all of them together.
+/// </summary>
 internal sealed class OidcUserInfoCache(TimeProvider time)
 {
-    internal sealed record Cached(JsonObject Claims, string? Photo, DateTimeOffset ExpiresAt, string? PictureKey = null);
+    internal sealed record Cached(JsonObject Claims, string? PhotoOf, DateTimeOffset ExpiresAt, string? PictureKey = null);
+
+    internal sealed record Photo(string Type, byte[] Bytes, DateTimeOffset ExpiresAt);
+
+    public const int MaxPhotoBytes = 64 * 1024 * 1024;
 
     private const int MaxEntries = 20_000;
 
     private readonly ConcurrentDictionary<string, Cached> _entries = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _pictures = new(StringComparer.Ordinal);
+    // By sub; only touched under _gate.
+    private readonly Dictionary<string, Photo> _photos = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
+    private int _photoBytes;
+
+    public int PhotoBytes
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _photoBytes;
+            }
+        }
+    }
 
     public Cached? Get(string token) => Live(Key(token));
 
     public Cached Put(string token, DateTimeOffset expires, OidcUserInfoResult result)
     {
         var key = Key(token);
+        var person = result.Claims["sub"]!.GetValue<string>();
         lock (_gate)
         {
             if (Live(key) is { } current)
@@ -280,9 +307,18 @@ internal sealed class OidcUserInfoCache(TimeProvider time)
                 Remove(oldest, stale);
             }
 
-            var entry = new Cached((JsonObject)result.Claims.DeepClone(), result.PhotoDataUrl, expires);
+            var entry = new Cached((JsonObject)result.Claims.DeepClone(), Keep(person, result.PhotoDataUrl, expires) ? person : null, expires);
             _entries[key] = entry;
             return entry;
+        }
+    }
+
+    /// <summary>The photo an entry came with, while it's still kept.</summary>
+    public Photo? PhotoFor(Cached entry)
+    {
+        lock (_gate)
+        {
+            return entry.PhotoOf is { } person && _photos.TryGetValue(person, out var photo) && photo.ExpiresAt > time.GetUtcNow() ? photo : null;
         }
     }
 
@@ -332,6 +368,47 @@ internal sealed class OidcUserInfoCache(TimeProvider time)
             {
                 Remove(key, entry);
             }
+        }
+
+        foreach (var (person, photo) in _photos)
+        {
+            if (photo.ExpiresAt <= now)
+            {
+                Drop(person);
+            }
+        }
+    }
+
+    // Under _gate. The newest read replaces the person's photo; over the bound, the soonest to expire go.
+    private bool Keep(string person, string? dataUrl, DateTimeOffset expires)
+    {
+        if (dataUrl is null || !ShipAuthentication.TryParseDataUrl(dataUrl, out var type, out var bytes) ||
+            type is not ("image/jpeg" or "image/png" or "image/gif") || bytes.Length > MaxPhotoBytes)
+        {
+            return false;
+        }
+
+        if (_photos.TryGetValue(person, out var older))
+        {
+            expires = older.ExpiresAt > expires ? older.ExpiresAt : expires;
+            Drop(person);
+        }
+
+        while (_photoBytes + bytes.Length > MaxPhotoBytes)
+        {
+            Drop(_photos.MinBy(pair => pair.Value.ExpiresAt).Key);
+        }
+
+        _photos.Add(person, new Photo(type, bytes, expires));
+        _photoBytes += bytes.Length;
+        return true;
+    }
+
+    private void Drop(string person)
+    {
+        if (_photos.Remove(person, out var photo))
+        {
+            _photoBytes -= photo.Bytes.Length;
         }
     }
 
