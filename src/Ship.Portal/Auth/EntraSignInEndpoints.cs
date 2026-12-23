@@ -2,6 +2,7 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -176,7 +177,7 @@ internal static partial class EntraSignInEndpoints
     {
         var state = context.Request.Query["state"].ToString();
         var silent = state.StartsWith(SilentStatePrefix, StringComparison.Ordinal);
-        var cookieName = silent ? SilentFlowCookie : FlowCookie;
+        var cookieName = silent ? SilentCookieFor(context) : FlowCookie;
         var flow = ReadFlow(context, protection, cookieName);
         if (flow is null || !FixedTimeEquals(state, flow.State))
         {
@@ -188,8 +189,9 @@ internal static partial class EntraSignInEndpoints
 
         // Only Microsoft's answer to this flow uses it up, whatever comes of it.
         context.Response.Cookies.Delete(cookieName, FlowCookieOptions(context));
-        if (flow.Fallback is { } fallback)
+        if (flow.Fallback is { } stored)
         {
+            var fallback = stored.Length > 0 ? stored : flow.ReturnUrl;
             // Signed in by a click (in another tab) since this attempt started: that account stays, and this only goes on.
             if (context.User.Identity?.IsAuthenticated == true)
             {
@@ -203,6 +205,11 @@ internal static partial class EntraSignInEndpoints
             }
 
             context.Items[SilentSignInMark.SilentItem] = true;
+            if (flow.Onward)
+            {
+                context.Items[SilentSignInMark.OnwardItem] = true;
+            }
+
             // Signed out in another tab since this attempt started: it goes no further.
             var result = SilentSignInMark.IsSignedOut(context)
                 ? Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.InvalidSession, flow.ReturnUrl))
@@ -222,10 +229,16 @@ internal static partial class EntraSignInEndpoints
         {
             // OAuth error codes are short lowercase words; anything else isn't worth echoing into the log.
             error = error.Length <= 64 && error.All(c => char.IsAsciiLetterLower(c) || c == '_') ? error : "unrecognized error";
-            // A silent attempt is often told no (login_required, interaction_required), which is nothing to warn about.
+            // A silent attempt is often told no (login_required, interaction_required), which is nothing to warn about, but
+            // the reason helps an admin who expected it to work.
             if (flow.Fallback is null)
             {
                 LogMicrosoftError(logger, error);
+            }
+            else
+            {
+                var reason = MicrosoftReason().Match(query["error_description"].ToString());
+                LogSilentRefused(logger, error, reason.Success ? reason.Value : "no code");
             }
 
             return Results.LocalRedirect(ShipAuthentication.SignInPage(error == "access_denied" ? EntraPortalErrors.Cancelled : EntraPortalErrors.Failed, flow.ReturnUrl));
@@ -329,7 +342,14 @@ internal static partial class EntraSignInEndpoints
     [LoggerMessage(Level = LogLevel.Warning, Message = "Microsoft returned an error instead of a sign-in: {Error}.")]
     private static partial void LogMicrosoftError(ILogger logger, string error);
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Automatic sign-in: Microsoft didn't sign anyone in ({Error}, {Reason}).")]
+    private static partial void LogSilentRefused(ILogger logger, string error, string reason);
+
+    [GeneratedRegex("AADSTS[0-9]{4,8}")]
+    private static partial Regex MicrosoftReason();
+
     /// <summary>What the portal remembers between sending the browser to Microsoft and its return.</summary>
     /// <param name="Fallback">For a silent attempt, the page to show when it doesn't sign the person in.</param>
-    private sealed record Flow(string State, string CodeVerifier, string PortalSessionId, string ReturnUrl, bool Reauthenticate, string? Fallback = null);
+    /// <param name="Onward">A silent attempt on a visit that's on its way into a portal ("Always open SHIP inside").</param>
+    private sealed record Flow(string State, string CodeVerifier, string PortalSessionId, string ReturnUrl, bool Reauthenticate, string? Fallback = null, bool Onward = false);
 }

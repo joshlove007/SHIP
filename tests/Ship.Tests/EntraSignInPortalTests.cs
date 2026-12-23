@@ -174,7 +174,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.Equal("/me", callback.Headers.Location?.OriginalString);
         Assert.Contains("Josh Lovelace", await BodyAsync(profile), StringComparison.Ordinal);
         // Signed in without a click: no second attempt for a moment, in case the session doesn't hold.
-        Assert.Contains(callback.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.silent=tried; max-age=60;", StringComparison.Ordinal));
+        Assert.Contains(callback.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.silent=waiting; max-age=60;", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -302,7 +302,7 @@ public sealed class EntraSignInPortalTests : IDisposable
 
         Assert.Equal("/me", code.Headers.Location?.OriginalString);
         // Still the silent sign-in, not a click.
-        Assert.Contains(code.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.silent=tried; max-age=60;", StringComparison.Ordinal));
+        Assert.Contains(code.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.silent=waiting; max-age=60;", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -608,11 +608,37 @@ public sealed class EntraSignInPortalTests : IDisposable
         using var lost = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state=silent.lost", "cross-site");
         var bounce = await BodyAsync(lost);
         using var still = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state=silent.lost&again=1");
+        using var tab = await LoadAsync(browser, "/signin?returnUrl=%2Fme");
 
         Assert.Contains("data-ship-silent-result=\"\"", await BodyAsync(refused), StringComparison.Ordinal);
-        Assert.DoesNotContain("data-ship-silent", await BodyAsync(surface), StringComparison.Ordinal);
+        // The frame leaves no mark: a browser that keeps Microsoft's cookie from frames still signs in a tab of SHIP's own.
+        Assert.Contains("data-ship-silent", await BodyAsync(surface), StringComparison.Ordinal);
+        Assert.Equal("none", Query(await AuthorizeUrlAsync(tab))["prompt"]);
         Assert.Contains("url=/auth/entra/callback?error=login_required&amp;state=silent.lost&amp;again=1\"", bounce, StringComparison.Ordinal);
         Assert.Contains("data-ship-silent-result=\"\"", await BodyAsync(still), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_visit_that_would_open_inside_a_portal_asks_Microsoft_in_the_tab_first(bool signedInToMicrosoft)
+    {
+        var policy = Silent();
+        policy["Dock:Hosts:0:Origin"] = PortalOrigin;
+        policy["Dock:Hosts:0:OpenInside"] = "true";
+        await using var portal = await StartAsync(policy);
+        await portal.Factory.Services.GetRequiredService<Ship.Portal.Embedding.DockHosts>().RefreshNowAsync();
+        using var browser = portal.CreateBrowser();
+
+        using var visit = await LoadAsync(browser, "/me", site: "cross-site");
+        var authorize = await AuthorizeUrlAsync(visit);
+        var answer = signedInToMicrosoft ? $"code={_server.Authorize(authorize)}" : "error=login_required";
+        using var callback = await LoadAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?{answer}&state={Query(authorize)["state"]}", site: "cross-site");
+        using var back = await LoadAsync(browser, callback.Headers.Location!.OriginalString, site: "cross-site");
+
+        Assert.Equal("/me", callback.Headers.Location?.OriginalString);
+        Assert.StartsWith($"{PortalOrigin}/tab/SHIP?at=", back.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.Equal(signedInToMicrosoft, callback.Headers.GetValues("Set-Cookie").Any(cookie => cookie.StartsWith("ship.session=", StringComparison.Ordinal)));
     }
 
     [Fact]

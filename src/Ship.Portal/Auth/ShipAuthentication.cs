@@ -379,7 +379,12 @@ internal static class ShipAuthentication
 
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
         SilentSignInMark.SignedIn(context);
-        Embedding.OpenInPortal.KeepNextLoad(context, returnUrl);
+        // Kept at SHIP's own address after signing in here, unless this visit was on its way into an "Always open" portal.
+        if (!context.Items.ContainsKey(SilentSignInMark.OnwardItem))
+        {
+            Embedding.OpenInPortal.KeepNextLoad(context, returnUrl);
+        }
+
         await KnownBrowser.AfterSignInAsync(context, signIn, portalSessionId);
         return true;
     }

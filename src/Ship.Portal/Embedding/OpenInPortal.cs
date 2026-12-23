@@ -95,6 +95,12 @@ internal static class OpenInPortal
                 return;
             }
 
+            // Signed out with "Sign people in automatically": try here first, then come back to this page and move.
+            if (await Auth.EntraSignInEndpoints.TrySilentFirstAsync(context, page))
+            {
+                return;
+            }
+
             // A prefetch or prerender isn't a visit: its real load mustn't look like a loop.
             if (!context.Request.Headers.ContainsKey("Sec-Purpose"))
             {
