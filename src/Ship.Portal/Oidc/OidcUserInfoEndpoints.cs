@@ -304,9 +304,9 @@ internal sealed class OidcUserInfoCache(TimeProvider time)
             }
 
             Prune();
-            if (_entries.Count >= MaxEntries && _entries.MinBy(pair => pair.Value.ExpiresAt) is { Key: { } oldest, Value: { } stale })
+            if (_entries.Count >= MaxEntries && _entries.MinBy(pair => pair.Value.ExpiresAt) is { Key: { } oldest })
             {
-                Remove(oldest, stale);
+                Remove(oldest);
             }
 
             var entry = new Cached((JsonObject)result.Claims.DeepClone(), Keep(person, result.PhotoDataUrl, expires) ? person : null, expires);
@@ -357,7 +357,7 @@ internal sealed class OidcUserInfoCache(TimeProvider time)
             return entry;
         }
 
-        Remove(key, entry);
+        Remove(key);
         return null;
     }
 
@@ -368,7 +368,7 @@ internal sealed class OidcUserInfoCache(TimeProvider time)
         {
             if (entry.ExpiresAt <= now)
             {
-                Remove(key, entry);
+                Remove(key);
             }
         }
 
@@ -414,12 +414,15 @@ internal sealed class OidcUserInfoCache(TimeProvider time)
         }
     }
 
-    private void Remove(string key, Cached entry)
+    // Under the lock, and from the entry actually removed: a picture address may have been added since it was read.
+    private void Remove(string key)
     {
-        _entries.TryRemove(key, out _);
-        if (entry.PictureKey is { } picture)
+        lock (_gate)
         {
-            _pictures.TryRemove(picture, out _);
+            if (_entries.TryRemove(key, out var removed) && removed.PictureKey is { } picture)
+            {
+                _pictures.TryRemove(picture, out _);
+            }
         }
     }
 
