@@ -155,11 +155,11 @@ public class DockPortalTests
         var manifest = JsonNode.Parse(text)!.AsObject();
         Assert.Empty(DockSchema.Validate(manifest));
 
-        // The example in docs/dock is SHIP's manifest, illustrative since 1.1: it also lists what SHIP plans to serve. Drop
+        // The example in OwnWaters-Dock (pinned test data) is SHIP's manifest, illustrative since 1.1: it also lists what SHIP plans to serve. Drop
         // those planned parts (remove each from this list as it ships); then only the version and the site's name may differ.
         var example = JsonNode.Parse(File.ReadAllText(DockSchema.DocPath("example-dock-app.json")))!.AsObject();
         Assert.Empty(DockSchema.Validate(example));
-        string[] planned = ["surfaces", "status", "agent"];
+        string[] planned = ["surfaces", "status", "badges", "agent"];
         foreach (var name in planned)
         {
             Assert.Null(manifest[name]);
