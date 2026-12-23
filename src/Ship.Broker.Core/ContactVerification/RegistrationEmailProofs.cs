@@ -2,6 +2,7 @@ using System.Buffers.Text;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Sessions;
 
 namespace Ship.Broker.Core.ContactVerification;
@@ -9,28 +10,32 @@ namespace Ship.Broker.Core.ContactVerification;
 /// <summary>
 /// Proofs that a registrant's browser session read a code sent to an address, so the account can be created with that
 /// recovery email later (after fixing a rejected password, for example) without another code. Each proof is HMAC-signed
-/// with a key only the broker holds (derived from the ticket key for this one purpose, and a value that changes at every
-/// start, since used proofs are only remembered in memory), names the address and the portal session, expires after
-/// <see cref="Lifetime"/>, and creates one account at most.
+/// with a key only the broker holds (derived from the ticket key for this one purpose), names the address and the portal
+/// session, expires after <see cref="Lifetime"/>, and creates one account at most: used proofs are listed until they expire
+/// (<see cref="UsedTokenList"/>, <c>registration-proofs-used.bin</c>), also across a broker restart. When the host keeps that
+/// list in memory only, the key also mixes in a value that changes at every start, so a restart ends them all.
 /// </summary>
 public sealed class RegistrationEmailProofs
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(30);
+    public const string UsedListFileName = "registration-proofs-used.bin";
     private const string Prefix = "e1";
     private const int MaxProofLength = 256;
-    internal const int MaxTracked = 100_000;
 
     private readonly ITicketKey _key;
-    // Changes at every start: which proofs were used is only remembered in memory, so a proof must not outlive it.
-    private readonly byte[] _purpose = [.. "SHIP registration email proof v1"u8, .. RandomNumberGenerator.GetBytes(32)];
+    private readonly byte[] _purpose;
     private readonly TimeProvider _timeProvider;
-    private readonly Lock _gate = new();
-    private readonly Dictionary<string, (DateTimeOffset ExpiresAt, bool Spent)> _claimed = new(StringComparer.Ordinal);
+    private readonly UsedTokenList _used;
 
-    public RegistrationEmailProofs(ITicketKey key, TimeProvider timeProvider)
+    public RegistrationEmailProofs(ITicketKey key, TimeProvider timeProvider, UsedTokenStorage storage, ILogger<UsedTokenList> logger)
     {
         _key = key ?? throw new ArgumentNullException(nameof(key));
         _timeProvider = timeProvider;
+        _used = new UsedTokenList(storage, UsedListFileName, "registration email proof", timeProvider, logger);
+        // A list kept in memory only goes with a restart, so then a proof must not outlive the process either.
+        _purpose = _used.IsDurable
+            ? [.. "SHIP registration email proof v1"u8]
+            : [.. "SHIP registration email proof v1"u8, .. RandomNumberGenerator.GetBytes(32)];
     }
 
     public (string Proof, DateTimeOffset ExpiresAt) Issue(string portalSessionId, string email)
@@ -81,37 +86,20 @@ public sealed class RegistrationEmailProofs
             return null;
         }
 
-        lock (_gate)
-        {
-            if (_claimed.ContainsKey(id) || (_claimed.Count >= MaxTracked && !PruneExpired(now)))
-            {
-                return null;
-            }
-
-            _claimed[id] = (expires, false);
-            return new RegistrationEmailGrant(id, expires);
-        }
+        // Proofs don't carry their issue time; it's their expiry less their lifetime.
+        return _used.TryClaim(id, expires - Lifetime, expires) ? new RegistrationEmailGrant(id, expires) : null;
     }
 
     public void Spend(RegistrationEmailGrant grant)
     {
         ArgumentNullException.ThrowIfNull(grant);
-        lock (_gate)
-        {
-            _claimed[grant.ProofId] = (grant.ExpiresAt, true);
-        }
+        _used.Spend(grant.ProofId);
     }
 
     public void Release(RegistrationEmailGrant grant)
     {
         ArgumentNullException.ThrowIfNull(grant);
-        lock (_gate)
-        {
-            if (_claimed.TryGetValue(grant.ProofId, out var entry) && !entry.Spent)
-            {
-                _claimed.Remove(grant.ProofId);
-            }
-        }
+        _used.Release(grant.ProofId);
     }
 
     // The session and the address are hashed into the signature, so the proof itself names neither. A separate key per
@@ -121,16 +109,5 @@ public sealed class RegistrationEmailProofs
         var session = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(portalSessionId)));
         var address = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(email)));
         return HMACSHA256.HashData(HMACSHA256.HashData(ticketKey, _purpose), Encoding.UTF8.GetBytes($"{body}\n{session}\n{address}"));
-    }
-
-    /// <returns>True if room was made.</returns>
-    private bool PruneExpired(DateTimeOffset now)
-    {
-        foreach (var stale in _claimed.Where(entry => entry.Value.ExpiresAt <= now).Select(entry => entry.Key).ToList())
-        {
-            _claimed.Remove(stale);
-        }
-
-        return _claimed.Count < MaxTracked;
     }
 }

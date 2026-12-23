@@ -191,7 +191,9 @@ Beyond:
 - [~] S3 Sessions survive broker restarts and upgrades: the ticket key is kept in `ticket-key.bin` (DPAPI, SYSTEM and
       Administrators only; direct LDAP: the portal's key folder) with a current and a previous key,
       `ship-broker sessions rotate-key` (twice signs everyone out), `Sessions:PersistentKey=false` for memory only, a damaged
-      file set aside as `.bad-<time>`, events 5230 to 5234. The upgrade that brings it signs everyone out once
+      file set aside as `.bad-<time>`, events 5230 to 5234. The upgrade that brings it signs everyone out once. Forgot
+      password reset tokens and registration email proofs survive a restart too, still once each: their used lists are kept
+      in `reset-tokens-used.bin` and `registration-proofs-used.bin` (hashes and expiry only, fail closed, 5235 to 5238; #348)
 - [~] S2 Ticket v2 (`t2.`): records `amr` (`pwd`, `otp`, `mfa`), the objectGUID and when a second factor was proven, and the
       portal keeps them as session claims for step-up and the OIDC provider (still to build); `t1.` is read for one release
 - [~] Web hardening (#335): no GET changes anything. Starting Sign in with Microsoft and "I've saved them" after new
@@ -311,7 +313,9 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] PWM import with the real PwmConfiguration.xml: preview, import, then recovery with imported questions and pwmResponseSet answers; `import-pwm --dry-run` on the DC
 - [ ] Session ticket key: `ticket-key.bin` created by the service with SYSTEM and Administrators only, sessions surviving a
       service restart and an upgrade, `sessions rotate-key` from an elevated window picked up within 5 seconds (5231),
-      twice signing everyone out, no `ticket-key.bin.lock` left behind, the data folder still trusted at the next start
+      twice signing everyone out, no `ticket-key.bin.lock` left behind, the data folder still trusted at the next start;
+      a Forgot password code verified, the service restarted, the reset still working once; `reset-tokens-used.bin` and
+      `registration-proofs-used.bin` with SYSTEM and Administrators only
 - [ ] Authenticator apps: broker write of pwmOtpSecret and admin reset as the admin, allowedAttributesEffective check as the
       user (SELF write on pwmOtpSecret refuses sign-in), DPAPI key and files under ProgramData, PWM-written pwmOtpSecret
       values (JSON with recovery codes) signing in, Entra amr=mfa skip, forced set-up after the deadline
@@ -415,9 +419,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Re-enter the SMTP password on the demo broker after Settings lands (new endpoint binding)
 - [ ] Tear down the live demo on WIN25VM01 when Josh is done
 - [ ] Stop reading `t1.` session tickets in the release after S2 (SessionTicketService.PrefixV1)
-- [ ] Forgot password reset tokens and registration email proofs still end at a broker restart (their used lists are
-      in memory, so their keys mix in a per-start value); keep the used lists on disk, like `secure-links-used.json`, to
-      let them survive one
+- [x] Forgot password reset tokens and registration email proofs still end at a broker restart: their used lists are now
+      kept on disk (#348)
 - [ ] Offer the Renew-Certificate.ps1 fix (re-apply MailPlus package certificate assignments)
 - [ ] Install it for me: find DCs through DNS SRV records; create the KDS root key and the SHIP-SelfService gMSA in the
       same step; offer remote upgrades from the broker update notice
