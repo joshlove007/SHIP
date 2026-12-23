@@ -230,6 +230,11 @@ Beyond:
       made with the console and account pages turned on once by the broker, event 8010). Every page and action works in
       such a host's frame, dangerous changes ask a code or password first, admins see a per-host security phrase there, and no
       token or secret reaches the host's address bar. Needs the portal and the DC broker updated; live test below
+- [x] "Always open SHIP inside <portal>" (`Dock:Hosts[].OpenInside` and `Tab`, off by default): top-level loads of app
+      pages go to the portal's SHIP tab (Settings and every other page too where everything works there);
+      `?standalone=1` is the way out
+- [ ] Dock 1.3: prefill SHIP's tab from `dock:welcome`'s `host.tab` / `host.tabPath`. A hint only, shown to an admin to
+      confirm; it never turns the redirect on or changes it by itself
 
 ## Known issues (from review)
 

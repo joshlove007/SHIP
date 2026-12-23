@@ -157,6 +157,8 @@ internal static partial class DockEndpoints
         [FromForm(Name = DockRoutes.FullAppField)] string? fullAppField,
         [FromForm(Name = DockRoutes.FullAppOfferedField)] string? fullAppOffered,
         [FromForm(Name = DockRoutes.DirectoryField)] string? directory,
+        [FromForm(Name = DockRoutes.OpenInsideField)] string? openInsideField,
+        [FromForm(Name = DockRoutes.TabField)] string? tabField,
         HttpContext context,
         AdminClient admin,
         DockPairing pairing,
@@ -203,6 +205,18 @@ internal static partial class DockEndpoints
         var directorySearch = directory == "on" && approved.Contains(DockProtocol.Capabilities.Search);
         var accountPages = accountField == "on";
         bool? fullApp = fullAppOffered == "on" ? fullAppField == "on" : null;
+        var openInside = openInsideField == "on";
+        var tab = tabField?.Trim() is { Length: > 0 } typed ? typed : DockTab.Default;
+        if (!DockTab.IsValid(tab))
+        {
+            // The page's own input refuses it; nothing is saved from a form that says otherwise.
+            if (openInside)
+            {
+                return Results.LocalRedirect(request.PagePath);
+            }
+
+            tab = DockTab.Default;
+        }
 
         // Asked of the broker now, never from a cache: an admin, signed in recently, from an allowed network. The page says
         // why when it isn't (and offers to sign in again when that's what's missing).
@@ -213,7 +227,8 @@ internal static partial class DockEndpoints
             return Results.LocalRedirect(request.PagePath);
         }
 
-        var outcome = await pairing.PairAsync(context.User, request, approved, approvedSurfaces, directorySearch, allowConsole, accountPages, context.RequestAborted, fullApp);
+        var outcome = await pairing.PairAsync(
+            context.User, request, approved, approvedSurfaces, directorySearch, allowConsole, accountPages, openInside, tab, context.RequestAborted, fullApp);
         if (!outcome.Saved)
         {
             LogRefused(logger, request.Origin, account, outcome.Problem ?? outcome.ErrorCode ?? BrokerErrorCodes.BrokerError);
@@ -231,6 +246,7 @@ internal static partial class DockEndpoints
 
         LogPaired(logger, account, request.Origin, request.DisplayName, approved.Count == 0 ? "none" : string.Join(' ', approved),
             approvedSurfaces.Count == 0 ? "none" : string.Join(' ', approvedSurfaces), directorySearch ? "pages and directory" : "pages", allowConsole, accountPages, outcome.FullApp);
+        LogOpenInsideChanges(logger, account, outcome.OpenInside);
         return SeeOther(request.ReturnWith(DockProtocol.Pairing.Allowed, approved, approvedSurfaces, outcome.FullApp && ancestors.Scope == FrameScope.All));
     }
 
@@ -280,11 +296,33 @@ internal static partial class DockEndpoints
     [LoggerMessage(EventId = 8027, Level = LogLevel.Information, Message = "{Admin} stopped account and password pages in the Dock host {Origin}: they open in SHIP's own window again.")]
     public static partial void LogAccountPagesStopped(ILogger logger, string admin, string origin);
 
-    [LoggerMessage(EventId = 8030, Level = LogLevel.Information, Message = "{Admin} turned on \"Everything works inside the portal\" for the Dock host {Origin}: with the console and account pages allowed, every page and action of SHIP works inside it.")]
+    [LoggerMessage(EventId = 8033, Level = LogLevel.Information, Message = "{Admin} turned on \"Everything works inside the portal\" for the Dock host {Origin}: with the console and account pages allowed, every page and action of SHIP works inside it.")]
     public static partial void LogFullAppOn(ILogger logger, string admin, string origin);
 
-    [LoggerMessage(EventId = 8031, Level = LogLevel.Information, Message = "{Admin} turned off \"Everything works inside the portal\" for the Dock host {Origin}: trust settings, secrets, deleting, bulk changes and imports open in SHIP's own window again.")]
+    [LoggerMessage(EventId = 8034, Level = LogLevel.Information, Message = "{Admin} turned off \"Everything works inside the portal\" for the Dock host {Origin}: trust settings, secrets, deleting, bulk changes and imports open in SHIP's own window again.")]
     public static partial void LogFullAppOff(ILogger logger, string admin, string origin);
+
+    /// <summary>Records each change to "Always open SHIP inside" a paired portal, however it was made.</summary>
+    public static void LogOpenInsideChanges(ILogger logger, string admin, IReadOnlyList<(string Origin, string? Tab)> changes)
+    {
+        foreach (var (origin, tab) in changes)
+        {
+            if (tab is null)
+            {
+                LogOpenInsideStopped(logger, admin, origin);
+            }
+            else
+            {
+                LogOpenInsideOn(logger, admin, origin, tab);
+            }
+        }
+    }
+
+    [LoggerMessage(EventId = 8031, Level = LogLevel.Information, Message = "{Admin} set SHIP to always open inside the Dock host {Origin}, at its tab {Tab}.")]
+    private static partial void LogOpenInsideOn(ILogger logger, string admin, string origin, string tab);
+
+    [LoggerMessage(EventId = 8032, Level = LogLevel.Information, Message = "{Admin} stopped SHIP always opening inside the Dock host {Origin}.")]
+    private static partial void LogOpenInsideStopped(ILogger logger, string admin, string origin);
 
     /// <summary>An admin unpaired a Dock host in Settings.</summary>
     [LoggerMessage(EventId = 8022, Level = LogLevel.Information, Message = "{Admin} unpaired {Origin} as a Dock host: its Dock pairing and capabilities are removed.")]

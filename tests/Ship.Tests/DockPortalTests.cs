@@ -411,6 +411,7 @@ public class DockPortalTests
         }
 
         form.AddRange(approve.Select(token => token.StartsWith('+') ? new KeyValuePair<string, string>(token[1..], "on")
+            : token.StartsWith("tab=", StringComparison.Ordinal) ? new(DockRoutes.TabField, token["tab=".Length..])
             : token.StartsWith("surface:", StringComparison.Ordinal) ? new(DockRoutes.SurfaceField, token["surface:".Length..])
             : new(DockRoutes.ApproveField, token)));
         using var content = new FormUrlEncodedContent(form);

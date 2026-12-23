@@ -842,6 +842,7 @@
                 DockEndpoints.LogAccountPagesStopped(DockLogger, admin, origin);
             }
         }
+        DockEndpoints.LogOpenInsideChanges(DockLogger, admin, DockPairing.OpenInsideChanges(before, after));
 
         foreach (var (origin, allowed) in DockPairing.FullAppChanges(before, after))
         {

@@ -66,6 +66,9 @@ internal static class FramePaths
 
     private const string SettingsArea = "/settings";
 
+    private static readonly string[] OwnAddressAreas =
+        ["/signin", "/forgot", "/forgot-username", "/register", "/set-password", SecureAccountPath, "/dock", DockRoutes.LauncherPath, "/error", "/not-found"];
+
     /// <summary>
     /// The Settings sections that decide who may do what or where SHIP points people, so a frame could widen its own framing or
     /// lower a gate with them: framed only for a host where everything works, and saving one there asks the person to confirm
@@ -187,6 +190,13 @@ internal static class FramePaths
 
     /// <summary>A plain page reached from an email link: no live page to hear the welcome, so frame.js holds its button.</summary>
     public static bool IsLinkPage(string path) => IsUnder(path, [SecureAccountPath]);
+
+    /// <summary>
+    /// Pages that stay at SHIP's own address even for a portal that opens SHIP and where everything works: signing in and
+    /// what happens signed out (the portal may need SHIP's sign-in first), email links, surfaces and SHIP's frame and error
+    /// pages. Pairing, <c>/auth</c> and <c>/oidc</c> are never framed at all.
+    /// </summary>
+    public static bool KeptAtOwnAddress(string path) => IsUnder(path, OwnAddressAreas);
 
     // /settings/{key} for a key on the list (only one level: anything deeper isn't a Settings page anyone may frame).
     private static bool IsFramableSettings(string path)

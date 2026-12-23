@@ -134,6 +134,9 @@ internal sealed partial class DockHosts(BrokerClient broker, TimeProvider time, 
                         Name = host.Name ?? string.Empty,
                         Capabilities = [.. (host.Capabilities ?? []).Where(DockProtocol.Capabilities.All.Contains).Distinct(StringComparer.Ordinal)],
                         Surfaces = [.. (host.Surfaces ?? []).Where(DockProtocol.SurfaceNames.All.Contains).Distinct(StringComparer.Ordinal)],
+                        // A tab that isn't a plain path on the host never sends anyone anywhere.
+                        OpenInside = host.OpenInside && DockTab.IsValid(host.Tab ?? DockTab.Default),
+                        Tab = DockTab.IsValid(host.Tab) ? host.Tab : DockTab.Default,
                     }),
             ];
             bool changed;
@@ -168,7 +171,7 @@ internal sealed partial class DockHosts(BrokerClient broker, TimeProvider time, 
         public bool Equals(DockHostGrant? x, DockHostGrant? y) =>
             x is not null && y is not null && x.Origin == y.Origin && x.Name == y.Name && x.DirectorySearch == y.DirectorySearch &&
             x.AllowConsole == y.AllowConsole && x.AccountPages == y.AccountPages && x.FullApp == y.FullApp && x.SecurityPhrase == y.SecurityPhrase && x.Capabilities.SequenceEqual(y.Capabilities) &&
-            x.Surfaces.SequenceEqual(y.Surfaces);
+            x.Surfaces.SequenceEqual(y.Surfaces) && x.OpenInside == y.OpenInside && x.Tab == y.Tab;
 
         public int GetHashCode(DockHostGrant obj) => obj.Origin.GetHashCode(StringComparison.Ordinal);
     }

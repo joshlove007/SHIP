@@ -69,4 +69,10 @@ public sealed record DockHostGrant(string Origin, string Name, IReadOnlyList<str
     /// rendered into SHIP's own pages for its admins; never sent to the host (no Dock message, address or title).
     /// </summary>
     public string? SecurityPhrase { get; init; }
+
+    /// <summary>Opening a SHIP page goes to this host's SHIP tab instead. Missing means false.</summary>
+    public bool OpenInside { get; init; }
+
+    /// <summary>SHIP's tab, as a path on <see cref="Origin"/>. Missing means <c>/tab/SHIP</c>.</summary>
+    public string? Tab { get; init; }
 }

@@ -108,6 +108,11 @@ internal static class DockRoutes
     public const string PermissionsParameter = "permissions";
     public const string DirectoryField = "directory";
 
+    /// <summary>"Always open SHIP inside" this portal, and SHIP's tab there (<see cref="OpenInPortal"/>).</summary>
+    public const string OpenInsideField = "openInside";
+
+    public const string TabField = "tab";
+
     /// <summary>
     /// What a frame shows instead of a page that takes a password (those are never framed): a button that opens the page,
     /// named in <see cref="LauncherPageParameter"/>, in SHIP's own window.

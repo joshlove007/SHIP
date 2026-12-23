@@ -42,6 +42,9 @@ internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestor
                 (offersFullApp ? $" Everything works inside {(host.Name.Length > 0 ? host.Name : host.Origin)}: {FullAppText(host)}" : string.Empty) +
                 (ancestors.FullAppOrigins.Contains(host.Origin, StringComparer.Ordinal) && host.SecurityPhrase is { } phrase
                     ? $" Security phrase shown on trust pages there: \"{phrase}\" (change it under Paired portals above)."
+                    : string.Empty) +
+                (host.OpenInside
+                    ? $" SHIP always opens inside it, at {host.Origin}{host.Tab} (add ?{OpenInPortal.StandaloneParameter}=1 to a SHIP address to use SHIP by itself)."
                     : string.Empty),
                 Copyable: false));
             var origin = host.Origin;
@@ -60,6 +63,7 @@ internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestor
                         }
 
                         DockEndpoints.LogUnpaired(logger, run.User.Identity?.Name ?? "someone", origin);
+                        DockEndpoints.LogOpenInsideChanges(logger, run.User.Identity?.Name ?? "someone", outcome.OpenInside);
                         // Unpairing also ends the account and password pages there, which is recorded on its own (as from the editor).
                         if (outcome.RemovedAccountPages)
                         {
