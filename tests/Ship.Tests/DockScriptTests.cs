@@ -175,6 +175,45 @@ public class DockScriptTests
     }
 
     [Fact]
+    public void Other_frames_hear_of_a_silent_sign_in_only_once_there_is_a_session()
+    {
+        RunInNode(Page + """
+            const page = (extra = {}) => makePage(Object.assign({ bar: { shipSignedIn: 'false' },
+              dataset: { shipAccountOrigins: '["https://homepage.example.com"]', shipDockHosts: hosts, shipApp: '{}' } }, extra));
+            const offer = { shipSilent: '/auth/entra/silent?returnUrl=%2Fme%23sessions', shipDockHosts: hosts, shipApp: '{}',
+              shipAccountOrigins: '["https://homepage.example.com"]' };
+            const heard = [];
+            new BroadcastChannel('ship-dock-auth').onmessage = (event) => heard.push(event.data.ship);
+            now = 100000;
+            const surface = page({ dataset: { shipSurface: 'account.profile' } });
+            const asking = page({ pathname: '/signin', search: '?error=admin_reauth_required' });
+
+            const first = page({ dataset: offer });
+            const frame = first.document.body.children[0];
+            tick(0);
+            first.send(welcome(['theme']));
+            frame.contentDocument = { documentElement: { dataset: { shipSilentResult: '/signin/code' } } };
+            frame.onload();
+            assert.strictEqual(first.location.replaced, '/signin/code');
+            assert.deepStrictEqual(heard, [], 'no session before the code');
+            assert.strictEqual(surface.location.reloaded, 0);
+
+            const step = { 'ship-silent-step': String(now) };
+            const code = page({ session: step, pathname: '/signin/code' });
+            assert.deepStrictEqual(heard, [], 'still none on the code page');
+            const waiting = page({ dataset: offer, session: { 'ship-silent-started': String(now) } });
+            assert.strictEqual(waiting.document.body.children.length, 0);
+            page({ session: step, bar: { shipSignedIn: 'true' } });
+            assert.deepStrictEqual(heard, ['silent-done']);
+            assert.strictEqual(surface.location.reloaded, 1);
+            assert.strictEqual(waiting.location.replaced, '/me#sessions', 'a sign-in page goes on to what it was for');
+            assert.strictEqual(asking.location.replaced, undefined, 'one that asks again stays');
+            assert.strictEqual(asking.location.reloaded, 0);
+            assert.strictEqual(code.location.reloaded, 0);
+            """);
+    }
+
+    [Fact]
     public void Without_a_welcome_the_slim_row_stays_and_the_frame_name_hint_only_hides_it_for_one_and_a_half_seconds()
     {
         RunInNode(Page + """

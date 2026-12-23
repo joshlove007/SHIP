@@ -26,6 +26,12 @@ internal static class SilentSignInMark
     public static bool Blocks(HttpContext context) =>
         context.Items.ContainsKey(SignedOutItem) || context.Request.Cookies.ContainsKey(Cookie);
 
+    /// <summary>
+    /// Someone signed out here (not merely that it was tried), so an attempt already under way mustn't finish either.
+    /// </summary>
+    public static bool IsSignedOut(HttpContext context) =>
+        context.Items.ContainsKey(SignedOutItem) || context.Request.Cookies[Cookie] == SignedOut;
+
     /// <summary>A sign-out, or a session someone ended.</summary>
     public static void SignOut(HttpContext context)
     {
@@ -36,7 +42,7 @@ internal static class SilentSignInMark
     public static void Try(HttpContext context)
     {
         // Never weakens a sign-out into something that ends with the browser.
-        if (!context.Items.ContainsKey(SignedOutItem) && context.Request.Cookies[Cookie] != SignedOut)
+        if (!IsSignedOut(context))
         {
             Set(context, Tried, null);
         }

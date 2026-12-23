@@ -328,7 +328,25 @@
   // the browser keeps cookies out of this frame, the page stays as it is, with its button.
   const SILENT_DONE = 'silent-done';
   const SILENT_STARTED = 'ship-silent-started';
+  // Set when a silent sign-in goes on to its second step, so the page that step ends on can tell the other frames.
+  const SILENT_STEP = 'ship-silent-step';
   let silentDone = false;
+  const isSignedIn = () => {
+    const element = bar();
+    return !!element && element.dataset.shipSignedIn === 'true';
+  };
+
+  // Tells SHIP's other frames that there's a session now.
+  const announceSignedIn = () => {
+    silentDone = true;
+    try {
+      const channel = new BroadcastChannel(AUTH_CHANNEL);
+      channel.postMessage({ ship: SILENT_DONE });
+      channel.close();
+    } catch {
+      // They find out when they next load.
+    }
+  };
 
   // Whether this frame keeps SameSite=Lax cookies, as SHIP's sign-in needs (not on a portal on another site).
   const laxCookiesKept = () => {
@@ -366,18 +384,17 @@
       }
 
       const target = next ? localPath(next) : null;
+      const secondStep = !!target && under(target.split('?')[0], '/signin');
       // A second step takes a code, which only a frame in a host allowed the password pages may ask for.
-      if (!target || (under(target.split('?')[0], '/signin') && !accountOrigins.includes(knownHost()))) {
+      if (!target || (secondStep && !accountOrigins.includes(knownHost()))) {
         return;
       }
 
-      silentDone = true;
-      try {
-        const channel = new BroadcastChannel(AUTH_CHANNEL);
-        channel.postMessage({ ship: SILENT_DONE });
-        channel.close();
-      } catch {
-        // Other surfaces find out when they next load.
+      // No session yet with a second step to come.
+      if (secondStep) {
+        store && store.setItem(SILENT_STEP, String(Date.now()));
+      } else {
+        announceSignedIn();
       }
 
       location.replace(target);
@@ -755,10 +772,16 @@
     channel.onmessage = (event) => {
       if (isDone(event.data) && (document.querySelector('a[data-ship-popup]') || document.querySelector('form[data-ship-popup]'))) {
         finish(event.data.kind === 'signin');
-      } else if (event.data && event.data.ship === SILENT_DONE && !silentDone && root.dataset.shipSurface &&
-          !document.querySelector('[data-ship-framed-bar][data-ship-signed-in="true"]')) {
-        // Another surface signed in without asking: this one shows the person too.
-        location.reload();
+      } else if (event.data && event.data.ship === SILENT_DONE && !silentDone && !isSignedIn()) {
+        // Another frame signed in without asking. A page that offers to (never one asking again) goes on to what it was
+        // for; a surface shows the person.
+        const offer = root.dataset.shipSilent;
+        const target = offer ? localPath(new URL(offer, location.origin).searchParams.get('returnUrl'), true) : null;
+        if (target) {
+          location.replace(target);
+        } else if (root.dataset.shipSurface) {
+          location.reload();
+        }
       }
     };
   } catch {
@@ -827,6 +850,15 @@
 
   // A page reached inside the live page (no new load) shows its notice later.
   holdFullAppButtons();
+  // The second step of a silent sign-in ended here (within the 10 minutes it may take): now there's a session to tell of.
+  const stepped = memory() && memory().getItem(SILENT_STEP);
+  if (stepped && isSignedIn()) {
+    memory().removeItem(SILENT_STEP);
+    if (Date.now() - Number(stepped) < 600000) {
+      announceSignedIn();
+    }
+  }
+
   // Not while this frame loads the page again for its host.
   if (!checkFrame() && root.dataset.shipSilent) {
     signInSilently();

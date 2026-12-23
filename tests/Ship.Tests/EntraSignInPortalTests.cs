@@ -308,6 +308,74 @@ public sealed class EntraSignInPortalTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task A_silent_sign_in_under_way_stops_when_this_browser_signs_out(bool atTheCode)
+    {
+        var policy = Silent();
+        var files = new FakeAuthenticatorFiles();
+        var key = new FixedAuthenticatorKey(6);
+        var secret = Authenticators.NewSecret();
+        if (atTheCode)
+        {
+            var sid = FakeDirectory.Josh.Sid;
+            policy["Authenticator:Enabled"] = "true";
+            files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(secret, DateTimeOffset.UtcNow, [], OtpFormat.Ship), sid, key.Value.Span);
+        }
+
+        await using var portal = await StartAsync(policy, withCertificate: true, [], services =>
+        {
+            services.AddSingleton<IAuthenticatorStore>(files);
+            services.AddSingleton<IAuthenticatorKey>(key);
+        });
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+        using var signIn = await LoadAsync(browser, "/signin?returnUrl=%2Fme");
+        var authorize = await AuthorizeUrlAsync(signIn);
+        var callbackUrl = $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}";
+        async Task SignOutInAnotherTabAsync()
+        {
+            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(await browser.GetStringAsync(new Uri("/signin?auto=off", UriKind.Relative), ct)),
+            });
+            (await browser.PostAsync(new Uri("/auth/signout", UriKind.Relative), form, ct)).Dispose();
+        }
+
+        if (!atTheCode)
+        {
+            await SignOutInAnotherTabAsync();
+        }
+
+        using var callback = await LoadAsync(browser, callbackUrl, site: "cross-site");
+        var last = callback;
+        if (atTheCode)
+        {
+            var codePage = await browser.GetStringAsync(new Uri("/signin/code", UriKind.Relative), ct);
+            await SignOutInAnotherTabAsync();
+            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(codePage),
+                ["code"] = Totp.Compute(secret, Totp.StepAt(DateTimeOffset.UtcNow)),
+            });
+            last = await browser.PostAsync(new Uri("/auth/signin/code", UriKind.Relative), form, ct);
+        }
+
+        using var profile = await LoadAsync(browser, "/me");
+
+        Assert.Equal(atTheCode ? "/signin?error=invalid_session&returnUrl=%2Fme" : "/signin?returnUrl=%2Fme&auto=off", last.Headers.Location?.OriginalString);
+        Assert.Equal(HttpStatusCode.Redirect, profile.StatusCode);
+        Assert.DoesNotContain(last.Headers.TryGetValues("Set-Cookie", out var set) ? set : [], cookie => cookie.StartsWith("ship.silent=", StringComparison.Ordinal));
+        last.Dispose();
+    }
+
+    [Theory]
+    [InlineData("/dock/surface/account-security#authenticator", "/dock/surface/account-security?auto=off#authenticator")]
+    [InlineData("/signin?returnUrl=%2Fme", "/signin?returnUrl=%2Fme&auto=off")]
+    public void The_mark_against_signing_in_by_itself_goes_before_a_fragment(string url, string marked) =>
+        Assert.Equal(marked, EntraSignInEndpoints.NotByItself(url));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task An_ended_account_is_not_signed_in_silently_in_any_browser_until_it_signs_in_by_hand(bool secondFactor)
     {
         var policy = Silent();
@@ -432,6 +500,9 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.EndsWith($"frame-ancestors 'self' {PortalOrigin}", callback.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
         Assert.False(callback.Headers.Contains("X-Frame-Options"));
         Assert.DoesNotContain("data-ship-silent", await BodyAsync(signedIn), StringComparison.Ordinal);
+        // A frame asked to sign in again never offers it, so another frame's sign-in doesn't move it either.
+        using var again = await FrameAsync(portal.CreateBrowser(), "/in-own-window?page=%2Fsignin%3Ferror%3Dadmin_reauth_required", "same-site");
+        Assert.DoesNotContain("data-ship-silent", await BodyAsync(again), StringComparison.Ordinal);
     }
 
     [Fact]

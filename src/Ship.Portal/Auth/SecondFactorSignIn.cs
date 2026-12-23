@@ -175,8 +175,9 @@ internal static class SecondFactorSignIn
 
         // Checked before the broker sees the code: a sign-in that started before the account's sessions were ended (a password
         // reset, "Wasn't me") mustn't finish, and mustn't set up an authenticator on the account either. One from before this
-        // check existed names no account and is treated the same.
-        if (pending is not { Sid.Length: > 0, Account.Length: > 0, ProvedAt: { } proved } || activity.EndedSince(pending.Sid, pending.Account, proved))
+        // check existed names no account and is treated the same. So is one made without a click, once signed out here.
+        if (pending is not { Sid.Length: > 0, Account.Length: > 0, ProvedAt: { } proved } || activity.EndedSince(pending.Sid, pending.Account, proved) ||
+            (pending.Silent && SilentSignInMark.IsSignedOut(context)))
         {
             context.Response.Cookies.Delete(PendingCookie, CookieOptions(context));
             return Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.InvalidSession, pending.ReturnUrl));

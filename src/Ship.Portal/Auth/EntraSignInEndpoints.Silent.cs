@@ -36,6 +36,12 @@ internal static partial class EntraSignInEndpoints
 
     private const string FramePolicy = "frame-src 'self' https://login.microsoftonline.com; ";
 
+    /// <summary>
+    /// The same address, marked so loading it doesn't sign anyone in by itself (before any #fragment, which the browser
+    /// keeps to itself).
+    /// </summary>
+    internal static string NotByItself(string url) => QueryHelpers.AddQueryString(url, NotAgainParameter, "off");
+
     public static IApplicationBuilder UseShipSilentSignIn(this IApplicationBuilder app) =>
         app.Use(async (context, next) =>
         {
@@ -47,7 +53,7 @@ internal static partial class EntraSignInEndpoints
                 {
                     var page = request.Path.ToUriComponent() + request.QueryString.Value;
                     if (request.Path.Equals(ShipAuthentication.SignInPath, StringComparison.OrdinalIgnoreCase) && SilentTarget(page) is { } target &&
-                        await BeginSilentAsync(context, target, QueryHelpers.AddQueryString(page, NotAgainParameter, "off")) is { } authorize)
+                        await BeginSilentAsync(context, target, NotByItself(page)) is { } authorize)
                     {
                         // A page that goes on, not a redirect: this load can be the end of a form post's redirects (see OnToMicrosoft).
                         await OidcSignInEndpoints.OnwardPage(authorize, "Signing in", "Checking whether you're signed in to Microsoft.").ExecuteAsync(context);

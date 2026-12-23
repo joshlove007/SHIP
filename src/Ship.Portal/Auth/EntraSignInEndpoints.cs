@@ -191,7 +191,11 @@ internal static partial class EntraSignInEndpoints
         if (flow.Fallback is { } fallback)
         {
             context.Items[SilentSignInMark.SilentItem] = true;
-            return await QuietlyAsync(context, await FinishFlowAsync(context, flow, entra, tokens, limiter, options.Value, logger), fallback);
+            // Signed out in another tab since this attempt started: it goes no further.
+            var result = SilentSignInMark.IsSignedOut(context)
+                ? Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.InvalidSession, flow.ReturnUrl))
+                : await FinishFlowAsync(context, flow, entra, tokens, limiter, options.Value, logger);
+            return await QuietlyAsync(context, result, fallback);
         }
 
         return await FinishFlowAsync(context, flow, entra, tokens, limiter, options.Value, logger);
