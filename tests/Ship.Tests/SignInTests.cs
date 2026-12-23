@@ -59,6 +59,9 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
         return new PortalWithBroker(factory, directory, client, hubTask, brokerTask);
     }
 
+    /// <summary>Drops the broker's connection, as when the DC restarts.</summary>
+    public void DisconnectBroker() => _brokerSocket.Abort();
+
     public HttpClient CreateBrowser() =>
         Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
 

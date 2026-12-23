@@ -324,7 +324,11 @@ deletes `C:\Program Files\SHIP Broker` and the `SHIP Broker.previous` folders ea
 `SHIP Broker.untrusted-<date and time>` folder (and an install folder that can't be trusted) for you to look at and delete,
 and lists them. It keeps `C:\ProgramData\SHIP Broker` (`policy.json` and the mail password) for a
 later reinstall; add `-RemoveData` to delete that too. A reinstalled broker has to be paired again. To pair a different
-broker with the portal, delete `broker.json` from the portal's config folder and restart the container.
+broker with the portal, delete `broker.json` from the portal's config folder and restart the container. The OpenID Connect
+signing keys (see [OidcClients](#oidcclients-sign-in-with-ship-for-other-apps)) stay in the machine key store either way, so
+a reinstall that kept the data folder signs with the same key; after `-RemoveData`, delete them with
+`certutil -csp "Microsoft Software Key Storage Provider" -delkey "SHIP OIDC signing <id>"` (`certutil -csp "Microsoft Software
+Key Storage Provider" -key` lists them).
 ## 5. Policy (`policy.json`)
 
 What the broker lets people do is decided on the DC, in `C:\ProgramData\SHIP Broker\policy.json`, next to `broker.json`.
@@ -669,6 +673,16 @@ Here is a complete example with every section. Copy the parts you need:
     "AccountMatching": "OnPremisesSid",
     "AllowedGroups": [],
     "RequireMfa": false
+  },
+  "OidcClients": {
+    "Issuer": "https://ship.example.com",
+    "Clients": [
+      { "ClientId": "homeport", "Name": "HomePort", "RedirectUris": [ "https://home.example.com/auth/callback" ],
+        "AllowedGroups": [ "Family" ], "AllowedScopes": [ "openid", "profile", "email", "groups" ],
+        "GroupClaimFilter": [ "HomePort-Admins", "Family" ], "HomePortal": true }
+    ],
+    "KeyAnnouncePeriod": "7.00:00:00",
+    "RetiredKeyPeriod": "1.00:00:00"
   }
 }
 ```
@@ -2766,7 +2780,7 @@ that host: each page's CSP lists only the hosts allowed it), with these on top o
 Whatever a host may do, these never show inside it: pairing (`/connect`), the setup wizard, "Wasn't me" links, Delegate
 control, importing users, BitLocker key search, the Microsoft sign-in endpoints (`/auth`, Microsoft refuses frames anyway)
 and the Settings that change trust: `Dock`, `Admin` (the admin group and `AllowedNetworks`), `EntraSignIn`,
-`Authenticator`, `AuditForwarding`, General (the site and its home portal address), `Notifications` (the portal address
+`OidcClients` (apps that sign in with SHIP), `Authenticator`, `AuditForwarding`, General (the site and its home portal address), `Notifications` (the portal address
 emails link to), the broker or Direct LDAP connection, and Import from PWM. LAPS passwords and BitLocker keys are only
 shown in SHIP's own window. Changing `AccountPages` in Settings, Docking is recorded with events 8026 and 8027 (besides
 8001). A section that breaks its rules (a hand edit, or `AccountPages` that isn't `true` or `false`) pairs nothing:
@@ -2820,6 +2834,72 @@ How it's protected:
   for credentials again. A token without `auth_time` never counts as recent.
 - Events 1101 to 1107 record every Entra sign-in and refusal. They name the account (or the Entra UPN when no account
   matched) and never contain the token.
+
+### OidcClients: sign in with SHIP for other apps
+
+SHIP as an OpenID Connect provider, so other apps (HomePort, Grafana, Portainer) can sign people in with their directory
+accounts. **Core only for now:** this release has the signing key, its rotation, discovery and the key set on the portal,
+and the app registry; sign-in itself arrives in a later release ([oidc-provider.md](oidc-provider.md)). **Broker mode
+only:** in direct LDAP mode the issuer
+can't be set (event 8414) and Settings says why.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Issuer` | none (off) | SHIP's address as apps know it, exactly the portal's `Ship__Hosting__PublicUrl`, like `https://ship.example.com`: https (http only to `localhost`, `127.0.0.1` or `[::1]`), lowercase, no default port, nothing after the host name, not even a slash. The broker signs for this issuer only. The provider stays off, and no key is made, until it's set |
+| `Clients` | `[]` | The registered apps (at most 50), each written as below. Settings, Apps edits them; **New secret** under the list makes each app's secret |
+| `KeyAnnouncePeriod` | `7.00:00:00` | After **Prepare next key**, how long the next key is published before **Switch now** is allowed, so apps that pin keys can add it (1 minute to 90 days) |
+| `RetiredKeyPeriod` | `1.00:00:00` | After **Switch now**, how long the replaced key stays published so tokens it signed can still be checked (1 hour to 30 days). The ID tokens SHIP will sign live 5 minutes |
+
+Each app:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `ClientId` | (required) | What the app sends as `client_id`: letters, digits, `.`, `_`, `~` and `-`, starting with a letter or digit, at most 64. Unique, ignoring case |
+| `Name` | (required) | What the app is called |
+| `RedirectUris` | (required) | The app's callback addresses, compared exactly (at most 10): https only, or plain http to `localhost`, `127.0.0.1` or `[::1]` while setting an app up. No wildcards, no fragment, no user name |
+| `PostLogoutRedirectUris` | `[]` | Where the app may send people after signing out, same rules |
+| `BackchannelLogoutUri` | none | Where SHIP will tell the app someone signed out (https only). Not used yet |
+| `AllowedGroups` | (required) | Who may use the app: groups (sAMAccountName or distinguished name, nested membership counts), or `everyone` on its own for everyone who may sign in to SHIP. Never empty, so an app is never open to everyone by accident |
+| `AllowedScopes` | `["openid","profile","email"]` | Any of `openid` (always needed), `profile`, `email` and `groups` |
+| `GroupClaimFilter` | `[]` | The only groups the app may see in the `groups` claim. Required when `groups` is allowed, so no app learns all of someone's groups |
+| `RequireMfa` | `false` | Only sign-ins that proved a second factor may use the app |
+| `HomePortal` | `false` | This app is the home portal (at most one app) |
+| `ClientSecretHash` | none | The SHA-256 (64 lowercase hex digits) of the app's client secret. Only **New secret** sets it: the broker makes 256 random bits, saves their hash, and the portal shows the secret once, then forgets it. Settings refuses any other hash, so a secret is never chosen or typed. A hash of a value that random isn't itself a secret, so it lives here. To change an app's client ID, remove it and add it again with a new secret |
+
+An app without a secret can't sign anyone in. New secret replaces the old secret at once. Events 8410 to 8416 record
+every app added, changed or removed and every new secret, naming the admin (never the secret or its hash; event 8001, like any settings change, shows the new hash, which isn't a secret).
+
+**The signing key.** The broker makes an RSA-3072 key for RS256 in the DC's machine key store, non-exportable like the
+channel key, the first time the provider needs one once `Issuer` is set; later starts use it again. The portal never
+sees its private half: it only gets the public keys, and asks the broker to sign. `oidc-keys.json` in
+`C:\ProgramData\SHIP Broker` says which key is current, announced or retiring (it holds names and thumbprints, nothing
+secret). Each key's `kid` is its [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638) JWK thumbprint, which is also what
+apps pin. There's no backup, on purpose: a rebuilt DC makes a new key (event 8404) and apps that pin keys pin it again,
+just as a reinstalled broker has to be paired again.
+
+The portal publishes the public keys at `/oidc/jwks` and discovery at `/.well-known/openid-configuration`, only while
+`Issuer` is exactly its `Ship__Hosting__PublicUrl`; Settings, Apps shows both addresses and the keys' thumbprints.
+
+**Rotating it** takes two steps in Settings, Apps, Signing key, each by an admin with a recent sign-in: **Prepare next key** publishes a new key next to
+the current one straight away (event 8401), and **Switch now**, allowed once it has been published for
+`KeyAnnouncePeriod`, makes it the one that signs (event 8402). The replaced key stays published for `RetiredKeyPeriod`,
+then is deleted (event 8403). Only one key is announced at a time.
+
+**What it signs.** Only ID tokens, and only ones it builds itself (`oidc.idtoken.sign`, for the sign-in endpoints of a
+later release): the header is always `{"alg":"RS256","typ":"JWT","kid":...}` with the current key, the issuer is
+`Issuer`, `sub` is the account's objectGUID from the broker's own session ticket, `aud` is a registered app with a secret,
+and `amr`, `acr` (`mfa` or `pwd`) and `auth_time` come from the ticket. The portal can only name the app and pass on its
+`nonce`, `max_age` and `acr_values`; a request carrying anything else, such as claims or a header, is refused. No
+password logon happens, so the broker reads the account's state each time, as for a Microsoft sign-in: an expired or
+locked-out account gets nothing, a password that must be changed sends the person to sign in again, and a state that can't
+be read is never a yes. The account must be in the app's `AllowedGroups` (a membership that can't be read is never a "no", and never a "yes" either), and
+`RequireMfa` or `acr_values=mfa` needs a second factor. Tokens live 5 minutes. Events 8420 to 8422.
+
+**When something's wrong** nothing falls back to a weaker key: an `oidc-keys.json` that can't be read or is damaged is
+left alone and nothing is signed until it's fixed (event 8405; delete it to start over with a new key, and apps pin the
+new one). So is a key whose thumbprint isn't the one the file lists. The broker tries again at most every 30 seconds after
+any such problem. A key the file names but the key store doesn't have at all is dropped; if it was the current one, the announced key
+takes over, or a new one is made (event 8404).
 
 ### AuditForwarding: sending audit events to syslog
 
@@ -3417,6 +3497,7 @@ an object's history or activity doesn't name it as a target.
 | 8006 | Warning | A test email failed, with the mail server's error |
 | 8007 | Error | At startup, settings in `policy.json` can't be read or break their rules; requests that need them may fail |
 | 8008 | Warning | The SMTP password wasn't sent because the Mail settings now name a different server or username than it was saved for. Enter it again |
+| 8009 | Error | Settings were saved, but a feature's own audit event for the change (such as 8410) couldn't be written |
 | 8020 | Information | (Portal) An admin changed the site's look in Settings › General: which of the site name, tagline, accent color and home portal link changed, and the home portal link's origin now (never its path or query, which can hold a share token) |
 | 8021 | Information | (Portal) An admin paired a Dock host on SHIP's pairing page: its origin and name, the approved capabilities and surfaces, what its search covers, whether the console is allowed and whether the account and password pages are |
 | 8022 | Information | (Portal) An admin unpaired a Dock host in Settings, Docking |
@@ -3449,6 +3530,27 @@ an object's history or activity doesn't name it as a target.
 | 8310 | Information | (Portal) `/metrics` is served, and how it's protected (a bearer token, allowed networks or both) |
 | 8311 | Error | (Portal) Metrics are turned on but `/metrics` stays off, with why (no token and no networks, a token file that can't be read or is too short, a network that isn't a range) |
 | 8312 | Warning | (Portal) A request for `/metrics` was refused, with the address it came from and why (no or wrong token, not from an allowed network, through a proxy). At most once a minute |
+| **8400 to 8449** | | **OpenID Connect provider** (sign in with SHIP for other apps) |
+| 8400 | Information | The broker made its signing key, with its `kid` and where it's kept |
+| 8401 | Information | An admin announced the next signing key (Prepare next key), with its `kid` and from when Switch now is allowed |
+| 8402 | Information | An admin switched to the announced key (Switch now), with the new and old `kid` and until when the old one stays published |
+| 8403 | Information | A replaced key was retired: no longer published, and whether it was deleted from the key store (if not, 8406 says why) |
+| 8404 | Error | A key `oidc-keys.json` names isn't in the key store any more (a rebuilt or restored DC), so it was dropped; if it was the current key, apps that pin keys must pin the new one |
+| 8405 | Error | Nothing is signed for apps: `oidc-keys.json` can't be read, is damaged or couldn't be saved, a key isn't the one it lists, or a key couldn't be made or opened, with why. Written once until it works again; the broker tries again at most every 30 seconds |
+| 8406 | Warning | A retired key couldn't be deleted from the key store; it's no longer published or used |
+| 8407 | Warning | A key change (Prepare next key, Switch now) was refused, with the admin and why (sign-in too old, too early to switch, a key already announced, the provider off) |
+| 8410 | Information | An admin registered an app: its client ID, name, redirect URIs, who may sign in, scopes and whether it needs a second factor |
+| 8411 | Information | An admin changed an app: the names of the settings that changed, and who may sign in now |
+| 8412 | Information | An admin removed an app |
+| 8413 | Information | An app got a new client secret (the old one stops working). Never the secret or its hash |
+| 8414 | Warning | An admin tried to set the issuer or register an app in direct LDAP mode, which refuses the provider |
+| 8415 | Information | An admin changed the issuer |
+| 8416 | Information | An admin was shown a new client secret, once |
+| 8420 | Information | The broker signed an ID token for an account to an app, with the key's `kid` |
+| 8421 | Warning | No ID token was signed for an account to an app, with why (no such app or no secret, the account expired or locked out, its password must be changed, not in its allowed groups, account state, membership or objectGUID unreadable, sign-in older than `max_age`, no second factor, the key can't be used) |
+| 8422 | Warning | Whether an account may use an app couldn't be read (a group in `AllowedGroups`), so nothing was signed |
+| 8440 | Warning | (Portal) The signing keys couldn't be read from the broker, with why; the last key set read is served for at most an hour. Once per outage |
+| 8441 | Warning | (Portal) Discovery and the key set answer 404, with why (`Ship__Hosting__PublicUrl` not set or not a valid issuer, or the broker's issuer differs from it). Once per reason |
 | **9000s** | | **People search** |
 | 9001 | Debug | Someone searched for people, with how many they found (never the search text). Not written to the Application log, which only gets Information and above |
 | 9002 | Information | Someone opened a person's card, naming the person by objectGUID |

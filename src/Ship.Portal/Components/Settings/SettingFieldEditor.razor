@@ -41,6 +41,12 @@
             <AppIconEditor Field="Field" Values="Values" Path="@Path" Error="@Error" />
             break;
 
+        case SettingKind.Text when Field.Editor == SettingEditorKind.ReadOnly:
+            @* Set by an action on the section, never typed: the value goes back unchanged. *@
+            <MudTextField T="string" Value="@(SettingValueText.Text(Node) ?? "None yet")" Label="@Field.Label" Variant="Variant.Outlined"
+                          ReadOnly="true" Error="Error is not null" ErrorText="@Error" Class="ship-setting-readonly" />
+            break;
+
         case SettingKind.Text when PickerKind is { } kind:
             <DirectoryPicker Kind="kind" Label="@Field.Label" Value="@SettingValueText.Text(Node)" ValueChanged="value => Set(Text(value))" Error="@Error" />
             break;
