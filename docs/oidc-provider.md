@@ -12,7 +12,7 @@ gets a signed token saying who they are. The app never sees a password.
 |---|---|---|
 | S4 | The signing key on the broker, its rotation | **This release** |
 | | Discovery (`/.well-known/openid-configuration`) and the key set (`/oidc/jwks`) on the portal, the Settings panel with the key and its rotation buttons | **This release** |
-| S5 | The app registry: who may use which app, client secrets | Next |
+| S5 | The app registry: who may use which app, client secrets | **This release** |
 | S6, S7 | Sign-in itself (authorize, token, userinfo, sign-out) and the claims | Later |
 
 Apps follow the suite's [sign-in profile](suite/sign-in-profile.md).
@@ -30,6 +30,18 @@ Set **Issuer** in Settings, Apps (sign in with SHIP), or `OidcClients:Issuer` in
 written exactly as the portal's `Ship__Hosting__PublicUrl`, for example `https://ship.example.com`: lowercase, no default
 port, nothing after the host name. Apps compare the issuer exactly, character for character. Until it's set, the
 provider is off and no key is made.
+
+## Registering an app
+
+Apps are registered by a SHIP admin in Settings, Apps (sign in with SHIP), never by the app itself. Each has a client ID,
+a name, its exact redirect URIs (https, or http to `localhost` while setting up; no wildcards), who may use it
+(`AllowedGroups`: groups, or `everyone`; never empty), the scopes it may ask for, the groups it may see when it asks for
+`groups` (`GroupClaimFilter`, required then), whether it needs a second factor, and whether it's the home portal (at most
+one app). [broker.md](broker.md#oidcclients-sign-in-with-ship-for-other-apps) lists every setting.
+
+**Client secrets.** Save the app, then select **New secret for** it under the list. The broker makes a 256-bit secret and
+saves only its SHA-256 hash; SHIP shows the secret once, in a dialog, and never again. Copy it into the app then. Making a
+new one replaces the old at once. Settings refuses a hash SHIP didn't just make, so nobody can choose a secret.
 
 ## Discovery and keys
 

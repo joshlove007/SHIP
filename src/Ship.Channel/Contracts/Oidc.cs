@@ -14,6 +14,12 @@ public static class OidcOperations
 
     /// <summary><see cref="OidcAdminRequest"/> → <see cref="OidcKeyChangeResult"/>: signs with the announced key from now on. An admin with a recent sign-in.</summary>
     public const string SwitchKey = "oidc.keys.switch";
+
+    /// <summary>
+    /// <see cref="OidcClientSecretRequest"/> → <see cref="OidcClientSecretResult"/>: a new secret for a registered app, replacing
+    /// its old one. The broker makes it, stores only its SHA-256 hash, and returns it this once. An admin with a recent sign-in.
+    /// </summary>
+    public const string NewClientSecret = "oidc.clients.secret";
 }
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to the OpenID Connect provider.</summary>
@@ -30,6 +36,9 @@ public static class OidcErrorCodes
 
     /// <summary>A key change that can't be made now, with why (no key announced, too early to switch, one already announced).</summary>
     public const string KeyChangeRefused = "oidc_key_change_refused";
+
+    /// <summary>No app is registered with that client ID.</summary>
+    public const string UnknownClient = "oidc_unknown_client";
 }
 
 /// <summary>Where a signing key is in its life.</summary>
@@ -71,3 +80,11 @@ public sealed record OidcAdminRequest(SessionRequest Session);
 /// <summary>What a key change did: the key it's about, and a sentence for the admin.</summary>
 public sealed record OidcKeyChangeResult(OidcPublicKey Key, string Message);
 
+/// <summary>Payload of <see cref="OidcOperations.NewClientSecret"/>.</summary>
+public sealed record OidcClientSecretRequest(SessionRequest Session, string ClientId);
+
+/// <summary>A new client secret, shown to the admin once and never again. Only its hash is stored.</summary>
+public sealed record OidcClientSecretResult(string ClientId, string Secret)
+{
+    public override string ToString() => $"{nameof(OidcClientSecretResult)} {{ ClientId = {ClientId} }}";
+}

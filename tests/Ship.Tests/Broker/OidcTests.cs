@@ -2,6 +2,7 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
@@ -260,6 +261,116 @@ public class OidcTests
         Assert.Equal(OidcClientsCheck.DirectLdapMessage, Assert.Single(saved.Errors).Message);
         Assert.Equal("""{ "Admin": { "Group": "SHIP Admins" } }""", file.Read());
         Assert.Contains(8414, EventIds);
+    }
+
+    private const string HomePort = """{ "ClientId": "homeport", "Name": "HomePort", "RedirectUris": [ "https://home.example.test/auth/callback" ], "AllowedGroups": [ "Family" ] }""";
+
+    private async Task<SettingsUpdateResult> SaveAppsAsync(IBrokerRequestHandler broker, SessionRequest session, string clientsJson)
+    {
+        var section = (await broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, OidcClientsPolicy.SectionName)))
+            .PayloadAs<SettingsOverview>()!.Details.Single();
+        var values = JsonElement.Parse($$"""{ "Clients": {{clientsJson}} }""");
+        var response = await broker.SendAsync(_time, SettingsOperations.Update, new SettingsUpdateRequest(session, OidcClientsPolicy.SectionName, section.Version, values));
+        Assert.True(response.Success, response.ErrorMessage);
+        return response.PayloadAs<SettingsUpdateResult>()!;
+    }
+
+    [Theory]
+    [InlineData("\"RedirectUris\": [ \"https://*.example.test/cb\" ]", "Clients[0].RedirectUris")]
+    [InlineData("\"RedirectUris\": [ \"http://home.example.test/cb\" ]", "Clients[0].RedirectUris")]
+    [InlineData("\"RedirectUris\": [ \"https://home.example.test/cb#x\" ]", "Clients[0].RedirectUris")]
+    [InlineData("\"RedirectUris\": [ \"/auth/callback\" ]", "Clients[0].RedirectUris")]
+    [InlineData("\"RedirectUris\": []", "Clients[0].RedirectUris")]
+    [InlineData("\"PostLogoutRedirectUris\": [ \"http://192.168.1.5/out\" ]", "Clients[0].PostLogoutRedirectUris")]
+    [InlineData("\"BackchannelLogoutUri\": \"http://localhost/logout\"", "Clients[0].BackchannelLogoutUri")]
+    [InlineData("\"AllowedGroups\": []", "Clients[0].AllowedGroups")]
+    [InlineData("\"AllowedGroups\": [ \"everyone\", \"Family\" ]", "Clients[0].AllowedGroups")]
+    [InlineData("\"AllowedScopes\": [ \"openid\", \"groups\" ]", "Clients[0].GroupClaimFilter")]
+    [InlineData("\"AllowedScopes\": [ \"profile\" ]", "Clients[0].AllowedScopes")]
+    [InlineData("\"ClientId\": \"home port\"", "Clients[0].ClientId")]
+    public async Task An_app_with_a_bad_setting_is_refused_naming_it(string change, string field)
+    {
+        var broker = NewBroker();
+        var client = JsonNode.Parse(HomePort)!.AsObject();
+        foreach (var (name, value) in JsonNode.Parse("{" + change + "}")!.AsObject().ToList())
+        {
+            client[name] = value?.DeepClone();
+        }
+
+        var result = await SaveAppsAsync(broker, await broker.SignInAsync(_time), $"[ {client.ToJsonString()} ]");
+
+        Assert.False(result.Saved);
+        Assert.Contains(result.Errors, error => error.Field == field);
+    }
+
+    [Fact]
+    public async Task Apps_are_saved_with_loopback_http_for_setup_and_audited_as_added_changed_and_removed()
+    {
+        var broker = NewBroker();
+        var session = await broker.SignInAsync(_time);
+        const string dev = """{ "ClientId": "grafana", "Name": "Grafana", "RedirectUris": [ "http://localhost:3000/login", "http://[::1]:3000/login" ], "AllowedGroups": [ "everyone" ], "AllowedScopes": [ "openid", "groups" ], "GroupClaimFilter": [ "Grafana-Admins" ] }""";
+
+        Assert.True((await SaveAppsAsync(broker, session, $"[ {HomePort}, {dev} ]")).Saved);
+        Assert.True((await SaveAppsAsync(broker, session, $"[ {HomePort.Replace("Family", "Parents", StringComparison.Ordinal)} ]")).Saved);
+
+        Assert.Equal(2, EventIds.Count(id => id == 8410));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8411 && record.Message.Contains("AllowedGroups", StringComparison.Ordinal));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8412 && record.Message.Contains("grafana", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Two_home_portals_or_two_apps_with_one_client_id_are_refused()
+    {
+        var broker = NewBroker();
+        var session = await broker.SignInAsync(_time);
+        var home = HomePort.Replace("\"Name\"", "\"HomePortal\": true, \"Name\"", StringComparison.Ordinal);
+
+        var twoHomes = await SaveAppsAsync(broker, session, $"[ {home}, {home.Replace("homeport", "other", StringComparison.Ordinal)} ]");
+        var sameId = await SaveAppsAsync(broker, session, $"[ {HomePort}, {HomePort.Replace("homeport", "HomePort", StringComparison.Ordinal)} ]");
+
+        Assert.Contains(twoHomes.Errors, error => error.Field == "Clients[1].HomePortal");
+        Assert.Contains(sameId.Errors, error => error.Field == "Clients[1].ClientId");
+    }
+
+    [Fact]
+    public async Task A_new_secret_is_shown_once_and_only_its_hash_is_kept()
+    {
+        var broker = NewBroker();
+        var session = await broker.SignInAsync(_time);
+        Assert.True((await SaveAppsAsync(broker, session, $"[ {HomePort} ]")).Saved);
+
+        var first = await broker.SendAsync(_time, OidcOperations.NewClientSecret, new OidcClientSecretRequest(session, "homeport"));
+        var secret = first.PayloadAs<OidcClientSecretResult>()!.Secret;
+        var file = _file.Read()!;
+        var second = (await broker.SendAsync(_time, OidcOperations.NewClientSecret, new OidcClientSecretRequest(session, "homeport"))).PayloadAs<OidcClientSecretResult>()!.Secret;
+
+        Assert.True(first.Success, first.ErrorMessage);
+        Assert.Equal(32, Base64Url.DecodeFromChars(secret).Length);
+        Assert.Contains(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(secret))), file, StringComparison.Ordinal);
+        Assert.DoesNotContain(secret, file, StringComparison.Ordinal);
+        Assert.NotEqual(secret, second);
+        Assert.DoesNotContain(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(secret))), _file.Read()!, StringComparison.Ordinal);
+        Assert.Equal(2, EventIds.Count(id => id == 8413));
+        Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(secret, StringComparison.Ordinal) || record.Message.Contains(second, StringComparison.Ordinal));
+        Assert.DoesNotContain(secret, first.PayloadAs<OidcClientSecretResult>()!.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_secret_hash_can_only_be_one_ship_made()
+    {
+        var broker = NewBroker();
+        var session = await broker.SignInAsync(_time);
+        var typed = HomePort.Replace("\"Name\"", $"\"ClientSecretHash\": \"{new string('a', 64)}\", \"Name\"", StringComparison.Ordinal);
+
+        var saved = await SaveAppsAsync(broker, session, $"[ {typed} ]");
+        var unknown = await broker.SendAsync(_time, OidcOperations.NewClientSecret, new OidcClientSecretRequest(session, "homeport"));
+        _time.Advance(TimeSpan.FromMinutes(16));
+        Assert.True((await SaveAppsAsync(broker, await broker.SignInAsync(_time), $"[ {HomePort} ]")).Saved);
+        var stale = await broker.SendAsync(_time, OidcOperations.NewClientSecret, new OidcClientSecretRequest(session, "homeport"));
+
+        Assert.Contains(saved.Errors, error => error.Field == "Clients[0].ClientSecretHash");
+        Assert.Equal(OidcErrorCodes.UnknownClient, unknown.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
     }
 
     [Theory]

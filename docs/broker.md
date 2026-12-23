@@ -676,6 +676,11 @@ Here is a complete example with every section. Copy the parts you need:
   },
   "OidcClients": {
     "Issuer": "https://ship.example.com",
+    "Clients": [
+      { "ClientId": "homeport", "Name": "HomePort", "RedirectUris": [ "https://home.example.com/auth/callback" ],
+        "AllowedGroups": [ "Family" ], "AllowedScopes": [ "openid", "profile", "email", "groups" ],
+        "GroupClaimFilter": [ "HomePort-Admins", "Family" ], "HomePortal": true }
+    ],
     "KeyAnnouncePeriod": "7.00:00:00",
     "RetiredKeyPeriod": "1.00:00:00"
   }
@@ -2782,15 +2787,35 @@ How it's protected:
 ### OidcClients: sign in with SHIP for other apps
 
 SHIP as an OpenID Connect provider, so other apps (HomePort, Grafana, Portainer) can sign people in with their directory
-accounts. **Core only for now:** this release has the signing key and its rotation; the apps, discovery and sign-in itself
-arrive over the next releases ([oidc-provider.md](oidc-provider.md)). **Broker mode only:** in direct LDAP mode the issuer
+accounts. **Core only for now:** this release has the signing key and its rotation, discovery and the app registry;
+sign-in itself arrives in a later release ([oidc-provider.md](oidc-provider.md)). **Broker mode only:** in direct LDAP mode the issuer
 can't be set (event 8414) and Settings says why.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `Issuer` | none (off) | SHIP's address as apps know it, exactly the portal's `Ship__Hosting__PublicUrl`, like `https://ship.example.com`: https (http only to `localhost`, `127.0.0.1` or `[::1]`), lowercase, no default port, nothing after the host name, not even a slash. The broker signs for this issuer only. The provider stays off, and no key is made, until it's set |
+| `Clients` | `[]` | The registered apps (at most 50), each written as below. Settings, Apps edits them; **New secret** under the list makes each app's secret |
 | `KeyAnnouncePeriod` | `7.00:00:00` | After **Prepare next key**, how long the next key is published before **Switch now** is allowed, so apps that pin keys can add it (1 minute to 90 days) |
 | `RetiredKeyPeriod` | `1.00:00:00` | After **Switch now**, how long the replaced key stays published so tokens it signed can still be checked (1 hour to 30 days). The ID tokens SHIP will sign live 5 minutes |
+
+Each app:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `ClientId` | (required) | What the app sends as `client_id`: letters, digits, `.`, `_`, `~` and `-`, starting with a letter or digit, at most 64. Unique, ignoring case |
+| `Name` | (required) | What the app is called |
+| `RedirectUris` | (required) | The app's callback addresses, compared exactly (at most 10): https only, or plain http to `localhost`, `127.0.0.1` or `[::1]` while setting an app up. No wildcards, no fragment, no user name |
+| `PostLogoutRedirectUris` | `[]` | Where the app may send people after signing out, same rules |
+| `BackchannelLogoutUri` | none | Where SHIP will tell the app someone signed out (https only). Not used yet |
+| `AllowedGroups` | (required) | Who may use the app: groups (sAMAccountName or distinguished name, nested membership counts), or `everyone` on its own for everyone who may sign in to SHIP. Never empty, so an app is never open to everyone by accident |
+| `AllowedScopes` | `["openid","profile","email"]` | Any of `openid` (always needed), `profile`, `email` and `groups` |
+| `GroupClaimFilter` | `[]` | The only groups the app may see in the `groups` claim. Required when `groups` is allowed, so no app learns all of someone's groups |
+| `RequireMfa` | `false` | Only sign-ins that proved a second factor may use the app |
+| `HomePortal` | `false` | This app is the home portal (at most one app) |
+| `ClientSecretHash` | none | The SHA-256 (64 lowercase hex digits) of the app's client secret. Only **New secret** sets it: the broker makes 256 random bits, saves their hash, and the portal shows the secret once, then forgets it. Settings refuses any other hash, so a secret is never chosen or typed. A hash of a value that random isn't itself a secret, so it lives here. To change an app's client ID, remove it and add it again with a new secret |
+
+An app without a secret can't sign anyone in. New secret replaces the old secret at once. Events 8410 to 8416 record
+every app added, changed or removed and every new secret, naming the admin (never the secret or its hash; event 8001, like any settings change, shows the new hash, which isn't a secret).
 
 **The signing key.** The broker makes an RSA-3072 key for RS256 in the DC's machine key store, non-exportable like the
 channel key, the first time the provider needs one once `Issuer` is set; later starts use it again. The portal never
@@ -3402,6 +3427,7 @@ an object's history or activity doesn't name it as a target.
 | 8006 | Warning | A test email failed, with the mail server's error |
 | 8007 | Error | At startup, settings in `policy.json` can't be read or break their rules; requests that need them may fail |
 | 8008 | Warning | The SMTP password wasn't sent because the Mail settings now name a different server or username than it was saved for. Enter it again |
+| 8009 | Error | Settings were saved, but a feature's own audit event for the change (such as 8410) couldn't be written |
 | 8020 | Information | (Portal) An admin changed the site's look in Settings › General: which of the site name, tagline, accent color and home portal link changed, and the home portal link's origin now (never its path or query, which can hold a share token) |
 | 8021 | Information | (Portal) An admin paired a Dock host on SHIP's pairing page: its origin and name, the approved capabilities, what its search covers and whether the console is allowed |
 | 8022 | Information | (Portal) An admin unpaired a Dock host in Settings, Docking |
@@ -3439,7 +3465,13 @@ an object's history or activity doesn't name it as a target.
 | 8405 | Error | Nothing is signed for apps: `oidc-keys.json` can't be read, is damaged or couldn't be saved, a key isn't the one it lists, or a key couldn't be made or opened, with why. Written once until it works again; the broker tries again at most every 30 seconds |
 | 8406 | Warning | A retired key couldn't be deleted from the key store; it's no longer published or used |
 | 8407 | Warning | A key change (Prepare next key, Switch now) was refused, with the admin and why (sign-in too old, too early to switch, a key already announced, the provider off) |
-| 8414 | Warning | An admin tried to set the issuer in direct LDAP mode, which refuses the provider |
+| 8410 | Information | An admin registered an app: its client ID, name, redirect URIs, who may sign in, scopes and whether it needs a second factor |
+| 8411 | Information | An admin changed an app: the names of the settings that changed, and who may sign in now |
+| 8412 | Information | An admin removed an app |
+| 8413 | Information | An app got a new client secret (the old one stops working). Never the secret or its hash |
+| 8414 | Warning | An admin tried to set the issuer or register an app in direct LDAP mode, which refuses the provider |
+| 8415 | Information | An admin changed the issuer |
+| 8416 | Information | An admin was shown a new client secret, once |
 | 8440 | Warning | (Portal) The signing keys couldn't be read from the broker, with why; the last key set read is served for at most an hour. Once per outage |
 | 8441 | Warning | (Portal) Discovery and the key set answer 404, with why (`Ship__Hosting__PublicUrl` not set or not a valid issuer, or the broker's issuer differs from it). Once per reason |
 | **9000s** | | **People search** |
