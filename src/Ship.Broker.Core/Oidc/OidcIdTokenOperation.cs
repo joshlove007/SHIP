@@ -22,7 +22,8 @@ namespace Ship.Broker.Core.Oidc;
 /// The answers follow the suite sign-in profile's renewal rules (§2.7) in their order: a hint that isn't this provider's for
 /// the app, then no session, then a session for someone other than the hint's <c>sub</c> (the person isn't looked at), then a
 /// status that can't be read (never a "no"), then a status read as "no" (deleted, disabled, expired, not allowed), then
-/// <c>max_age</c>, then the second factor. The profile, email and group claims come with S7.
+/// <c>max_age</c>, then the second factor. Only then are the granted scopes' claims read (<see cref="OidcClaims"/>) and the
+/// proof userinfo needs issued (<see cref="OidcUserInfoProofs"/>).
 /// </remarks>
 public sealed partial class OidcIdTokenOperation(
     IOidcKeyStore store,
@@ -33,6 +34,8 @@ public sealed partial class OidcIdTokenOperation(
     IAdminDirectory directory,
     IRecoveryDirectory groupLookup,
     IEntraDirectory accounts,
+    OidcClaims personClaims,
+    OidcUserInfoProofs proofs,
     TimeProvider time,
     ILogger<OidcIdTokenOperation> logger) : IBrokerOperation
 {
@@ -43,6 +46,9 @@ public sealed partial class OidcIdTokenOperation(
     public const string AcrPassword = "pwd";
 
     private const long MaxMaxAgeSeconds = 10L * 365 * 24 * 3600;
+
+    // As JSON. An app gets the token back as id_token_hint, often in a URL, so it has to stay well under MaxHintLength.
+    private const int MaxGroupsClaimLength = 3072;
 
     public string Name => OidcOperations.SignIdToken;
 
@@ -162,7 +168,7 @@ public sealed partial class OidcIdTokenOperation(
             bool? allowed;
             try
             {
-                allowed = await IsInAnyAsync(account, client.AllowedGroups, cancellationToken);
+                allowed = await IsInAnyAsync(directory, groupLookup, logger, account, client.AllowedGroups, cancellationToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -191,6 +197,11 @@ public sealed partial class OidcIdTokenOperation(
             return Refuse(request, OidcErrorCodes.InteractionRequired, account, client.ClientId, "a second factor is needed and the session hasn't proved one");
         }
 
+        if (await personClaims.ReadAsync(account, client, input.Scopes, settings!.EmailVerified, cancellationToken) is not { } person)
+        {
+            return Refuse(request, OidcErrorCodes.TemporarilyUnavailable, account, client.ClientId, "the details the app asked for couldn't be read");
+        }
+
         var expires = now + OidcKeyRing.IdTokenLifetime;
         var claims = new JsonObject
         {
@@ -208,12 +219,24 @@ public sealed partial class OidcIdTokenOperation(
             claims["auth_time"] = authTime.ToUnixTimeSeconds();
         }
 
-        // TODO(S7): profile, email and groups claims (filtered by GroupClaimFilter, cut at 150 with _ship_groups_truncated), from the directory as the broker reads it.
+        foreach (var (name, value) in person.Claims)
+        {
+            claims[name] = value?.DeepClone();
+        }
+
+        // Never part of a list: a missing group could read as a lower role. Userinfo still has all of them.
+        if (claims["groups"] is { } listed && listed.ToJsonString().Length > MaxGroupsClaimLength)
+        {
+            claims["groups"] = new JsonArray();
+            claims["_ship_groups_truncated"] = true;
+        }
+
         try
         {
             var (token, kid) = keys.Sign(claims);
             LogSigned(logger, account.SamAccountName, client.ClientId, kid);
-            return BrokerResponse.Ok(request.Id, new OidcIdTokenResult(token, kid, expires));
+            var proof = proofs.Issue(objectGuid.ToString("D"), client.ClientId, input.Scopes);
+            return BrokerResponse.Ok(request.Id, new OidcIdTokenResult(token, kid, expires, proof));
         }
         catch (OidcKeyException ex)
         {
@@ -228,7 +251,10 @@ public sealed partial class OidcIdTokenOperation(
         (input.AcrValues is null || (input.AcrValues.Count <= OidcIdTokenRequest.MaxAcrValues && input.AcrValues.All(value => value is { Length: > 0 and <= 32 })));
 
     // True when a member of any group, false when of none, null when one couldn't be read and none said yes: unread is never "no".
-    private async Task<bool?> IsInAnyAsync(DirectoryAccount account, IReadOnlyList<string> groups, CancellationToken cancellationToken)
+    // Userinfo decides the same way.
+    internal static async Task<bool?> IsInAnyAsync(
+        IAdminDirectory directory, IRecoveryDirectory groupLookup, ILogger logger, DirectoryAccount account, IReadOnlyList<string> groups,
+        CancellationToken cancellationToken)
     {
         var unknown = false;
         foreach (var group in groups.Select(group => group.Trim()).Where(group => group.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
@@ -270,9 +296,9 @@ public sealed partial class OidcIdTokenOperation(
     [LoggerMessage(EventId = 8421, Level = LogLevel.Warning, Message = "No ID token for {Account} to the app {Client}: {Reason}.")]
     private static partial void LogRefused(ILogger logger, string account, string client, string reason);
 
-    [LoggerMessage(EventId = 8424, Level = LogLevel.Warning, Message = "The group '{Group}' in an app's AllowedGroups wasn't found (or more than one group has that name), so whether {Account} may use the app is unknown and nothing was signed.")]
+    [LoggerMessage(EventId = 8424, Level = LogLevel.Warning, Message = "The group '{Group}' in an app's AllowedGroups wasn't found (or more than one group has that name), so whether {Account} may use the app is unknown and nothing was sent to it.")]
     private static partial void LogGroupUnresolved(ILogger logger, string group, string account);
 
-    [LoggerMessage(EventId = 8422, Level = LogLevel.Warning, Message = "Whether {Account} may use an app couldn't be read ({Subject}), so no ID token was signed.")]
-    private static partial void LogMembershipUnknown(ILogger logger, Exception exception, string account, string subject);
+    [LoggerMessage(EventId = 8422, Level = LogLevel.Warning, Message = "Whether {Account} may use an app couldn't be read ({Subject}), so nothing was sent to it.")]
+    internal static partial void LogMembershipUnknown(ILogger logger, Exception exception, string account, string subject);
 }

@@ -14,7 +14,7 @@ internal static class OidcServices
 {
     /// <summary>
     /// SHIP as an OpenID Connect provider: the <c>OidcClients</c> section (the issuer and the app registry), the signing keys,
-    /// client secrets and their operations. The host adds
+    /// client secrets and their operations, userinfo and sign-out. The host adds
     /// the key store (<see cref="IOidcKeyStore"/>; the machine key store on a DC); without one, as in direct LDAP mode, the
     /// provider is refused everywhere.
     /// </summary>
@@ -29,6 +29,7 @@ internal static class OidcServices
         services.AddSingleton<ISettingsSaved, OidcClientsAudit>();
         services.AddSingleton<IBrokerOperation, OidcKeysOperation>();
         services.AddSingleton<IBrokerOperation, OidcClientSecretOperation>();
+        services.AddOidcUserInfoOperations();
         services.AddSingleton<IBrokerOperation, OidcIdTokenOperation>();
         services.AddSingleton<IBrokerOperation, OidcAuthorizeCheckOperation>();
         services.AddSingleton<IBrokerOperation, OidcClientAuthenticateOperation>();

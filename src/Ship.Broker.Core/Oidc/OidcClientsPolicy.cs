@@ -209,7 +209,7 @@ public static class OidcScopes
 /// }
 /// </code>
 /// </example>
-[SettingsSection("Apps (sign in with SHIP)", Description = "SHIP as a sign-in provider (OpenID Connect) for your other apps, and its signing key. Core only: sign-in itself arrives in a later release.", Order = 26)]
+[SettingsSection("Apps (sign in with SHIP)", Description = "SHIP as a sign-in provider (OpenID Connect) for your other apps, and its signing key. Needs the SHIP broker.", Order = 26)]
 public sealed class OidcClientsPolicy : IValidatableObject
 {
     public const string SectionName = "OidcClients";

@@ -24,6 +24,15 @@ internal sealed partial class FakeDirectory : IAccountDirectory
     private readonly List<DirectoryAccount> _accounts = [Josh, Expired, BuiltInAdministrator, Disabled];
     private int _passwordChecks;
 
+    /// <summary>Makes the lookup by objectGUID or the profile read fail, as when the DC can't be reached.</summary>
+    public bool FailObjectGuidLookups { get; set; }
+
+    public bool FailProfileReads { get; set; }
+
+    public Task<DirectoryAccount?> FindByObjectGuidAsync(Guid id, CancellationToken cancellationToken) => FailObjectGuidLookups
+        ? Task.FromException<DirectoryAccount?>(new InvalidOperationException("The server is not operational."))
+        : Task.FromResult(SignInAccounts().SingleOrDefault(account => account.ObjectGuid == id));
+
     public int PasswordChecks => Volatile.Read(ref _passwordChecks);
 
     public bool ProfileMustChange { get; set; }
@@ -126,8 +135,9 @@ internal sealed partial class FakeDirectory : IAccountDirectory
     public Task<PersonNames> ReadNamesAsync(DirectoryAccount account, CancellationToken cancellationToken) =>
         Task.FromResult(Names.GetValueOrDefault(account.Sid) ?? new PersonNames(null, null));
 
-    public Task<UserProfile> ReadProfileAsUserAsync(DirectoryAccount account, CancellationToken cancellationToken) =>
-        Task.FromResult(new UserProfile(
+    public Task<UserProfile> ReadProfileAsUserAsync(DirectoryAccount account, CancellationToken cancellationToken) => FailProfileReads
+        ? Task.FromException<UserProfile>(new InvalidOperationException("The server is not operational."))
+        : Task.FromResult(new UserProfile(
             account.ToSummary(),
             account.DistinguishedName,
             "Josh",
