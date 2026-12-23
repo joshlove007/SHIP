@@ -2895,7 +2895,7 @@ password logon happens, so the broker reads the account's state each time, as fo
 locked-out account gets nothing, a password that must be changed sends the person to sign in again, and a state that can't
 be read is never a yes. The account must be in the app's `AllowedGroups` (a membership that can't be read is never a "no", and never a "yes" either), and
 `RequireMfa` or `acr_values=mfa` needs a second factor. The claims of the granted scopes are read then too
-([oidc-provider.md](oidc-provider.md#what-the-app-is-told)). Tokens live 5 minutes. Events 8420 to 8427.
+([oidc-provider.md](oidc-provider.md#what-the-app-is-told)). Tokens live 5 minutes. Events 8420 to 8428.
 
 **Userinfo** (`oidc.userinfo`) reads nothing on the portal's word alone: with each ID token the broker issues a random
 proof for that person, app and scopes, keeps only its hash, in memory, for 7 minutes (at most 20 a person), and refuses a userinfo request
@@ -3555,12 +3555,13 @@ an object's history or activity doesn't name it as a target.
 | 8416 | Information | An admin was shown a new client secret, once |
 | 8420 | Information | The broker signed an ID token for an account to an app, with the key's `kid` |
 | 8421 | Warning | No ID token was signed for an account to an app, with why (no such app or no secret, the account expired or locked out, its password must be changed, not in its allowed groups, account state, membership or objectGUID unreadable, sign-in older than `max_age`, no second factor, the key can't be used) |
-| 8422 | Warning | The account, its state or a group in `AllowedGroups` couldn't be read; nothing is signed or sent to the app, unless only a group couldn't be read and another allowed group confirmed the person |
+| 8422 | Warning | The account, its state or a group couldn't be read (one in `AllowedGroups`, `GroupClaimFilter`, or the admin or helpdesk groups); nothing is signed or sent to the app, unless another allowed group confirmed the person |
 | 8423 | Warning | The token endpoint refused an app's client secret (never the secret) |
-| 8424 | Warning | A group in an app's `AllowedGroups` wasn't found, or more than one group has that name, so nothing was sent to the app (`temporarily_unavailable`, never a definite no) unless another of its groups confirmed the person |
+| 8424 | Warning | A group an app's sign-in depends on (in `AllowedGroups`, `GroupClaimFilter`, or the admin or helpdesk groups) wasn't found, or more than one group has that name, so nothing was sent to the app (`temporarily_unavailable`, never a definite no) unless another allowed group confirmed the person |
 | 8425 | Warning | Userinfo was refused: the broker issued no sign-in for that person, app and scopes, or it expired (also expected just after a broker restart) |
 | 8426 | Warning | The claims of an account couldn't be read (the profile, a role or group), so nothing was sent to the app |
 | 8427 | Warning | Recovery readiness or authenticator enrolment couldn't be read, so the app isn't told it |
+| 8428 | Warning | An ID token was too long to come back as `id_token_hint`, so the groups (and if need be the profile and email claims) were left out of it; userinfo has them |
 | 8440 | Warning | (Portal) The signing keys couldn't be read from the broker, with why; the last key set read is served for at most an hour. Once per outage |
 | 8441 | Warning | (Portal) The provider (discovery, key set, sign-in, userinfo, sign-out) answers 404, with why (`Ship__Hosting__PublicUrl` not set or not a valid issuer, or the broker's issuer differs from it). Once per reason |
 | **9000s** | | **People search** |

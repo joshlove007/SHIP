@@ -213,7 +213,7 @@ Beyond:
       (PKCE S256, `prompt=none` following the sign-in profile's renewal rules, `iss` in the response) and `/oidc/token`
       (client secret checked on the broker in constant time, single-use 60 s codes, 5 min access tokens in portal memory),
       event 8423. S7: `/oidc/userinfo` (only with the broker's own 7 minute proof for that person, app and scopes), the
-      profile picture, `/oidc/logout`, and the profile, email and group claims in ID tokens and userinfo (8425 to 8427).
+      profile picture, `/oidc/logout`, and the profile, email and group claims in ID tokens and userinfo (8425 to 8428).
       Still to come: back-channel logout (S8), and `OidcClients` in #343's never-framed Settings list
 - [~] Web hardening (#335): no GET changes anything. Starting Sign in with Microsoft and "I've saved them" after new
       recovery codes are form posts with antiforgery (loading the codes page only looks, so a framed load can't use them

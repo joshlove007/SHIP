@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Oidc;
 using Ship.Channel;
 using Ship.Portal.Oidc;
@@ -67,13 +68,19 @@ public class OidcUserInfoTests
     {
         directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid });
         directory.GroupMembers["Visible"] = [FakeDirectory.Josh.Sid];
+        directory.GroupSids["Visible"] = "S-1-5-21-100-200-300-3001";
+        directory.GroupSids["Other"] = "S-1-5-21-100-200-300-3002";
+        directory.GroupSids[FakeDirectory.AdminGroup] = FakeDirectory.AdminGroupSid;
     }
 
-    private IBrokerRequestHandler Broker(Dictionary<string, string?>? policy = null)
+    private IBrokerRequestHandler Broker(Dictionary<string, string?>? policy = null, Action<IServiceCollection>? more = null)
     {
         SetUp(_directory);
-        return TestBroker.Create(_directory, _time, policy: policy ?? Policy(),
-            services: services => services.AddSingleton<IOidcKeyStore>(new FakeOidcKeyStore()));
+        return TestBroker.Create(_directory, _time, policy: policy ?? Policy(), services: services =>
+        {
+            services.AddSingleton<IOidcKeyStore>(new FakeOidcKeyStore());
+            more?.Invoke(services);
+        });
     }
 
     private Task<BrokerResponse> SignAsync(IBrokerRequestHandler broker, SessionRequest session, string[]? scopes = null) =>
@@ -85,13 +92,19 @@ public class OidcUserInfoTests
 
     // A sign-in that worked, and the proof the broker issued for it.
     private async Task<(IBrokerRequestHandler Broker, SessionRequest Session, string Proof)> SignedAsync(
-        Dictionary<string, string?>? policy = null, string[]? scopes = null)
+        Dictionary<string, string?>? policy = null, string[]? scopes = null, Action<IServiceCollection>? more = null)
     {
-        var broker = Broker(policy);
+        var broker = Broker(policy, more);
         var session = await broker.SignInAsync(_time);
         var signed = await SignAsync(broker, session, scopes);
         Assert.True(signed.Success, signed.ErrorMessage);
         return (broker, session, signed.PayloadAs<OidcIdTokenResult>()!.UserInfoProof!);
+    }
+
+    private async Task BothAsync(IBrokerRequestHandler broker, SessionRequest session, string proof, string error)
+    {
+        Assert.Equal(error, (await UserInfoAsync(broker, proof)).ErrorCode);
+        Assert.Equal(error, (await SignAsync(broker, session)).ErrorCode);
     }
 
     private static JsonObject ClaimsOf(string idToken) => JsonNode.Parse(Base64Url.DecodeFromChars(idToken.Split('.')[1]))!.AsObject();
@@ -153,26 +166,75 @@ public class OidcUserInfoTests
     {
         var (broker, session, proof) = await SignedAsync();
 
-        async Task BothAsync(string error)
-        {
-            Assert.Equal(error, (await UserInfoAsync(broker, proof)).ErrorCode);
-            Assert.Equal(error, (await SignAsync(broker, session)).ErrorCode);
-        }
-
         _directory.FailProfileReads = true;
-        await BothAsync(OidcErrorCodes.TemporarilyUnavailable);
+        await BothAsync(broker, session, proof, OidcErrorCodes.TemporarilyUnavailable);
         _directory.FailProfileReads = false;
         _directory.BeforeMembershipCheck = () => throw new InvalidOperationException("The server is not operational.");
-        await BothAsync(OidcErrorCodes.TemporarilyUnavailable);
+        await BothAsync(broker, session, proof, OidcErrorCodes.TemporarilyUnavailable);
         _directory.BeforeMembershipCheck = null;
         _directory.FailObjectGuidLookups = true;
         Assert.Equal(OidcErrorCodes.TemporarilyUnavailable, (await UserInfoAsync(broker, proof)).ErrorCode);
         _directory.FailObjectGuidLookups = false;
 
         _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid, IsEnabled = false, StatusUnreadable = true });
-        await BothAsync(OidcErrorCodes.TemporarilyUnavailable);
+        await BothAsync(broker, session, proof, OidcErrorCodes.TemporarilyUnavailable);
         _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid, IsEnabled = false });
-        await BothAsync(OidcErrorCodes.AccessDenied);
+        await BothAsync(broker, session, proof, OidcErrorCodes.AccessDenied);
+    }
+
+    [Fact]
+    public async Task A_claim_or_role_group_that_cant_be_resolved_fails_the_claims_instead_of_leaving_it_out()
+    {
+        var (broker, session, proof) = await SignedAsync();
+
+        // Missing, or a name two groups share: the membership check says "no", which isn't known to be true.
+        _directory.GroupSids.Remove("Other");
+        await BothAsync(broker, session, proof, OidcErrorCodes.TemporarilyUnavailable);
+        _directory.GroupSids["Other"] = "S-1-5-21-100-200-300-3002";
+        _directory.GroupMembers[FakeDirectory.AdminGroup].Clear();
+        _directory.GroupSids.Remove(FakeDirectory.AdminGroup);
+        await BothAsync(broker, session, proof, OidcErrorCodes.TemporarilyUnavailable);
+        _directory.GroupSids[FakeDirectory.AdminGroup] = FakeDirectory.AdminGroupSid;
+        var claims = (await UserInfoAsync(broker, proof)).PayloadAs<OidcUserInfoResult>()!.Claims;
+
+        Assert.Empty(claims["ship_roles"]!.AsArray());
+        Assert.Equal(["Visible"], Strings(claims["groups"]!));
+    }
+
+    private async Task<bool?> RecoveryReadyAsync(IBrokerRequestHandler broker, string proof)
+    {
+        var response = await UserInfoAsync(broker, proof);
+        Assert.True(response.Success, response.ErrorMessage);
+        return response.PayloadAs<OidcUserInfoResult>()!.Claims["ship_recovery_ready"]?.GetValue<bool>();
+    }
+
+    [Theory]
+    [InlineData("SecurityQuestions")]
+    [InlineData("Authenticator")]
+    public async Task Recovery_readiness_is_left_out_when_a_method_it_needs_cant_be_read(string required)
+    {
+        var policy = Policy();
+        policy["Recovery:Enabled"] = "true";
+        policy["Recovery:AllowedOus:0"] = "CN=Users,DC=example,DC=test";
+        policy["Recovery:EmailCode"] = "Off";
+        policy["Recovery:" + required] = "Required";
+        policy["SecurityQuestions:Enabled"] = "true";
+        policy["Authenticator:Enabled"] = "true";
+        policy["Authenticator:Storage"] = "BrokerFiles";
+        var files = new FakeAuthenticatorFiles();
+        var (broker, _, proof) = await SignedAsync(policy, more: services => services.AddSingleton<IAuthenticatorStore>(files));
+
+        Assert.False(await RecoveryReadyAsync(broker, proof));
+
+        _directory.Responses[FakeDirectory.Josh.Sid] = "not an answer set";
+        files.Files[FakeDirectory.Josh.Sid] = "not an authenticator";
+        Assert.Null(await RecoveryReadyAsync(broker, proof));
+
+        _directory.Responses.Clear();
+        files.Files.Clear();
+        _directory.FailResponseReads = true;
+        files.FailReads = true;
+        Assert.Null(await RecoveryReadyAsync(broker, proof));
     }
 
     [Fact]
@@ -197,7 +259,7 @@ public class OidcUserInfoTests
     [Fact]
     public async Task A_group_list_too_long_for_a_hint_is_left_out_of_the_id_token_and_kept_in_userinfo()
     {
-        var groups = Enumerable.Range(0, 50).Select(index => $"Group-{index:00}-{new string('x', 60)}").ToArray();
+        var groups = Enumerable.Range(0, 50).Select(index => $"Group-{index:00}-{new string('x', 120)}").ToArray();
         foreach (var group in groups)
         {
             _directory.GroupMembers[group] = [FakeDirectory.Josh.Sid];
@@ -212,9 +274,37 @@ public class OidcUserInfoTests
         var token = ClaimsOf(signed.IdToken);
         Assert.Empty(token["groups"]!.AsArray());
         Assert.True(token["_ship_groups_truncated"]!.GetValue<bool>());
-        Assert.True(signed.IdToken.Length < OidcIdTokenRequest.MaxHintLength);
+        Assert.Equal("Josh Lovelace", token["name"]!.GetValue<string>());
+        Assert.InRange(signed.IdToken.Length, 1, OidcIdTokenRequest.MaxHintLength - 2048);
         Assert.Equal(groups, Strings(userInfo["groups"]!));
         Assert.False(userInfo.ContainsKey("_ship_groups_truncated"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_id_token_still_too_long_without_groups_leaves_the_profile_to_userinfo_and_still_renews(bool groups)
+    {
+        string[] scopes = groups ? AllScopes : ["openid", "profile", "email"];
+        var broker = Broker();
+        var session = await broker.SignInAsync(_time);
+        var name = new string('é', 256);
+        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid, DisplayName = name, UserPrincipalName = new string('é', 1000) + "@example.test" });
+        var nonce = new string('€', OidcIdTokenRequest.MaxNonceLength);
+        Task<BrokerResponse> Sign(string? hint) => broker.SendAsync(_time, OidcOperations.SignIdToken,
+            new OidcIdTokenRequest(session, "homeport", Callback, scopes, nonce, IdTokenHint: hint));
+
+        var signed = (await Sign(null)).PayloadAs<OidcIdTokenResult>()!;
+        var renewed = await Sign(signed.IdToken);
+        var userInfo = (await UserInfoAsync(broker, signed.UserInfoProof, scopes: scopes)).PayloadAs<OidcUserInfoResult>()!.Claims;
+
+        var token = ClaimsOf(signed.IdToken);
+        Assert.InRange(signed.IdToken.Length, 1, OidcIdTokenRequest.MaxHintLength - 2048);
+        Assert.Equal((nonce, Josh), (token["nonce"]!.GetValue<string>(), token["sub"]!.GetValue<string>()));
+        Assert.All(["name", "upn", "email", "email_verified", "ship_roles"], claim => Assert.False(token.ContainsKey(claim), claim));
+        Assert.Equal(groups, token.ContainsKey("_ship_groups_truncated"));
+        Assert.True(renewed.Success, renewed.ErrorMessage);
+        Assert.Equal(name, userInfo["name"]!.GetValue<string>());
     }
 
     [Fact]

@@ -118,15 +118,17 @@ The ID token and userinfo carry the same claims, chosen by the granted scopes:
 | `email` | `email`, `email_verified` |
 | `groups` | `groups`: those of the app's `GroupClaimFilter` the person is in, nested membership included |
 
-- A claim without a value is left out. `ship_recovery_ready` and `ship_mfa_enrolled` are also left out when SHIP can't tell.
-- If the profile, the roles or a group can't be read, the answer is `temporarily_unavailable`, never a token or userinfo
-  with those claims missing.
+- A claim without a value is left out. `ship_recovery_ready` and `ship_mfa_enrolled` are also left out when SHIP can't
+  tell, for example because an authenticator or the security answers can't be read.
+- If the profile, a role or a group can't be read, the answer is `temporarily_unavailable`, never a token or userinfo
+  with those claims incomplete. That includes a group in `GroupClaimFilter`, or an admin or helpdesk group, that isn't
+  found or whose name two groups share, when SHIP can't confirm the person is in it: fix the name.
 - `email_verified` is `false` unless `OidcClients:EmailVerified` is on. Turn that on only if you check directory mail
   addresses yourself: nobody verifies AD's `mail`.
-- An app gets the ID token back as `id_token_hint`, often in a URL, so a `groups` list too long for that (about 3 KB) is
-  sent in the ID token as an empty list with `_ship_groups_truncated: true`. Userinfo still has the whole list. Apps that
-  map groups from the ID token then map no role, as the sign-in profile says; keep `GroupClaimFilter` to the groups the
-  app needs.
+- An app gets the ID token back as `id_token_hint`, often in a URL, so SHIP keeps the whole token within 6,144
+  characters. A longer one first gets an empty `groups` list with `_ship_groups_truncated: true`; if it's still too long,
+  the profile and email claims are left out of it too. Userinfo always has everything. Apps that map groups from the ID
+  token then map no role, as the sign-in profile says; keep `GroupClaimFilter` to the groups the app needs.
 
 **Userinfo.** `GET` or `POST /oidc/userinfo` with the access token as `Authorization: Bearer`. It checks again that the
 account is enabled and in the app's groups, and reads the claims as they are then. A person who fails that gets

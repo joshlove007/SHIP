@@ -28,9 +28,9 @@ public sealed partial class OidcClaims(
     ILogger<OidcClaims> logger)
 {
     /// <summary>
-    /// The claims for <paramref name="scopes"/>, or null when the profile, the roles or a group couldn't be read: the answer
-    /// is then <c>temporarily_unavailable</c>, never a claim that's silently missing. Only recovery readiness and the
-    /// authenticator enrolment are left out when they can't be told.
+    /// The claims for <paramref name="scopes"/>, or null when the profile, a role or a group couldn't be read (or a group
+    /// couldn't be found): the answer is then <c>temporarily_unavailable</c>, never a claim that's silently incomplete. Only
+    /// recovery readiness and the authenticator enrolment are left out when they can't be told.
     /// </summary>
     public async Task<OidcPersonClaims?> ReadAsync(
         DirectoryAccount account, OidcClient client, IReadOnlyList<string> scopes, bool emailVerified, CancellationToken cancellationToken)
@@ -44,9 +44,9 @@ public sealed partial class OidcClaims(
         {
             var claims = new JsonObject();
             var profile = wantsProfile || wantsEmail ? await accounts.ReadProfileAsUserAsync(account, cancellationToken) : null;
-            if (wantsProfile)
+            if (wantsProfile && !await AddProfileAsync(claims, account, profile!, cancellationToken))
             {
-                await AddProfileAsync(claims, account, profile!, cancellationToken);
+                return Unread();
             }
 
             if (wantsEmail)
@@ -58,9 +58,14 @@ public sealed partial class OidcClaims(
             if (scopes.Contains(OidcScopes.Groups, StringComparer.Ordinal))
             {
                 var groups = new JsonArray();
-                foreach (var group in Names(client.GroupClaimFilter))
+                foreach (var group in client.GroupClaimFilter.Select(group => group.Trim()).Where(group => group.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
                 {
-                    if (await directory.IsMemberOfGroupAsync(account, group, cancellationToken))
+                    if (await IsInAnyAsync(account, [group], cancellationToken) is not { } member)
+                    {
+                        return Unread();
+                    }
+
+                    if (member)
                     {
                         groups.Add(group);
                     }
@@ -76,9 +81,16 @@ public sealed partial class OidcClaims(
             LogUnread(logger, ex, account.SamAccountName, client.ClientId);
             return null;
         }
+
+        OidcPersonClaims? Unread()
+        {
+            LogUnread(logger, null, account.SamAccountName, client.ClientId);
+            return null;
+        }
     }
 
-    private async Task AddProfileAsync(JsonObject claims, DirectoryAccount account, UserProfile profile, CancellationToken cancellationToken)
+    // False when whether the person has a role can't be told.
+    private async Task<bool> AddProfileAsync(JsonObject claims, DirectoryAccount account, UserProfile profile, CancellationToken cancellationToken)
     {
         Add(claims, "name", account.DisplayName);
         Add(claims, "given_name", profile.GivenName);
@@ -95,14 +107,30 @@ public sealed partial class OidcClaims(
         }
 
         var roles = new JsonArray();
-        if (admins.CurrentOrNull() is { ConsoleEnabled: true } admin && await InAnyAsync(account, [admin.Group!], cancellationToken))
+        if (admins.CurrentOrNull() is { ConsoleEnabled: true } admin)
         {
-            roles.Add("admin");
+            if (await IsInAnyAsync(account, [admin.Group!], cancellationToken) is not { } isAdmin)
+            {
+                return false;
+            }
+
+            if (isAdmin)
+            {
+                roles.Add("admin");
+            }
         }
 
-        if (helpdesk.CurrentOrNull() is { Enabled: true } helpers && await InAnyAsync(account, helpers.GroupNames, cancellationToken))
+        if (helpdesk.CurrentOrNull() is { Enabled: true } helpers)
         {
-            roles.Add("helpdesk");
+            if (await IsInAnyAsync(account, helpers.GroupNames, cancellationToken) is not { } isHelper)
+            {
+                return false;
+            }
+
+            if (isHelper)
+            {
+                roles.Add("helpdesk");
+            }
         }
 
         claims["ship_roles"] = roles;
@@ -115,20 +143,13 @@ public sealed partial class OidcClaims(
         {
             claims["ship_mfa_enrolled"] = enrolled;
         }
+
+        return true;
     }
 
-    private async Task<bool> InAnyAsync(DirectoryAccount account, IReadOnlyList<string> groups, CancellationToken cancellationToken)
-    {
-        foreach (var group in Names(groups))
-        {
-            if (await directory.IsMemberOfGroupAsync(account, group, cancellationToken))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    // As sign-in judges the app's allowed groups: null for a group that isn't found, is ambiguous or can't be read.
+    private Task<bool?> IsInAnyAsync(DirectoryAccount account, IReadOnlyList<string> groups, CancellationToken cancellationToken) =>
+        OidcIdTokenOperation.IsInAnyAsync(directory, recoveryDirectory, logger, account, groups, cancellationToken);
 
     private async Task<bool?> RecoveryReadyAsync(DirectoryAccount account, CancellationToken cancellationToken)
     {
@@ -140,7 +161,7 @@ public sealed partial class OidcClaims(
                 return false;
             }
 
-            if (await recoveryDirectory.FindRecoveryAccountBySidAsync(account.Sid, cancellationToken) is not { } found)
+            if (await recoveryDirectory.FindRecoveryAccountBySidAsync(account.Sid, cancellationToken) is not { GroupSids: not null } found)
             {
                 return null;
             }
@@ -151,11 +172,7 @@ public sealed partial class OidcClaims(
                 return match.Undecided ? null : false;
             }
 
-            var email = recovery.CanUseEmail(found, profile);
-            var questions = await recovery.QuestionsAsync(found, profile, cancellationToken) is not null;
-            var authenticator = await recovery.HasAuthenticatorAsync(found, profile, cancellationToken);
-            var push = await recovery.PushDestinationAsync(found, profile, cancellationToken) is not null;
-            return profile.Next(email, questions, email, questions, authenticator, authenticator, push, push) == RecoveryStep.Done;
+            return await recovery.ReadinessAsync(found, profile, cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -188,9 +205,6 @@ public sealed partial class OidcClaims(
         }
     }
 
-    private static IEnumerable<string> Names(IEnumerable<string> groups) =>
-        groups.Where(group => !string.IsNullOrWhiteSpace(group)).Select(group => group.Trim()).Distinct(StringComparer.OrdinalIgnoreCase);
-
     private static void Add(JsonObject claims, string name, string? value)
     {
         if (!string.IsNullOrWhiteSpace(value))
@@ -200,7 +214,7 @@ public sealed partial class OidcClaims(
     }
 
     [LoggerMessage(EventId = 8426, Level = LogLevel.Warning, Message = "The claims of {Account} for the app {Client} couldn't be read, so nothing was sent to the app.")]
-    private static partial void LogUnread(ILogger logger, Exception exception, string account, string client);
+    private static partial void LogUnread(ILogger logger, Exception? exception, string account, string client);
 
     [LoggerMessage(EventId = 8427, Level = LogLevel.Warning, Message = "The {Claim} of {Account} couldn't be read, so the app isn't told it.")]
     private static partial void LogOptionalUnread(ILogger logger, Exception exception, string claim, string account);

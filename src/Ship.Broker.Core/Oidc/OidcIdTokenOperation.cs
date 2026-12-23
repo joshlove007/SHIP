@@ -47,8 +47,9 @@ public sealed partial class OidcIdTokenOperation(
 
     private const long MaxMaxAgeSeconds = 10L * 365 * 24 * 3600;
 
-    // As JSON. An app gets the token back as id_token_hint, often in a URL, so it has to stay well under MaxHintLength.
-    private const int MaxGroupsClaimLength = 3072;
+    // An app gets the token back as id_token_hint (at most MaxHintLength), usually in an address that has to hold the rest of
+    // the request too.
+    private const int MaxIdTokenLength = OidcIdTokenRequest.MaxHintLength - 2048;
 
     public string Name => OidcOperations.SignIdToken;
 
@@ -226,16 +227,36 @@ public sealed partial class OidcIdTokenOperation(
             claims[name] = value?.DeepClone();
         }
 
-        // Never part of a list: a missing group could read as a lower role. Userinfo still has all of them.
-        if (claims["groups"] is { } listed && listed.ToJsonString().Length > MaxGroupsClaimLength)
-        {
-            claims["groups"] = new JsonArray();
-            claims["_ship_groups_truncated"] = true;
-        }
-
         try
         {
             var (token, kid) = keys.Sign(claims);
+            string? leftOut = null;
+            // Never part of a list: a missing group could read as a lower role.
+            if (token.Length > MaxIdTokenLength && claims["groups"] is JsonArray { Count: > 0 })
+            {
+                claims["groups"] = new JsonArray();
+                claims["_ship_groups_truncated"] = true;
+                leftOut = "the groups were";
+                (token, kid) = keys.Sign(claims);
+            }
+
+            // Then everything about the person but who they are. What's left is bounded (the nonce at most), so it fits.
+            if (token.Length > MaxIdTokenLength)
+            {
+                foreach (var name in person.Claims.Select(claim => claim.Key).Where(name => name != "groups"))
+                {
+                    claims.Remove(name);
+                }
+
+                leftOut = leftOut is null ? "the profile and email claims were" : "the groups, profile and email claims were";
+                (token, kid) = keys.Sign(claims);
+            }
+
+            if (leftOut is not null)
+            {
+                LogShortened(logger, account.SamAccountName, client.ClientId, leftOut);
+            }
+
             LogSigned(logger, account.SamAccountName, client.ClientId, kid);
             var proof = proofs.Issue(objectGuid.ToString("D"), client.ClientId, input.Scopes);
             return BrokerResponse.Ok(request.Id, new OidcIdTokenResult(token, kid, expires, proof));
@@ -298,9 +319,12 @@ public sealed partial class OidcIdTokenOperation(
     [LoggerMessage(EventId = 8421, Level = LogLevel.Warning, Message = "No ID token for {Account} to the app {Client}: {Reason}.")]
     private static partial void LogRefused(ILogger logger, string account, string client, string reason);
 
-    [LoggerMessage(EventId = 8424, Level = LogLevel.Warning, Message = "The group '{Group}' in an app's AllowedGroups wasn't found (or more than one group has that name), so whether {Account} is in it is unknown.")]
+    [LoggerMessage(EventId = 8424, Level = LogLevel.Warning, Message = "The group '{Group}' that an app's sign-in depends on wasn't found (or more than one group has that name), so whether {Account} is in it is unknown.")]
     private static partial void LogGroupUnresolved(ILogger logger, string group, string account);
 
-    [LoggerMessage(EventId = 8422, Level = LogLevel.Warning, Message = "Something that decides whether {Account} may use an app couldn't be read ({Subject}).")]
+    [LoggerMessage(EventId = 8422, Level = LogLevel.Warning, Message = "Something about {Account} that an app's sign-in depends on couldn't be read ({Subject}).")]
     internal static partial void LogMembershipUnknown(ILogger logger, Exception exception, string account, string subject);
+
+    [LoggerMessage(EventId = 8428, Level = LogLevel.Warning, Message = "The ID token of {Account} for the app {Client} was too long to come back as id_token_hint, so {LeftOut} left out. Userinfo has everything.")]
+    private static partial void LogShortened(ILogger logger, string account, string client, string leftOut);
 }
