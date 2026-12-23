@@ -1,0 +1,40 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Settings;
+using Ship.Channel;
+
+namespace Ship.Broker.Core.Oidc;
+
+internal static class OidcServices
+{
+    /// <summary>
+    /// SHIP as an OpenID Connect provider: the <c>OidcClients</c> section, the signing keys and their operations. The host adds
+    /// the key store (<see cref="IOidcKeyStore"/>; the machine key store on a DC); without one, as in direct LDAP mode, the
+    /// provider is refused everywhere.
+    /// </summary>
+    public static IServiceCollection AddOidc(this IServiceCollection services, IConfiguration policy)
+    {
+        services.AddBrokerPolicy<OidcClientsPolicy>(policy, OidcClientsPolicy.SectionName);
+        services.TryAddSingleton<IOidcKeyStore, UnavailableOidcKeyStore>();
+        services.AddSingleton<OidcKeyRing>();
+        services.AddSingleton<ISettingsCheck, OidcClientsCheck>();
+        services.AddSingleton<ISettingsNotice, OidcClientsNotice>();
+        services.AddSingleton<IBrokerOperation, OidcKeysOperation>();
+        services.AddSingleton<IBrokerOperation>(provider => KeyChange(provider, OidcOperations.PrepareNextKey));
+        services.AddSingleton<IBrokerOperation>(provider => KeyChange(provider, OidcOperations.SwitchKey));
+        return services;
+    }
+
+    private static OidcKeyChangeOperation KeyChange(IServiceProvider provider, string name) => new(
+        name,
+        provider.GetRequiredService<IOidcKeyStore>(),
+        provider.GetRequiredService<IOptionsMonitor<OidcClientsPolicy>>(),
+        provider.GetRequiredService<OidcKeyRing>(),
+        provider.GetRequiredService<AdminGate>(),
+        provider.GetRequiredService<ILogger<OidcKeyChangeOperation>>());
+}

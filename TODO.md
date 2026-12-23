@@ -199,6 +199,12 @@ Beyond:
       in `reset-tokens-used.bin` and `registration-proofs-used.bin` (hashes and expiry only, fail closed, 5235 to 5240; #348)
 - [~] S2 Ticket v2 (`t2.`): records `amr` (`pwd`, `otp`, `mfa`), the objectGUID and when a second factor was proven, and the
       portal keeps them as session claims for step-up and the OIDC provider (still to build); `t1.` is read for one release
+- [~] S4 OpenID Connect provider, signing key (part 1 of a stack): the broker makes an RSA-3072 key in the DC's machine key
+      store (non-exportable, `oidc-keys.json` says which is current), publishes it with `kid` = RFC 7638 thumbprint
+      (`oidc.keys`), and rotates it in two steps (`oidc.keys.prepare`, `oidc.keys.switch` after `KeyAnnouncePeriod`, the old
+      key kept for `RetiredKeyPeriod`). Off until `OidcClients:Issuer` is set; refused in direct LDAP mode; events 8400 to
+      8407 and 8414. Still to come: discovery and JWKS on the portal with the Settings panel, the client registry (S5), the
+      ID token signing operation, then the endpoints and claims (S6, S7)
 - [~] Web hardening (#335): no GET changes anything. Starting Sign in with Microsoft and "I've saved them" after new
       recovery codes are form posts with antiforgery (loading the codes page only looks, so a framed load can't use them
       up), and the Entra certificate is made only by Settings' Create certificate. Over https the session, second-step,

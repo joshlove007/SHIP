@@ -65,6 +65,7 @@ internal static class FramePaths
     /// <item><c>Dock</c>: the paired portals and what each may show (framing itself).</item>
     /// <item><c>Admin</c>: the admin group, protected accounts, recent sign-in for sensitive changes and AllowedNetworks.</item>
     /// <item><c>EntraSignIn</c>: Sign in with Microsoft (who can sign in, and how).</item>
+    /// <item><c>OidcClients</c>: apps that sign in with SHIP, their client secrets and SHIP's signing key.</item>
     /// <item><c>Authenticator</c>: who must use an authenticator app (the second factor these frames rely on).</item>
     /// <item><c>AuditForwarding</c>: where the audit trail goes.</item>
     /// <item><c>general</c> (also plain <c>/settings</c>): the site's name, look and home portal address.</item>
@@ -75,7 +76,7 @@ internal static class FramePaths
     /// A section this list doesn't know as framable (<see cref="FramableSettings"/>) is top-level too.
     /// </summary>
     internal static readonly IReadOnlyList<string> TrustSettings =
-        ["Dock", "Admin", "EntraSignIn", "Authenticator", "AuditForwarding", "general", "Notifications", "broker", "DirectLdap", "import"];
+        ["Dock", "Admin", "EntraSignIn", "OidcClients", "Authenticator", "AuditForwarding", "general", "Notifications", "broker", "DirectLdap", "import"];
 
     /// <summary>The Settings sections a host allowed both the console and account pages may show: every other known section.</summary>
     internal static readonly IReadOnlyList<string> FramableSettings =
