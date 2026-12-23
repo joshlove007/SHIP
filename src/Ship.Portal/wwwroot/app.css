@@ -2121,6 +2121,11 @@ img.ship-avatar {
   gap: .5rem;
 }
 
+/* A download button's form (DownloadButton.razor) takes no room of its own: the button sits in the row like a link did. */
+.ship-download-form {
+  display: contents;
+}
+
 .ship-admin-dn {
   display: flex;
   align-items: center;

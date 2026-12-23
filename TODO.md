@@ -197,7 +197,10 @@ Beyond:
 - [~] Web hardening (#335): no GET changes anything. Starting Sign in with Microsoft and "I've saved them" after new
       recovery codes are form posts with antiforgery (loading the codes page only looks, so a framed load can't use them
       up), and the Entra certificate is made only by Settings' Create certificate. Over https the session, second-step,
-      Microsoft flow and antiforgery cookies are `__Host-` cookies, so sibling hosts can't toss them (one sign-out on upgrade)
+      Microsoft flow and antiforgery cookies are `__Host-` cookies, so sibling hosts can't toss them (one sign-out on upgrade).
+      Admin downloads (CSV and LDIF exports, the cleanup report) are form posts with antiforgery, and the BitLocker key ID
+      search runs on Find, not from the address (#344). Still to do: pages that record a "looked at" event while the server
+      renders a GET (Activity, stale accounts, Reports, a cleanup report)
 - [~] Dock 1.1 surfaces for SHIP 1.3: the manifest lists `surfaces` (`admin.user` takes `user` subjects), and pairing
       approves each surface per host (`Dock:Hosts[].Surfaces`, `admin.user` only with the console) and returns
       `surfaces=`; the three surface pages (`/dock/surface/...`) with their own handshake, `dock:resize`, `dock:open` and

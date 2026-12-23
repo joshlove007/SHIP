@@ -87,6 +87,31 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
         return WebUtility.HtmlDecode(TokenValue().Match(input).Groups[1].Value);
     }
 
+    /// <summary>
+    /// Downloads like an Export button: a form post to <paramref name="url"/> with the antiforgery token of a page this browser
+    /// loaded (or <paramref name="token"/>; an empty one leaves it out).
+    /// </summary>
+    public static async Task<HttpResponseMessage> PostDownloadAsync(HttpClient browser, string url, string? token = null)
+    {
+        token ??= AntiforgeryToken(await browser.GetStringAsync(new Uri("/me", UriKind.Relative)));
+        var fields = new Dictionary<string, string>();
+        if (token.Length > 0)
+        {
+            fields["__RequestVerificationToken"] = token;
+        }
+
+        using var content = new FormUrlEncodedContent(fields);
+        return await browser.PostAsync(new Uri(url, UriKind.Relative), content);
+    }
+
+    /// <summary><see cref="PostDownloadAsync"/>, for a download that must work: its text.</summary>
+    public static async Task<string> DownloadStringAsync(HttpClient browser, string url)
+    {
+        using var response = await PostDownloadAsync(browser, url);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsStringAsync();
+    }
+
     public async ValueTask DisposeAsync()
     {
         _brokerSocket.Abort();

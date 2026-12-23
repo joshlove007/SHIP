@@ -1542,7 +1542,8 @@ Besides users, the console has:
   the key ID and when it was backed up) and **Show recovery key** for each, read as the admin the same way (event 7301
   names the key ID). **Find a BitLocker recovery key** (Computers) finds keys anywhere in the domain by the first 8
   characters of the key ID, like ADUC's BitLocker Recovery Password Viewer, and lists them with their computer. A key is
-  only shown for the computer it's stored under.
+  only shown for the computer it's stored under. Each search is recorded (event 7306), so it only runs when **Find** is
+  pressed: opening the page's address with a key ID in it (`?id=`, a link, a bookmark, back or forward) fills it in and waits.
 - Both need a sign-in at most `RevealMaxSignInAge` old to show anything, follow `AllowProtectedAccounts` for protected
   computers, and never show or change anything for domain controllers (their DSRM password included). In direct LDAP mode
   they aren't offered, like the rest of the computer pages.
@@ -1847,7 +1848,10 @@ shared with every admin.
   out because their objectGUID can't be read, the file's name ends in `-incomplete`, as the page warns. "Select all" gets only the objects, up to `MaxBulkObjects`. A query
   from the builder can be longer than a URL may be, so its download link carries a random token the portal keeps for 30
   minutes for the admin it was made for, made (or renewed) each time Export CSV is clicked; built-in and saved queries
-  keep plain links.
+  keep plain links. Like every download in the console (Activity, stale accounts, cleanup reports, Reports, Export…), it's
+  a form post with the page's antiforgery token, never a GET: another page can make a signed-in admin's browser open any
+  address, and downloads make the broker work and are often recorded (7501, 7656, 7680). Opening a download's address
+  downloads nothing.
 - Saved queries are kept in `queries.json` in the broker's data folder (SYSTEM and Administrators only), written in one step.
   Personal ones are only visible to the admin who saved them; shared ones can be changed or deleted by any admin, but only
   the one who saved it can make it personal again. A file that can't be read is reported (event 7355) and never written over.
@@ -2707,7 +2711,7 @@ Who sees what, and what can't go wrong:
 ### Dock: showing SHIP inside a home portal
 
 The home portals (Dock hosts, for example HomePort) that may show SHIP in one of their tabs, and what each may do there
-(the [Dock protocol](dock/protocol.md)). A host is normally added when its admin presses Connect and a SHIP admin approves
+(the [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock)). A host is normally added when its admin presses Connect and a SHIP admin approves
 it on SHIP's pairing page (`/connect/dock`); Settings, Docking lists them with **Unpair**. It lives here, not on the portal,
 so a change needs a SHIP admin with a recent sign-in and is recorded (event 8001), and a compromised portal can't add one by
 itself. The portal adds these origins to its CSP `frame-ancestors`, next to `Ship__Hosting__FrameAncestors`.

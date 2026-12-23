@@ -1,4 +1,4 @@
-// The Dock protocol's names and limits, wire version 1 (docs/dock/protocol.md), in one place: if a name changes, this file
+// The Dock protocol's names and limits, wire version 1 (OwnWaters-Dock protocol.md), in one place: if a name changes, this file
 // and its C# twin (Ship.Core.Dock.DockProtocol) are all that change. Loaded synchronously in <head> on framed pages, before
 // dock-hint.js.
 window.shipDockProtocol = Object.freeze({
