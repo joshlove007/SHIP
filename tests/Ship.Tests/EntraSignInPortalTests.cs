@@ -174,7 +174,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.Equal("/me", callback.Headers.Location?.OriginalString);
         Assert.Contains("Josh Lovelace", await BodyAsync(profile), StringComparison.Ordinal);
         // Signed in without a click: no second attempt for a moment, in case the session doesn't hold.
-        Assert.Contains(callback.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.silent=tried; max-age=60;", StringComparison.Ordinal));
+        Assert.Contains(callback.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.silent=waiting; max-age=60;", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -302,7 +302,7 @@ public sealed class EntraSignInPortalTests : IDisposable
 
         Assert.Equal("/me", code.Headers.Location?.OriginalString);
         // Still the silent sign-in, not a click.
-        Assert.Contains(code.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.silent=tried; max-age=60;", StringComparison.Ordinal));
+        Assert.Contains(code.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.silent=waiting; max-age=60;", StringComparison.Ordinal));
     }
 
     [Theory]

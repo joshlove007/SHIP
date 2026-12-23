@@ -24,6 +24,9 @@ internal static partial class EntraSignInEndpoints
 
     internal const string SilentFlowCookie = "ship.entra-silent";
 
+    // The hidden frame's own, so it and a tab of SHIP's own never overwrite each other's flow.
+    internal const string SilentFrameFlowCookie = "ship.entra-silent-frame";
+
     /// <summary>The <c>data-ship-silent</c> address a framed page offers frame.js.</summary>
     internal const string SilentOfferItem = "ship.silent.offer";
 
@@ -125,8 +128,25 @@ internal static partial class EntraSignInEndpoints
     {
         // First, since it's what notices a session someone ended and marks the browser signed out.
         if ((await context.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme)).Succeeded ||
-            SilentSignInMark.Blocks(context) || context.Request.Headers.ContainsKey("Sec-Purpose") ||
-            await BeginSilentAsync(context, page, page, onward: true) is not { } authorize)
+            SilentSignInMark.Blocks(context) || context.Request.Headers.ContainsKey("Sec-Purpose"))
+        {
+            return false;
+        }
+
+        // Optional, so a slow broker mustn't hold up the move into the portal.
+        using var quick = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        quick.CancelAfter(TimeSpan.FromSeconds(2));
+        string? authorize;
+        try
+        {
+            authorize = await BeginSilentAsync(context, page, page, onward: true, cancellationToken: quick.Token);
+        }
+        catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        if (authorize is null)
         {
             return false;
         }
@@ -149,16 +169,19 @@ internal static partial class EntraSignInEndpoints
     }
 
     // The Microsoft address for an attempt, with its flow remembered; null when the setting is off.
-    private static async Task<string?> BeginSilentAsync(HttpContext context, string returnUrl, string fallback, bool mark = true, bool onward = false)
+    private static async Task<string?> BeginSilentAsync(
+        HttpContext context, string returnUrl, string fallback, bool mark = true, bool onward = false, CancellationToken? cancellationToken = null)
     {
         var services = context.RequestServices;
-        var settings = await services.GetRequiredService<EntraSignInClient>().GetSettingsAsync(context.RequestAborted);
+        var settings = await services.GetRequiredService<EntraSignInClient>().GetSettingsAsync(cancellationToken ?? context.RequestAborted);
         if (settings.Value is not { Enabled: true, Silent: true, TenantId: { } tenantId, ClientId: { } clientId })
         {
             return null;
         }
 
-        var flow = new Flow(SilentStatePrefix + Random(), Random(), ShipAuthentication.NewPortalSessionId(), returnUrl, false, fallback, onward);
+        // Kept once when the same, so a long address still fits in the flow's cookie.
+        var flow = new Flow(SilentStatePrefix + Random(), Random(), ShipAuthentication.NewPortalSessionId(), returnUrl, false,
+            fallback == returnUrl ? string.Empty : fallback, onward);
         if (mark)
         {
             SilentSignInMark.Try(context);
@@ -166,8 +189,10 @@ internal static partial class EntraSignInEndpoints
 
         context.Response.Headers.CacheControl = "no-store";
         return AuthorizeUrl(context, services.GetRequiredService<IDataProtectionProvider>(), services.GetRequiredService<IOptions<EntraSignInOptions>>().Value,
-            tenantId, clientId, flow, SilentFlowCookie, new() { ["prompt"] = "none" });
+            tenantId, clientId, flow, SilentCookieFor(context), new() { ["prompt"] = "none" });
     }
+
+    private static string SilentCookieFor(HttpContext context) => FramePaths.IsNested(context.Request) ? SilentFrameFlowCookie : SilentFlowCookie;
 
     private static async Task<bool> SilentIsOnAsync(HttpContext context) =>
         (await context.RequestServices.GetRequiredService<EntraSignInClient>().GetSettingsAsync(context.RequestAborted))

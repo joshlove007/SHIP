@@ -177,7 +177,7 @@ internal static partial class EntraSignInEndpoints
     {
         var state = context.Request.Query["state"].ToString();
         var silent = state.StartsWith(SilentStatePrefix, StringComparison.Ordinal);
-        var cookieName = silent ? SilentFlowCookie : FlowCookie;
+        var cookieName = silent ? SilentCookieFor(context) : FlowCookie;
         var flow = ReadFlow(context, protection, cookieName);
         if (flow is null || !FixedTimeEquals(state, flow.State))
         {
@@ -189,8 +189,9 @@ internal static partial class EntraSignInEndpoints
 
         // Only Microsoft's answer to this flow uses it up, whatever comes of it.
         context.Response.Cookies.Delete(cookieName, FlowCookieOptions(context));
-        if (flow.Fallback is { } fallback)
+        if (flow.Fallback is { } stored)
         {
+            var fallback = stored.Length > 0 ? stored : flow.ReturnUrl;
             // Signed in by a click (in another tab) since this attempt started: that account stays, and this only goes on.
             if (context.User.Identity?.IsAuthenticated == true)
             {

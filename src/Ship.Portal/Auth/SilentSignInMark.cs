@@ -8,7 +8,8 @@ namespace Ship.Portal.Auth;
 internal static class SilentSignInMark
 {
     internal const string Cookie = "ship.silent";
-    private const string Tried = "tried";
+    // Not 1.5.0's "tried", which a browser that restores sessions may still hold: that one no longer counts.
+    private const string Tried = "waiting";
     private const string SignedOut = "out";
 
     /// <summary>Set on a request whose sign-in was made without a click.</summary>
@@ -31,7 +32,7 @@ internal static class SilentSignInMark
     private static readonly TimeSpan SignedOutLifetime = TimeSpan.FromDays(400);
 
     public static bool Blocks(HttpContext context) =>
-        context.Items.ContainsKey(SignedOutItem) || context.Request.Cookies.ContainsKey(Cookie);
+        context.Items.ContainsKey(SignedOutItem) || context.Request.Cookies[Cookie] is Tried or SignedOut;
 
     /// <summary>
     /// Someone signed out here (not merely that it was tried), so an attempt already under way mustn't finish either.
