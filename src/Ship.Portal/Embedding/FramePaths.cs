@@ -22,8 +22,11 @@ internal static class FramePaths
     /// </summary>
     private static readonly string[] PasswordAreas = ["/signin", "/password", "/forgot", "/register", "/set-password"];
 
-    /// <summary>What a host may never navigate a frame to (besides the password pages): sign-out, sign-in endpoints, pairing.</summary>
-    private static readonly string[] NoHostNavigation = ["/auth", "/connect"];
+    /// <summary>
+    /// What a host may never navigate a frame to (besides the password pages): sign-out, sign-in endpoints, pairing, and the
+    /// OpenID Connect provider's discovery and endpoints.
+    /// </summary>
+    private static readonly string[] NoHostNavigation = ["/auth", "/connect", "/oidc", Oidc.OidcEndpoints.DiscoveryPath];
 
     /// <summary>
     /// Whether a request is for a document nested in another page (an iframe, a frame, an object or an embed), from its
@@ -61,7 +64,7 @@ internal static class FramePaths
 
     public static bool TakesPassword(string path) => IsUnder(path, PasswordAreas);
 
-    /// <summary>Pages no frame may show, not even SHIP's own: pairing, the pages that take a password and the sign-in endpoints.</summary>
+    /// <summary>Pages no frame may show, not even SHIP's own: pairing, the pages that take a password, the sign-in endpoints and the OpenID Connect provider.</summary>
     public static bool NeverFramed(string path) => TakesPassword(path) || IsUnder(path, NoHostNavigation);
 
     /// <summary>Whether a host's <c>dock:navigate</c> to this path (with its query) is ignored.</summary>

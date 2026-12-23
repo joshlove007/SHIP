@@ -63,6 +63,14 @@ internal static class SecurityHeaders
         path.StartsWith("/icons/", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// The OpenID Connect provider's public metadata (discovery and the key set), which any site's page may read with CORS
+    /// (Cross-Origin-Resource-Policy <c>cross-origin</c>).
+    /// </summary>
+    internal static bool IsSharedWithEveryone(string path) =>
+        path.Equals(Oidc.OidcEndpoints.DiscoveryPath, StringComparison.OrdinalIgnoreCase) ||
+        path.Equals(Oidc.OidcEndpoints.JwksPath, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// The security headers on every answer. Who may frame SHIP is read per request (<see cref="FrameAncestors"/>), so a host
     /// paired or unpaired in Settings applies at once.
     /// </summary>
@@ -121,7 +129,7 @@ internal static class SecurityHeaders
             // Top-level pages get a browsing context group of their own (ignored inside frames). A sign-in popup opened from
             // a frame loses window.opener because of it, so it tells the frame on a BroadcastChannel (frame.js).
             headers["Cross-Origin-Opener-Policy"] = "same-origin";
-            headers["Cross-Origin-Resource-Policy"] = IsSharedWithSameSite(path) ? "same-site" : "same-origin";
+            headers["Cross-Origin-Resource-Policy"] = IsSharedWithEveryone(path) ? "cross-origin" : IsSharedWithSameSite(path) ? "same-site" : "same-origin";
             // X-Frame-Options can't express a list of origins, so it's only sent when framing is limited to SHIP itself
             // (or to nothing at all).
             if (csp.EndsWith("frame-ancestors 'none'", StringComparison.Ordinal))
