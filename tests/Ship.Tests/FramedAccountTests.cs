@@ -593,6 +593,26 @@ public class FramedAccountTests
         Assert.Equal("Shown", MainLayout.FramedViewOf(UserPath, MainLayout.Still(shared, ancestors, null)).ToString());
     }
 
+    [Fact]
+    public async Task A_framed_page_carries_the_sessions_objectGUID_and_a_ready_switch_account_only_when_the_ticket_has_one()
+    {
+        await using var portal = await StartAsync();
+        using var older = await DockPortalTests.SignInAsync(portal);
+        portal.Directory.Replace(Ship.Tests.Broker.FakeDirectory.Josh with { ObjectGuid = Guid.Parse("6F1C2A3B-4D5E-4F60-8A9B-0C1D2E3F4A5B") });
+        using var browser = await DockPortalTests.SignInAsync(portal);
+
+        using var framed = await FramedAsync(browser, "/me");
+        using var olderFramed = await FramedAsync(older, "/me");
+        var page = WebUtility.HtmlDecode(await framed.Content.ReadAsStringAsync(Ct));
+        var olderPage = WebUtility.HtmlDecode(await olderFramed.Content.ReadAsStringAsync(Ct));
+
+        Assert.Contains("data-ship-person=\"6f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b\"", page, StringComparison.Ordinal);
+        // Hidden until dock-ship.js finds the host's person is someone else.
+        Assert.Matches("<section class=\"ship-other-person\"[\\s\\S]*You're signed in to SHIP as Josh Lovelace[\\s\\S]*action=\"/auth/signout\"[\\s\\S]*Switch account", page);
+        Assert.DoesNotContain("data-ship-person", olderPage, StringComparison.Ordinal);
+        Assert.DoesNotContain("ship-other-person", olderPage, StringComparison.Ordinal);
+    }
+
     private static async Task WaitForAsync(Func<Task<bool>> done)
     {
         for (var i = 0; i < 100; i++)
