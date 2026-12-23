@@ -87,6 +87,29 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
             }
         }), cancellationToken);
 
+    public Task<IReadOnlyList<AdminUserDetails>> GetUsersAsync(DirectoryAccount reader, IReadOnlyList<Guid> ids, CancellationToken cancellationToken) =>
+        Task.Run<IReadOnlyList<AdminUserDetails>>(() =>
+        {
+            ArgumentNullException.ThrowIfNull(ids);
+            var wanted = ids.Where(id => id != Guid.Empty).Distinct().ToList();
+            if (wanted.Count == 0)
+            {
+                return [];
+            }
+
+            // One search for the whole batch: an OR of objectGUID equality matches, each GUID as its escaped bytes.
+            var anyOf = string.Concat(wanted.Select(id => $"(objectGUID={string.Concat(id.ToByteArray().Select(b => $"\\{b:x2}"))})"));
+            return AsUser<IReadOnlyList<AdminUserDetails>>(reader, connection =>
+            {
+                var request = new SearchRequest(_baseDn.Value, $"(&{AdminDirectoryText.AllUsersFilter}(|{anyOf}))", SearchScope.Subtree, AdminDetailAttributes)
+                {
+                    SizeLimit = wanted.Count,
+                };
+                var response = (SearchResponse)connection.SendRequest(request);
+                return [.. response.Entries.Cast<SearchResultEntry>().Select(ToAdminDetails).Where(user => wanted.Contains(user.Summary.Id))];
+            });
+        }, cancellationToken);
+
     public Task<AdminChangeOutcome> ResetPasswordAsync(
         DirectoryAccount admin, Guid user, string newPassword, bool mustChangeAtNextSignIn, bool unlock, CancellationToken cancellationToken) =>
         Task.Run(() => Change(admin, user, "reset password", isPasswordChange: true, connection =>

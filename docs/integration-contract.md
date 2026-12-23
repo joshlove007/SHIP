@@ -70,19 +70,20 @@ says which commit SHIP was built against.
 
 Of the additions in 1.1.0 and 1.2.0, SHIP offers the framed-password exception (§12.2, per host: "Account and password
 pages"), shows the browser `permissions` a 1.1 host sends on its approval page, starts re-approval from a paired host's
-current approval (§10.9), and docks with a transparent background and compact spacing (§2.8). With `theme` granted it
-follows the host's `accent` on the page (validated, derived with SHIP's own contrast rules, never saved), and when the
-welcome's `subject` names someone other than the person signed in to SHIP, it shows "You're signed in to SHIP as" with
-"Switch account" instead of the page, surfaces included (A18; a hint only, and only for a session whose ticket carries
-the objectGUID). Its manifest lists the `surfaces` (`account.profile`, `account.security`, and `admin.user`, which takes
-a `user` subject), and its pairing page approves each per host (`admin.user` only with the admin console allowed too);
-the surface pages are described below. It doesn't yet offer status reads, badges without a frame (§8.5) or the
-manifest's `agent` field; those are optional and coming. Its manifest says `hostGate: "refused"`: SHIP is never docked
-through a host's own gate, and a pairing request carrying `gated=1` (§10.3) is answered `result=denied`.
+current approval (§10.9), docks with a transparent background and compact spacing (§2.8), and offers status reads (§8.4,
+below). With `theme` granted it follows the host's `accent` on the page (validated, derived with SHIP's own contrast
+rules, never saved), and when the welcome's `subject` names someone other than the person signed in to SHIP, it shows
+"You're signed in to SHIP as" with "Switch account" instead of the page (A18; a hint only, and only for a session whose
+ticket carries the objectGUID). Its manifest lists the `surfaces` (`account.profile`, `account.security`, and `admin.user`,
+which takes a `user` subject), and its pairing page approves each per host (`admin.user` only with the admin console
+allowed too); the surface pages are described below. It doesn't yet offer badges without a frame
+(§8.5) or the manifest's `agent` field; those are optional and coming. Its manifest says `hostGate: "refused"`: SHIP is
+never docked through a host's own gate, and a pairing request carrying `gated=1` (§10.3) is answered `result=denied`.
 
 | Path | What it is | Signed in? |
 |---|---|---|
-| `/.well-known/dock-app.json` | SHIP's Dock manifest: static, public and the same for everyone (`application/json`, `Access-Control-Allow-Origin: *`, `Cache-Control: max-age=300`). It matches the illustrative [example-dock-app.json](https://github.com/joshlove007/OwnWaters-Dock/blob/main/example-dock-app.json) without the planned `status`, `badges` and `agent` fields and the `status` capability, and apart from `version` and `name` (the site name set in Settings) | No |
+| `/.well-known/dock-app.json` | SHIP's Dock manifest: static, public and the same for everyone (`application/json`, `Access-Control-Allow-Origin: *`, `Cache-Control: max-age=300`). It matches the illustrative [example-dock-app.json](https://github.com/joshlove007/OwnWaters-Dock/blob/main/example-dock-app.json) without the planned `badges` and `agent` fields and capabilities, and apart from `version` and `name` (the site name set in Settings) | No |
+| `/api/dock/v1/status?ids=…` | Dock status reads (§8.4), the manifest's `status.path`, from a paired host's page in the person's browser. The preflight (`OPTIONS`) gets CORS headers (the exact origin, credentials, `GET`, `Dock-Request`, `Vary: Origin`) only for an exact paired origin granted `status` asking for `GET` with only `dock-request`. The `GET` needs `Dock-Request: 1` and `Sec-Fetch-Site: same-site` from such an origin (otherwise `400`), a SHIP session (otherwise `401`), and keeps to 30 a minute per session (`429` with `Retry-After`); every answer to a granted origin carries the CORS headers (and `Access-Control-Expose-Headers: Retry-After`), and all are `Cache-Control: no-store`. `ids` is `self` or 1 to 100 lower-case objectGUIDs separated by commas; anything else, or another parameter, is `400`. `self` answers for anyone signed in; other accounts only for an admin, or the helpdesk for accounts it may act on, and only when the host may show the console; any other id is simply absent. The answer is `{ "users": [ … ] }` with only `id`, `locked`, `disabled`, `passwordExpiresAt` (RFC 3339 UTC or `"never"`), `mustChangePassword`, `recoveryReady`, `mfaEnrolled` (an authenticator app), `lastSignIn` (`YYYY-MM-DD`, from `lastLogonTimestamp`, approximate) and `protected`; a field SHIP couldn't read is left out | Yes |
 | `/connect/dock` | The pairing page a host opens top-level with the §10 parameters (`dock=1`, `host_origin`, `host_name`, `return_uri`, `state`, `capabilities`, and since 1.1 `surfaces`). A SHIP admin with a recent sign-in approves all or some capabilities, and each surface the host asked for (only with `surfaces` approved, and `admin.user` only with the admin console allowed); SHIP answers with a 303 to `return_uri` carrying `state`, `result` (`allowed`, `denied` or `error`), the approved `capabilities` and, when the host asked for the `surfaces` capability, the approved `surfaces` (possibly empty). For a host already paired the page starts from its current approval (§10.9): capabilities, surfaces, directory search, the console and the account and password pages as stored, and anything newly asked for unticked; `denied` or `error` leave the pairing as it was. An optional `permissions` parameter (Dock 1.1) is shown to the admin as the features the frame will be allowed, and never sent back. A request carrying `gated` (Dock 1.2 §10.3, `gated=1`) is answered `result=denied` at once, before any sign-in: SHIP is never docked through a host's own gate. Never framed | Yes, an admin |
 
 **Surfaces** (§8.3). Each surface page lists in its `frame-ancestors` only the paired hosts granted the `surfaces`

@@ -337,33 +337,7 @@ public sealed partial class TicketKeyFile : ITicketKey
     }
 
     /// <summary>Holds the lock file open exclusively; waits up to <see cref="LockTimeout"/> for another process to let go.</summary>
-    private FileStream AcquireLock()
-    {
-        var path = Path + ".lock";
-        var deadline = Environment.TickCount64 + (long)LockTimeout.TotalMilliseconds;
-        while (true)
-        {
-            try
-            {
-                // On Windows the lock file goes away with its last handle; elsewhere it stays (removing it there could let a
-                // third process lock a new file while the second still holds the old one).
-                return OperatingSystem.IsWindows()
-                    ? new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose)
-                    : new FileStream(path, new FileStreamOptions
-                    {
-                        Mode = FileMode.OpenOrCreate,
-                        Access = FileAccess.ReadWrite,
-                        Share = FileShare.None,
-                        UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
-                    });
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && Environment.TickCount64 < deadline)
-            {
-                // Held by another process (or, on Windows, being removed as it lets go).
-                Thread.Sleep(25);
-            }
-        }
-    }
+    private FileStream AcquireLock() => FileLock.Acquire(Path + ".lock", LockTimeout);
 
     private static void DeleteQuietly(string path)
     {

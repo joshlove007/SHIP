@@ -1425,13 +1425,24 @@ answer, "This link can't be used", which names nobody. The page shares the sign-
 |---|---|---|
 | `PersistentKey` | `true` | Keep the key session tickets are signed with in a file, so restarting or upgrading the broker doesn't sign anyone out. `false` keeps it in the broker's memory only (every restart signs everyone out) and removes the file. Read when the service starts, so restart it after changing this. Not shown in Settings |
 
-The broker signs every session ticket with a key only it has. (The reset tokens of Forgot password and registration's
-email proofs are signed with keys derived from it and a value that changes at every start: they work once, and which
-ones were used is only kept in memory, so they still end when the broker restarts.) It's kept in `ticket-key.bin` in
+The broker signs every session ticket with a key only it has. It's kept in `ticket-key.bin` in
 `C:\ProgramData\SHIP Broker`, encrypted with DPAPI for this machine plus SHIP's own entropy and readable only by SYSTEM and
 Administrators, like `secure-link-key.bin`. In direct LDAP mode it's `ticket-key.bin` in the portal's key folder, readable
 only by the app. The file holds the **current** key, which signs new tickets, and after a rotation the **previous** one,
 which still verifies the tickets it signed until they expire (8 hours at most).
+
+**Reset tokens and registration email proofs.** Forgot password's reset tokens (10 minutes) and registration's email
+proofs (30 minutes) are signed with keys derived from it, so they survive a restart too, and each still works once: the
+ones used are listed until they expire in `reset-tokens-used.bin` and `registration-proofs-used.bin` next to it (DPAPI,
+SYSTEM and Administrators only; in direct LDAP mode in the portal's key folder, readable only by the app). The lists hold
+only a hash of each token's ID and its expiry, at most 10,000 each. Checking and marking a token is one step under a lock
+(`<list>.lock`, which goes away again), and each list is replaced in one step. Nothing is ever taken as unused when it
+can't be known: a list that can't be opened refuses those tokens until it can (event 5235); one that can't be decrypted
+(for example the data folder was restored on other hardware) or isn't such a list is started again and refuses every token
+issued before that moment (5236), and so is one that went missing after tokens were issued (5239, or 5240 when a new token is
+issued first; each list is made before the first token is issued); a use that can't be saved is refused (5237); and a full list refuses new uses until
+older ones expire (5238). In each case the person asks for a new code. A host that keeps no such lists (the tests) mixes a
+value that changes at every start into these keys instead, so there they still end at a restart.
 
 **Rotating the key.** From PowerShell opened with **Run as administrator** on the DC:
 
@@ -2726,7 +2737,7 @@ Each host:
 |---|---|---|
 | `Origin` | (required) | The portal's origin only, lowercase, like `https://homepage.example.com`: https, or plain http only to a private or loopback IPv4 address; nothing after the host name. Never an IPv6 literal (a CSP can't name one) |
 | `Name` | none | What the portal calls itself. Information only |
-| `Capabilities` | `[]` | What it may do: any of `theme`, `navigate`, `sections`, `badge`, `search`, `shortcuts` and `surfaces` (Dock 1.1: SHIP's small pages on the portal's own pages). Anything else is refused; anything not listed is ignored at runtime |
+| `Capabilities` | `[]` | What it may do: any of `theme`, `navigate`, `sections`, `badge`, `search`, `shortcuts`, `surfaces` (Dock 1.1: SHIP's small pages on the portal's own pages) and `status` (Dock 1.2: account status reads). Anything else is refused; anything not listed is ignored at runtime |
 | `Surfaces` | `[]` | With `surfaces`, which of SHIP's surfaces it may show: `account.profile` (the person's profile and photo, on its account page), `account.security` (their password, authenticator, security questions and recovery, on its account page) and `admin.user` (a user's status and actions, in its user editor; only with `AllowConsole` too, or the section is refused). Anything else is refused. Missing means none |
 | `Search` | `Pages` | What its search covers: `Pages` (SHIP's pages the person may open) or `PagesAndDirectory` (also users, groups and devices, as the signed-in person, for hosts allowed the console) |
 | `AllowConsole` | `false` | The admin console and the helpdesk may show there too (never beyond `Ship__Hosting__FrameScope=SelfService`). The pairing page starts with it ticked |
@@ -2760,6 +2771,17 @@ emails link to), the broker or Direct LDAP connection, and Import from PWM. LAPS
 shown in SHIP's own window. Changing `AccountPages` in Settings, Docking is recorded with events 8026 and 8027 (besides
 8001). A section that breaks its rules (a hand edit, or `AccountPages` that isn't `true` or `false`) pairs nothing:
 framing only ever gets narrower.
+
+**Status reads** (`status`, Dock 1.2 §8.4): a host granted it may read a few facts about accounts from its own pages, in
+the person's browser, with their SHIP session (`/api/dock/v1/status`, see [integration-contract.md](integration-contract.md)).
+The broker's `dock.status` operation answers. The person's own account is read as them; other accounts only when the host
+has `AllowConsole` (within `Ship__Hosting__FrameScope`) and the person is an admin (every account they can read) or on
+the helpdesk (accounts in its scope it may act on, never protected ones). Those are read as the person (S4U) in one LDAP
+search, an OR of `objectGUID` matches. Whether each is protected (adminCount, or a protected group), ready for recovery
+(it has everything its recovery profile needs, as Forgotten passwords' **Check a user** decides) and has an authenticator
+app is read with the broker's rights, as the admin and helpdesk pages do. `lockedUntil` isn't given yet: a fine-grained
+password policy can set its own lockout duration, and whether one applies can't be told reliably with the person's rights. Anything else is left out without an error, and what couldn't be read is left out of that
+account's answer (event 8040).
 ### EntraSignIn: sign in with Microsoft
 
 Adds **Sign in with Microsoft** to the sign-in page, for users synced to Entra ID with Entra Connect. It needs an app
@@ -3109,7 +3131,7 @@ an object's history or activity doesn't name it as a target.
 | 5114 | Information | A registrant confirmed their recovery email |
 | 5115 | Warning | A registrant's code was refused (wrong, expired, used up, or for another address or browser session) |
 | 5116 | Warning | A registrant asked for or entered a code while registration, `Registration:VerifyRecoveryEmail` or mail is off |
-| **5200s** | | **Signed-in sessions and "Wasn't me" links** (5210 to 5221 are written by the portal to its own log, `docker logs ship`; 5230 to 5234, the session ticket key, by the broker, or by the portal in direct LDAP mode) |
+| **5200s** | | **Signed-in sessions and "Wasn't me" links** (5210 to 5221 are written by the portal to its own log, `docker logs ship`; 5230 to 5240, the session ticket key and the used reset token and email proof lists, by the broker, or by the portal in direct LDAP mode) |
 | 5200 | Warning | An admin signed a user out of SHIP everywhere (the portal ends the sessions) |
 | 5201 | Critical | Someone used a "Wasn't me" link: the account's owner says they didn't make a change. SHIP signs it out everywhere; check the account |
 | 5202 | Warning | A "Wasn't me" link was refused, with the reason (damaged or not from this broker, expired, already used, links off). Never the link itself |
@@ -3123,6 +3145,12 @@ an object's history or activity doesn't name it as a target.
 | 5232 | Error | `ticket-key.bin` can't be decrypted or isn't a key file: it was renamed to `ticket-key.bin.bad-<date>-<time>` and a new key made, so everyone signs in again |
 | 5233 | Error | `ticket-key.bin` can't be opened (permissions, another program holds it), with the exception. It's left alone; a broker that has the key keeps using it, one that's starting signs nobody in until it can be read. Written once until it can |
 | 5234 | Warning | Session tickets are signed with a key kept in memory only, so a restart signs everyone out, with why: `Sessions:PersistentKey` is `false` (and whether `ticket-key.bin` was removed), or `policy.json` couldn't be used when the service started |
+| 5235 | Error | `reset-tokens-used.bin` or `registration-proofs-used.bin` can't be opened (permissions, another program holds it), with the exception: reset tokens or registration email proofs are refused until it can |
+| 5236 | Error | A list of used reset tokens or registration email proofs can't be decrypted or isn't such a list, so it was started again: every token issued until then is refused |
+| 5237 | Error | A list of used reset tokens or registration email proofs couldn't be saved, with the exception, so the token being used was refused |
+| 5238 | Warning | A reset token or registration email proof was refused because 10,000 used ones are remembered already |
+| 5239 | Error | A list of used reset tokens or registration email proofs is missing although tokens were issued (it was deleted), so it was started again: every token issued until then is refused |
+| 5240 | Warning | A list of used reset tokens or registration email proofs was made because there was none, before a token was issued: the first one since this version, or the list was lost, and then every token issued before is refused |
 | 5210 | Information | A user signed out one of their other sessions (portal) |
 | 5211 | Information | A user signed out everywhere else, with how many sessions ended (portal) |
 | 5212 | Information | A password change ended the account's other sessions (portal) |
@@ -3398,6 +3426,7 @@ an object's history or activity doesn't name it as a target.
 | 8026 | Information | (Portal) An admin allowed a Dock host the account and password pages in Settings, Docking |
 | 8027 | Information | (Portal) An admin stopped a Dock host showing the account and password pages in Settings, Docking (or unpaired it there while it had them) |
 | 8028 | Information | (Portal) A sensitive change was made inside a home portal's frame: what, by whom, and the host's origin when known |
+| 8040 | Warning | A Dock status read couldn't read something for an account (its recovery and authenticator status); that part is left out of the answer |
 | **8100s** | | **Importing settings from PWM** |
 | 8101 | Information | An admin uploaded a PWM configuration in Settings (Import from PWM): how many SHIP settings it can set and how many PWM settings it can't import. Nothing is saved until the admin imports (event 8001) |
 | 8102 | Warning | A PWM import was refused, with the reason (not a PWM configuration, a DTD, sign-in too old) |

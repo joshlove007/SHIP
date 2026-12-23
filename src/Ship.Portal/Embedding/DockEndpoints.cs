@@ -29,6 +29,7 @@ internal static partial class DockEndpoints
         builder.Services.AddSingleton<DockHosts>();
         builder.Services.AddSingleton(services => new FrameAncestors(hosting, services.GetRequiredService<DockHosts>()));
         builder.Services.AddScoped<DockPairing>();
+        builder.Services.AddSingleton<DockStatusLimiter>();
         builder.Services.AddScoped<FrameHost>();
         builder.Services.AddScoped<FramedStepUp>();
         builder.Services.AddScoped<FramedAuditor>();
@@ -41,6 +42,7 @@ internal static partial class DockEndpoints
         app.MapGet(DockProtocol.ManifestPath, Manifest);
         app.MapPost(DockRoutes.PairingAnswerPath, AnswerAsync);
         app.MapGet(DockRoutes.PopupDonePath, PopupDone);
+        app.MapDockStatus();
     }
 
     /// <summary>Whether this page request is for a frame SHIP lets a host show, so it renders without its own top bar.</summary>
@@ -128,6 +130,7 @@ internal static partial class DockEndpoints
                 ["subjects"] = Strings([DockProtocol.SubjectKinds.User]),
             },
         };
+        manifest["status"] = new JsonObject { ["path"] = DockStatusEndpoints.Path };
         manifest["pairing"] = new JsonObject { ["url"] = DockRoutes.PairingPath };
         manifest["homepage"] = "https://github.com/joshlove007/SHIP";
         return manifest;
