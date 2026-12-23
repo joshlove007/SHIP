@@ -169,7 +169,21 @@
         }
     }
 
-    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+    // A host that loses this surface while it's open: the page loads again, which also ends any dialog or step-up still
+    // open on it, so nothing it started can go on (the reloaded page shows "Not available here").
+    private bool _wasGranted;
+
+    private void OnChanged() => _ = InvokeAsync(() =>
+    {
+        if (_wasGranted && !Granted && RendererInfo.IsInteractive)
+        {
+            Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+            return;
+        }
+
+        _wasGranted |= Granted;
+        StateHasChanged();
+    });
 
     // In place for a host allowed the account and password pages (from its welcome), otherwise SHIP's own window.
     private RenderFragment PasswordAction => __builder =>

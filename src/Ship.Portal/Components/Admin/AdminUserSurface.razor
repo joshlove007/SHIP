@@ -86,8 +86,13 @@ else
     private bool AuthenticatorLost(AdminUserDetails user) => user.AuthenticatorSet == false && EnrolledAuthenticators.Contains(user.Summary.Sid);
 
     // The welcoming host still has this surface (a grant removed while a dialog is open stops the change).
+    // And the action's user is still the one on screen (a new dock:context may have replaced it while a dialog was open).
     private protected override bool StillShownHere =>
-        FrameHost.WelcomedOrigin is { } origin && Ancestors.SurfaceOrigins(DockProtocol.SurfaceNames.AdminUser).Contains(origin, StringComparer.Ordinal);
+        FrameHost.WelcomedOrigin is { } origin && Ancestors.SurfaceOrigins(DockProtocol.SurfaceNames.AdminUser).Contains(origin, StringComparer.Ordinal) &&
+        (_actionTarget is null || _actionTarget == Id);
+
+    // The user an action started on, until it ends.
+    private Guid? _actionTarget;
 
     private static string PagePath(AdminUserDetails user) => $"/admin/users/{user.Summary.Id:D}";
 
@@ -129,7 +134,7 @@ else
 
     private async Task UnlockAsync()
     {
-        if (User is not { } user || !CanAct(user) || !await ConfirmUserCommandAsync(user.Summary, AdminUserCommand.Unlock))
+        if (User is not { } user || !CanAct(user) || !await StartAsync(user, () => ConfirmUserCommandAsync(user.Summary, AdminUserCommand.Unlock)))
         {
             return;
         }
@@ -141,7 +146,7 @@ else
     private async Task SetEnabledAsync(bool enabled)
     {
         var command = enabled ? AdminUserCommand.Enable : AdminUserCommand.Disable;
-        if (User is not { } user || !CanAct(user) || !await ConfirmUserCommandAsync(user.Summary, command))
+        if (User is not { } user || !CanAct(user) || !await StartAsync(user, () => ConfirmUserCommandAsync(user.Summary, command)))
         {
             return;
         }
@@ -151,7 +156,23 @@ else
 
     private async Task ResetPasswordAsync()
     {
-        if (User is not { } user || !CanAct(user) || await ShowResetPasswordAsync(user) is not { } outcome)
+        if (User is not { } user || !CanAct(user))
+        {
+            return;
+        }
+
+        ResetPasswordDialog.Outcome? shown;
+        _actionTarget = user.Summary.Id;
+        try
+        {
+            shown = await ShowResetPasswordAsync(user);
+        }
+        finally
+        {
+            _actionTarget = null;
+        }
+
+        if (shown is not { } outcome)
         {
             return;
         }
@@ -168,11 +189,11 @@ else
 
     private async Task ResetAuthenticatorAsync()
     {
-        if (User is not { } user || !CanAct(user) || !await EnsureRecentSignInAsync(required: true) ||
-            !await GuardedConfirmDialog.AskAsync(Dialogs,
+        if (User is not { } user || !CanAct(user) || !await StartAsync(user, async () => await EnsureRecentSignInAsync(required: true) &&
+            await GuardedConfirmDialog.AskAsync(Dialogs,
                 "Reset authenticator app?",
                 $"{user.Summary.DisplayName}'s authenticator app and recovery codes will be removed, for example after a lost phone. They set up a new one in My profile, or while signing in if your organization requires one.",
-                "Reset", "authenticator") || !await ConfirmAgainAsync(stepUp: true))
+                "Reset", "authenticator") && await ConfirmAgainAsync(stepUp: true)))
         {
             return;
         }
@@ -181,9 +202,23 @@ else
             $"{user.Summary.DisplayName}'s authenticator app was reset.");
     }
 
+    // Runs an action's confirmations for the user on screen; false when they were declined or the user changed meanwhile.
+    private async Task<bool> StartAsync(AdminUserDetails user, Func<Task<bool>> confirm)
+    {
+        _actionTarget = user.Summary.Id;
+        try
+        {
+            return await confirm() && StillShownHere;
+        }
+        finally
+        {
+            _actionTarget = null;
+        }
+    }
+
     private async Task RunAsync(Guid target, Func<System.Security.Claims.ClaimsPrincipal, Task<BrokerResult<AdminUserDetails>>> action, string success)
     {
-        if (!StillShownHere)
+        if (target != Id || !StillShownHere)
         {
             return;
         }
