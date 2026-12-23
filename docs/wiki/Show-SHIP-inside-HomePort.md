@@ -73,6 +73,10 @@ when the admin console is allowed too). They show only what the person signed in
 they say "Sign in to SHIP". A link in one opens SHIP's tab at that page. Protected accounts (Domain Admins and the like)
 are shown read-only there, with **Manage in SHIP** for changes.
 
+When a security card asks you to sign in again, it brings you back to that card on HomePort's page. If the portal isn't
+allowed the account and password pages, sign-in opens in SHIP's own window instead. Changing your password in place
+refreshes the password card's status and expiry.
+
 ## What stays in SHIP's own window
 
 Inside a frame you can't see SHIP's address, so a compromised portal could cover the frame with a look-alike or steer a

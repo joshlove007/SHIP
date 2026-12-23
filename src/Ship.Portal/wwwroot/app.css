@@ -5340,6 +5340,15 @@ html[data-ship-surface] body {
   height: auto;
 }
 
+html[data-ship-surface-signin] .ship-framed-bar,
+html[data-ship-surface-signin] .ship-framed-foot {
+  display: none !important;
+}
+
+html[data-ship-surface-signin] .ship-main-container {
+  padding: .75rem 1rem 1rem !important;
+}
+
 .ship-surface {
   padding: 2px;
 }

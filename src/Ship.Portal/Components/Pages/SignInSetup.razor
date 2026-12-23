@@ -10,7 +10,7 @@
     @if (_pending is null || _setup is null)
     {
         <div class="ship-auth-alert" role="alert">@(_problem ?? "This sign-in has expired. Sign in again to get a new one.")</div>
-        <a class="ship-auth-button" href="/signin">Sign in again</a>
+        <a class="ship-auth-button" href="@SignInAgain">Sign in again</a>
     }
     else
     {
@@ -23,6 +23,10 @@
 
         <form method="post" action="@SecondFactorSignIn.PostPath" class="ship-auth-form">
             <AntiforgeryToken />
+            @if (SurfaceReturn is { } surfaceReturn)
+            {
+                <input type="hidden" name="returnUrl" value="@surfaceReturn" />
+            }
             @if (SecondFactorSignIn.ProtectFrameHost(HttpContext) is { } frameHost)
             {
                 <input type="hidden" name="@SecondFactorSignIn.FrameHostField" value="@frameHost" />
@@ -41,7 +45,7 @@
     private static readonly RenderFragment Instructions =
         @<span>Your account needs a code from an authenticator app to sign in. Install one on your phone first, for example Microsoft Authenticator, Google Authenticator or 2FAS.</span>;
 
-    private static readonly RenderFragment CancelLink = @<a href="/signin">Cancel</a>;
+    private RenderFragment CancelLink => @<a href="@SignInAgain">Cancel</a>;
 
     private SecondFactorSignIn.Pending? _pending;
     private AuthenticatorSetup? _setup;
@@ -52,6 +56,13 @@
 
     [SupplyParameterFromQuery(Name = "error")]
     public string? Error { get; set; }
+
+    [SupplyParameterFromQuery(Name = "returnUrl")]
+    public string? ReturnUrl { get; set; }
+
+    private string SignInAgain => DockRoutes.WithSurfaceReturn(ShipAuthentication.SignInPath, SurfaceReturn);
+
+    private string? SurfaceReturn => DockRoutes.SafeSurfaceReturn(_pending?.ReturnUrl) ?? DockRoutes.SafeSurfaceReturn(ReturnUrl);
 
     protected override async Task OnInitializedAsync()
     {
