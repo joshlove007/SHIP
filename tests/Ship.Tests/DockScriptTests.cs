@@ -556,7 +556,11 @@ public class DockScriptTests
             assert.strictEqual(page.location.reloaded, 1, 'the browser checks the CSP again');
             page.changed();
             tick(50);
-            assert.strictEqual(page.location.reloaded, 1, 'once a minute');
+            assert.strictEqual(page.location.reloaded, 1, 'not again at once');
+            tick(10000);
+            page.changed();
+            tick(50);
+            assert.strictEqual(page.location.reloaded, 2, 'a portal that loads the button page again moments later isn\'t left on it');
 
             const later = {};
             const known = makePage({ elements: later, dataset: { shipDockHosts: '[]', shipConsoleOrigins: JSON.stringify(['https://console.example.com']) } });
