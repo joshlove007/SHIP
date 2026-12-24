@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Ship.Channel;
 using Ship.Portal.Broker;
+using Ship.Portal.Embedding;
 using Ship.Portal.Hosting;
 using Ship.Portal.Settings;
 
@@ -238,7 +239,7 @@ internal static partial class EntraSignInEndpoints
             else
             {
                 var reason = MicrosoftReason().Match(query["error_description"].ToString());
-                LogSilentRefused(logger, error, reason.Success ? reason.Value : "no code");
+                LogSilentRefused(logger, error, reason.Success ? reason.Value : "no code", FramePaths.IsNested(context.Request) ? "a frame" : "a tab");
             }
 
             return Results.LocalRedirect(ShipAuthentication.SignInPage(error == "access_denied" ? EntraPortalErrors.Cancelled : EntraPortalErrors.Failed, flow.ReturnUrl));
@@ -342,8 +343,8 @@ internal static partial class EntraSignInEndpoints
     [LoggerMessage(Level = LogLevel.Warning, Message = "Microsoft returned an error instead of a sign-in: {Error}.")]
     private static partial void LogMicrosoftError(ILogger logger, string error);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Automatic sign-in: Microsoft didn't sign anyone in ({Error}, {Reason}).")]
-    private static partial void LogSilentRefused(ILogger logger, string error, string reason);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Automatic sign-in in {Where}: Microsoft didn't sign anyone in ({Error}, {Reason}).")]
+    private static partial void LogSilentRefused(ILogger logger, string error, string reason, string where);
 
     [GeneratedRegex("AADSTS[0-9]{4,8}")]
     private static partial Regex MicrosoftReason();

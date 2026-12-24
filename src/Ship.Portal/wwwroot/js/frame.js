@@ -273,7 +273,7 @@
   };
 
   // Loads the page again (or, from the button page, the page itself) when the host is allowed it, so the browser checks
-  // the host against that page's CSP: this grants nothing by itself. Once per page and minute, so it never loops. For the
+  // the host against that page's CSP: this grants nothing by itself. Once per page in 10 seconds, so it never loops. For the
   // console, Firefox doesn't tell a frame who its parent is, so with no Dock host to say so either, it tries too; pages
   // that take a password or set someone else's only ever load for a host known to be allowed them.
   const reloadFor = (kind, page) => {
@@ -283,16 +283,17 @@
       return false;
     }
 
-    // Pages that need the host hint only load again when both the once-a-minute note and the hint can be kept: otherwise
+    // Pages that need the host hint only load again when both the note of the last time and the hint can be kept: otherwise
     // the button page and the page would send the frame back and forth.
     const store = memory();
     if (!store && kind !== 'console') {
       return false;
     }
 
+    // A loop comes back at once; a portal loading the button page again later (its reload, or Back) mustn't be left on it.
     const key = `ship-frame-check:${kind}:${page}`;
     const last = store ? store.getItem(key) : null;
-    if (last !== null && Date.now() - Number(last) < 60000) {
+    if (last !== null && Date.now() - Number(last) < 10000) {
       return false;
     }
 
