@@ -216,7 +216,7 @@ internal static partial class OidcSignInEndpoints
     }
 
     public static async Task<IResult> TokenAsync(
-        HttpContext context, OidcIssuer issuer, BrokerClient broker, OidcGrants grants, OidcKeyCache cache, ILogger<OidcKeyCache> logger)
+        HttpContext context, OidcIssuer issuer, BrokerClient broker, OidcGrants grants, OidcKeyCache cache, OidcFeedTokenLimiter feedLimiter, ILogger<OidcKeyCache> logger)
     {
         NoStore(context);
         context.Response.Headers.Pragma = "no-cache";
@@ -240,6 +240,11 @@ internal static partial class OidcSignInEndpoints
         if (One("grant_type") is not { } grantType)
         {
             return Error("invalid_request");
+        }
+
+        if (grantType == "client_credentials")
+        {
+            return await FeedTokenAsync(context, form, broker, grants, feedLimiter);
         }
 
         if (grantType != "authorization_code")
@@ -292,6 +297,80 @@ internal static partial class OidcSignInEndpoints
             ["expires_in"] = (long)OidcGrants.AccessTokenLifetime.TotalSeconds,
             ["id_token"] = grant.IdToken,
             ["scope"] = string.Join(' ', grant.Scopes),
+        });
+    }
+
+    /// <summary>
+    /// The client credentials grant, for the one scope it has: <c>ship.directory.read</c> (docs/directory-feed.md). The app
+    /// authenticates as for the code flow; the broker checks the secret and that an admin turned the feed on for it, and gives the
+    /// proof that goes with the token. The token is for the feed only (no id token, no refresh token), and stays on the app's server.
+    /// </summary>
+    private static async Task<IResult> FeedTokenAsync(HttpContext context, IFormCollection form, BrokerClient broker, OidcGrants grants, OidcFeedTokenLimiter limiter)
+    {
+        string? One(string name) => form.TryGetValue(name, out var values) && values.Count == 1 && values[0] is { Length: > 0 } value ? value : null;
+        var basic = Basic(context.Request.Headers.Authorization);
+        if ((basic is not null && (form.ContainsKey("client_secret") || (One("client_id") is { } formId && formId != basic.Value.ClientId))) ||
+            form.ContainsKey("code") || form.ContainsKey("redirect_uri") || form.ContainsKey("code_verifier"))
+        {
+            return Error("invalid_request");
+        }
+
+        if ((basic ?? (One("client_id") is { } id && One("client_secret") is { } secret ? (id, secret) : null)) is not { } client ||
+            client.ClientId.Length > 64)
+        {
+            return InvalidClient(context, basic is not null);
+        }
+
+        // Bounded per caller address (and in all), so the endpoint can't be used to make the broker hash secrets without end; a
+        // caller without the secret never uses up the app's own budget.
+        if (limiter.TryTake(context.Connection.RemoteIpAddress, client.ClientId, client.Secret) is not { } attempt)
+        {
+            context.Response.Headers.RetryAfter = "60";
+            return Error("temporarily_unavailable", StatusCodes.Status429TooManyRequests);
+        }
+
+        var authorized = await broker.CallAsync<OidcFeedAuthorizeResult>(OidcOperations.AuthorizeFeed,
+            new OidcFeedAuthorizeRequest(client.ClientId, client.Secret), context.RequestAborted);
+        if (authorized.Value is not { } proof)
+        {
+            // Only an answer about the client, its secret or its feed counts as a failed try. An app whose feed was turned off
+            // loses its proven secret too, or one retrying in a loop would never be limited.
+            if (authorized.ErrorCode is OidcErrorCodes.InvalidClient or BrokerErrorCodes.InvalidRequest or OidcErrorCodes.FeedNotAllowed)
+            {
+                limiter.Refused(attempt);
+            }
+            else
+            {
+                limiter.NotJudged(attempt);
+            }
+
+            return authorized.ErrorCode switch
+            {
+                OidcErrorCodes.InvalidClient or BrokerErrorCodes.InvalidRequest => InvalidClient(context, basic is not null),
+                OidcErrorCodes.FeedNotAllowed => Error("unauthorized_client"),
+                OidcErrorCodes.NotConfigured or OidcErrorCodes.Unavailable => Results.NotFound(),
+                _ => Error("temporarily_unavailable", StatusCodes.Status503ServiceUnavailable),
+            };
+        }
+
+        limiter.Succeeded(attempt);
+        if (One("scope") != OidcAccessGrant.FeedScope)
+        {
+            return Error("invalid_scope");
+        }
+
+        string[] scopes = [OidcAccessGrant.FeedScope];
+        if (grants.IssueAccessToken(expires => new OidcAccessGrant(proof.ClientId, string.Empty, scopes, expires, proof.Proof, OidcAccessGrant.FeedAudience)) is not { } accessToken)
+        {
+            return Error("temporarily_unavailable", StatusCodes.Status503ServiceUnavailable);
+        }
+
+        return Results.Json(new JsonObject
+        {
+            ["access_token"] = accessToken,
+            ["token_type"] = "Bearer",
+            ["expires_in"] = (long)OidcGrants.AccessTokenLifetime.TotalSeconds,
+            ["scope"] = OidcAccessGrant.FeedScope,
         });
     }
 

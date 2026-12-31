@@ -214,6 +214,14 @@ else
             return;
         }
 
+        if (!RendererInfo.IsInteractive)
+        {
+            // A plain GET (a prefetch, an image, a frame) only gets the shell: the search, and its audit event, wait for
+            // the page really opened in a browser.
+            _loading = true;
+            return;
+        }
+
         await LoadAsync();
     }
 

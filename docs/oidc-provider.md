@@ -83,7 +83,7 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
   `prompt=login` without `max_age` has 15 minutes.
 - **Sign in with Microsoft** needs Entra's optional [`auth_time` claim](entra.md) for this: without it SHIP can't tell
   when the person entered their credentials, so `prompt=login`, `max_age=0` (and any `max_age`) can't succeed for
-  Microsoft sign-ins. While an app's demand is pending, the sign-in page has Microsoft ask again, also after a failed or
+  Microsoft sign-ins (SHIP warns admins when the claim is missing). While an app's demand is pending, the sign-in page has Microsoft ask again, also after a failed or
   cancelled attempt.
 - **`auth_time`** is when the whole sign-in finished: with a password and then an authenticator code (or setting one up),
   when the code checked out. With Microsoft it's Entra's `auth_time`, moved to the code only when Microsoft had
@@ -105,7 +105,9 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
 - **`/oidc/token`** takes `grant_type=authorization_code`, the code, the same redirect URI and the PKCE `code_verifier`,
   with the client secret as HTTP Basic or `client_id` and `client_secret` in the form. The broker compares the secret's
   hash in constant time; only a request with a live code reaches it. A wrong redirect URI or verifier uses the code up.
-  The answer has the ID token and an opaque access token for five minutes. Codes and
+  The answer has the ID token and an opaque access token for five minutes.
+  With `grant_type=client_credentials` and `scope=ship.directory.read` it gives an app that an admin allowed the [directory feed](directory-feed.md) a
+  feed-only access token instead (no ID token, no refresh token); userinfo refuses it. Codes and
   access tokens live in the portal's memory only, so a restart means signing in again; SHIP runs as one instance.
 - Both, like discovery, userinfo, the picture and sign-out, answer `404` while the provider is off, including when the
   broker's issuer isn't exactly `Ship__Hosting__PublicUrl`, so the `iss` in the answer is always the ID token's (and `503`

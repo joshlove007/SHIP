@@ -1,4 +1,5 @@
 using MudBlazor;
+using Ship.Portal.Settings;
 
 namespace Ship.Portal.Components.Settings;
 
@@ -73,6 +74,22 @@ public static class SettingsMenu
 
     /// <summary>The section's group heading.</summary>
     public static string GroupOf(string key) => Known.TryGetValue(key, out var known) ? known.Group : Advanced;
+
+    /// <summary>The group heading Home mode tucks away: the heading itself, so the page can fold it.</summary>
+    public const string AdvancedGroup = Advanced;
+
+    // The enterprise sections Home mode moves under Advanced. Nothing is removed: they are one click further away.
+    private static readonly HashSet<string> HomeAdvanced = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "AdminTemplates", "AdminLifecycle", "AdminLockout", "AdminDelegation", "Queries", "RecycleBin", "PasswordPolicies", "History",
+        "Helpdesk", "ProofOfWork", "SecureAccount", "People",
+    };
+
+    /// <summary>The section's group heading in <paramref name="mode"/>: Home mode moves the enterprise sections under Advanced.</summary>
+    public static string GroupOf(string key, ShipMode mode) => mode == ShipMode.Home && HomeAdvanced.Contains(key) ? Advanced : GroupOf(key);
+
+    /// <summary>The section keys Home mode moves under Advanced.</summary>
+    internal static IReadOnlyCollection<string> HomeAdvancedKeys => HomeAdvanced;
 
     /// <summary>Every section key this menu knows.</summary>
     internal static IEnumerable<string> KnownKeys => Known.Keys;

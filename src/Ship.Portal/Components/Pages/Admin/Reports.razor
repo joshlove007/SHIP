@@ -233,7 +233,8 @@
 
     protected override async Task OnInitializedAsync()
     {
-        if (Enrollment is null)
+        // Not while the server renders a plain GET: the report (and its audit event) waits for the interactive page.
+        if (Enrollment is null && RendererInfo.IsInteractive)
         {
             await LoadEnrollmentAsync();
         }

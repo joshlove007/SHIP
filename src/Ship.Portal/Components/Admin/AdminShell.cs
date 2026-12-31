@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Routing;
 using MudBlazor;
 using Ship.Channel;
+using Ship.Portal.Settings;
 
 namespace Ship.Portal.Components.Admin;
 
@@ -30,6 +31,23 @@ public sealed class AdminShell : IDisposable
         new("/admin/deleted", "Deleted", Icons.Material.Outlined.SettingsBackupRestore, "Manage"),
         new("/admin/password-policies", "Password policies", Icons.Material.Outlined.Policy, "Manage"),
     ];
+
+    /// <summary>The heading the rest of the console sits under in Home mode.</summary>
+    public const string AdvancedGroup = "Advanced";
+
+    /// <summary>
+    /// The sections as the menu shows them in <paramref name="mode"/>. Company AD gets <see cref="Sections"/> as they are. Home
+    /// puts people and groups up front under friendly names and everything else, deleting nothing, under Advanced.
+    /// </summary>
+    public static IReadOnlyList<AdminSection> SectionsFor(ShipMode mode) =>
+        mode != ShipMode.Home
+            ? Sections
+            : [.. Sections.Select(section => section.Href switch
+            {
+                "/admin/users" => section with { Label = "People", Group = "People and groups" },
+                "/admin/groups" => section with { Group = "People and groups" },
+                _ => section with { Group = AdvancedGroup },
+            })];
 
     /// <summary>The sections offered in direct LDAP mode (no broker): users, and Activity, which says why it's empty.</summary>
     public static readonly IReadOnlyList<string> OfferedWithoutObjects = ["/admin/users", "/admin/activity"];

@@ -15,6 +15,7 @@ internal static class EntraSignInServices
     {
         services.AddBrokerPolicy<EntraSignInPolicy>(policy, EntraSignInPolicy.SectionName);
         services.TryAddSingleton<IEntraMetadata, EntraMetadata>();
+        services.AddSingleton<EntraSignInTimeStatus>();
         services.AddSingleton<EntraTokenReplayCache>();
         services.AddSingleton<EntraTokenValidator>();
         services.AddSingleton<IBrokerOperation, EntraSettingsOperation>();

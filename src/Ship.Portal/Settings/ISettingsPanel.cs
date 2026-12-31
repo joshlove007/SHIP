@@ -28,7 +28,8 @@ public sealed record SettingsPanelContent(
     string? Description = null,
     IReadOnlyList<SettingsInfoItem>? Items = null,
     IReadOnlyList<SettingsLink>? Links = null,
-    IReadOnlyList<SettingsPanelAction>? Actions = null);
+    IReadOnlyList<SettingsPanelAction>? Actions = null,
+    string? Warning = null);
 
 /// <summary>A read-only value, such as a thumbprint, with a copy button.</summary>
 public sealed record SettingsInfoItem(string Label, string Value, string? Help = null, bool Copyable = true);

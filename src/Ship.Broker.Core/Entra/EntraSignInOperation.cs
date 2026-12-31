@@ -25,6 +25,7 @@ public sealed partial class EntraSignInOperation(
     SignInSecondStep secondStep,
     IAdminDirectory adminDirectory,
     IOptionsMonitor<EntraSignInPolicy> policy,
+    EntraSignInTimeStatus signInTime,
     IOptionsMonitor<AdminPolicy> adminPolicy,
     TimeProvider timeProvider,
     ILogger<EntraSignInOperation> logger) : IBrokerOperation
@@ -72,6 +73,9 @@ public sealed partial class EntraSignInOperation(
             LogTokenRefused(logger, check.Problem ?? "it couldn't be verified");
             return InvalidToken(request);
         }
+
+        // A matter of the app registration, whoever's token it is.
+        signInTime.Record(identity.AuthenticatedAt);
 
         var (account, matchedBy, byName) = await FindAccountAsync(identity, settings.AccountMatching, cancellationToken);
         if (account is null)

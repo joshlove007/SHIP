@@ -198,7 +198,7 @@ Beyond:
       password reset tokens and registration email proofs survive a restart too, still once each: their used lists are kept
       in `reset-tokens-used.bin` and `registration-proofs-used.bin` (hashes and expiry only, fail closed, 5235 to 5240; #348)
 - [~] S2 Ticket v2 (`t2.`): records `amr` (`pwd`, `otp`, `mfa`), the objectGUID and when a second factor was proven, and the
-      portal keeps them as session claims for step-up and the OIDC provider (still to build); `t1.` is read for one release
+      portal keeps them as session claims for step-up and the OIDC provider (still to build); `t1.` is no longer read
 - [x] S4 OpenID Connect provider, signing key (part 1 of a stack): the broker makes an RSA-3072 key in the DC's machine key
       store (non-exportable, `oidc-keys.json` says which is current), publishes it with `kid` = RFC 7638 thumbprint
       (`oidc.keys`), and rotates it in two steps (`oidc.keys.prepare`, `oidc.keys.switch` after `KeyAnnouncePeriod`, the old
@@ -220,8 +220,8 @@ Beyond:
       up), and the Entra certificate is made only by Settings' Create certificate. Over https the session, second-step,
       Microsoft flow and antiforgery cookies are `__Host-` cookies, so sibling hosts can't toss them (one sign-out on upgrade).
       Admin downloads (CSV and LDIF exports, the cleanup report) are form posts with antiforgery, and the BitLocker key ID
-      search runs on Find, not from the address (#344). Still to do: pages that record a "looked at" event while the server
-      renders a GET (Activity, stale accounts, Reports, a cleanup report)
+      search runs on Find, not from the address (#344). Pages that record a "looked at" event (Activity, stale accounts,
+      Reports, a cleanup report, a helpdesk card, a person's card) load only once the page is open in a browser (#356)
 - [x] Dock 1.1 surfaces for SHIP 1.3: the manifest lists `surfaces` (`admin.user` takes `user` subjects), and pairing
       approves each surface per host (`Dock:Hosts[].Surfaces`, `admin.user` only with the console) and returns
       `surfaces=`; the three surface pages (`/dock/surface/...`) with their own handshake, `dock:resize`, `dock:open` and
@@ -460,7 +460,7 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Issue #12: retire PWM (confidential flag on pwm* attributes, remove pwm account and container, rotate noreply)
 - [ ] Re-enter the SMTP password on the demo broker after Settings lands (new endpoint binding)
 - [ ] Tear down the live demo on WIN25VM01 when Josh is done
-- [ ] Stop reading `t1.` session tickets in the release after S2 (SessionTicketService.PrefixV1)
+- [x] Stop reading `t1.` session tickets in the release after S2 (SessionTicketService.PrefixV1)
 - [x] Forgot password reset tokens and registration email proofs still end at a broker restart: their used lists are now
       kept on disk (#348)
 - [ ] Offer the Renew-Certificate.ps1 fix (re-apply MailPlus package certificate assignments)

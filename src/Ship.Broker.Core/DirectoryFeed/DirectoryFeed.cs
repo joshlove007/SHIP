@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.DirectoryFeed;
@@ -45,6 +46,8 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
     {
         services.TryAddSingleton<IDirectoryFeedSource, NoDirectoryFeedSource>();
         services.AddSingleton<DirectoryFeed>();
+        services.AddSingleton<IBrokerOperation>(provider => ActivatorUtilities.CreateInstance<DirectoryFeedOperation>(provider, DirectoryFeedOperations.Snapshot));
+        services.AddSingleton<IBrokerOperation>(provider => ActivatorUtilities.CreateInstance<DirectoryFeedOperation>(provider, DirectoryFeedOperations.Changes));
     }
 
     /// <summary>

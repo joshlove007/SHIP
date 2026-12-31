@@ -558,6 +558,90 @@ public class OidcTests
         Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(_secret!, StringComparison.Ordinal));
     }
 
+    // Saves the apps again with the directory feed on for HomePort (and its group filter, which the feed needs), keeping its secret.
+    private async Task<SettingsUpdateResult> SetFeedAsync(IBrokerRequestHandler broker, SessionRequest session, bool on, bool withSecret = true)
+    {
+        var section = (await broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, OidcClientsPolicy.SectionName)))
+            .PayloadAs<SettingsOverview>()!.Details.Single();
+        var clients = JsonNode.Parse(section.Fields.Single(field => field.Key == "Clients").Value!.Value.GetRawText())!.AsArray();
+        var client = clients[0]!.AsObject();
+        client["DirectoryFeed"] = on;
+        client["GroupClaimFilter"] = new JsonArray("Family");
+        if (!withSecret)
+        {
+            client.Remove("ClientSecretHash");
+        }
+
+        return await SaveAppsAsync(broker, session, clients.ToJsonString());
+    }
+
+    [Fact]
+    public async Task The_directory_feed_is_off_until_an_admin_turns_it_on_and_ends_when_they_turn_it_off()
+    {
+        var (broker, session) = await SignerAsync();
+
+        var off = await broker.SendAsync(_time, OidcOperations.AuthorizeFeed, new OidcFeedAuthorizeRequest("homeport", _secret!));
+        var on = await SetFeedAsync(broker, session, true);
+        var granted = await broker.SendAsync(_time, OidcOperations.AuthorizeFeed, new OidcFeedAuthorizeRequest("homeport", _secret!));
+        var wrong = await broker.SendAsync(_time, OidcOperations.AuthorizeFeed, new OidcFeedAuthorizeRequest("homeport", _secret! + "x"));
+        var unknown = await broker.SendAsync(_time, OidcOperations.AuthorizeFeed, new OidcFeedAuthorizeRequest("nobody", _secret!));
+        var again = await SetFeedAsync(broker, session, false);
+        var revoked = await broker.SendAsync(_time, OidcOperations.AuthorizeFeed, new OidcFeedAuthorizeRequest("homeport", _secret!));
+
+        Assert.Equal(OidcErrorCodes.FeedNotAllowed, off.ErrorCode);
+        Assert.Empty(on.Errors);
+        Assert.True(granted.Success, granted.ErrorMessage);
+        Assert.Equal("homeport", granted.PayloadAs<OidcFeedAuthorizeResult>()!.ClientId);
+        Assert.Equal(43, granted.PayloadAs<OidcFeedAuthorizeResult>()!.Proof.Length);
+        // A wrong secret or an unknown app is told nothing about the feed.
+        Assert.Equal(OidcErrorCodes.InvalidClient, wrong.ErrorCode);
+        Assert.Equal(OidcErrorCodes.InvalidClient, unknown.ErrorCode);
+        Assert.Empty(again.Errors);
+        Assert.Equal(OidcErrorCodes.FeedNotAllowed, revoked.ErrorCode);
+        // Turning it on and off is in the audit log, naming the admin and never the secret or the proof.
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8451 && record.Message.Contains(" on ", StringComparison.Ordinal));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8451 && record.Message.Contains(" off ", StringComparison.Ordinal));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8452);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8453);
+        Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(_secret!, StringComparison.Ordinal) ||
+            record.Message.Contains(granted.PayloadAs<OidcFeedAuthorizeResult>()!.Proof, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_directory_feed_read_needs_the_brokers_proof_and_stops_when_the_feed_is_turned_off()
+    {
+        var (broker, session) = await SignerAsync();
+        await SetFeedAsync(broker, session, true);
+        var proof = (await broker.SendAsync(_time, OidcOperations.AuthorizeFeed, new OidcFeedAuthorizeRequest("homeport", _secret!))).PayloadAs<OidcFeedAuthorizeResult>()!.Proof;
+        Task<BrokerResponse> Read(string withProof, string client = "homeport") =>
+            broker.SendAsync(_time, DirectoryFeedOperations.Snapshot, new DirectoryFeedRequest(client, withProof, null, null, 10));
+
+        // With the proof the read gets as far as the directory (this broker has no feed source, so it can't read).
+        var allowed = await Read(proof);
+        var forged = await Read(new string('a', 43));
+        var otherApp = await Read(proof, "nobody");
+        await SetFeedAsync(broker, session, false);
+        var off = await Read(proof);
+
+        Assert.Equal(DirectoryFeedErrorCodes.Unreadable, allowed.ErrorCode);
+        Assert.Equal(DirectoryFeedErrorCodes.NotAllowed, forged.ErrorCode);
+        Assert.Equal(DirectoryFeedErrorCodes.NotAllowed, otherApp.ErrorCode);
+        Assert.Equal(DirectoryFeedErrorCodes.NotAllowed, off.ErrorCode);
+    }
+
+    [Fact]
+    public async Task The_directory_feed_needs_a_client_secret_and_a_group_filter()
+    {
+        var (broker, session) = await SignerAsync();
+        var noFilter = HomePort.Replace("\"Name\"", "\"DirectoryFeed\": true, \"Name\"", StringComparison.Ordinal);
+
+        var withoutSecret = await SetFeedAsync(broker, session, true, withSecret: false);
+        var withoutFilter = await SaveAppsAsync(broker, session, $"[ {noFilter} ]");
+
+        Assert.Contains(withoutSecret.Errors, error => error.Field == "Clients[0].DirectoryFeed" && error.Message.Contains("secret", StringComparison.Ordinal));
+        Assert.Contains(withoutFilter.Errors, error => error.Field == "Clients[0].DirectoryFeed" && error.Message.Contains("groups", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task An_id_token_is_built_and_signed_by_the_broker_with_a_fixed_header()
     {

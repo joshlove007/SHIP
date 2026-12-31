@@ -142,6 +142,7 @@ public sealed record AdminCapabilities(
     bool DirectoryObjects = true,
     bool OutsideAllowedNetworks = false,
     bool ObjectsLimited = false,
+    bool MicrosoftSignInTimeMissing = false,
     bool FreshSignInNotAsked = false,
     DateTimeOffset? StrictRecentSignInUntil = null);
 

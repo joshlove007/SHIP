@@ -8,6 +8,7 @@
 @inject ClientAddress Address
 @inject AdminShell Shell
 @inject HelpdeskClient Helpdesk
+@inject ShipModeStore Modes
 
 @switch (_state)
 {
@@ -115,8 +116,8 @@
     private static readonly string[] NeedFullObjectsEndings = ["/delegate", "/copy"];
 
     private IReadOnlyList<AdminSection> VisibleSections =>
-        ObjectsOffered ? AdminShell.Sections
-        : AdminShell.Sections.Where(section => (ObjectsLimited ? AdminShell.OfferedWithLimitedObjects : AdminShell.OfferedWithoutObjects).Contains(section.Href)).ToList();
+        ObjectsOffered ? AdminShell.SectionsFor(Modes.Current.Mode)
+        : AdminShell.SectionsFor(Modes.Current.Mode).Where(section => (ObjectsLimited ? AdminShell.OfferedWithLimitedObjects : AdminShell.OfferedWithoutObjects).Contains(section.Href)).ToList();
 
     private bool NeedsObjects
     {
@@ -218,7 +219,18 @@
         StateHasChanged();
     });
 
-    protected override void OnInitialized() => Address.Reconnected += OnReconnected;
+    protected override void OnInitialized()
+    {
+        Address.Reconnected += OnReconnected;
+        Modes.Changed += OnModeChanged;
+    }
 
-    public void Dispose() => Address.Reconnected -= OnReconnected;
+    // Switched in Settings from another tab: the menu changes shape with it.
+    private void OnModeChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Address.Reconnected -= OnReconnected;
+        Modes.Changed -= OnModeChanged;
+    }
 }
