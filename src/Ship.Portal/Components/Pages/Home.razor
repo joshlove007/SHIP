@@ -143,7 +143,7 @@
     private static readonly Feature Settings = new("Settings", "Choose who may do what in SHIP, set up mail, and change how the site looks.", Icons.Material.Outlined.Settings, "/settings");
     private static readonly Feature FamilyTile = new("My family", "See when your kids last signed in, set their password, pause their account or give them more time.", Icons.Material.Outlined.FamilyRestroom, "/family");
     private static readonly Feature HelpdeskTile = new("Helpdesk", "Help someone who called: check it's them, then reset their password or unlock their account.", Icons.Material.Outlined.SupportAgent, "/helpdesk");
-    private static readonly Feature DirectoryAdmin = new("Directory admin", "Find users, reset passwords, unlock and disable accounts, right in the browser.", Icons.Material.Outlined.AdminPanelSettings, "/admin/users");
+    private static readonly Feature DirectoryAdmin = new("Directory admin", "Find users, reset passwords, unlock and disable accounts, right in the browser.", Icons.Material.Outlined.AdminPanelSettings, "/admin");
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;

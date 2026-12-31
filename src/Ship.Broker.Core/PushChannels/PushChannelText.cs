@@ -39,7 +39,7 @@ public static class PushChannelText
         var current = read.Destination is { } destination
             ? new PushDestinationInfo(destination.Kind.ToString(), Name(destination.Kind), PushDestinationRules.Shown(destination.Kind, destination.Address), destination.ConfirmedAt)
             : null;
-        var recentUntil = session.Ticket.RecentSignInUntil(policy.SaveMaxSignInAge);
+        var recentUntil = session.Ticket.RecentSignInUntil(ConfirmGroup.AccountSecurity, policy.SaveMaxSignInAge);
         return new PushChannelStatus(channels.Count > 0, channels, current, read.Unreadable, recentUntil > now ? recentUntil : null);
     }
 

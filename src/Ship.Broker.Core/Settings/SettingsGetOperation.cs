@@ -26,7 +26,7 @@ public sealed partial class SettingsGetOperation(AdminGate gate, SettingsService
         // Sections that decide who SHIP trusts always need a fresh sign-in, so their editors unlock by the strict time; the others
         // by the one the policy asks for.
         var until = SettingsService.AlwaysAsksFreshSignIn(input.Section)
-            ? gate.StrictRecentSignInUntil(admin.Ticket)
+            ? gate.RecentSignInUntil(admin.Ticket, ConfirmGroups.ForSection(input.Section))
             : gate.RecentSignInUntil(admin.Ticket);
         if (settings.Describe(input.Section, until) is not { } overview)
         {

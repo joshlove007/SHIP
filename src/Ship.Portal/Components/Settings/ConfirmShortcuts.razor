@@ -1,0 +1,29 @@
+@using System.Text.Json.Nodes
+@* The "Confirm it's you" shortcuts above the Directory admin settings: each saves in one go, after the usual list of changes. *@
+
+<div class="mb-4">
+    @if (Values[ConfirmPresets.Switch]?.GetValue<bool>() == false && ConfirmPresets.AskingEveryTime(Values) is > 0 and var asking)
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-2">
+            Confirm it's you is off, but @(asking == 1 ? "1 group still asks" : $"{asking} groups still ask") every time.
+        </MudAlert>
+    }
+
+    <MudButton Variant="Variant.Outlined" Color="Color.Warning" Class="mr-2" Disabled="Disabled" OnClick="() => OnApply.InvokeAsync(ConfirmPresets.TurnOffEverything)">
+        Turn off for everything
+    </MudButton>
+    <MudButton Variant="Variant.Text" Color="Color.Primary" Disabled="Disabled" OnClick="() => OnApply.InvokeAsync(ConfirmPresets.Recommended)">
+        Back to recommended
+    </MudButton>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public JsonObject Values { get; set; } = default!;
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    [Parameter, EditorRequired]
+    public EventCallback<Action<JsonObject>> OnApply { get; set; }
+}

@@ -41,7 +41,7 @@ public sealed partial class AuthenticatorGate(
     public DateTimeOffset? RecentSignInUntil(SessionTicket ticket)
     {
         ArgumentNullException.ThrowIfNull(ticket);
-        return ticket.SignedInAt + authenticators.Policy.SaveMaxSignInAge;
+        return ticket.RecentSignInUntil(ConfirmGroup.AccountSecurity, authenticators.Policy.SaveMaxSignInAge);
     }
 
     public async Task<AuthenticatorStatus> StatusAsync(ResolvedSession session, CancellationToken cancellationToken)

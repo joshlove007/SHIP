@@ -1,10 +1,12 @@
+using Microsoft.Extensions.Options;
+using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Sessions;
 
 /// <summary>Turns a session ticket from the portal into the signed-in account, or null.</summary>
-public sealed class SessionResolver(SessionTicketService tickets, IAccountDirectory directory)
+public sealed class SessionResolver(SessionTicketService tickets, IAccountDirectory directory, IOptionsMonitor<AdminPolicy> admin)
 {
     public const string InvalidSessionMessage = "Your session has ended. Sign in again.";
 
@@ -27,7 +29,8 @@ public sealed class SessionResolver(SessionTicketService tickets, IAccountDirect
         }
 
         AuditScope.SetActor(account);
-        return new ResolvedSession(account, ticket);
+        // Read per request, so a change applies to sessions already signed in.
+        return new ResolvedSession(account, ticket with { Confirm = admin.CurrentOrNull() });
     }
 
     public static BrokerResponse InvalidSession(BrokerRequest request)

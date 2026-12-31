@@ -2,6 +2,8 @@ using System.ComponentModel.DataAnnotations;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
 
+using Ship.Broker.Core.Sessions;
+
 namespace Ship.Broker.Core.Family;
 
 /// <summary>Which attribute links a kid's account to their parents.</summary>
@@ -51,7 +53,7 @@ public enum FamilyUsernameScheme
 /// </code>
 /// </example>
 [SettingsSection("Family accounts", Description = "Kids' accounts: where they live, who their parents are, what parents may do from My family, and the schedules that decide when kids can sign in.", Order = 22)]
-public sealed class FamilyPolicy : IValidatableObject
+public sealed class FamilyPolicy : IValidatableObject, IEveryTimeAge
 {
     public const string SectionName = "Family";
 
@@ -77,6 +79,8 @@ public sealed class FamilyPolicy : IValidatableObject
     [Display(Name = "Recent sign-in for passwords", Description = "A parent setting a kid's password must have signed in at most this long ago (1 minute to 8 hours).", GroupName = "Parents", Order = 50)]
     [Range(typeof(TimeSpan), "00:01:00", "08:00:00", ErrorMessage = "Choose between 1 minute and 8 hours.")]
     public TimeSpan MaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
+
+    TimeSpan IEveryTimeAge.EveryTimeAge { get => MaxSignInAge; set => MaxSignInAge = value; }
 
     /// <summary>The longest extension granted at once. Default: 3 hours.</summary>
     [Display(Name = "Longest extension", Description = "\"30 more minutes\" or \"until 22:00 tonight\": the most a parent may add at once (15 minutes to 12 hours). It's taken back automatically when it ends.", GroupName = "Parents", Order = 60)]

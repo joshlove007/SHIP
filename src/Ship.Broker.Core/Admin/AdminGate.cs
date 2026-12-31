@@ -133,45 +133,42 @@ public sealed partial class AdminGate(
         return null;
     }
 
-    // Every "recent sign-in" rule goes through here, so Admin:RequireFreshSignIn is the one switch. Off, a session that
-    // passed the gate (valid ticket, the right role) is proof enough. The few actions that always ask use the Strict ones.
+    // Every "recent sign-in" rule ends in SessionTicket.RecentSignInUntil, which follows the "Confirm it's you" switch and the
+    // group's own choice (Admin section).
 
-    /// <summary>Until when the session counts as a recent sign-in; the end of the session when fresh sign-ins aren't asked for; null when it never does (an Entra sign-in without auth_time).</summary>
-    public DateTimeOffset? RecentSignInUntil(SessionTicket ticket) => RecentSignInUntil(ticket, Policy.ProtectedActionMaxSignInAge);
-
-    /// <summary>The same, for an action with its own limit.</summary>
-    public DateTimeOffset? RecentSignInUntil(SessionTicket ticket, TimeSpan maxAge)
+    /// <summary>Until when the session may make the group's changes without confirming; null when it never does.</summary>
+    public DateTimeOffset? RecentSignInUntil(SessionTicket ticket, ConfirmGroup group = ConfirmGroup.Accounts)
     {
         ArgumentNullException.ThrowIfNull(ticket);
-        return Policy.RequireFreshSignIn ? ticket.RecentSignInUntil(maxAge) : ticket.ExpiresAt;
+        return ticket.RecentSignInUntil(group, Policy.ProtectedActionMaxSignInAge);
     }
 
-    /// <summary>Whether the session counts as a recent sign-in for an action with its own limit (always, when fresh sign-ins aren't asked for).</summary>
-    public bool IsRecentSignIn(SessionTicket ticket, TimeSpan maxAge)
+    public bool IsRecentSignIn(SessionTicket ticket, ConfirmGroup group, TimeSpan maxAge)
     {
         ArgumentNullException.ThrowIfNull(ticket);
-        return !Policy.RequireFreshSignIn || ticket.IsRecentSignIn(maxAge, timeProvider.GetUtcNow());
+        return ticket.IsRecentSignIn(group, maxAge, timeProvider.GetUtcNow());
     }
 
-    public bool HasRecentSignIn(AdminSession admin)
+    public bool HasRecentSignIn(AdminSession admin, ConfirmGroup group = ConfirmGroup.Accounts)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        return IsRecentSignIn(admin.Ticket, Policy.ProtectedActionMaxSignInAge);
+        return IsRecentSignIn(admin.Ticket, group, Policy.ProtectedActionMaxSignInAge);
     }
 
     /// <summary>
-    /// The same check, whatever <see cref="AdminPolicy.RequireFreshSignIn"/> says, for the tier-0 actions that always ask: changes
-    /// to protected accounts and groups (adminCount=1) to the admin's own account and to accounts in the admin group
-    /// (except signing out everywhere, which never asks for the admin's own and doesn't count group membership), adding anyone to the admin group or a group inside it (also by making a group inside it a
-    /// security group), every Recycle Bin restore, app accounts ("Connect an app" and changes to them), changes to who SHIP trusts (the Directory
-    /// admin, Sign in with Microsoft, Dock, OidcClients, DirectLdap and AuditForwarding settings), the settings that could be used to
-    /// take over an account (Mail, MailTemplates, Notifications, PushChannels, Recovery, SecurityQuestions, Authenticator,
-    /// Helpdesk, Family, Registration and Profile; see SettingsService.AlwaysAsksFreshSignIn); the portal's directory connection, broker pairing and portal pairing), showing LAPS passwords and BitLocker keys (AdminSecretGate), OIDC client secrets and signing keys, and claiming the admin group at setup.
+    /// The same, for the sensitive groups: changes to protected accounts and groups (adminCount=1), to the admin's own account and
+    /// to accounts in the admin group, adding anyone to the admin group or a group inside it, Recycle Bin restores, app accounts,
+    /// delegation and invite links. They ask every time unless the admin chose otherwise.
     /// </summary>
-    public bool HasStrictRecentSignIn(AdminSession admin)
+    public bool HasStrictRecentSignIn(AdminSession admin, ConfirmGroup group = ConfirmGroup.ProtectedAccounts) => HasRecentSignIn(admin, group);
+
+    /// <summary>
+    /// Whether the admin really proved who they are just now, whatever the choices say: only for making them weaker.
+    /// </summary>
+    public bool HasProofNow(AdminSession admin)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        return admin.Ticket.IsRecentSignIn(Policy.ProtectedActionMaxSignInAge, timeProvider.GetUtcNow());
+        return admin.Ticket.ProvedWithin(Policy.ProtectedActionMaxSignInAge, timeProvider.GetUtcNow());
     }
 
     /// <summary>
@@ -206,12 +203,8 @@ public sealed partial class AdminGate(
         }
     }
 
-    /// <summary>Until when the session counts as a recent sign-in for the tier-0 actions (see <see cref="HasStrictRecentSignIn"/>).</summary>
-    public DateTimeOffset? StrictRecentSignInUntil(SessionTicket ticket)
-    {
-        ArgumentNullException.ThrowIfNull(ticket);
-        return ticket.RecentSignInUntil(Policy.ProtectedActionMaxSignInAge);
-    }
+    public DateTimeOffset? StrictRecentSignInUntil(SessionTicket ticket, ConfirmGroup group = ConfirmGroup.ProtectedAccounts) =>
+        RecentSignInUntil(ticket, group);
 
     [LoggerMessage(EventId = 7003, Level = LogLevel.Warning, Message = "Directory admin console refused {Account} ({Operation}): {Reason}.")]
     private static partial void LogConsoleRefused(ILogger logger, string account, string operation, string reason);
