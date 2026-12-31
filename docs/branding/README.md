@@ -34,7 +34,7 @@ These line up with the portal's MudBlazor theme (primary blue, teal accent, navy
 
 ## Design tokens
 
-The colors, corners, shadows and type the portal uses are in [tokens.md](tokens.md), shared with HomePort so the two
+The colors, corners, shadows and type the portal uses are in [tokens.md](tokens.md), shared with HomePort and Rigging so they
 apps look like siblings. It's a copy of HomePort's file; change both together (the file says how). The portal's values
 live in `src/Ship.Portal/Components/Layout/ShipTheme.cs` and `src/Ship.Portal/wwwroot/app.css`. The font is Inter
 Variable, self-hosted in `src/Ship.Portal/wwwroot/fonts` with its license (SIL Open Font License 1.1).
