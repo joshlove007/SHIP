@@ -42,7 +42,7 @@ public class HelpTextTests
 
     [Theory]
     [InlineData("Keep the on-premises SID")]
-    [InlineData("On: password resets, creating users")]
+    [InlineData("On: asks again once")]
     [InlineData("Sign-in, password changes and the other pages that take a password")]
     [InlineData("Report only writes a report")]
     [InlineData("Enforced only in SHIP:")]

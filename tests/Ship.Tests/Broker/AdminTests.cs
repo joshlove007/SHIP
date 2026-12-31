@@ -19,7 +19,7 @@ public class AdminTests
     private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly FakeDirectory _directory = new();
     private readonly FakeLogCollector _logs = new();
-    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup, ["SecurityQuestions:Enabled"] = "true" };
+    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup, ["Admin:ConfirmAccountChanges"] = "EveryTime", ["Admin:ConfirmPasswordResets"] = "EveryTime", ["SecurityQuestions:Enabled"] = "true" };
     private IBrokerRequestHandler? _broker;
 
     private readonly FakeAuthenticatorFiles _authenticators = new();
@@ -241,7 +241,9 @@ public class AdminTests
     [Fact]
     public async Task With_fresh_sign_ins_off_an_old_session_is_enough_except_for_protected_accounts()
     {
-        _policy["Admin:RequireFreshSignIn"] = "false";
+        _policy["Admin:ConfirmItsYou"] = "false";
+        _policy.Remove("Admin:ConfirmAccountChanges");
+        _policy.Remove("Admin:ConfirmPasswordResets");
         var session = await SignInAsync();
         _time.Advance(TimeSpan.FromHours(2));
 
@@ -258,7 +260,9 @@ public class AdminTests
     [Fact]
     public async Task With_fresh_sign_ins_off_changes_to_the_admins_own_account_still_need_one()
     {
-        _policy["Admin:RequireFreshSignIn"] = "false";
+        _policy["Admin:ConfirmItsYou"] = "false";
+        _policy.Remove("Admin:ConfirmAccountChanges");
+        _policy.Remove("Admin:ConfirmPasswordResets");
         var session = await SignInAsync();
         _time.Advance(TimeSpan.FromHours(2));
 
@@ -279,7 +283,7 @@ public class AdminTests
     [InlineData(true, true)]
     public async Task Adding_anyone_to_the_admin_group_or_a_group_inside_it_always_needs_a_fresh_sign_in(bool asksForFreshSignIns, bool nested)
     {
-        _policy["Admin:RequireFreshSignIn"] = asksForFreshSignIns ? "true" : "false";
+        _policy["Admin:ConfirmItsYou"] = asksForFreshSignIns ? "true" : "false";
         var staff = _directory.Object(FakeDirectory.StaffGroupId);
         staff.Values["member"].Remove(_directory.Object(FakeDirectory.Ann.Summary.Id).DistinguishedName);
         if (nested)
@@ -314,7 +318,7 @@ public class AdminTests
     [InlineData(false, false)]
     public async Task Making_a_group_inside_the_admin_group_a_security_group_always_needs_a_fresh_sign_in(bool asksForFreshSignIns, bool inside)
     {
-        _policy["Admin:RequireFreshSignIn"] = asksForFreshSignIns ? "true" : "false";
+        _policy["Admin:ConfirmItsYou"] = asksForFreshSignIns ? "true" : "false";
         var list = _directory.Object(FakeDirectory.AllStaffListId);
         if (inside)
         {
@@ -350,7 +354,7 @@ public class AdminTests
     [InlineData(false, "unreadable")]
     public async Task Changing_another_SHIP_admins_account_always_needs_a_fresh_sign_in(bool asksForFreshSignIns, string how)
     {
-        _policy["Admin:RequireFreshSignIn"] = asksForFreshSignIns ? "true" : "false";
+        _policy["Admin:ConfirmItsYou"] = asksForFreshSignIns ? "true" : "false";
         var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
         if (how == "direct")
         {
@@ -396,7 +400,7 @@ public class AdminTests
     [InlineData(true, true)]
     public async Task Signing_yourself_out_everywhere_never_needs_a_fresh_sign_in(bool asksForFreshSignIns, bool protectedAccount)
     {
-        _policy["Admin:RequireFreshSignIn"] = asksForFreshSignIns ? "true" : "false";
+        _policy["Admin:ConfirmItsYou"] = asksForFreshSignIns ? "true" : "false";
         if (protectedAccount)
         {
             _directory.UpdateAdminUser(FakeDirectory.JordanAsTarget.Summary.Id, user => user with { Summary = user.Summary with { IsProtected = true } });

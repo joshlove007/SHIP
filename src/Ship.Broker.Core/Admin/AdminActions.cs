@@ -85,7 +85,8 @@ public sealed partial class AdminActions(
             // Signing yourself out everywhere is how a compromised account is secured, so it never waits for a sign-in.
             var never = self && request.Operation == AdminOperations.SignOutSessions;
             var always = current.Summary.IsProtected || self || adminAccount;
-            if (!never && (always ? !gate.HasStrictRecentSignIn(admin) : alwaysNeedsRecentSignIn && !gate.HasRecentSignIn(admin)))
+            if (!never && (always ? !gate.HasStrictRecentSignIn(admin) : alwaysNeedsRecentSignIn && !gate.HasRecentSignIn(admin,
+                    request.Operation == AdminOperations.ResetPassword ? ConfirmGroup.PasswordResets : ConfirmGroup.Accounts)))
             {
                 return Refuse(AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.",
                     admin.Ticket.SignedInAt is { } signedIn

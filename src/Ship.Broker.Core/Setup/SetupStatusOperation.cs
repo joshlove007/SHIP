@@ -25,7 +25,7 @@ public sealed class SetupStatusOperation(SessionResolver sessions, SetupAccess a
             return SessionResolver.InvalidSession(request);
         }
 
-        var recentUntil = access.AdminPolicy is { } policy ? resolved.Ticket.RecentSignInUntil(policy.ProtectedActionMaxSignInAge) : null;
+        var recentUntil = access.AdminPolicy is { } policy ? resolved.Ticket.SignedInAt + policy.ProtectedActionMaxSignInAge : null;
         var state = access.Settings.AdminGroupState(out var problem);
         if (state == AdminGroupInPolicy.Written)
         {

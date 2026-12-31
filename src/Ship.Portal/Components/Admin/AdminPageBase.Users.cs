@@ -73,7 +73,9 @@ public abstract partial class AdminPageBase
     /// </summary>
     private protected async Task<ResetPasswordDialog.Outcome?> ShowResetPasswordAsync(AdminUserDetails user, PasswordPolicy? policy = null)
     {
-        if (await RefuseInFrameAsync(passwordForOthers: true) || !await EnsureRecentSignInAsync(required: true))
+        if (await RefuseInFrameAsync(passwordForOthers: true) ||
+            !await EnsureRecentSignInAsync(Capabilities is { ByGroup: true } ? Capabilities.PasswordResetSignInUntil : Capabilities?.RecentSignInUntil) ||
+            !await ConfirmStepUpAsync(await GetUserAsync()))
         {
             return null;
         }

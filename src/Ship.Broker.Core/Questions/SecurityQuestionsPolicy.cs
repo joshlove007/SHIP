@@ -1,6 +1,8 @@
 using System.ComponentModel.DataAnnotations;
 using Ship.Broker.Core.Settings;
 
+using Ship.Broker.Core.Sessions;
+
 namespace Ship.Broker.Core.Questions;
 
 /// <summary>
@@ -22,7 +24,7 @@ namespace Ship.Broker.Core.Questions;
 /// </code>
 /// </example>
 [SettingsSection("Security questions", Description = "Questions users answer in My profile, which password recovery can ask.", Order = 41)]
-public sealed class SecurityQuestionsPolicy : IValidatableObject
+public sealed class SecurityQuestionsPolicy : IValidatableObject, IEveryTimeAge
 {
     public const string SectionName = "SecurityQuestions";
 
@@ -43,6 +45,8 @@ public sealed class SecurityQuestionsPolicy : IValidatableObject
     [Display(Name = "Recent sign-in needed to save answers", GroupName = "General", Order = 3)]
     [Range(typeof(TimeSpan), "00:01:00", "1.00:00:00")]
     public TimeSpan SaveMaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
+
+    TimeSpan IEveryTimeAge.EveryTimeAge { get => SaveMaxSignInAge; set => SaveMaxSignInAge = value; }
 
     /// <summary>The questions users choose from. A list here replaces the default list. Default: eight common questions.</summary>
     [Display(Name = "Questions", Description = "The questions users choose from.", GroupName = "Questions", Order = 10)]
