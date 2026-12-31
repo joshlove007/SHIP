@@ -10,11 +10,16 @@
    button above the page. When the admin is browsing by location, the OU tree comes with it (beside the menu when there's
    room, under it otherwise). *@
 
+@if (TreeOnly && !ShowTree)
+{
+    return;
+}
+
 <div class="ship-admin-menubar">
     <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Menu" OnClick="Open" id="@OpenerId"
                aria-controls="ship-admin-side" aria-expanded="@(_open ? "true" : "false")" Class="ship-admin-menubar-button">
-        Admin menu
-        @if (CurrentLabel is { } here)
+        @(TreeOnly ? "Browse by location" : "Admin menu")
+        @if (!TreeOnly && CurrentLabel is { } here)
         {
             <span class="ship-admin-menubar-here">@here</span>
         }
@@ -35,53 +40,56 @@
             </span>
             <MudIconButton Class="ship-admin-side-close" Icon="@Icons.Material.Outlined.Close" aria-label="Close the admin menu" OnClick="Close" />
         </div>
-        <nav class="ship-admin-nav" aria-label="Directory admin sections">
-            @foreach (var group in Sections.GroupBy(section => section.Group))
-            {
-                @if (group.Key == AdminShell.AdvancedGroup)
+        @if (!TreeOnly)
+        {
+            <nav class="ship-admin-nav" aria-label="Directory admin sections">
+                @foreach (var group in Sections.GroupBy(section => section.Group))
                 {
-                    @* Home mode's tucked-away tools: closed until the admin opens them, or is working in one. *@
-                    <details class="ship-admin-nav-advanced" open="@(group.Any(section => section.Href == Shell.Section))">
-                        <summary class="ship-admin-nav-group">@group.Key</summary>
-                        @foreach (var section in group)
-                        {
-                            @NavLink(section)
-                        }
-                    </details>
-                    continue;
-                }
+                    @if (group.Key == AdminShell.AdvancedGroup)
+                    {
+                        @* Home mode's tucked-away tools: closed until the admin opens them, or is working in one. *@
+                        <details class="ship-admin-nav-advanced" open="@(group.Any(section => section.Href == Shell.Section))">
+                            <summary class="ship-admin-nav-group">@group.Key</summary>
+                            @foreach (var section in group)
+                            {
+                                @NavLink(section)
+                            }
+                        </details>
+                        continue;
+                    }
 
-                @if (Sections.Select(section => section.Group).Distinct().Count() > 1)
-                {
-                    <div class="ship-admin-nav-group" aria-hidden="true">@group.Key</div>
+                    @if (Sections.Select(section => section.Group).Distinct().Count() > 1)
+                    {
+                        <div class="ship-admin-nav-group" aria-hidden="true">@group.Key</div>
+                    }
+                    @foreach (var section in group)
+                    {
+                        @NavLink(section)
+                    }
                 }
-                @foreach (var section in group)
+                @if (_pins.Count > 0)
                 {
-                    @NavLink(section)
+                    @* The admin's pins (C35), in the order pinned. Each can be unpinned here too, since a pin whose object or saved
+                       query is gone has no page with a pin button left. *@
+                    <div class="ship-admin-nav-group" aria-hidden="true">Pinned</div>
+                    @foreach (var pin in _pins)
+                    {
+                        <div class="ship-admin-nav-pin-row" @key="pin">
+                            <a href="@pin.Href" class="ship-admin-nav-link ship-admin-nav-pin" title="@(pin.Detail is null ? pin.Label : $"{pin.Label} ({pin.Detail})")">
+                                <MudIcon Icon="@pin.Icon" Size="Size.Small" aria-hidden="true" /> <span class="ship-admin-nav-text">@pin.Label</span>
+                            </a>
+                            <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small" Class="ship-admin-nav-unpin"
+                                           aria-label="@($"Unpin {pin.Label}")" title="Unpin" OnClick="() => Unpin(pin)" />
+                        </div>
+                    }
                 }
-            }
-            @if (_pins.Count > 0)
-            {
-                @* The admin's pins (C35), in the order pinned. Each can be unpinned here too, since a pin whose object or saved
-                   query is gone has no page with a pin button left. *@
-                <div class="ship-admin-nav-group" aria-hidden="true">Pinned</div>
-                @foreach (var pin in _pins)
+                @if (More is not null)
                 {
-                    <div class="ship-admin-nav-pin-row" @key="pin">
-                        <a href="@pin.Href" class="ship-admin-nav-link ship-admin-nav-pin" title="@(pin.Detail is null ? pin.Label : $"{pin.Label} ({pin.Detail})")">
-                            <MudIcon Icon="@pin.Icon" Size="Size.Small" aria-hidden="true" /> <span class="ship-admin-nav-text">@pin.Label</span>
-                        </a>
-                        <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small" Class="ship-admin-nav-unpin"
-                                       aria-label="@($"Unpin {pin.Label}")" title="Unpin" OnClick="() => Unpin(pin)" />
-                    </div>
+                    <div class="ship-admin-nav-group" aria-hidden="true">More</div>
+                    @More
                 }
-            }
-            @if (More is not null)
-            {
-                <div class="ship-admin-nav-group" aria-hidden="true">More</div>
-                @More
-            }
-        </nav>
+            </nav>
+        }
     </div>
     @if (ShowTree)
     {
@@ -109,6 +117,10 @@
     [Parameter]
     public RenderFragment? More { get; set; }
 
+    /// <summary>The sidebar layout lists the sections: only the location tree is left, and nothing while it's not shown.</summary>
+    [Parameter]
+    public bool TreeOnly { get; set; }
+
     private const string OpenerId = "ship-admin-menu-open";
 
     private bool _open;
@@ -125,7 +137,7 @@
 
     private bool ShowTree => ObjectsOffered && Shell.Browsing;
 
-    private string SideClass => $"ship-admin-side{(ShowTree ? " browsing" : null)}{(_open ? " open" : null)}";
+    private string SideClass => $"ship-admin-side{(ShowTree ? " browsing" : null)}{(TreeOnly ? " tree-only" : null)}{(_open ? " open" : null)}";
 
     private string? CurrentLabel => Sections.FirstOrDefault(section => section.Href == Shell.Section) is { } section ? section.Label : null;
 

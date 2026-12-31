@@ -22,6 +22,18 @@ public static class RecoveryOperations
     public const string Unlock = "recovery.unlock";
 
     /// <summary>
+    /// <see cref="SessionRequest"/> → <see cref="RecoverySetupStatus"/>: whether the signed-in user still has to set up, or
+    /// check, the ways their recovery profile needs.
+    /// </summary>
+    public const string SetupStatus = "recovery.setup.status";
+
+    /// <summary><see cref="SessionRequest"/> → <see cref="RecoverySetupStatus"/>: "not now", at most as often as the profile allows.</summary>
+    public const string SetupSkip = "recovery.setup.skip";
+
+    /// <summary><see cref="SessionRequest"/> → <see cref="RecoverySetupStatus"/>: "these are still mine" for the yearly check.</summary>
+    public const string SetupConfirm = "recovery.setup.confirm";
+
+    /// <summary>
     /// <see cref="RecoveryQuestionsRequest"/> → <see cref="RecoveryQuestionsResult"/>: the security questions to answer
     /// before any other proof. Always questions, whatever the account, so it can't be used to find accounts.
     /// </summary>
@@ -203,3 +215,30 @@ public sealed record RecoveryUsernameRequest(string Email)
 
 /// <summary>The same for every address, so it can't be used to find out which addresses belong to accounts.</summary>
 public sealed record RecoveryUsernameResult(string Message);
+
+/// <summary>The names of <see cref="RecoverySetupWay.Method"/>.</summary>
+public static class RecoverySetupMethods
+{
+    public const string Email = "email";
+    public const string Push = "push";
+    public const string Questions = "questions";
+    public const string Authenticator = "authenticator";
+}
+
+/// <summary>One way the person's recovery profile accepts, and whether they have it set up.</summary>
+public sealed record RecoverySetupWay(string Method, bool Required, bool Ready);
+
+/// <param name="Applies">The person's recovery profile asks for set-up at sign-in, and they can do it.</param>
+/// <param name="Complete">What they have set up meets the profile.</param>
+/// <param name="ConfirmDue">A year has passed since they set it up or last said it's still right.</param>
+/// <param name="SkipsLeft">How often "not now" still works.</param>
+/// <param name="Skipped">This session already said "not now".</param>
+/// <param name="OptionalNeeded">How many of the ways that aren't required are needed.</param>
+public sealed record RecoverySetupStatus(
+    bool Applies, bool Complete, bool ConfirmDue, int SkipsLeft, bool Skipped, int OptionalNeeded, IReadOnlyList<RecoverySetupWay> Ways)
+{
+    public static RecoverySetupStatus NotAsked { get; } = new(false, true, false, 0, false, 0, []);
+
+    /// <summary>Whether the sign-in should stop at the set-up page.</summary>
+    public bool Due => Applies && (!Complete || ConfirmDue) && !Skipped;
+}

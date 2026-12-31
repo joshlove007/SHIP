@@ -1,4 +1,5 @@
 @inherits LayoutComponentBase
+@using Ship.Portal.Components.Sidebar
 @implements IDisposable
 @inject BrandingStore Branding
 @inject NavigationManager Navigation
@@ -25,6 +26,7 @@
 <MudDialogProvider />
 <MudSnackbarProvider />
 <SessionWatch />
+<RecoverySetupGuard />
 
 @* The page's own address with #main: a bare #main would resolve against <base href="/"> and leave the page. *@
 <a href="@MainHref" class="ship-skip" data-ship-modal-outside>Skip to main content</a>
@@ -37,6 +39,10 @@
     else
     {
         <MudAppBar Elevation="0">
+            @if (Sidebar)
+            {
+                <AuthorizeView Context="signedIn"><OwSidebarToggle /></AuthorizeView>
+            }
             @if (ShownOnce)
             {
                 @* Nothing to click away with: what this page shows can't be seen again. *@
@@ -51,13 +57,16 @@
             {
             <AuthorizeView>
                 <Authorized>
-                    <CommandPalette />
+                    <CommandPalette Box="Sidebar" />
                     <span class="ship-appbar-wide">@HomePortalButton</span>
                     @* From 600 px: the home portal, the links, the name, Sign out and the theme side by side. On phones: one account menu. *@
-                    <nav class="ship-appnav ship-appbar-wide" aria-label="Main">
-                        <PeopleNavButton Path="@NavPath" />
-                        <HelpdeskNavButton Path="@NavPath" />
-                        <AdminNavButton Path="@NavPath" />
+                    <nav class="ship-appnav ship-appbar-wide" aria-label="@(Sidebar ? "Your account" : "Main")">
+                        @if (!Sidebar)
+                        {
+                            <PeopleNavButton Path="@NavPath" />
+                            <HelpdeskNavButton Path="@NavPath" />
+                            <AdminNavButton Path="@NavPath" />
+                        }
                         <MudButton Href="/me" Color="Color.Inherit" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AccountCircle"
                                    Class="ship-user-button" aria-current="@(AppNav.IsCurrent(NavPath, "me") ? "page" : null)">
                             <span class="ship-user-name">@ShipClaims.DisplayNameOf(context.User)</span>
@@ -91,6 +100,10 @@
         </MudAppBar>
     }
     <MudMainContent>
+        @if (Sidebar)
+        {
+            <AuthorizeView Context="signedIn"><ShipSidebar /></AuthorizeView>
+        }
         <main id="main" tabindex="-1" data-ship-surface-content>
             <MudContainer MaxWidth="MaxWidth.Large" Class="py-8 ship-main-container">
                 @if (Framed)
@@ -178,6 +191,13 @@
     private EmbedStart? Embed { get; set; }
 
     private bool Framed => Embed?.Framed == true;
+
+    [CascadingParameter]
+    private LayoutStart? LayoutChoice { get; set; }
+
+    // The person's own choice; never in a home portal's frame, nor on the pages that have their own way in.
+    private bool Sidebar => LayoutChoice?.Sidebar == true && !Framed && !ShownOnce &&
+                            (!OnAuthPage || AppNav.IsCurrent(BarePath, "password"));
 
     internal enum FramedPage
     {

@@ -32,6 +32,11 @@ internal static class RecoveryServices
         services.AddSingleton<IBrokerOperation, RecoveryUsernameOperation>();
         services.AddSingleton<ISettingsAction, RecoveryProfileCheckAction>();
         services.AddSingleton<ISettingsCheck, RecoveryProfileGroupCheck>();
+        services.AddSingleton<RecoverySetupList>();
+        services.AddSingleton<RecoverySetup>();
+        services.AddSingleton<IBrokerOperation, RecoverySetupStatusOperation>();
+        services.AddSingleton<IBrokerOperation, RecoverySetupSkipOperation>();
+        services.AddSingleton<IBrokerOperation, RecoverySetupConfirmOperation>();
         return services;
     }
 }

@@ -941,6 +941,19 @@ span.ship-appbar-wide {
   text-decoration: none;
 }
 
+.ship-auth-secondary {
+  width: 100%;
+  min-height: 44px;
+  margin-top: .5rem;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--mud-palette-text-secondary);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* The password field with its Show button inside its right edge. */
 .ship-auth-password {
   display: grid;
@@ -5499,6 +5512,75 @@ html[data-ship-other-person] .ship-surface > :not(.ship-other-person) {
   padding: .15rem 0;
   color: var(--mud-palette-primary);
   cursor: pointer;
+}
+
+/* The sidebar layout: the console keeps only its location tree beside the page. */
+.ship-admin-shell.tree-only {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 961px) {
+  .ship-admin-shell.tree-only:has(> .ship-admin-side) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .ship-admin-side.browsing.tree-only {
+    display: flex;
+    width: 260px;
+  }
+}
+
+.ship-layout-form {
+  max-width: 20rem;
+}
+
+/* The sidebar layout's search box in the top bar; on phones it's just the icon. */
+.ship-search-box {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  min-width: 13rem;
+  height: 36px;
+  margin-right: .5rem;
+  padding: 0 .6rem;
+  border: 1px solid color-mix(in srgb, var(--mud-palette-appbar-text) 40%, transparent);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: .875rem;
+  cursor: pointer;
+}
+
+.ship-search-box kbd {
+  margin-left: auto;
+  padding: 0 .35rem;
+  border: 1px solid color-mix(in srgb, var(--mud-palette-appbar-text) 30%, transparent);
+  border-radius: 4px;
+  font: inherit;
+  font-size: .7rem;
+}
+
+@media (max-width: 960px) {
+  .ship-search-box {
+    justify-content: center;
+    min-width: 44px;
+    height: 44px;
+    margin-right: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .ship-search-box :is(span, kbd) {
+    display: none;
+  }
+}
+
+/* Beside the page the tree needs no console heading (the drawer keeps it, with its Close button). */
+@media (min-width: 961px) {
+  .ship-admin-side.tree-only > .ship-admin-rail {
+    display: none;
+  }
 }
 
 /* Toasts sit under the app bar, not over the account menu. */
