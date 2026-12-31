@@ -50,7 +50,7 @@ public sealed partial class AuthenticatorGate(
         var policy = authenticators.Policy;
         if (!policy.Enabled)
         {
-            return new AuthenticatorStatus(false, false, null, 0, false, null, false, false, null);
+            return new AuthenticatorStatus(false, false, null, 0, false, null, false, false, null) { ConfirmHere = session.Ticket.Method != EntraSignIn.Method };
         }
 
         var stored = await authenticators.ReadWithoutSecretAsync(session.Account, cancellationToken);
@@ -66,7 +66,10 @@ public sealed partial class AuthenticatorGate(
             required && policy.Deadline is { } deadline && deadline > now ? deadline : null,
             policy.SignIn != AuthenticatorSignIn.Off,
             stored.Unreadable,
-            until > now ? until : null);
+            until > now ? until : null)
+        {
+            ConfirmHere = session.Ticket.Method != EntraSignIn.Method,
+        };
     }
 
     public void Refused(string change, DirectoryAccount account, string reason)

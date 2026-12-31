@@ -43,6 +43,9 @@ public abstract partial class AdminPageBase : ComponentBase
     private Embedding.FramedStepUp StepUp { get; set; } = default!;
 
     [Inject]
+    private Embedding.InlineConfirm Inline { get; set; } = default!;
+
+    [Inject]
     private Embedding.FramedAuditor FramedAudit { get; set; } = default!;
 
     /// <summary>
@@ -184,6 +187,10 @@ public abstract partial class AdminPageBase : ComponentBase
             case BrokerErrorCodes.InvalidSession:
                 ShipAuthentication.EndRejectedSession(user, Activity, Navigation);
                 return true;
+            // Confirmed on the page, so nothing typed is lost; the admin does it again.
+            case AdminErrorCodes.ReauthenticationRequired when Inline.CanAsk && Embed?.Framed != true:
+                _ = InvokeAsync(() => Inline.HandleRefusalAsync(user, Dialogs, Embed, Snackbar));
+                return true;
             case AdminErrorCodes.ReauthenticationRequired:
                 keepDraft?.Invoke(user);
                 Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
@@ -210,9 +217,17 @@ public abstract partial class AdminPageBase : ComponentBase
     /// <summary>The same, for actions with their own recent sign-in limit (showing LAPS passwords and BitLocker keys): <paramref name="until"/> is when the session stops counting as recent.</summary>
     private protected async Task<bool> EnsureRecentSignInAsync(DateTimeOffset? until, Action<ClaimsPrincipal>? keepDraft = null)
     {
-        if (until is { } recent && recent > Time.GetUtcNow())
+        // Asked here so a refusal later knows it can be confirmed on the page.
+        _ = await Inline.CanAskAsync(await GetUserAsync(), Embed);
+        if ((until is { } recent && recent > Time.GetUtcNow()) || Inline.JustConfirmed)
         {
             return true;
+        }
+
+        var inline = await Inline.AskAsync(await GetUserAsync(), Dialogs, Embed);
+        if (inline != Embedding.InlineConfirmResult.Unavailable)
+        {
+            return inline == Embedding.InlineConfirmResult.Confirmed;
         }
 
         if (await Dialogs.ShowMessageBoxAsync(
@@ -239,7 +254,16 @@ public abstract partial class AdminPageBase : ComponentBase
     /// typed): when the session isn't recent enough, offers the sign-in now, so nothing typed later is lost to it. Cancelling
     /// goes on with the form. True when the session is recent enough, or the setting doesn't ask for one.
     /// </summary>
-    private protected Task<bool> EnsureRecentSignInOnOpenAsync() => EnsureRecentSignInAsync(Capabilities?.RecentSignInUntil);
+    private protected async Task<bool> EnsureRecentSignInOnOpenAsync()
+    {
+        // Only for a sign-in that would leave the page: what can be confirmed on it is asked for when saving, and loses nothing.
+        if (await Inline.CanAskAsync(await GetUserAsync(), Embed))
+        {
+            return true;
+        }
+
+        return await EnsureRecentSignInAsync(Capabilities?.RecentSignInUntil);
+    }
 
     /// <summary>
     /// On a list just come back to from an object's page: scrolls that object's row into view and focuses its link, once

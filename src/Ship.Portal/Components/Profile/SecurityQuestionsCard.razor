@@ -9,6 +9,7 @@
 @inject TimeProvider Time
 @inject FramedAuditor FramedAudit
 @inject FramedStepUp StepUp
+@inject InlineConfirm Inline
 @inject IDialogService Dialogs
 
 <MudPaper Class="pa-6 ship-card" Outlined="true" id="questions">
@@ -17,7 +18,7 @@
         @if (!_editing)
         {
             <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Edit"
-                       OnClick="StartEditing">@(Status.IsSet ? "Change" : "Set up")</MudButton>
+                       OnClick="@(() => StartEditing())">@(Status.IsSet ? "Change" : "Set up")</MudButton>
         }
     </div>
 
@@ -207,12 +208,31 @@
     private static string? AnswerError(Draft draft, SecurityQuestionsRules rules) =>
         (draft.Answer?.Trim().Length ?? 0) >= rules.MinimumAnswerLength ? null : $"Write at least {rules.MinimumAnswerLength} characters.";
 
-    private void StartEditing()
+    // On the page where it can be; otherwise the sign-in, which leaves it.
+    private async Task<bool> ConfirmHereAsync()
     {
-        // Saving needs a recent sign-in; ask for it now rather than after the user typed everything.
-        if (Status.RecentSignInUntil is not { } until || until <= Time.GetUtcNow())
+        var inline = await Inline.AskAsync(User, Dialogs, Embed);
+        if (inline == InlineConfirmResult.Unavailable)
         {
             Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+        }
+
+        return inline == InlineConfirmResult.Confirmed;
+    }
+
+    private async Task SignInAgainAsync()
+    {
+        if (!await Inline.HandleRefusalAsync(User, Dialogs, Embed, Snackbar))
+        {
+            Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+        }
+    }
+
+    private async Task StartEditing()
+    {
+        // Saving needs a recent sign-in; ask for it now rather than after the user typed everything.
+        if ((Status.RecentSignInUntil is not { } until || until <= Time.GetUtcNow()) && !await ConfirmHereAsync())
+        {
             return;
         }
 
@@ -283,7 +303,7 @@
                     ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
                     return;
                 case QuestionsErrorCodes.ReauthenticationRequired:
-                    Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                    await SignInAgainAsync();
                     return;
                 default:
                     _error = QuestionsClient.Explain(result);

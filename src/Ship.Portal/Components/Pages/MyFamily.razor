@@ -8,6 +8,7 @@
 @inject FrameHost FrameHost
 @inject FramedStepUp StepUp
 @inject FramedAuditor FramedAudit
+@inject InlineConfirm Inline
 
 @* My family: a parent's kids (those whose account names them as a parent). Each change runs as the parent, and the broker
    checks again that it's their kid. One kid's form is open at a time, and nothing can be pressed while a change is going. *@
@@ -121,7 +122,7 @@
                 {
                     <MudDivider Class="my-4" />
                     <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mb-2">New password for @kid.DisplayName</MudText>
-                    @if (view.RecentSignInUntil is not { } until || until <= Time.GetUtcNow())
+                    @if ((view.RecentSignInUntil is not { } until || until <= Time.GetUtcNow()) && !Inline.CanAsk)
                     {
                         <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
                             Setting a password needs a recent sign-in.
@@ -247,6 +248,7 @@
             return;
         }
 
+        await Inline.CanAskAsync((await AuthenticationState).User, Embed);
         if (result.Value is { } value)
         {
             View = value;
@@ -399,6 +401,10 @@
                 _open = null;
                 _status = success;
                 Snackbar.Add(success, Severity.Success);
+            }
+            else if (result.ErrorCode == AdminErrorCodes.ReauthenticationRequired &&
+                await Inline.HandleRefusalAsync((await AuthenticationState).User, Dialogs, Embed, Snackbar))
+            {
             }
             else if (result.ErrorCode == BrokerErrorCodes.InvalidSession || result.ErrorCode == AdminErrorCodes.ReauthenticationRequired)
             {

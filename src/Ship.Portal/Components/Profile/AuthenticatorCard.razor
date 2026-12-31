@@ -10,6 +10,7 @@
 @inject ISnackbar Snackbar
 @inject TimeProvider Time
 @inject FramedStepUp StepUp
+@inject InlineConfirm Inline
 @inject FramedAuditor FramedAudit
 @inject Ship.Portal.Settings.ShipModeStore Modes
 
@@ -161,7 +162,7 @@
     private async Task BeginSetupAsync()
     {
         // Setting up a new phone replaces the current app and its recovery codes: in a frame that takes a fresh code from it.
-        if (!EnsureRecentSignIn() || (Status.IsSet && !await StepUp.ConfirmAsync(User, Embed, Dialogs, FramedGrant.Framing, fresh: true)))
+        if (!await EnsureRecentSignInAsync() || (Status.IsSet && !await StepUp.ConfirmAsync(User, Embed, Dialogs, FramedGrant.Framing, fresh: true)))
         {
             return;
         }
@@ -221,7 +222,7 @@
 
     private async Task NewCodesAsync()
     {
-        if (!EnsureRecentSignIn() ||
+        if (!await EnsureRecentSignInAsync() ||
             !await GuardedConfirmDialog.AskAsync(Dialogs, "Make new recovery codes?", "Your old recovery codes will stop working.", "Make new codes", "recovery-codes") ||
             !await StepUp.ConfirmAsync(User, Embed, Dialogs, FramedGrant.Framing, fresh: true))
         {
@@ -245,7 +246,7 @@
 
     private async Task RemoveAsync()
     {
-        if (!EnsureRecentSignIn() ||
+        if (!await EnsureRecentSignInAsync() ||
             !await GuardedConfirmDialog.AskAsync(Dialogs, "Remove your authenticator app?", "Signing in won't ask for a code any more, and your recovery codes stop working.", "Remove", "authenticator") ||
             !await StepUp.ConfirmAsync(User, Embed, Dialogs, FramedGrant.Framing, fresh: true))
         {
@@ -291,15 +292,28 @@
 
 
     // Changes need a recent sign-in; ask for it now rather than after the user scanned a code.
-    private bool EnsureRecentSignIn()
+    private async Task SignInAgainAsync()
+    {
+        if (!await Inline.HandleRefusalAsync(User, Dialogs, Embed, Snackbar))
+        {
+            Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+        }
+    }
+
+    private async Task<bool> EnsureRecentSignInAsync()
     {
         if (Status.RecentSignInUntil is { } until && until > Time.GetUtcNow())
         {
             return true;
         }
 
-        Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
-        return false;
+        var inline = await Inline.AskAsync(User, Dialogs, Embed);
+        if (inline == InlineConfirmResult.Unavailable)
+        {
+            Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+        }
+
+        return inline == InlineConfirmResult.Confirmed;
     }
 
     private void Handle<T>(BrokerResult<T> result)
@@ -311,7 +325,7 @@
                 ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
                 return;
             case AuthenticatorErrorCodes.ReauthenticationRequired:
-                Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                _ = SignInAgainAsync();
                 return;
             case AuthenticatorErrorCodes.SetupExpired:
                 _setup = null;

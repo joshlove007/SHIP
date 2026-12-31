@@ -32,6 +32,7 @@ internal static partial class DockEndpoints
         builder.Services.AddSingleton<DockStatusLimiter>();
         builder.Services.AddScoped<FrameHost>();
         builder.Services.AddScoped<FramedStepUp>();
+        builder.Services.AddScoped<InlineConfirm>();
         builder.Services.AddScoped<FramedAuditor>();
         builder.Services.AddScoped<DockSurfaceContext>();
         builder.Services.AddScoped<ISettingsPanel, DockSettingsPanel>();

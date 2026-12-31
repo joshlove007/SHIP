@@ -1609,13 +1609,18 @@ has a named member.
 
 #### Confirm it's you
 
-One switch (Settings, Directory admin) and one choice for each group of sensitive actions. SHIP has no confirm dialog yet:
-confirming means signing in again, and the sign-in itself counts.
+One switch (Settings, Directory admin) and one choice for each group of sensitive actions.
+
+SHIP asks on the page: **Confirm it's you**, with a code from the person's authenticator app (or a recovery code), or their
+password when they have no authenticator app. The broker checks it and records it for that session only; the same limits as
+signing in apply. The window starts at a confirm, or at a sign-in where a second factor was entered. A sign-in without one
+counts for five minutes only. Someone who signs in with Microsoft confirms by signing in there again, and that sign-in starts
+the window. After the broker restarts, people are asked again.
 
 | Choice | What it does |
 |---|---|
-| Follow the setting | On: asks once `ConfirmEveryHours` have passed since the person signed in, never past the session's end. Off: doesn't ask |
-| Every time | Needs a sign-in at most `ProtectedActionMaxSignInAge` old (LAPS and BitLocker: `RevealMaxSignInAge`; helpdesk and family actions: their `MaxSignInAge`; your own account security: the section's `SaveMaxSignInAge`) |
+| Follow the setting | On: asks once `ConfirmEveryHours` have passed since the window started, never past the session's end. Off: doesn't ask |
+| Every time | Needs a confirm or sign-in at most `ProtectedActionMaxSignInAge` old (LAPS and BitLocker: `RevealMaxSignInAge`; helpdesk and family actions: their `MaxSignInAge`; your own account security: the section's `SaveMaxSignInAge`) |
 | Don't ask | Never asks |
 
 Those `...MaxSignInAge` settings only matter for a group set to Every time.
@@ -1635,7 +1640,7 @@ Those `...MaxSignInAge` settings only matter for a group set to Every time.
 - **Upgrading.** Every install starts with the switch on, 8 hours, and each group at its default, whatever it had before
   (the old `RequireFreshSignIn` setting is no longer read). Groups that follow the switch now go 8 hours instead of 15
   minutes. The groups that always asked still do. To turn asking off, use **Turn off for everything**.
-- **Weakening** the switch, the hours, a group or an age limit needs a real sign-in at most `ProtectedActionMaxSignInAge` old,
+- **Weakening** the switch, the hours, a group or an age limit needs a confirm or sign-in at most `ProtectedActionMaxSignInAge` old,
   whatever the choices say, and is recorded as a settings change (event 8001). Resetting the section to defaults counts too.
   The age limits are those of the Directory admin section and of Helpdesk, Family, Profile editing, Authenticator app, Security
   questions and Push channels. A settings or PWM import keeps what's stronger here (switch, hours, each group, each age limit),
@@ -1644,7 +1649,8 @@ Those `...MaxSignInAge` settings only matter for a group set to Every time.
   (which needs your current one).
 - **What it doesn't change:** the second factor at sign-in, the audit log, and what apps that sign in with SHIP ask for with
   `max_age` or `prompt=login`.
-- **In a home portal's frame** SHIP's own extra confirms (the Dock's step-up and click guard) work as before in every setting.
+- **In a home portal's frame** SHIP's own extra confirms (the Dock's step-up and click guard) work as before in every setting,
+  and SHIP's dialog isn't used there yet: when a confirm is due, the person signs in again.
 
 Being in the group only opens the console (and Settings). Every search, read and change runs as the signed-in admin, so each admin can do
 exactly what Active Directory lets them do in ADUC. SHIP never changes `krbtgt`. Events in the 7000 range record every

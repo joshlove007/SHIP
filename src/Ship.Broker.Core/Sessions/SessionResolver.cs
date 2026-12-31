@@ -6,7 +6,7 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Sessions;
 
 /// <summary>Turns a session ticket from the portal into the signed-in account, or null.</summary>
-public sealed class SessionResolver(SessionTicketService tickets, IAccountDirectory directory, IOptionsMonitor<AdminPolicy> admin)
+public sealed class SessionResolver(SessionTicketService tickets, IAccountDirectory directory, IOptionsMonitor<AdminPolicy> admin, ConfirmationStore confirmations)
 {
     public const string InvalidSessionMessage = "Your session has ended. Sign in again.";
 
@@ -30,7 +30,11 @@ public sealed class SessionResolver(SessionTicketService tickets, IAccountDirect
 
         AuditScope.SetActor(account);
         // Read per request, so a change applies to sessions already signed in.
-        return new ResolvedSession(account, ticket with { Confirm = admin.CurrentOrNull() });
+        return new ResolvedSession(account, ticket with
+        {
+            Confirm = admin.CurrentOrNull(),
+            ConfirmedAt = confirmations.LastFor(ticket.Sid, session.PortalSessionId, ticket.IssuedAt),
+        });
     }
 
     public static BrokerResponse InvalidSession(BrokerRequest request)

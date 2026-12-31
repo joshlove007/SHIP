@@ -20,6 +20,10 @@ public class ConfirmItsYouTests
     private async Task<AdminCapabilities> CapabilitiesAsync(SessionRequest session) =>
         (await Broker.SendAsync(_time, AdminOperations.Capabilities, session)).PayloadAs<AdminCapabilities>()!;
 
+    // A password-only sign-in doesn't start the window; this does.
+    private async Task ConfirmAsync(SessionRequest session) =>
+        Assert.True((await Broker.SendAsync(_time, AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Password: FakeDirectory.Password))).Success);
+
     private async Task<BrokerResponse> SaveAsync(SessionRequest session, Dictionary<string, object?> values, bool imported = false)
     {
         var section = (await Broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, "Admin")))
@@ -33,6 +37,7 @@ public class ConfirmItsYouTests
     public async Task By_default_ordinary_changes_count_for_eight_hours_and_the_sensitive_groups_ask_every_time()
     {
         var session = await Broker.SignInAsync(_time);
+        await ConfirmAsync(session);
         var signedIn = _time.GetUtcNow();
 
         var capabilities = await CapabilitiesAsync(session);
@@ -48,6 +53,7 @@ public class ConfirmItsYouTests
     {
         Admin("\"ConfirmEveryHours\": 2, \"ConfirmPasswordResets\": \"EveryTime\", \"ConfirmTrustSettings\": \"DontAsk\", \"ConfirmProtectedAccounts\": \"Follow\"");
         var session = await Broker.SignInAsync(_time);
+        await ConfirmAsync(session);
         var signedIn = _time.GetUtcNow();
         _time.Advance(TimeSpan.FromHours(1));
 
@@ -220,6 +226,7 @@ public class ConfirmItsYouTests
         // The section's own group only needs the 8 hour window, so it's the age limit itself that refuses.
         _file.Edit("""{ "Admin": { "Group": "SHIP Admins", "ConfirmTakeoverSettings": "Follow" } }""");
         var session = await Broker.SignInAsync(_time);
+        await ConfirmAsync(session);
         _time.Advance(TimeSpan.FromMinutes(20));
         var values = System.Text.Json.JsonSerializer.SerializeToElement(new Dictionary<string, object?> { [setting] = "08:00:00" });
         async Task<string> VersionAsync(SessionRequest who) =>

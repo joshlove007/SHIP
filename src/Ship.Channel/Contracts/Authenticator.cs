@@ -93,7 +93,11 @@ public sealed record AuthenticatorStatus(
     DateTimeOffset? RequiredFrom,
     bool AskedAtSignIn,
     bool Unreadable,
-    DateTimeOffset? RecentSignInUntil);
+    DateTimeOffset? RecentSignInUntil)
+{
+    /// <summary>Whether this session may confirm it's them in SHIP's dialog (not a Microsoft sign-in, which confirms there).</summary>
+    public bool ConfirmHere { get; init; }
+}
 
 /// <summary>A new secret to add to an authenticator app, as a QR code (<see cref="OtpAuthUri"/>) or typed in (<see cref="Secret"/>).</summary>
 /// <param name="Secret">Base32, as authenticator apps expect it.</param>

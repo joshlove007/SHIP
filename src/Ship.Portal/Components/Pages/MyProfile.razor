@@ -17,6 +17,7 @@
 @inject BrandingStore Branding
 @inject SignInRedirect Redirect
 @inject FramedAuditor FramedAudit
+@inject InlineConfirm Inline
 @inject Ship.Portal.Settings.ShipModeStore Modes
 
 <ShipPageTitle Text="My profile" />
@@ -593,6 +594,14 @@ else
         _ => null,
     };
 
+    private async Task SignInAgainAsync()
+    {
+        if (!await Inline.HandleRefusalAsync((await AuthenticationState).User, Dialogs, Embed, Snackbar))
+        {
+            Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+        }
+    }
+
     private string SignInAgainUrl => DockRoutes.ReauthenticationUrl(
         ProfileErrorCodes.ReauthenticationRequired,
         Surface is null ? "/me" : DockRoutes.SurfacePath(Surface));
@@ -686,7 +695,7 @@ else
 
                     if (result.ErrorCode == ProfileErrorCodes.ReauthenticationRequired)
                     {
-                        Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                        await SignInAgainAsync();
                         return false;
                     }
 
@@ -733,7 +742,7 @@ else
 
                     if (sent.ErrorCode == ProfileErrorCodes.ReauthenticationRequired)
                     {
-                        Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                        await SignInAgainAsync();
                         return false;
                     }
 
@@ -785,7 +794,7 @@ else
 
                 if (result.ErrorCode == ProfileErrorCodes.ReauthenticationRequired)
                 {
-                    Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                    await SignInAgainAsync();
                     return;
                 }
 
@@ -825,7 +834,7 @@ else
 
                 if (sent.ErrorCode == ProfileErrorCodes.ReauthenticationRequired)
                 {
-                    Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                    await SignInAgainAsync();
                     return;
                 }
 

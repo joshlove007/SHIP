@@ -10,6 +10,7 @@
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
 @inject FramedStepUp StepUp
+@inject InlineConfirm Inline
 @inject FramedAuditor FramedAudit
 @inject FrameHost FrameHost
 
@@ -345,6 +346,11 @@
 
     private async Task AskToSignInAgainAsync(string detail)
     {
+        if (await Inline.HandleRefusalAsync(User, Dialogs, Embed, Snackbar))
+        {
+            return;
+        }
+
         if (await Dialogs.ShowMessageBoxAsync("Confirm it's you", $"For your security, importing settings needs a recent sign-in. {detail}",
                 yesText: "Sign in again", cancelText: "Cancel") == true)
         {
