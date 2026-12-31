@@ -262,6 +262,20 @@ public abstract partial class AdminPageBase : ComponentBase
         }
     }
 
+    /// <summary>The dialog that makes a one-time invite link for the account.</summary>
+    private protected async Task ShowInviteAsync(Guid id, string name)
+    {
+        var principal = await GetUserAsync();
+        await Dialogs.ShowAsync<InviteDialog>("Invite " + name, new DialogParameters<InviteDialog>
+        {
+            { x => x.Principal, principal },
+            { x => x.UserId, id },
+            { x => x.Name, name },
+            { x => x.Confirm, () => ConfirmAgainAsync(stepUp: true) },
+            { x => x.SessionError, async code => TryHandleSessionError(await GetUserAsync(), code) },
+        }, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
+    }
+
     private protected async Task CopyAsync(string text, string what = "Copied.")
     {
         try

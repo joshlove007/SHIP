@@ -477,6 +477,39 @@ document.addEventListener('click', async (event) => {
   }
 });
 
+// <button data-ship-reveal="id"> shows or hides what is typed in that password field, on the static sign-in pages too.
+document.addEventListener('click', (event) => {
+  const button = event.target instanceof Element ? event.target.closest('[data-ship-reveal]') : null;
+  const input = button ? document.getElementById(button.dataset.shipReveal) : null;
+  if (!input) {
+    return;
+  }
+
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  button.textContent = show ? 'Hide' : 'Show';
+  button.setAttribute('aria-pressed', String(show));
+});
+
+// A page marked data-ship-keep-page shows something only once (new recovery codes): the browser asks before it is left,
+// except by submitting its own form. A hidden password field goes back to hidden when its form is sent.
+let keepPageReleased = false;
+document.addEventListener('submit', (event) => {
+  keepPageReleased = true;
+  event.target.querySelectorAll?.('[data-ship-reveal]').forEach((button) => {
+    const input = document.getElementById(button.dataset.shipReveal);
+    if (input && input.type === 'text') {
+      button.click();
+    }
+  });
+});
+window.addEventListener('beforeunload', (event) => {
+  if (!keepPageReleased && document.querySelector('[data-ship-keep-page]')) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
+});
+
 // Links marked data-ship-replace (a page's sections, as ?tab= addresses) replace the history entry on a plain click, so Back
 // still leaves the page; a click with Ctrl, Cmd, Shift or Alt, or another button, keeps the browser's own behavior. This
 // runs while the click travels down, before Blazor's own link handling, which leaves prevented clicks alone.

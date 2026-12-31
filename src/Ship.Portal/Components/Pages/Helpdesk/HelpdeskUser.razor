@@ -100,15 +100,17 @@ else
                         <MudText Typo="Typo.subtitle2" HtmlTag="h3">@MethodName(method.Method)</MudText>
                         @if (method.Method == HelpdeskVerificationMethod.EmailCode)
                         {
-                            @if (_codeSentTo is null)
+                            @* A reload forgets that a code went out, so there's always a way back to the box for it. *@
+                            @if (_codeSentTo is null && !_typeCode)
                             {
                                 <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">SHIP emails a code to @method.Detail. Ask the caller to read it to you.</MudText>
                                 <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Send" Disabled="_busy" OnClick="SendCodeAsync">Send a code</MudButton>
+                                <MudButton Variant="Variant.Text" Size="Size.Small" Class="ml-2" Disabled="_busy" OnClick="TypeSentCode">I already sent one</MudButton>
                             }
                             else
                             {
                                 <form @onsubmit="CheckCodeAsync">
-                                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">A code is on its way to @_codeSentTo. Ask the caller to read it to you.</MudText>
+                                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">@(_codeSentTo is null ? "Type the code that was already sent." : $"A code is on its way to {_codeSentTo}.") Ask the caller to read it to you.</MudText>
                                     <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
                                         <MudTextField @ref="_codeField" @bind-Value="_emailCode" Label="Code they read out" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Disabled="_busy"
                                                       UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["inputmode"] = "numeric", ["maxlength"] = "20", ["spellcheck"] = "false" })" />
@@ -193,6 +195,11 @@ else
                         </div>
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" OnClick="() => _shownPassword = null">Done</MudButton>
                     }
+                    else if (_shownLink is { } link)
+                    {
+                        <InviteLink Link="@link" ExpiresAt="_linkExpires" />
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="() => _shownLink = null">Done</MudButton>
+                    }
                     else if (_resetting && card.Reset is { } reset && Action(card, HelpdeskAction.ResetPassword) is { Allowed: true } resetState)
                     {
                         @if (!OwnWindowDialog.SetsPasswordsHere(Embed, FrameHost))
@@ -207,6 +214,10 @@ else
                                 @if (reset.Link)
                                 {
                                     <MudRadio Value="HelpdeskResetMode.Link" Color="Color.Primary" Dense="true">Send a reset link: they choose their own later (recommended, only they will know it)</MudRadio>
+                                }
+                                @if (reset.Shown)
+                                {
+                                    <MudRadio Value="HelpdeskResetMode.Shown" Color="Color.Primary" Dense="true">Show a link or QR code here: for someone who can't get mail</MudRadio>
                                 }
                                 @if (reset.Generated)
                                 {
@@ -224,6 +235,13 @@ else
                                     SHIP emails @reset.LinkAddress a link that works once, for @ShipText.Duration(reset.LinkLifetime).
                                     Their password doesn't change until they use it.
                                     @(card.Summary.LockedOut ? "Sending it doesn't unlock the account; whether using it does depends on your organization's helpdesk settings." : null)
+                                </MudText>
+                            }
+                            else if (_mode == HelpdeskResetMode.Shown)
+                            {
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">
+                                    A link that works once, for @ShipText.Duration(reset.LinkLifetime). They choose a password with it, then set
+                                    up an authenticator app. To replace a lost phone, reset their authenticator app too.
                                 </MudText>
                             }
                             else
@@ -250,18 +268,18 @@ else
                                 }
                             }
 
-                            <VerificationHint State="resetState" Usable="usable" Unlock="@(_mode != HelpdeskResetMode.Link && _unlock && WantsUnlock(card) ? Action(card, HelpdeskAction.Unlock) : null)" />
+                            <VerificationHint State="resetState" Usable="usable" Unlock="@(_mode is not (HelpdeskResetMode.Link or HelpdeskResetMode.Shown) && _unlock && WantsUnlock(card) ? Action(card, HelpdeskAction.Unlock) : null)" />
                             <MudStack Row="true" Spacing="2" Class="mt-3">
                                 <MudButton Disabled="_busy" OnClick="CancelReset">Cancel</MudButton>
                                 <MudButton data-guard="reset" @ref="_resetButton" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!CanReset(card))">
                                     @if (_busy)
                                     {
                                         <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
-                                        <span>@(_mode == HelpdeskResetMode.Link ? "Sending…" : "Resetting…")</span>
+                                        <span>@(_mode == HelpdeskResetMode.Link ? "Sending…" : _mode == HelpdeskResetMode.Shown ? "Making the link…" : "Resetting…")</span>
                                     }
                                     else
                                     {
-                                        <span>@(_mode == HelpdeskResetMode.Link ? "Send the link" : _unlock && WantsUnlock(card) ? "Reset and unlock" : "Reset password")</span>
+                                        <span>@(_mode == HelpdeskResetMode.Link ? "Send the link" : _mode == HelpdeskResetMode.Shown ? "Show the link" : _unlock && WantsUnlock(card) ? "Reset and unlock" : "Reset password")</span>
                                     }
                                 </MudButton>
                             </MudStack>
@@ -360,6 +378,7 @@ else
     private bool _busy;
     private string? _error;
     private string? _codeSentTo;
+    private bool _typeCode;
     private string? _emailCode;
     private string? _appCode;
     private IReadOnlyList<string>? _questions;
@@ -375,6 +394,8 @@ else
     private string? _shownPassword;
     private bool _partly;
     private string? _linkSent;
+    private string? _shownLink;
+    private DateTimeOffset? _linkExpires;
 
     private MudTextField<string>? _codeField;
     private readonly Dictionary<HelpdeskAction, MudButton?> _actionButtons = [];
@@ -430,7 +451,8 @@ else
     private void ForgetCaller()
     {
         _busy = false;
-        _codeSentTo = _emailCode = _appCode = _typed = _shownPassword = _linkSent = null;
+        _codeSentTo = _emailCode = _appCode = _typed = _shownPassword = _linkSent = _shownLink = null;
+        _typeCode = false;
         _questions = null;
         _answers.Clear();
         _resetting = false;
@@ -569,6 +591,17 @@ else
             _emailCode = null;
             _focusCode = true;
         }
+        else if (result?.ErrorCode == BrokerErrorCodes.Throttled)
+        {
+            // Most often a code went out moments ago (before a reload, say): offer the box for it.
+            TypeSentCode();
+        }
+    }
+
+    private void TypeSentCode()
+    {
+        _typeCode = true;
+        _focusCode = true;
     }
 
     private async Task CheckCodeAsync()
@@ -577,6 +610,7 @@ else
         if (await RunAsync((user, id) => Helpdesk.CheckCodeAsync(user, id, code, CancellationToken.None), card => card) is { Value: not null })
         {
             _codeSentTo = _emailCode = null;
+            _typeCode = false;
             _focusAction = true;
             Snackbar.Add("The code matched.", Severity.Success);
         }
@@ -768,7 +802,7 @@ else
     private bool CanReset(HelpdeskUserCard card) =>
         !_busy && Action(card, HelpdeskAction.ResetPassword) is { Verified: true } &&
         (_mode != HelpdeskResetMode.Typed || TypedCheck(card).AllMet) &&
-        (_mode == HelpdeskResetMode.Link || !_unlock || !WantsUnlock(card) || Action(card, HelpdeskAction.Unlock) is { Verified: true });
+        (_mode is HelpdeskResetMode.Link or HelpdeskResetMode.Shown || !_unlock || !WantsUnlock(card) || Action(card, HelpdeskAction.Unlock) is { Verified: true });
 
     // Unlocking along with a reset only where it's needed and the helpdesk may unlock.
     private static bool WantsUnlock(HelpdeskUserCard card) => card.Summary.LockedOut && Action(card, HelpdeskAction.Unlock) is { Allowed: true };
@@ -799,7 +833,7 @@ else
         var mode = _mode;
         var typed = mode == HelpdeskResetMode.Typed ? _typed : null;
         var mustChange = _mustChange || card.Reset?.MustChangeRequired == true;
-        var unlock = mode != HelpdeskResetMode.Link && _unlock && WantsUnlock(card);
+        var unlock = mode is not (HelpdeskResetMode.Link or HelpdeskResetMode.Shown) && _unlock && WantsUnlock(card);
         var result = await RunAsync(async (user, id) =>
         {
             var reset = await Helpdesk.ResetPasswordAsync(user, id, mode, typed, mustChange, unlock, CancellationToken.None);
@@ -822,7 +856,12 @@ else
             _typed = null;
             _refusal = null;
             _partly = done.PartiallyApplied;
-            if (done.Password is { } password)
+            if (done.Link is { } shownLink)
+            {
+                _shownLink = shownLink;
+                _linkExpires = done.LinkExpiresAt;
+            }
+            else if (done.Password is { } password)
             {
                 _shownPassword = password;
             }

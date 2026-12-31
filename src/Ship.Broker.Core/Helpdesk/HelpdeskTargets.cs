@@ -63,6 +63,13 @@ public sealed partial class HelpdeskTargets(
                (await CheckAsync(helpdesk, policy, user, cancellationToken)).Refusal is null;
     }
 
+    /// <summary>
+    /// Why <paramref name="admin"/> can't invite <paramref name="user"/> by link, or null: the accounts the helpdesk never
+    /// changes, whatever the OU scope, since whoever holds the link gets the account.
+    /// </summary>
+    public async Task<string?> UninvitableAsync(DirectoryAccount admin, HelpdeskPolicy policy, AdminUserDetails user, CancellationToken cancellationToken) =>
+        (await CheckAsync(admin, policy, user, cancellationToken)).Reason;
+
     /// <summary>Whether <paramref name="distinguishedName"/> is in one of the scope OUs. An empty scope holds nobody.</summary>
     public static bool InScope(string distinguishedName, IReadOnlyList<string> scope)
     {

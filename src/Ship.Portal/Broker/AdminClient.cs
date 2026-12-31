@@ -196,6 +196,13 @@ internal sealed class AdminClient(
         ClaimsPrincipal user, Guid id, IReadOnlyList<AdminAttributeEdit> edits, bool confirmSelfLockout, CancellationToken cancellationToken) =>
         Saved(broker.CallAsync<AdminAttributeSheet>(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(Session(user), Target(id), edits, confirmSelfLockout), cancellationToken),
             sheet => { if (sheet is not null) { changes.Object(sheet.Target.Kind, id); } else { changes.User(id); } });
+
+    public Task<BrokerResult<AdminInviteResult>> InviteAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminInviteResult>(AdminInviteOperations.Create, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
+
+    public Task<BrokerResult<AdminInviteCancelResult>> CancelInviteAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminInviteCancelResult>(AdminInviteOperations.Cancel, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
+
     public async Task<BrokerResult<AdminUserDetails>> ResetAuthenticatorAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken)
     {
         var result = await broker.CallAsync<AdminUserDetails>(AdminOperations.ResetAuthenticator, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
@@ -359,6 +366,10 @@ internal sealed class AdminClient(
     /// <summary>Whether joining the group can make someone a SHIP admin.</summary>
     public Task<BrokerResult<AdminGroupRoute>> LeadsToAdminsAsync(ClaimsPrincipal user, Guid group, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminGroupRoute>(AdminObjectOperations.LeadsToAdmins, new AdminObjectRequest(Session(user), Target(group)), cancellationToken);
+
+    /// <summary>The app tiles the user would see on their own Home page.</summary>
+    public Task<BrokerResult<AppTileList>> GetUserAppsAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AppTileList>(AppTileOperations.OfUser, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
 
     public Task<BrokerResult<AdminSignInActivity>> GetSignInActivityAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminSignInActivity>(AdminLockoutOperations.SignIns, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
