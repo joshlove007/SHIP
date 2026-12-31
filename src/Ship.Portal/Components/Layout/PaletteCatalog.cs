@@ -74,6 +74,7 @@ public static class PaletteCatalog
     private static readonly Page Helpdesk = new("Helpdesk", "/helpdesk", Icons.Material.Outlined.SupportAgent, Words: "caller verify support");
 
     private const string NewUserPath = "/admin/new/user";
+    private const string UnlockPath = "/admin/queries/run/locked-out-users";
 
     // The console's name in Home mode, as its menu has it.
     private const string HomeAdminDetail = "People and apps";
@@ -83,6 +84,9 @@ public static class PaletteCatalog
     [
         new("New user", NewUserPath, Icons.Material.Outlined.PersonAdd, "Directory admin", "create add account"),
         new("Settings", "/settings", Icons.Material.Outlined.Settings, Words: "policy configuration"),
+        // What to do, for someone who types the verb before knowing who: each opens the list to pick from.
+        new("Reset a password", "/admin/users", Icons.Material.Outlined.LockReset, "Directory admin", "someone's forgotten", Top: false),
+        new("Unlock an account", UnlockPath, Icons.Material.Outlined.LockOpen, "Directory admin", "locked out", Top: false),
     ];
 
     private static readonly (string Key, string Title)[] SettingsSections =
@@ -274,7 +278,7 @@ public static class PaletteCatalog
         }
 
         // Without the object pages (direct LDAP mode) there's no way to create accounts.
-        foreach (var page in AdminExtras.Where(page => access.DirectoryObjects || access.ObjectsLimited || page.Href != NewUserPath))
+        foreach (var page in AdminExtras.Where(page => (access.DirectoryObjects || access.ObjectsLimited || page.Href != NewUserPath) && (access.DirectoryObjects || page.Href != UnlockPath)))
         {
             yield return !access.Home || page.Detail is null ? page
                 // Home mode adds people on its own one-screen page.
