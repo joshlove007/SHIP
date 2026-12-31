@@ -1867,11 +1867,13 @@ The portal then signs the account out of SHIP everywhere. They always need a rec
 turned off, and can't be used on your own account. Event 7020 sums up what was done; a step that fails is shown and the
 others still run.
 
-Removed groups are first written to the account's `adminDescription` (`SHIP-groups:` followed by group RIDs, or
-objectGUIDs for groups outside the domain), which users can't write. If that attribute already holds something else, or
-the list doesn't fit, no group is removed. **Add them back** adds them through the same membership change and keeps only
-what couldn't be added. They need the broker on a domain controller; direct LDAP mode and the Linux broker offer neither
-group removal nor the move.
+Removed groups are first recorded in SHIP's own `offboard.json` (the broker's data folder, or the key folder in direct
+LDAP mode), so nobody who can edit the account in the directory can change the list. If it can't be written, no group is
+removed. Only the groups shown on screen are removed. **Add them back** adds them through the same membership change,
+checked again at that moment: protected groups (`adminCount` or a built-in privileged group), the admin group and help
+desk groups are never added back this way, and what couldn't be added stays recorded. Moving in a portal's frame and
+setting a password there follow the same limits as the console's own buttons. They need the broker on a domain
+controller; direct LDAP mode and the Linux broker offer neither group removal nor the move.
 
 ### AdminTemplates: object templates
 

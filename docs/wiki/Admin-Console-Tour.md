@@ -46,7 +46,8 @@ authenticator app. A locked-out account gets a card with **Unlock**, **Reset and
 - remove their authenticator app, security questions and push channel.
 
 **Offboard** also removes their groups (the primary group stays) and can move the account to another OU. The groups are
-recorded on the account, so **Add them back** in the same window restores them. Nothing is deleted.
+recorded by SHIP, so **Add them back** in the same window restores them (admin, help desk and protected groups you add by
+hand). Nothing is deleted.
 
 The tabs:
 

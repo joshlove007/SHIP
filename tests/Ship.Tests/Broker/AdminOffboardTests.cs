@@ -1,4 +1,6 @@
+using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Notifications;
 using Ship.Channel;
 
 namespace Ship.Tests.Broker;
@@ -10,12 +12,20 @@ public class AdminOffboardTests
     private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
     private IBrokerRequestHandler? _broker;
 
-    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy);
+    private IReminderStateStore _state = new InMemoryReminderStateStore();
+
+    private OffboardStore Store => new(_state);
+
+    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(
+        _directory, _time, policy: _policy, services: services => services.AddSingleton(Store));
 
     private static readonly Guid Ann = FakeDirectory.Ann.Summary.Id;
 
-    private async Task<BrokerResponse> ApplyAsync(SessionRequest session, Guid target, bool removeGroups) =>
-        await Broker.SendAsync(_time, AdminOffboardOperations.Apply, new AdminOffboardRequest(session, target.ToString("D"), removeGroups));
+    private async Task<BrokerResponse> ApplyAsync(SessionRequest session, Guid target, bool removeGroups, params Guid[] shown) =>
+        await Broker.SendAsync(_time, AdminOffboardOperations.Apply,
+            new AdminOffboardRequest(session, target.ToString("D"), removeGroups, Groups: shown.Length > 0 ? shown : [FakeDirectory.StaffGroupId]));
+
+    private bool AnnIsStaff() => Values(FakeDirectory.StaffGroupId, "member").Any(member => member.Contains("Ann", StringComparison.Ordinal));
 
     private async Task<T> OkAsync<T>(string operation, object payload)
         where T : class
@@ -35,21 +45,22 @@ public class AdminOffboardTests
 
         var preview = await OkAsync<AdminOffboardPreview>(AdminOffboardOperations.Preview, request);
         var done = (await ApplyAsync(session, Ann, removeGroups: true)).PayloadAs<AdminOffboardResult>()!;
-        var record = Values(Ann, OffboardRecord.Attribute);
+        var record = Store.Read(Ann);
         var emptied = Values(FakeDirectory.StaffGroupId, "member").Count;
         var recorded = await OkAsync<AdminOffboardPreview>(AdminOffboardOperations.Preview, request);
-        var restored = await OkAsync<AdminOffboardResult>(AdminOffboardOperations.Restore, request);
+        var restored = await OkAsync<AdminOffboardResult>(AdminOffboardOperations.Restore,
+            new AdminOffboardRestoreRequest(session, request.Target, [FakeDirectory.StaffGroupId]));
 
         Assert.Equal(["Staff"], preview.Groups.Select(group => group.Name));
         Assert.Null(preview.Blocker);
         Assert.All(done.Steps, step => Assert.True(step.Done, step.Message));
         Assert.Contains($"disable {Ann} by jordan.langley", _directory.AdminCalls);
         Assert.Contains($"reset {Ann} by jordan.langley", _directory.AdminCalls);
-        Assert.Equal(["SHIP-groups:3110"], record);
+        Assert.Equal([FakeDirectory.StaffGroupId], record);
         Assert.Equal(["Staff"], recorded.Recorded.Select(group => group.Name));
         Assert.All(restored.Steps, step => Assert.True(step.Done, step.Message));
         Assert.Equal(emptied + 1, Values(FakeDirectory.StaffGroupId, "member").Count);
-        Assert.Empty(Values(Ann, OffboardRecord.Attribute));
+        Assert.Empty(Store.Read(Ann));
     }
 
     [Fact]
@@ -60,21 +71,60 @@ public class AdminOffboardTests
         var done = (await ApplyAsync(session, Ann, removeGroups: false)).PayloadAs<AdminOffboardResult>()!;
 
         Assert.True(done.Disabled);
-        Assert.Contains(Values(FakeDirectory.StaffGroupId, "member"), member => member.Contains("Ann", StringComparison.Ordinal));
-        Assert.Empty(Values(Ann, OffboardRecord.Attribute));
+        Assert.True(AnnIsStaff());
+        Assert.Empty(Store.Read(Ann));
     }
 
     [Fact]
-    public async Task Groups_stay_when_they_cannot_be_recorded_on_the_account()
+    public async Task Groups_stay_when_they_cannot_be_recorded()
     {
-        _directory.Object(Ann).Values[OffboardRecord.Attribute] = ["User_keep me"];
+        _state = new BrokenState();
         var session = await Broker.SignInAsync(_time);
 
         var done = (await ApplyAsync(session, Ann, removeGroups: true)).PayloadAs<AdminOffboardResult>()!;
 
         Assert.Contains(done.Steps, step => step is { Step: AdminOffboardSteps.Groups, Done: false });
-        Assert.Contains(Values(FakeDirectory.StaffGroupId, "member"), member => member.Contains("Ann", StringComparison.Ordinal));
-        Assert.Equal(["User_keep me"], Values(Ann, OffboardRecord.Attribute));
+        Assert.True(AnnIsStaff());
+    }
+
+    [Fact]
+    public async Task A_step_that_fails_is_reported_beside_the_ones_that_ran()
+    {
+        var session = await Broker.SignInAsync(_time);
+        _directory.AdminReadThrows.Add(FakeDirectory.StaffGroupId);
+
+        var response = await ApplyAsync(session, Ann, removeGroups: true);
+
+        var done = response.PayloadAs<AdminOffboardResult>()!;
+        Assert.True(done.Disabled);
+        Assert.Contains(done.Steps, step => step is { Step: AdminOffboardSteps.Password, Done: true });
+        Assert.Contains(done.Steps, step => step is { Step: AdminOffboardSteps.Groups, Done: false });
+    }
+
+    [Fact]
+    public async Task A_group_added_after_the_preview_is_left_and_said_so()
+    {
+        var session = await Broker.SignInAsync(_time);
+
+        var done = (await ApplyAsync(session, Ann, removeGroups: true, Guid.NewGuid())).PayloadAs<AdminOffboardResult>()!;
+
+        Assert.Contains(done.Steps, step => step is { Step: AdminOffboardSteps.Groups, Done: false } && step.Message.Contains("Staff", StringComparison.Ordinal));
+        Assert.True(AnnIsStaff());
+    }
+
+    [Fact]
+    public async Task Restore_never_adds_the_admin_group_or_a_group_the_admin_was_not_shown()
+    {
+        Store.Write(Ann, [FakeDirectory.ShipAdminsGroupId, FakeDirectory.StaffGroupId]);
+        var session = await Broker.SignInAsync(_time);
+        var before = Values(FakeDirectory.ShipAdminsGroupId, "member").Count;
+
+        var restored = await OkAsync<AdminOffboardResult>(AdminOffboardOperations.Restore,
+            new AdminOffboardRestoreRequest(session, Ann.ToString("D"), [FakeDirectory.ShipAdminsGroupId]));
+
+        Assert.All(restored.Steps.Where(step => step.Step == AdminOffboardSteps.Groups), step => Assert.False(step.Done, step.Message));
+        Assert.Equal(before, Values(FakeDirectory.ShipAdminsGroupId, "member").Count);
+        Assert.Equal(2, Store.Read(Ann).Count);
     }
 
     [Fact]
@@ -88,5 +138,12 @@ public class AdminOffboardTests
         Assert.Equal(AdminErrorCodes.SelfAction, self.ErrorCode);
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
         Assert.DoesNotContain(_directory.AdminCalls, call => call.StartsWith("disable", StringComparison.Ordinal) || call.StartsWith("reset", StringComparison.Ordinal) || call.StartsWith("modify", StringComparison.Ordinal));
+    }
+
+    private sealed class BrokenState : IReminderStateStore
+    {
+        public string? Read() => throw new IOException("The disk is gone.");
+
+        public void Write(string text) => throw new IOException("The disk is gone.");
     }
 }

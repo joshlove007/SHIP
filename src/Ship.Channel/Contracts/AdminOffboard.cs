@@ -13,8 +13,8 @@ public static class AdminOffboardOperations
     public const string Apply = "admin.users.offboard";
 
     /// <summary>
-    /// <see cref="AdminUserRequest"/> → <see cref="AdminOffboardResult"/>: adds the user back to the groups recorded on their
-    /// account. Always needs a recent sign-in.
+    /// <see cref="AdminOffboardRestoreRequest"/> → <see cref="AdminOffboardResult"/>: adds the user back to the groups SHIP
+    /// recorded when it removed them, except protected, admin and help desk groups. Always needs a recent sign-in.
     /// </summary>
     public const string Restore = "admin.users.offboard.restore";
 }
@@ -32,9 +32,14 @@ public static class AdminOffboardSteps
     public const string Move = "move";
 }
 
-/// <param name="RemoveGroups">Take the user out of their groups, after recording them on the account.</param>
+/// <param name="RemoveGroups">Take the user out of their groups, after recording them.</param>
 /// <param name="MoveTo">The objectGUID of the OU to move the account to, or null to leave it where it is.</param>
-public sealed record AdminOffboardRequest(SessionRequest Session, string Target, bool RemoveGroups, string? MoveTo = null);
+/// <param name="Groups">The groups the admin was shown; only these are removed.</param>
+public sealed record AdminOffboardRequest(
+    SessionRequest Session, string Target, bool RemoveGroups, string? MoveTo = null, IReadOnlyList<Guid>? Groups = null);
+
+/// <param name="Groups">The recorded groups the admin was shown; only these are added back.</param>
+public sealed record AdminOffboardRestoreRequest(SessionRequest Session, string Target, IReadOnlyList<Guid>? Groups);
 
 public sealed record AdminOffboardGroup(Guid Id, string Name);
 
@@ -49,7 +54,10 @@ public sealed record AdminOffboardPreview(
     IReadOnlyList<AdminOffboardGroup> Groups,
     string? GroupsProblem,
     IReadOnlyList<AdminOffboardGroup> Recorded,
-    bool CanMove);
+    bool CanMove,
+    bool RemovesAuthenticator,
+    bool RemovesQuestions,
+    bool RemovesPush);
 
 public sealed record AdminOffboardStep(string Step, bool Done, string Message);
 

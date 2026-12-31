@@ -45,7 +45,18 @@
                 <li>Disable the account.</li>
                 <li>Set a random password that nobody knows.</li>
                 <li>Sign them out of SHIP everywhere.</li>
-                <li>Remove their authenticator app, recovery codes, security questions and push channel.</li>
+                @if (preview.RemovesAuthenticator)
+                {
+                    <li>Remove their authenticator app and recovery codes.</li>
+                }
+                @if (preview.RemovesQuestions)
+                {
+                    <li>Clear their security questions.</li>
+                }
+                @if (preview.RemovesPush)
+                {
+                    <li>Remove their push channel.</li>
+                }
             </ul>
 
             @if (preview.GroupsProblem is { } problem)
@@ -55,7 +66,7 @@
             else if (preview.Groups.Count > 0)
             {
                 <MudCheckBox T="bool" @bind-Value="_removeGroups" Color="Color.Primary" Disabled="_busy"
-                             Label="@($"Remove them from {preview.Groups.Count} group{(preview.Groups.Count == 1 ? "" : "s")} (recorded on the account, so they can be added back)")" />
+                             Label="@($"Remove them from {preview.Groups.Count} group{(preview.Groups.Count == 1 ? "" : "s")} (SHIP records them, so they can be added back)")" />
                 <MudText Typo="Typo.body2" Class="mud-text-secondary ml-8">@string.Join(", ", preview.Groups.Select(group => group.Name))</MudText>
             }
 
@@ -107,9 +118,12 @@
     [Parameter]
     public bool LockDown { get; set; }
 
-    /// <summary>Asked right before anything is sent (a frame's step-up); false stops.</summary>
+    /// <summary>
+    /// Asked right before anything is sent: whether it sets a password and whether it moves the account, since a frame may
+    /// not allow those. False stops.
+    /// </summary>
     [Parameter]
-    public Func<Task<bool>>? Confirm { get; set; }
+    public Func<bool, bool, Task<bool>>? Confirm { get; set; }
 
     /// <summary>The page's handling of an ended or stale sign-in; true when it took over.</summary>
     [Parameter]
@@ -146,11 +160,13 @@
         }
     }
 
-    private Task ApplyAsync() => RunAsync(() => Admin.OffboardAsync(Principal, _preview!.User.Summary, _removeGroups, _moveTo?.Id, CancellationToken.None));
+    private Task ApplyAsync() => RunAsync(password: true, move: _moveTo is not null, () => Admin.OffboardAsync(
+        Principal, _preview!.User.Summary, _removeGroups, _moveTo?.Id, [.. _preview.Groups.Select(group => group.Id)], CancellationToken.None));
 
-    private Task RestoreAsync() => RunAsync(() => Admin.RestoreGroupsAsync(Principal, UserId, CancellationToken.None));
+    private Task RestoreAsync() => RunAsync(password: false, move: false, () => Admin.RestoreGroupsAsync(
+        Principal, UserId, [.. _preview!.Recorded.Select(group => group.Id)], CancellationToken.None));
 
-    private async Task RunAsync(Func<Task<BrokerResult<AdminOffboardResult>>> action)
+    private async Task RunAsync(bool password, bool move, Func<Task<BrokerResult<AdminOffboardResult>>> action)
     {
         if (_busy || _preview is null)
         {
@@ -161,7 +177,7 @@
         _error = null;
         try
         {
-            if (Confirm is { } confirm && !await confirm())
+            if (Confirm is { } confirm && !await confirm(password, move))
             {
                 return;
             }

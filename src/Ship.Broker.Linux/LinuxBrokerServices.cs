@@ -52,6 +52,7 @@ internal static class LinuxBrokerServices
         // Admins' saved queries, password expiry reminders, scheduled cleanup and family accounts: one file each, replaced in one step.
         services.AddSingleton<ISavedQueryStore>(new SavedQueryFile(folder.In("queries.json"), PrivateFiles.Secure));
         services.AddSingleton<IReminderStateStore>(new ReminderStateFile(folder.In("reminders.json"), PrivateFiles.Secure));
+        services.AddSingleton(new Ship.Broker.Core.Admin.OffboardStore(new ReminderStateFile(folder.In("offboard.json"), PrivateFiles.Secure)));
         services.AddSingleton<ICleanupStore>(new CleanupStateFile(folder.In("cleanup.json"), PrivateFiles.Secure));
         services.AddSingleton<IFamilyStore>(new FamilyStateFile(folder.In("family.json"), PrivateFiles.Secure));
 

@@ -193,10 +193,10 @@ internal sealed class AdminClient(
     /// since it may have been done. Each step is a directory change, so this waits longer than one change does.
     /// </summary>
     public async Task<BrokerResult<AdminOffboardResult>> OffboardAsync(
-        ClaimsPrincipal user, AdminUserSummary account, bool removeGroups, Guid? moveTo, CancellationToken cancellationToken)
+        ClaimsPrincipal user, AdminUserSummary account, bool removeGroups, Guid? moveTo, IReadOnlyList<Guid> shown, CancellationToken cancellationToken)
     {
         var result = await broker.CallAsync<AdminOffboardResult>(AdminOffboardOperations.Apply,
-            new AdminOffboardRequest(Session(user), Target(account.Id), removeGroups, moveTo?.ToString("D")), cancellationToken, ReplayGuard.MaxRequestLifetime);
+            new AdminOffboardRequest(Session(user), Target(account.Id), removeGroups, moveTo?.ToString("D"), shown), cancellationToken, ReplayGuard.MaxRequestLifetime);
         if (result.Value is { } done)
         {
             revocations.SignOutByAdmin(user, done.Sid, done.SamAccountName);
@@ -213,8 +213,8 @@ internal sealed class AdminClient(
         return result;
     }
 
-    public Task<BrokerResult<AdminOffboardResult>> RestoreGroupsAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminOffboardResult>(AdminOffboardOperations.Restore, new AdminUserRequest(Session(user), Target(id)), cancellationToken,
+    public Task<BrokerResult<AdminOffboardResult>> RestoreGroupsAsync(ClaimsPrincipal user, Guid id, IReadOnlyList<Guid> shown, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminOffboardResult>(AdminOffboardOperations.Restore, new AdminOffboardRestoreRequest(Session(user), Target(id), shown), cancellationToken,
             ReplayGuard.MaxRequestLifetime);
 
     public async Task<BrokerResult<AdminUserDetails>> ResetAuthenticatorAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken)
