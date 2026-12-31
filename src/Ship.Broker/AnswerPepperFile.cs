@@ -12,7 +12,7 @@ internal sealed class AnswerPepperFile : IAnswerPepper
 {
     public static string DefaultPath { get; } = Path.Combine(BrokerDataDirectory.Path, "answer-pepper.bin");
 
-    private static readonly byte[] Entropy = "SHIP Broker answer pepper v1"u8.ToArray();
+    private static readonly byte[] Entropy = System.Text.Encoding.UTF8.GetBytes(Ship.Broker.Core.Backup.DpapiBackupFolder.AnswerPepperEntropy);
 
     private readonly Lock _gate = new();
     private byte[]? _value;
