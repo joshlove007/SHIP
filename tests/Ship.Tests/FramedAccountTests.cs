@@ -434,6 +434,18 @@ public class FramedAccountTests
         Assert.Equal(ticked, ConnectDock.AccountPagesByDefault(host, app));
 
     [Theory]
+    [InlineData("https://home.example.com", "https://ship.example.com/", "example.com")]
+    [InlineData("https://home.example.co.uk", "https://ship.example.co.uk/", "example.co.uk")]
+    [InlineData("https://ship.example.com", "https://ship.example.com/", null)]
+    [InlineData("https://example.com", "https://ship.example.com/", null)]
+    [InlineData("https://home.example.com", "https://ship.other.com/", null)]
+    [InlineData("https://home.com", "https://ship.com/", null)]
+    [InlineData("http://home.example.com", "https://ship.example.com/", null)]
+    [InlineData("https://192.168.1.10", "https://192.168.1.11/", null)]
+    public void The_warning_names_a_parent_only_when_both_sit_under_one(string host, string app, string? parent) =>
+        Assert.Equal(parent, ConnectDock.SharedParent(host, app));
+
+    [Theory]
     [InlineData("https://alice.gitlab.io", "bob.gitlab.io", false)]
     [InlineData("https://alice.uk.com", "bob.uk.com", false)]
     [InlineData("https://home.example.com", "ship.example.com", false)]

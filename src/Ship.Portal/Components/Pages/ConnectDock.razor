@@ -55,9 +55,20 @@
             @if (!_sameSite)
             {
                 <div class="ship-auth-alert ship-auth-alert-info" role="status">
-                    SHIP can't confirm this portal is on the same site as SHIP (@_appHost). If it's on another site, browsers
-                    keep SHIP's sign-in apart from it, so people would have to sign in every time, or can't at all. Put both
-                    under one domain, for example home.example.com and ship.example.com.
+                    @if (_sharedParent is { } parent)
+                    {
+                        @* Advice only: nothing is ticked for them, since a shared parent can belong to many people. *@
+                        <text>SHIP can't confirm this portal is on the same site as SHIP (@_appHost) by itself. Both names are under
+                        <b>@parent</b>. If that's a domain of your own (not one shared with other people, such as a dynamic DNS
+                        service), they are one site: tick both "Also allow" boxes below, and you can then choose to have everything
+                        work inside @request.DisplayName.</text>
+                    }
+                    else
+                    {
+                        <text>SHIP can't confirm this portal is on the same site as SHIP (@_appHost). If it's on another site, browsers
+                        keep SHIP's sign-in apart from it, so people would have to sign in every time, or can't at all. Put both
+                        under one domain, for example home.example.com and ship.example.com.</text>
+                    }
                 </div>
             }
             @if (request.Origin.StartsWith("http://", StringComparison.Ordinal))
@@ -258,6 +269,7 @@
     private string? _refusal;
     private bool _signInAgain;
     private bool _sameSite = true;
+    private string? _sharedParent;
     private bool _accountPagesByDefault;
 
     // A host already paired: what it may do now, which the form starts from (Dock §10.9). Null for a first pairing.
@@ -277,6 +289,7 @@
 
         _appHost = new Uri(Navigation.BaseUri).Host;
         _sameSite = DockOrigin.LooksSameSite(request.Origin, Navigation.BaseUri);
+        _sharedParent = SharedParent(request.Origin, Navigation.BaseUri);
         _accountPagesByDefault = AccountPagesByDefault(request.Origin, Navigation.BaseUri);
         // A gated request is answered at once, before signing in: nothing is shown or saved, and the pairing stays as it was.
         if (Gated is not null)
@@ -360,6 +373,27 @@
 
     private static string SignInAgainUrl(DockPairingRequest request) =>
         $"{ShipAuthentication.SignInPath}?error={AdminErrorCodes.ReauthenticationRequired}&returnUrl={Uri.EscapeDataString(request.PagePath)}";
+
+    /// <summary>
+    /// The name both sit under, when each is one label below the same name of at least two labels and both use https. Only
+    /// for the wording of the warning: it can be a suffix that many people share, so it decides nothing.
+    /// </summary>
+    internal static string? SharedParent(string hostOrigin, string appAddress)
+    {
+        if (!Uri.TryCreate(hostOrigin, UriKind.Absolute, out var host) || host.Scheme != Uri.UriSchemeHttps ||
+            !Uri.TryCreate(appAddress, UriKind.Absolute, out var app) || app.Scheme != Uri.UriSchemeHttps ||
+            host.HostNameType != UriHostNameType.Dns || app.HostNameType != UriHostNameType.Dns)
+        {
+            return null;
+        }
+
+        var (left, right) = (host.IdnHost.ToLowerInvariant(), app.IdnHost.ToLowerInvariant());
+        var parent = left[(left.IndexOf('.', StringComparison.Ordinal) + 1)..];
+        return left != right && left.Contains('.', StringComparison.Ordinal) && parent.Contains('.', StringComparison.Ordinal) &&
+            !parent.EndsWith('.') && right[(right.IndexOf('.', StringComparison.Ordinal) + 1)..] == parent
+            ? parent
+            : null;
+    }
 
     /// <summary>
     /// Whether "Account and password pages" starts ticked. With no Public Suffix List (including private suffixes), only
