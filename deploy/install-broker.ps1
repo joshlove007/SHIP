@@ -551,6 +551,30 @@ function Show-Signature([string] $Path) {
     }
 }
 
+# An update from the portal that a manual install replaces: its one-off task and an unfinished update.json would otherwise
+# carry on after the next reboot, against the broker installed here.
+function Clear-PortalUpdate {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param()
+
+    $schtasks = [IO.Path]::Combine($env:SystemRoot, 'System32\schtasks.exe')
+    if ((Invoke-Native $schtasks @('/Query', '/TN', $UpdateTaskName)).ExitCode -eq 0 -and
+        $PSCmdlet.ShouldProcess($UpdateTaskName, 'Delete the scheduled task of an earlier update from the portal')) {
+        $null = Invoke-Native $schtasks @('/Delete', '/TN', $UpdateTaskName, '/F')
+        Write-Info "Deleted the '$UpdateTaskName' scheduled task an earlier update left."
+    }
+
+    $state = [IO.Path]::Combine($DataDir, 'update.json')
+    if (Test-Path -LiteralPath $state -PathType Leaf) {
+        $step = $null
+        try { $step = (Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).step } catch { }
+        if ($step -ne 'Finished' -and $PSCmdlet.ShouldProcess($state, 'Remove an unfinished update from the portal')) {
+            Remove-Item -LiteralPath $state -Force
+            Write-Info 'Removed an unfinished update from the portal; this install takes its place.'
+        }
+    }
+}
+
 function Install-Broker {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param([string] $Token, [string] $Version, [string] $Sha256, [string] $Source, [string] $Repository, [bool] $SkipAttestation)
@@ -571,6 +595,8 @@ function Install-Broker {
     else {
         Write-Step "Installing SHIP broker $Version"
     }
+
+    Clear-PortalUpdate
 
     # 1. Stop the broker, move the current folder aside and create a new, locked-down one; get the exe into it, then check
     # exactly the bytes that will run. Until the new exe is in place, any failure puts the previous install back.

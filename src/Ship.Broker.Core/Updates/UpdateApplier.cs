@@ -105,7 +105,9 @@ public sealed partial class UpdateApplier(
         // After a reboot the service may not have been started yet.
         await TryStartAsync(cancellationToken);
         var since = state.SwappedAt ?? timeProvider.GetUtcNow();
-        var deadline = since + ConnectTimeout;
+        // Five minutes from now, not from the swap: after a reboot mid-wait (a DC can take longer than that to come back) the
+        // new broker gets its own chance to connect. A connection only counts if it came after the swap.
+        var deadline = timeProvider.GetUtcNow() + ConnectTimeout;
         var latest = deadline + PortalDownGrace;
         while (true)
         {

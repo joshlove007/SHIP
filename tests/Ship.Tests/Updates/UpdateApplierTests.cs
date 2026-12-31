@@ -168,20 +168,44 @@ public sealed class UpdateApplierTests : IDisposable
     }
 
     [Fact]
-    public async Task Interrupted_while_waiting_it_keeps_waiting_from_when_it_swapped()
+    public async Task A_reboot_past_the_deadline_still_waits_five_minutes_after_it_starts_again()
     {
         Stage();
         Directory.Move(_host.Current, _host.Previous);
         Directory.Move(_host.Staged, _host.Current);
-        var swapped = _time.GetUtcNow();
-        _state.Current = _state.Current! with { Step = UpdateStep.Swapped, SwappedAt = swapped };
-        _time.Advance(TimeSpan.FromMinutes(4));
+        _state.Current = _state.Current! with { Step = UpdateStep.Swapped, SwappedAt = _time.GetUtcNow() };
+        // The DC took ten minutes to come back.
+        _time.Advance(TimeSpan.FromMinutes(10));
+        var resumed = _time.GetUtcNow();
 
         var result = await Applier.RunAsync(Token);
 
         Assert.Equal(BrokerUpdateResult.RolledBack, result!.Result);
-        Assert.True(_time.GetUtcNow() - swapped < TimeSpan.FromMinutes(6));
+        Assert.True(_time.GetUtcNow() - resumed >= UpdateApplier.ConnectTimeout);
         Assert.True(_host.IsRunning);
+    }
+
+    [Fact]
+    public async Task After_a_reboot_a_new_broker_that_connects_is_kept()
+    {
+        Stage();
+        Directory.Move(_host.Current, _host.Previous);
+        Directory.Move(_host.Staged, _host.Current);
+        _state.Current = _state.Current! with { Step = UpdateStep.Swapped, SwappedAt = _time.GetUtcNow() };
+        _time.Advance(TimeSpan.FromMinutes(10));
+        var resumed = _time.GetUtcNow();
+        _host.Delayed = () =>
+        {
+            if (_time.GetUtcNow() - resumed >= TimeSpan.FromMinutes(2))
+            {
+                _connected.Write("1.6.0", _time.GetUtcNow());
+            }
+        };
+
+        var result = await Applier.RunAsync(Token);
+
+        Assert.Equal(BrokerUpdateResult.Updated, result!.Result);
+        Assert.Equal("pretend this is ship-broker.exe", Running);
     }
 
     [Fact]

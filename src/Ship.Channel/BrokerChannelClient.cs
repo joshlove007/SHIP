@@ -75,8 +75,10 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
 
     /// <summary>Introduces the broker and serves requests until the portal closes the connection.</summary>
     /// <param name="connected">
-    /// Called once the hello has been sent (event 2001). The broker writes <c>connected.json</c> there, which tells the updater
-    /// that a new version came up. An exception from it is logged and otherwise ignored.
+    /// Called once the portal has accepted the hello: at its first request, or when the connection is still open
+    /// <see cref="AcceptedAfter"/> after the hello (a portal that refuses a broker closes the connection at once). The broker
+    /// writes <c>connected.json</c> there, which tells the updater that a new version came up. An exception from it is logged
+    /// and otherwise ignored.
     /// </param>
     public async Task RunSessionAsync(WebSocket socket, BrokerHello hello, CancellationToken cancellationToken, Action? connected = null)
     {
@@ -88,8 +90,14 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
 
         await connection.SendAsync(new ChannelMessage { Type = ChannelMessageType.Hello, Hello = hello }, session.Token);
         LogConnected(logger);
-        if (connected is not null)
+        var accepted = 0;
+        void Accepted()
         {
+            if (connected is null || Interlocked.Exchange(ref accepted, 1) != 0)
+            {
+                return;
+            }
+
             try
             {
                 connected();
@@ -102,6 +110,8 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
             }
         }
 
+        var acceptedTimer = connected is null ? Task.CompletedTask : MarkAcceptedLaterAsync(Accepted, session.Token);
+
         try
         {
             while (await connection.ReceiveAsync(session.Token) is { } message)
@@ -111,6 +121,8 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
                     LogUnexpectedMessage(logger, message.Type);
                     continue;
                 }
+
+                Accepted();
 
                 inFlight.RemoveAll(task => task.IsCompleted);
                 // A portal that keeps sending without reading the answers would otherwise make replies pile up in memory.
@@ -135,6 +147,23 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
         {
             await session.CancelAsync();
             await Task.WhenAll(inFlight);
+            await acceptedTimer;
+        }
+    }
+
+    /// <summary>How long a connection must stay open after the hello to count as accepted without a request.</summary>
+    internal static readonly TimeSpan AcceptedAfter = TimeSpan.FromSeconds(15);
+
+    private static async Task MarkAcceptedLaterAsync(Action accepted, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(AcceptedAfter, cancellationToken);
+            accepted();
+        }
+        catch (OperationCanceledException)
+        {
+            // The connection ended first: the portal didn't keep it.
         }
     }
 

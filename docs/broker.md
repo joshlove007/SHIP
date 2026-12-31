@@ -336,13 +336,18 @@ version it was released with; the broker decides the rest:
    the install folder's locked permissions, and an update refuses to start while any of them exists and can't be trusted.
 5. The updater checks the staged files again, stops the service, renames `SHIP Broker` to `SHIP Broker.previous` and
    `SHIP Broker.update` to `SHIP Broker`, and starts the service (3113). Sign-ins and changes pause for about a minute.
-6. When the new broker connects to the portal it writes `connected.json`; seeing it within five minutes means success (3114).
-   Otherwise the updater renames the new folder to `SHIP Broker.failed`, puts `SHIP Broker.previous` back and starts it
-   (3115). If the portal itself doesn't answer, it waits up to 30 minutes longer before deciding.
+6. When the portal accepts the new broker (it sends a request, or keeps the connection open for 15 seconds after the
+   hello), the broker writes `connected.json`; seeing it within five minutes means success (3114). A broker the portal turns
+   away at once doesn't count. Otherwise the updater renames the new folder to `SHIP Broker.failed`, puts
+   `SHIP Broker.previous` back and starts it (3115). If the portal itself doesn't answer, it waits up to 30 minutes longer
+   before deciding; "answers" means it accepts a TCP connection on the channel port, which is enough to tell "the portal is
+   down" from "the new broker is broken" without a second HTTP client and certificate check in the updater. After a reboot
+   mid-wait, the new broker gets a fresh five minutes.
 7. Where it is lives in `C:\ProgramData\SHIP Broker\update.json`, so after a crash or a reboot the task (it also runs at
    startup) finishes the update or rolls it back. If neither version can be put back, it logs 3116 with what is on disk:
    install again with the pasted command. The task deletes itself at the end, and the next service start removes
-   `SHIP Broker.updater`.
+   `SHIP Broker.updater`. Installing by hand with the pasted command also deletes a leftover task and an unfinished
+   `update.json`, so an update the install replaced can't carry on after the next reboot.
 
 The pasted command keeps working and stays under **Or do it by hand**. Brokers older than 1.6 can't update themselves, so
 each one is upgraded once more by pasting the command. Until SHIP's release keys are set up (see "Release signing keys" in
@@ -3471,7 +3476,7 @@ an object's history or activity doesn't name it as a target.
 | 2004 | Warning | Unexpected message from the portal, ignored |
 | 2005 | Warning | Request rejected because it was expired or replayed |
 | 2006 | Error | A request failed with an error, including the exception (also when a `policy.json` setting can't be read). Written with the request's actor and targets, and the object a bulk action was working on when it failed, so the activity log finds it |
-| 2007 | Warning | The broker connected but couldn't write `connected.json`, so an update waiting for it will roll back |
+| 2007 | Warning | The portal accepted the broker but it couldn't write `connected.json`, so an update waiting for it will roll back |
 | **3000s** | | **Service** (3100s: the installer) |
 | 3001 | Error | The settings folder could be changed by other users, so its contents were discarded. Pair again |
 | 3002 | Warning | Not paired with a portal yet |
@@ -3495,7 +3500,8 @@ an object's history or activity doesn't name it as a target.
 | 3115 | Error | The new broker didn't work, so the old one was put back, with why |
 | 3116 | Error | The update failed and so did putting the old broker back, with what is on disk |
 | 3117 | Information | The daily check found a newer signed release |
-| 3118 | Warning | The updater couldn't start the service or tidy up after an update, or the daily check couldn't reach GitHub |
+| 3118 | Warning | The updater couldn't start the service or tidy up after an update |
+| 3119 | Warning | The daily update check couldn't reach GitHub; it tries again in an hour |
 | **3200s** | | **Direct LDAP mode** (in the portal's container log; see [ldap.md](ldap.md)) |
 | 3201 | Information | Direct LDAP mode started: the kind of directory, server, port, encryption, service account and password file |
 | 3202 | Error | Direct LDAP mode can't start: its settings can't be used, or a broker is paired too |

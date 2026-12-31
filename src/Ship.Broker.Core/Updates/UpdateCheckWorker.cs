@@ -67,6 +67,6 @@ public sealed partial class UpdateCheckWorker(
     [LoggerMessage(EventId = 3117, Level = LogLevel.Information, Message = "SHIP broker {Version} is available (this broker runs {Running}). An admin can install it from the portal's banner.")]
     private static partial void LogAvailable(ILogger logger, string version, string running);
 
-    [LoggerMessage(EventId = 3118, Level = LogLevel.Warning, Message = "The daily check couldn't ask GitHub for the newest SHIP release: {Reason}. It tries again in an hour.")]
+    [LoggerMessage(EventId = 3119, Level = LogLevel.Warning, Message = "The daily check couldn't ask GitHub for the newest SHIP release: {Reason}. It tries again in an hour.")]
     private static partial void LogCheckFailed(ILogger logger, string reason);
 }
