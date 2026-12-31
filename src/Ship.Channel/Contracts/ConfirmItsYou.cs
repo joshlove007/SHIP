@@ -50,7 +50,7 @@ public static class ConfirmGroups
     /// <summary>Sections that could be used to take over an account.</summary>
     public static IReadOnlyList<string> TakeoverSections { get; } =
     [
-        "Mail", "MailTemplates", "PushChannels", "Notifications", "Recovery", "SecurityQuestions", "Authenticator",
+        "Mail", "MailTemplates", "PushChannels", "Notifications", "Recovery", "SecurityQuestions", "Authenticator", "Passkeys",
         "Helpdesk", "Family", "Registration", "Profile",
     ];
 

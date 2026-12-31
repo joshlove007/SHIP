@@ -81,6 +81,7 @@ internal static class FramePaths
     /// <item><c>Authenticator</c>: who must use an authenticator app (the second factor these frames rely on).</item>
     /// <item><c>AuditForwarding</c>: where the audit trail goes.</item>
     /// <item><c>general</c> (also plain <c>/settings</c>): the site's name, look and home portal address.</item>
+    /// <item><c>Passkeys</c>: the site passkeys are made for.</item>
     /// <item><c>Notifications</c>: the portal address every email links to.</item>
     /// <item><c>broker</c> and <c>DirectLdap</c>: the connection to the domain controller, its pairing and certificate.</item>
     /// <item><c>import</c>: importing a PWM configuration, which can change any of the above.</item>
@@ -91,7 +92,7 @@ internal static class FramePaths
     /// A section this list doesn't know as routine (<see cref="FramableSettings"/>) counts as one of these too.
     /// </summary>
     internal static readonly IReadOnlyList<string> TrustSettings =
-        ["Dock", "Admin", "EntraSignIn", "OidcClients", "Authenticator", "AuditForwarding", "AdminAlerts", "general", "Notifications", "broker", "DirectLdap", "import", "transfer", "Backup", "BrokerUpdates"];
+        ["Dock", "Admin", "EntraSignIn", "OidcClients", "Authenticator", "Passkeys", "AuditForwarding", "AdminAlerts", "general", "Notifications", "broker", "DirectLdap", "import", "transfer", "Backup", "BrokerUpdates"];
 
     /// <summary>The Settings sections a host allowed both the console and account pages may show: every other known section.</summary>
     internal static readonly IReadOnlyList<string> FramableSettings =

@@ -373,7 +373,7 @@ public sealed partial class BackupTests : IDisposable
     public void A_windows_backup_is_sealed_again_for_the_computer_that_restores_it()
     {
         var first = new WindowsFolder(Path.Combine(_root, "dc1"), 1);
-        string[] sealedNames = ["authenticator-key.bin", "answer-pepper.bin", "mail-password.bin", "push-ntfy-token.bin", "alert-webhook-secret.bin", "authenticators/S-1.bin", "responses/S-1.bin", "push/S-1.bin"];
+        string[] sealedNames = ["authenticator-key.bin", "answer-pepper.bin", "mail-password.bin", "push-ntfy-token.bin", "alert-webhook-secret.bin", "authenticators/S-1.bin", "passkeys/S-1.bin", "responses/S-1.bin", "push/S-1.bin"];
         foreach (var name in sealedNames)
         {
             first.Write(first.PathOf(name)!, first.Seal(name, Encoding.UTF8.GetBytes(name)));

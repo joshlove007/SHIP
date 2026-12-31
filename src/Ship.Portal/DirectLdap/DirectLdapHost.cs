@@ -136,6 +136,8 @@ internal sealed partial class DirectLdapHost(
         services.AddDirectLdapResponseFiles(Path.Combine(options.KeysPath, "responses"), answers.Protect, answers.Unprotect);
         var pushDestinations = dataProtection.CreateProtector("Ship.DirectLdap.PushDestinations.v1");
         services.AddDirectLdapPushDestinationFiles(Path.Combine(options.KeysPath, "push"), pushDestinations.Protect, pushDestinations.Unprotect);
+        var passkeys = dataProtection.CreateProtector("Ship.DirectLdap.Passkeys.v1");
+        services.AddDirectLdapPasskeyFiles(Path.Combine(options.KeysPath, "passkeys"), passkeys.Protect, passkeys.Unprotect);
         var broker = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
 
         ServiceProvider? previous;

@@ -1,0 +1,279 @@
+@* My profile: passkeys. They're added and removed only in SHIP's own window; inside a home portal's frame the list is
+   read-only with a link there, because browsers don't reliably let a framed page make one. *@
+@using System.Security.Claims
+@using Ship.Portal.Profile
+@inject PasskeyClient Passkeys
+@inject ClientAddress Client
+@inject NavigationManager Navigation
+@inject SessionActivity Activity
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
+@inject TimeProvider Time
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<MudPaper Class="pa-6 ship-card" Outlined="true" id="passkeys">
+    <div class="ship-card-header">
+        <MudText Typo="Typo.h6" HtmlTag="h2">Passkeys</MudText>
+        @if (!Framed && !_naming)
+        {
+            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Fingerprint"
+                       Disabled="_busy" OnClick="StartAdding">Add a passkey</MudButton>
+        }
+    </div>
+
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
+    }
+
+    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+        A passkey is kept by your phone, computer or security key, which checks it's you with a fingerprint, face or PIN.
+        You can't sign in with one yet; keep using your authenticator app for now.
+    </MudText>
+
+    @foreach (var passkey in Status.Items)
+    {
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2" Spacing="2" @key="passkey.Id">
+            <MudIcon Icon="@Icons.Material.Outlined.Key" />
+            <div class="flex-grow-1">
+                <MudText><b>@passkey.Name</b></MudText>
+                <MudText Typo="Typo.caption" Class="mud-text-secondary">
+                    Added @ShipText.Date(passkey.CreatedAt, "a while ago")@(passkey.Synced ? " · synced to your other devices" : "")
+                </MudText>
+                @if (!passkey.Works)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Warning" Class="d-block">Made for another address, so it no longer works. Remove it and add a new one.</MudText>
+                }
+            </div>
+            @if (!Framed)
+            {
+                <MudIconButton data-guard="passkeys" Icon="@Icons.Material.Outlined.Delete" Color="Color.Error" Disabled="_busy"
+                               aria-label="@($"Remove the passkey {passkey.Name}")" OnClick="() => RemoveAsync(passkey)" />
+            }
+        </MudStack>
+    }
+
+    @if (Status.Items.Count == 0 && !_naming)
+    {
+        <MudText Class="mud-text-secondary">You have no passkeys.</MudText>
+    }
+
+    @if (Framed)
+    {
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Class="mt-3" Href="/me#passkeys" Target="_blank"
+                   EndIcon="@Icons.Material.Outlined.OpenInNew">Open in SHIP</MudButton>
+    }
+    else if (_naming)
+    {
+        <form @onsubmit="AddAsync" novalidate>
+            <MudTextField @bind-Value="_name" Label="Name it" HelperText="So you can tell it apart, such as Work laptop or Blue security key."
+                          Variant="Variant.Outlined" Immediate="true" Disabled="_busy" MaxLength="PasskeyAddRequest.MaxNameLength" AutoFocus="true"
+                          Error="@(_nameMissing && string.IsNullOrWhiteSpace(_name))" ErrorText="Give it a name." />
+            <div class="ship-form-actions">
+                <MudButton Variant="Variant.Text" OnClick="Cancel" Disabled="_busy">Cancel</MudButton>
+                <MudButton data-guard="passkeys" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">
+                    @(_busy ? "Waiting for your device…" : "Continue")
+                </MudButton>
+            </div>
+        </form>
+    }
+</MudPaper>
+
+@code {
+    [Parameter, EditorRequired]
+    public PasskeyStatus Status { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback<PasskeyStatus> StatusChanged { get; set; }
+
+    [Parameter, EditorRequired]
+    public ClaimsPrincipal User { get; set; } = default!;
+
+    [Parameter]
+    public string? ReturnTarget { get; set; }
+
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
+    // Every page has an EmbedStart; only Framed says a home portal is showing it.
+    private bool Framed => Embed?.Framed == true;
+
+    private IJSObjectReference? _module;
+    private string? _name;
+    private string? _error;
+    private bool _busy;
+    private bool _naming;
+    private bool _nameMissing;
+
+    private sealed record Created(string? Response, string? Error);
+
+    private void StartAdding()
+    {
+        if (!EnsureRecentSignIn())
+        {
+            return;
+        }
+
+        _name = null;
+        _error = null;
+        _nameMissing = false;
+        _naming = true;
+    }
+
+    private async Task AddAsync()
+    {
+        if (_busy || Framed)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_name))
+        {
+            _nameMissing = true;
+            return;
+        }
+
+        await RunAsync(AddPasskeyAsync);
+    }
+
+    private async Task AddPasskeyAsync()
+    {
+        try
+        {
+            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/passkeys.js");
+            if (!await _module.InvokeAsync<bool>("supported"))
+            {
+                _error = "This browser can't make passkeys here.";
+                return;
+            }
+
+            var setup = await Passkeys.BeginAddAsync(User, CancellationToken.None);
+            if (setup.Value is null)
+            {
+                Handle(setup);
+                return;
+            }
+
+            // Waits on the person, for longer than an ordinary interop call is given.
+            using var patience = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            var created = await _module.InvokeAsync<Created>("create", patience.Token, setup.Value.OptionsJson);
+            if (created.Response is null)
+            {
+                _error = created.Error switch
+                {
+                    "InvalidStateError" => "That device already has a passkey for your account.",
+                    "NotAllowedError" => "No passkey was made: it was cancelled or took too long.",
+                    "SecurityError" => "Your browser won't make a passkey at this address. Ask your administrator to check SHIP's address under Settings > Passkeys.",
+                    _ => "Your device couldn't make a passkey.",
+                };
+                return;
+            }
+
+            var result = await Passkeys.CompleteAddAsync(User, _name!.Trim(), created.Response, Client.Value, CancellationToken.None);
+            if (result.Value is { } status)
+            {
+                _naming = false;
+                await StatusChanged.InvokeAsync(status);
+                Snackbar.Add("Your passkey was added.", Severity.Success);
+            }
+            else
+            {
+                Handle(result);
+            }
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            _error = "Your browser couldn't finish making the passkey.";
+        }
+    }
+
+    private async Task RemoveAsync(PasskeyItem passkey)
+    {
+        if (Framed || !EnsureRecentSignIn() ||
+            !await GuardedConfirmDialog.AskAsync(Dialogs, "Remove this passkey?",
+                $"{passkey.Name} will no longer be kept for your account. You can also delete it on the device itself.", "Remove", "passkeys"))
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var result = await Passkeys.RemoveAsync(User, passkey.Id, Client.Value, CancellationToken.None);
+            if (result.Value is { } status)
+            {
+                await StatusChanged.InvokeAsync(status);
+                Snackbar.Add("The passkey was removed.", Severity.Success);
+            }
+            else
+            {
+                Handle(result);
+            }
+        });
+    }
+
+    private void Cancel()
+    {
+        _naming = false;
+        _error = null;
+    }
+
+    // Changes need a recent sign-in; ask for it now rather than after the person used their device.
+    private bool EnsureRecentSignIn()
+    {
+        if (Status.ChangesAllowedUntil is { } until && until > Time.GetUtcNow())
+        {
+            return true;
+        }
+
+        Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+        return false;
+    }
+
+    private void Handle<T>(BrokerResult<T> result)
+        where T : class
+    {
+        switch (result.ErrorCode)
+        {
+            case BrokerErrorCodes.InvalidSession:
+                ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+                return;
+            case PasskeyErrorCodes.ReauthenticationRequired:
+                Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                return;
+        }
+
+        _error = PasskeyClient.Explain(result);
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private string SignInAgainUrl =>
+        DockRoutes.ReauthenticationUrl(PasskeyErrorCodes.ReauthenticationRequired, ReturnTarget ?? "/me#passkeys");
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (_module is not null)
+            {
+                await _module.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+}
