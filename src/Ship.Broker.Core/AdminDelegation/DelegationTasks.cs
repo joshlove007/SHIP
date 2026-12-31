@@ -125,7 +125,8 @@ public static class DelegationTasks
     /// broker reads recovery details, answers and group membership with its own rights. Null (with why) when the Helpdesk
     /// section can't be used or leaves nothing for Active Directory to delegate.
     /// </summary>
-    public static (DelegationTask? Task, string? Unavailable) Helpdesk(HelpdeskPolicy? helpdesk, SecurityQuestionsPolicy? questions, AuthenticatorPolicy? authenticator)
+    public static (DelegationTask? Task, string? Unavailable) Helpdesk(
+        HelpdeskPolicy? helpdesk, SecurityQuestionsPolicy? questions, AuthenticatorPolicy? authenticator, Passkeys.PasskeyPolicy? passkeys = null)
     {
         if (helpdesk is null)
         {
@@ -141,9 +142,10 @@ public static class DelegationTasks
             parts.Add("Reset Password and read and write pwdLastSet");
         }
         else if ((helpdesk.AllowClearQuestions && questions is { Enabled: true } && questions.Storage != ResponseStorage.DirectoryAttribute) ||
-                 (helpdesk.AllowResetAuthenticator && authenticator is { Enabled: true } && authenticator.Storage != AuthenticatorStorage.DirectoryAttribute))
+                 (helpdesk.AllowResetAuthenticator && authenticator is { Enabled: true } && authenticator.Storage != AuthenticatorStorage.DirectoryAttribute) ||
+                 (helpdesk.AllowResetAuthenticator && passkeys is { Enabled: true }))
         {
-            // Answers or authenticators in SHIP's files are only cleared where the helpdesk user may write pwdLastSet (HelpdeskFileSecrets).
+            // Answers, authenticators or passkeys in SHIP's files are only cleared where the helpdesk user may write pwdLastSet (HelpdeskFileSecrets).
             entries.Add(new(ReadWrite, "attribute:pwdLastSet", "user"));
             parts.Add("read and write pwdLastSet");
         }

@@ -11,7 +11,7 @@ namespace Ship.Broker.Core.Admin;
 /// rules, the change itself, and one audit event for the outcome.
 /// </summary>
 public sealed partial class AdminActions(
-    AdminGate gate, IAdminDirectory directory, SecurityQuestions questions, Authenticators authenticators, ILogger<AdminActions> logger)
+    AdminGate gate, IAdminDirectory directory, SecurityQuestions questions, Authenticators authenticators, Passkeys.Passkeys passkeys, ILogger<AdminActions> logger)
 {
     public delegate (string Code, string Message, string Reason)? Check(AdminSession admin, AdminUserDetails user);
 
@@ -204,6 +204,7 @@ public sealed partial class AdminActions(
             }
         }
 
+        user = user with { PasskeyCount = await passkeys.CountAsync(user.Summary.Id, user.Summary.SamAccountName, cancellationToken) };
         if (questions.PolicyOrNull is not { Enabled: true })
         {
             return user;

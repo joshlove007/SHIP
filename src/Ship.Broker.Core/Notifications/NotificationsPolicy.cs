@@ -73,7 +73,7 @@ public sealed class NotificationsPolicy : IValidatableObject
     public bool ContactChanged { get; set; } = true;
 
     /// <summary>Tells people when an authenticator app was set up, removed or reset by an admin, or new recovery codes were made. Default: on.</summary>
-    [Display(Name = "Authenticator app changed", Description = "Set up, removed, reset by an admin or the helpdesk, or new recovery codes made. Also when a passkey is added or removed.", GroupName = "Security notices", Order = 12)]
+    [Display(Name = "Authenticator app changed", Description = "Set up, removed, reset by an admin or the helpdesk, or new recovery codes made. Also when a passkey is added or removed, or an admin or the helpdesk removes them.", GroupName = "Security notices", Order = 12)]
     public bool AuthenticatorChanged { get; set; } = true;
 
     /// <summary>Tells people when their security questions were saved, or cleared by an admin or the helpdesk. Default: on.</summary>
@@ -189,7 +189,7 @@ public sealed class NotificationsPolicy : IValidatableObject
         SecurityEvent.PasswordChanged => PasswordChanged,
         SecurityEvent.RecoveryEmailChanged or SecurityEvent.MobileChanged or SecurityEvent.PushChannelChanged => ContactChanged,
         SecurityEvent.AuthenticatorAdded or SecurityEvent.AuthenticatorRemoved or SecurityEvent.AuthenticatorReset or SecurityEvent.RecoveryCodesReplaced or
-            SecurityEvent.PasskeyAdded or SecurityEvent.PasskeyRemoved => AuthenticatorChanged,
+            SecurityEvent.PasskeyAdded or SecurityEvent.PasskeyRemoved or SecurityEvent.PasskeysReset => AuthenticatorChanged,
         SecurityEvent.SecurityQuestionsSaved or SecurityEvent.SecurityQuestionsCleared => SecurityQuestionsChanged,
         SecurityEvent.AccountUnlocked => AccountUnlocked,
         SecurityEvent.NewSignIn => NewSignIn,

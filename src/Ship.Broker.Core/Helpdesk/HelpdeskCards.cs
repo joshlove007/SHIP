@@ -13,7 +13,8 @@ namespace Ship.Broker.Core.Helpdesk;
 /// is read with the broker's rights (the attributes are usually confidential); the answers and secrets never leave it.
 /// </summary>
 public sealed partial class HelpdeskCards(
-    HelpdeskVerifications verifications, SecurityQuestions questions, Authenticators authenticators, IBrokerMailer mailer, PortalAddress portal, ILogger<HelpdeskCards> logger)
+    HelpdeskVerifications verifications, SecurityQuestions questions, Authenticators authenticators, Passkeys.Passkeys passkeys, IBrokerMailer mailer, PortalAddress portal,
+    ILogger<HelpdeskCards> logger)
 {
     private static readonly HelpdeskVerificationMethod[] Methods =
         [HelpdeskVerificationMethod.EmailCode, HelpdeskVerificationMethod.Authenticator, HelpdeskVerificationMethod.SecurityQuestions];
@@ -69,6 +70,7 @@ public sealed partial class HelpdeskCards(
             {
                 HelpdeskAction.ClearQuestions => questionsSet is not null,
                 HelpdeskAction.ResetAuthenticator => authenticatorSet is not null,
+                HelpdeskAction.RemovePasskeys => passkeys.Enabled,
                 _ => true,
             },
             policy.AcceptedFor(action),
@@ -92,6 +94,7 @@ public sealed partial class HelpdeskCards(
             Fields = Fields(policy, user),
             SecurityQuestionsSet = questionsSet,
             AuthenticatorSet = authenticatorSet,
+            PasskeyCount = await passkeys.CountAsync(user.Summary.Id, user.Summary.SamAccountName, cancellationToken),
             Methods = methods,
             Verified = passed,
             Actions = actions,
