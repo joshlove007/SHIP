@@ -641,6 +641,31 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.Equal(signedInToMicrosoft, callback.Headers.GetValues("Set-Cookie").Any(cookie => cookie.StartsWith("ship.session=", StringComparison.Ordinal)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Admins_are_told_when_Microsoft_sends_no_sign_in_time(bool sent)
+    {
+        var policy = FakeEntra.Policy();
+        policy["Admin:Group"] = FakeDirectory.AdminGroup;
+        await using var portal = await StartAsync(policy);
+        _server.ChangeClaims = claims =>
+        {
+            if (!sent)
+            {
+                claims.Remove("auth_time");
+            }
+        };
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+        var authorize = await StartSignInAsync(browser);
+        using var callback = await CallbackAsync(browser, $"?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}");
+
+        var users = await browser.GetStringAsync(new Uri("/admin/users", UriKind.Relative), ct);
+
+        Assert.Equal(!sent, users.Contains("Add the auth_time optional claim to your app registration", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Signing_in_with_Microsoft_runs_the_code_flow_and_opens_a_session()
     {

@@ -2868,7 +2868,8 @@ How it's protected:
   a member of a protected group, nested included) or a member of the SHIP admin group, and needs `AllowedGroups`.
 - **Recent sign-ins.** The session's sign-in time is the token's `auth_time`, so the admin console's
   `ProtectedActionMaxSignInAge` applies to Entra sign-ins too. Signing in again for a protected action makes Microsoft ask
-  for credentials again. A token without `auth_time` never counts as recent.
+  for credentials again. A token without `auth_time` never counts as recent,
+  and admins are shown a warning with the steps to add the claim until a token has it (kept in memory until the broker restarts).
 - Events 1101 to 1107 record every Entra sign-in and refusal. They name the account (or the Entra UPN when no account
   matched) and never contain the token.
 

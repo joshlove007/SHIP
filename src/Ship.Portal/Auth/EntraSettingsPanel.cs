@@ -16,7 +16,7 @@ internal sealed partial class EntraSettingsPanel(
 {
     public string Section => "EntraSignIn";
 
-    public Task<SettingsPanelContent?> DescribeAsync(SettingsPanelContext context, CancellationToken cancellationToken)
+    public async Task<SettingsPanelContent?> DescribeAsync(SettingsPanelContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
         var items = new List<SettingsInfoItem>();
@@ -61,12 +61,14 @@ internal sealed partial class EntraSettingsPanel(
             }
         }
 
-        return Task.FromResult<SettingsPanelContent?>(new SettingsPanelContent(
+        var capabilities = (await admin.GetCapabilitiesAsync(context.User, cancellationToken)).Value;
+        return new SettingsPanelContent(
             "App registration",
             "What to enter in the Entra admin center for SHIP's app registration. docs/entra.md walks through it.",
             items,
             links,
-            actions));
+            actions,
+            capabilities?.MicrosoftSignInTimeMissing == true ? $"{EntraSignInTimeWarning.Message} {EntraSignInTimeWarning.Steps}" : null);
     }
 
     private async Task<SettingsActionResult> CreateCertificateAsync(SettingsPanelContext context, string? input, CancellationToken cancellationToken)

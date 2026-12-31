@@ -245,7 +245,10 @@ The admin console asks for a fresh sign-in before password resets and changes to
 again from that prompt with **Sign in with Microsoft**, SHIP asks Microsoft to make them enter their credentials again
 (`prompt=login`, `max_age=0`) and uses the new token's `auth_time` as the sign-in time. Without the `auth_time` optional
 claim, an Entra sign-in still works but never counts as recent; those admins re-enter their AD password for protected
-actions instead. Apps that [sign in with SHIP](oidc-provider.md#signing-in-to-an-app) and ask for `prompt=login` or
+actions instead. While that's so, SHIP shows admins a warning with the steps to add the claim, on the Users page (the
+admin console's first page) and under **Settings › Sign in with Microsoft**. It goes away after the next Microsoft sign-in
+that has the claim. SHIP can't count a repeated sign-in as recent without it: that it asked Microsoft for credentials
+doesn't prove anyone typed them. Apps that [sign in with SHIP](oidc-provider.md#signing-in-to-an-app) and ask for `prompt=login` or
 `max_age` can't be satisfied by a Microsoft sign-in without it either.
 
 ## Troubleshooting

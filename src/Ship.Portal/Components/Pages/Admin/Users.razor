@@ -19,6 +19,14 @@
     </Actions>
 </ShipPageHeader>
 
+@if (Capabilities?.MicrosoftSignInTimeMissing == true)
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">
+        <strong>@Ship.Portal.Auth.EntraSignInTimeWarning.Message</strong>
+        <div>@Ship.Portal.Auth.EntraSignInTimeWarning.Steps</div>
+    </MudAlert>
+}
+
 <SearchBar Value="@_query" ValueChanged="OnQueryChanged" Placeholder="Search users" Autofocus="true" />
 
 @if (Current is { Users.Count: > 0 } || Shortcuts.Count > 0)
