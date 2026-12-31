@@ -5,4 +5,10 @@ public interface IAppAccountDirectory
 {
     /// <summary>The DN of the object with this objectGUID as it is now, or null when there's no such object.</summary>
     Task<string?> FindDnAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether there's an OU called <c>SHIP Apps</c> at the top of the domain or a group called <c>SHIP App Readers</c>. Only for
+    /// warning that app accounts aren't on record: nobody is ever refused by a name.
+    /// </summary>
+    Task<bool> AnyByNameAsync(CancellationToken cancellationToken);
 }

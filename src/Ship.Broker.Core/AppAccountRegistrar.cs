@@ -28,6 +28,15 @@ public sealed class AppAccountRegistrar(AppAccountRecords records, IEnumerable<I
     }
 
     /// <summary>
+    /// <see cref="CurrentAsync"/>, also saying whether there are app accounts that nothing on record refuses: a broker that was
+    /// replaced, or direct LDAP mode after a broker, starts with an empty policy.
+    /// </summary>
+    public async Task<AppAccountObjects?> ReportAsync(CancellationToken cancellationToken) =>
+        await CurrentAsync(cancellationToken) is not { } current ? null
+        : current is { Ou: null, Group: null } ? current with { Unrecorded = await directories.First().AnyByNameAsync(cancellationToken) }
+        : current;
+
+    /// <summary>
     /// Records an object SHIP has just created, when it is the OU called <c>SHIP Apps</c> at the top of the domain or the group
     /// called <c>SHIP App Readers</c> directly inside the recorded OU, and none that still exists is recorded in its place.
     /// </summary>
@@ -99,7 +108,7 @@ public sealed class AppAccountGetOperation(AdminGate gate, AppAccountRegistrar r
             return refusal!;
         }
 
-        return await registrar.CurrentAsync(cancellationToken) is { } current
+        return await registrar.ReportAsync(cancellationToken) is { } current
             ? BrokerResponse.Ok(request.Id, current)
             : BrokerResponse.Fail(request.Id, BrokerErrorCodes.BrokerError,
                 "The broker can't read which OU and group hold the app accounts, so nothing was made. Check the AppAccounts section in policy.json.");

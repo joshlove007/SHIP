@@ -54,6 +54,7 @@ internal static class BrokerServices
         services.AddSingleton<IAdminLifecycleDirectory>(Instance);
         services.AddSingleton<IRecycleBinDirectory>(Instance);
         services.AddSingleton<IPasswordPolicyDirectory>(Instance);
+        services.AddSingleton<Ship.Broker.Core.DirectoryFeed.IDirectoryFeedSource>(Instance);
         services.AddSingleton<IAdminDelegationDirectory>(Instance);
         services.AddSingleton<ISignInActivityDirectory>(Instance);
         services.AddSingleton<ICleanupDirectory>(Instance);

@@ -63,6 +63,8 @@ with SHIP)**. See [Sign in with SHIP](https://github.com/joshlove007/SHIP/blob/m
   Changes made outside SHIP (ADUC, PowerShell) aren't checked.
 - **SHIP only uses an OU and group it made.** If there's already an OU called **SHIP Apps** that SHIP didn't make, rename or delete
   it first. If the one SHIP made is deleted, SHIP makes a new one the next time you connect an app, and tells you.
+- **Replacing the broker, or switching to direct LDAP?** Copy the `AppAccounts` section of `policy.json` to the new one, or the app
+  accounts can sign in to SHIP again. The admin console warns you when that has happened.
 - **SHIP can't stop it logging on to a Windows PC.** On a domain with joined PCs, add **SHIP App Readers** to the policy settings
   *Deny log on locally* and *Deny log on through Remote Desktop Services* for those PCs (Group Policy, Computer Configuration,
   Windows Settings, Security Settings, Local Policies, User Rights Assignment). With the directory for apps no PC joins, so there is

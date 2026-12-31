@@ -35,20 +35,27 @@ public static class DirectLdapServices
     /// BrokerServices.
     /// </summary>
     /// <param name="policy">The same policy the broker core was given (<see cref="BrokerPolicyDocument.Configuration"/>).</param>
-    public static IServiceCollection AddDirectLdap(this IServiceCollection services, LdapConnectionSettings settings, BindPasswordFile password, IConfiguration policy)
+    /// <param name="limitedObjects">
+    /// Whether the console also offers browsing, groups and creating objects (<see cref="IAdminObjectDirectory.IsLimited"/>) over Active
+    /// Directory and Samba. A broker does; the portal's direct LDAP mode passes false, so its console stays users only.
+    /// </param>
+    public static IServiceCollection AddDirectLdap(
+        this IServiceCollection services, LdapConnectionSettings settings, BindPasswordFile password, IConfiguration policy, bool limitedObjects = true)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(password);
         services.TryAddSingleton<ILdapConnector>(provider => new NovellLdapConnector(
             settings, password, provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<NovellLdapConnector>>()));
-        return services.AddDirectLdapDirectory(settings, policy);
+        return services.AddDirectLdapDirectory(settings, policy, limitedObjects);
     }
 
     /// <summary>The directory over an <see cref="ILdapConnector"/> the caller registered (a fake one in tests).</summary>
-    internal static IServiceCollection AddDirectLdapDirectory(this IServiceCollection services, LdapConnectionSettings settings, IConfiguration policy)
+    internal static IServiceCollection AddDirectLdapDirectory(
+        this IServiceCollection services, LdapConnectionSettings settings, IConfiguration policy, bool limitedObjects = false)
     {
         ArgumentNullException.ThrowIfNull(policy);
         services.AddSingleton(settings);
+        services.AddSingleton(new LdapHostOptions(limitedObjects));
         services.AddBrokerPolicy<DirectLdapPolicy>(policy, DirectLdapPolicy.SectionName);
         services.AddSingleton<LdapDirectory>();
         services.AddSingleton<IAccountDirectory>(Instance);
@@ -127,3 +134,6 @@ public static class DirectLdapServices
             }));
     }
 }
+
+/// <summary>What the host of <see cref="LdapDirectory"/> offers: see <c>AddDirectLdap</c>.</summary>
+internal sealed record LdapHostOptions(bool LimitedObjects);

@@ -14,6 +14,13 @@ internal sealed partial class ActiveDirectory : IAppAccountDirectory
 
     public Task<string?> FindDnAsync(Guid id, CancellationToken cancellationToken) => Task.Run(() => DnOf(id), cancellationToken);
 
+    public Task<bool> AnyByNameAsync(CancellationToken cancellationToken) => Task.Run(
+        () => ReadBase($"OU={AppAccounts.OuName},{_baseDn.Value}", "(objectClass=organizationalUnit)") is not null || HasReadersGroup(), cancellationToken);
+
+    private bool HasReadersGroup() => WindowsIdentity.RunImpersonated(SafeAccessTokenHandle.InvalidHandle, () => AsBroker(connection =>
+        ((SearchResponse)connection.SendRequest(new SearchRequest(_baseDn.Value, $"(&(objectCategory=group)(cn={AppAccounts.GroupName}))", SearchScope.Subtree, "objectGUID")))
+        .Entries.Count > 0));
+
     // By objectGUID, so a rename or move doesn't lose it.
     private string? DnOf(Guid id)
     {

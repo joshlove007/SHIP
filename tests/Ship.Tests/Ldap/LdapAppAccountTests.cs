@@ -59,6 +59,21 @@ public class LdapAppAccountTests
     }
 
     [Theory]
+    [InlineData(DirectoryFlavor.ActiveDirectory)]
+    [InlineData(DirectoryFlavor.Samba)]
+    [InlineData(DirectoryFlavor.OpenLdap)]
+    public async Task App_accounts_with_no_record_are_reported(DirectoryFlavor flavor)
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        var found = await LdapBroker.Create(Sample(flavor).Server).Service<AppAccountRegistrar>().ReportAsync(ct);
+        var none = await LdapBroker.Create(LdapBroker.Sample(flavor)).Service<AppAccountRegistrar>().ReportAsync(ct);
+
+        Assert.True(found!.Unrecorded);
+        Assert.False(none!.Unrecorded);
+    }
+
+    [Theory]
     [InlineData(DirectoryFlavor.Samba)]
     [InlineData(DirectoryFlavor.OpenLdap)]
     public async Task What_SHIP_creates_is_saved_to_the_policy_file_and_enforced_and_joins_are_guarded(DirectoryFlavor flavor)

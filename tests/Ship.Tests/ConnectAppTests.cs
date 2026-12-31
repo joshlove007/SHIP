@@ -191,6 +191,23 @@ public class ConnectAppTests
     }
 
     [Fact]
+    public async Task Two_admins_connecting_their_first_apps_at_once_both_get_one()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        var ct = TestContext.Current.CancellationToken;
+        var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
+        using var scope = portal.Factory.Services.CreateScope();
+        var connector = scope.ServiceProvider.GetRequiredService<AppConnector>();
+        var josh = (await broker.SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, AdminSession, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, josh.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
+
+        var outcomes = await Task.WhenAll(connector.CreateAsync(principal, "Jellyfin", ct), connector.CreateAsync(principal, "Gitea", ct));
+
+        Assert.All(outcomes, outcome => Assert.True(outcome.App is not null, $"{outcome.ErrorCode}: {outcome.ErrorMessage}"));
+        Assert.Equal(["SHIP Apps (OU)", "SHIP App Readers (group)"], outcomes.SelectMany(outcome => outcome.Made).Order(StringComparer.Ordinal).Reverse());
+    }
+
+    [Fact]
     public async Task The_page_is_at_its_stable_address_and_never_shows_a_password_before_one_is_made()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);

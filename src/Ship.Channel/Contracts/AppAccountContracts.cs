@@ -15,4 +15,7 @@ public static class AppAccountOperations
 /// <param name="Group">Null when none is recorded or the recorded one no longer exists.</param>
 /// <param name="OuGone">An OU was recorded and no longer exists.</param>
 /// <param name="GroupGone">A group was recorded and no longer exists.</param>
-public sealed record AppAccountObjects(Guid? Ou, Guid? Group, bool OuGone = false, bool GroupGone = false);
+/// <param name="Unrecorded">
+/// Neither is on record, yet the directory has an OU or group with those names, so app accounts in it can sign in to SHIP.
+/// </param>
+public sealed record AppAccountObjects(Guid? Ou, Guid? Group, bool OuGone = false, bool GroupGone = false, bool Unrecorded = false);

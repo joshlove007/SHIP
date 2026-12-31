@@ -24,6 +24,13 @@ public interface IPasswordPolicyDirectory
     /// guard on an admin's own account (<see cref="PasswordPolicySelfGuard"/>).
     /// </summary>
     Task<ResultantPolicyRead> ReadResultantPolicyAsync(DirectoryAccount account, IReadOnlyCollection<string> attributes, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The domain's own password and lockout settings (the domain object), with <paramref name="attributes"/>, read with the
+    /// broker's (or direct LDAP's service account's) rights. Null when they can't be read, or the directory has no such
+    /// settings (OpenLDAP). Used where a person's lockout end is worked out for the Dock status read.
+    /// </summary>
+    Task<AdminEntry?> ReadDomainPolicyAsync(IReadOnlyCollection<string> attributes, CancellationToken cancellationToken);
 }
 
 /// <summary>What <see cref="IPasswordPolicyDirectory.ReadResultantPolicyAsync"/> found.</summary>

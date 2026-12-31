@@ -2779,7 +2779,8 @@ Each host:
 
 With `OpenInside`, the portal answers a top-level page load (`GET` with `Sec-Fetch-Dest: document`, or the service
 worker's `empty` with `Sec-Fetch-Mode: navigate`) of Home, My profile, People, My family, the helpdesk or the admin
-console with a redirect to `{Origin}{Tab}?at={the page, percent-encoded}`. The target is only ever built from this entry.
+console with a short page that says it is going to the portal, offers **Stay here**, and after 3 seconds goes to
+`{Origin}{Tab}?at={the page, percent-encoded}`. The target is only ever built from this entry.
 Where everything works inside the portal (`FullApp` with both grants), every SHIP page goes, Settings and setup included
 (Change password only for someone signed in to SHIP); sign-in and its steps, forgotten password or username, registration,
 set-password and "Wasn't me" links, surfaces and SHIP's frame and error pages stay. It isn't done for:
@@ -2794,7 +2795,8 @@ set-password and "Wasn't me" links, surfaces and SHIP's frame and error pages st
 - the first app page within a minute of signing in on SHIP (the one-use `ship-signed-in-here` cookie; the way back from
   Microsoft has no SHIP `Referer`);
 - the same page asked for again within 15 seconds (the `ship-opened-inside` cookie), so the two can't loop;
-- after `?standalone=1`, for the rest of the browser session (the `ship-standalone` cookie; `?standalone=0` ends it).
+- after `?standalone=1`, or `dock_standalone=1` (the **Stay here** link, and a portal's "Open in a new window", Dock 1.3
+  §9.1), for the rest of the browser session (the `ship-standalone` cookie; `?standalone=0` ends it).
 
 Each change to it is recorded with events 8031 and 8032 (besides 8001).
 
@@ -2837,8 +2839,10 @@ has `AllowConsole` (within `Ship__Hosting__FrameScope`) and the person is an adm
 the helpdesk (accounts in its scope it may act on, never protected ones). Those are read as the person (S4U) in one LDAP
 search, an OR of `objectGUID` matches. Whether each is protected (adminCount, or a protected group), ready for recovery
 (it has everything its recovery profile needs, as Forgotten passwords' **Check a user** decides) and has an authenticator
-app is read with the broker's rights, as the admin and helpdesk pages do. `lockedUntil` isn't given yet: a fine-grained
-password policy can set its own lockout duration, and whether one applies can't be told reliably with the person's rights. Anything else is left out without an error, and what couldn't be read is left out of that
+app is read with the broker's rights, as the admin and helpdesk pages do. `lockedUntil` (when a lockout began plus how long it lasts) uses the fine-grained
+password policy that applies (msDS-ResultantPSO, read with the broker's rights) or else the domain's lockout duration. It's left out when the
+duration can't be read, when a policy applies but can't be read (never the domain's duration instead), when a lockout lasts until an admin
+unlocks it, and in direct LDAP mode with OpenLDAP. Anything else is left out without an error, and what couldn't be read is left out of that
 account's answer (event 8040).
 ### EntraSignIn: sign in with Microsoft
 
@@ -3014,6 +3018,13 @@ Connect an app creates and records a new one and says so.
 This applies the same way on a Windows broker, on the Linux broker (in its `policy.json`) and in direct LDAP mode (in
 `/config/policy.json`). OpenLDAP uses the entry's `entryUUID`. A directory that sets the OU and group up itself, as SHIP
 Directory does, has to write this section too, or its app accounts are not refused.
+
+**The record doesn't travel on its own.** A new or replaced broker (Windows to Linux, say) starts with its own
+`policy.json`, and direct LDAP mode with `/config/policy.json`. Direct LDAP mode never writes this section, because it can't
+create the OU or group. Copy the `AppAccounts` section from the old file, or add it with the two objectGUIDs
+(`Get-ADOrganizationalUnit -Filter "Name -eq 'SHIP Apps'"` and `Get-ADGroup ship-app-readers` show them; in OpenLDAP use
+`entryUUID`). Until then the app accounts can sign in to SHIP, and the admin console warns about it whenever it finds a
+`SHIP Apps` OU at the top of the domain or a `SHIP App Readers` group with neither on record.
 
 A value here that isn't an objectGUID refuses **every** account, so that a typo can't let an app account in. A broker older
 than this section refuses everything while it is in the file, so remove it before going back to one.
@@ -3238,7 +3249,10 @@ an object's history or activity doesn't name it as a target.
 | 3212 | Warning | Direct LDAP: an account's groups nest deeper than 10 levels or number more than 2000, so they count as unknown: the account counts as protected, and admin, recovery-profile and sign-in group checks for it are refused |
 | 3213 | Warning | Direct LDAP (OpenLDAP): `uniqueMember` values couldn't be used. Either a value that could name an account (or a group it's in) can't be read (not a DN, or a malformed unique identifier `dn#'bits'B`): that account's groups count as unknown, other accounts aren't affected. Or the read of all of them found more than 1,000,000 values or took over 2 minutes: everyone's groups count as unknown until a later read succeeds. Accounts whose groups are unknown count as protected, and group checks for them are refused |
 | 3214 | Warning | Direct LDAP: an account's groups count as unknown for another reason: it has more than 20 `uid` values or a `gidNumber` that isn't a number (OpenLDAP), or, when `tokenGroups` can't be read (Active Directory, Samba), its primary group can't be told (no readable `primaryGroupID`) or found by its SID, or a group it's in (or its primary group is in) has no readable `objectSid` or a `tokenGroups` value isn't a SID; in OpenLDAP, a `posixAccount` without a readable numeric `gidNumber` or an account whose `objectClass` can't be read. The account counts as protected, and group checks for it are refused |
+| 3221 | Warning | Linux broker (or another broker over LDAP): a change to an object was refused because this directory connection only changes who is in a group |
+| 3222 | Warning | Linux broker (or another broker over LDAP): changing a group's members was refused because it is, or is nested in, a protected group, or that couldn't be told |
 | **3300s** | | **Remote install** ("Install it for me" on the setup page). Written by the portal to its own log (`docker logs ship`), not to the DC |
+| 3220 | Information | The Linux broker started: its version, the kind of directory, server, port, encryption, service account and password file ([linux-broker.md](linux-broker.md)). 3001 to 3006, 3202 and 3208 are written by it too, with the meanings above (3001: its data folder is a link or not its own, or its pairing files can't be read; 3003: the pinned certificate isn't in `identity.pfx`; 3202: the directory settings can't be used, and it exits) |
 | 3301 | Information | A remote install started: the DC, the account it signs in with and the browser's address |
 | 3302 | Information | The installer finished on the DC with exit code 0, and whether it ran over HTTPS or HTTP |
 | 3303 | Warning | A remote install failed, with the reason (no HTTPS and HTTP not allowed, the sign-in was refused, the certificate changed, the installer's exit code, a timeout) |
@@ -3419,7 +3433,7 @@ an object's history or activity doesn't name it as a target.
 | **7250s** | | **Creating objects** |
 | 7250 | Information | An admin created a user, group, OU, contact or computer: its name, objectGUID and container, the template it came from, and whether it's disabled or protected from accidental deletion. Groups it joined are 7101 events |
 | 7251 | Warning | Creating an object was refused, with the reason (invalid fields, a name in use, the container, the template, an old sign-in for a new user, or Active Directory said no). A member or group to join that's refused (critical, protected, old sign-in, the wrong kind of object) is a 7102 event, as in the Members tab |
-| 7252 | Warning | Active Directory refused creating an object or a step after it (password, flags, protection, removing it again), with its result code and message |
+| 7252 | Warning | Active Directory (or, for the Linux broker, the directory over LDAP) refused creating an object or a step after it (password, flags, protection, removing it again), with its result code and message |
 | 7253 | Warning | The domain refused a new user's password; the user was removed again |
 | 7254 | Error | A step after creating an object failed (its password or flags, or protection); it's being removed |
 | 7255 | Critical | An object was created but couldn't be finished or removed. Delete it by hand |

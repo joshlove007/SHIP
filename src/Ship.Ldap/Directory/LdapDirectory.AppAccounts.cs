@@ -12,6 +12,11 @@ internal sealed partial class LdapDirectory : IAppAccountDirectory
     public Task<string?> FindDnAsync(Guid id, CancellationToken cancellationToken) =>
         AsServiceAccount(session => DnOfAsync(session, id, cancellationToken), cancellationToken);
 
+    public Task<bool> AnyByNameAsync(CancellationToken cancellationToken) => AsServiceAccount(async session =>
+        await ReadAsync(session, $"OU={AppAccounts.OuName},{BaseDn}", "(objectClass=organizationalUnit)", ["objectClass"], cancellationToken) is not null ||
+        (await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{GroupsFilter}(cn={LdapFilter.Escape(AppAccounts.GroupName)}))", ["cn"], 100, cancellationToken)).Count > 0,
+        cancellationToken);
+
     // A search that fails throws, so it never reads as "not there".
     private async Task<string?> DnOfAsync(ILdapSession session, Guid id, CancellationToken cancellationToken) =>
         (await FindOneAsync(session, IdFilter(id), IdentityAttributes, cancellationToken))?.DistinguishedName;

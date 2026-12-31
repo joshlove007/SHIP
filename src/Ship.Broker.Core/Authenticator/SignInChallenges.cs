@@ -16,7 +16,10 @@ public sealed class SignInChallenges(TimeProvider timeProvider)
 
     /// <summary>
     /// A first proof this recent was made for this sign-in (a password always; a Microsoft one unless it was single sign-on),
-    /// so the code finishes it. Room for the way back from Microsoft and for clocks.
+    /// so the code finishes it. Room for the way back from Microsoft and for clocks. A Microsoft sign-in (single sign-on or
+    /// not) that's older than this never counts as new. One within it only counts as the code's time for the app's
+    /// <c>auth_time</c>: a demanded new sign-in (<c>prompt=login</c>) is also judged by the first proof's own time
+    /// (<see cref="Ship.Channel.OidcIdTokenRequest.SignedInWithin"/>).
     /// </summary>
     public static readonly TimeSpan NewProof = TimeSpan.FromMinutes(2);
 
