@@ -4,6 +4,7 @@
 - [How SHIP works](How-SHIP-Works.md)
 - [Installation](Installation.md)
 - [Home and homelab mode](Home-Mode.md)
+- [Connect an app](Connect-an-App.md)
 - [Upgrading](Upgrading.md)
 
 **Set up features**

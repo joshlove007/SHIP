@@ -1,0 +1,300 @@
+@page "/admin/apps/connect"
+@using Ship.Portal.Apps
+@implements IDisposable
+@inject AppConnector Connector
+@inject BrokerHub Hub
+
+<ShipPageTitle Text="Connect an app · Directory admin" />
+
+<ShipPageHeader Title="Connect an app">
+    <ChildContent>
+        Give an app that signs people in with LDAP (Jellyfin, Nextcloud, Gitea, Portainer and others) its own read-only account. It can
+        look people and groups up, and it can't change anything.
+    </ChildContent>
+</ShipPageHeader>
+
+<MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4" Icon="@Icons.Material.Outlined.Key">
+    If the app can use <b>OpenID Connect</b> (Grafana, Portainer, Immich and many more), use <b>Sign in with SHIP</b> instead: nobody has
+    to hand out a password.
+    <MudLink Href="/settings/OidcClients" Class="ship-link ml-1">Set up Sign in with SHIP</MudLink>
+</MudAlert>
+
+@if (_result is { } app)
+{
+    var settings = Settings(app);
+    <MudPaper Class="pa-6 mb-4" Outlined="true" role="region" aria-labelledby="ship-connect-done">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+            <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Color="Color.Success" />
+            <MudText Typo="Typo.h6" HtmlTag="h2" id="ship-connect-done">@app.AppName can now connect</MudText>
+        </MudStack>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+            Type these into the app. The account is <a href="@($"/admin/users/{app.Account.Id:D}")">@app.Account.Name</a>, in the
+            <b>@AppConnector.OuName</b> OU and the <b>@AppConnector.GroupName</b> group.
+        </MudText>
+
+        @foreach (var note in app.Notes)
+        {
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-3">@note</MudAlert>
+        }
+
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-3" Icon="@Icons.Material.Outlined.Password">
+            <b>Copy the password now.</b> SHIP can't show it again and doesn't keep it. If you lose it, set a new one on the account's page.
+        </MudAlert>
+        <div class="ship-secret">
+            <MudText Typo="Typo.subtitle2" id="ship-connect-password-label">Password</MudText>
+            <div class="ship-secret-row">
+                <code class="ship-secret-value" aria-labelledby="ship-connect-password-label">@app.Password</code>
+                <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" aria-label="Copy the password" OnClick="CopyPasswordAsync" />
+            </div>
+        </div>
+
+        <MudSimpleTable Dense="true" Elevation="0" Class="mt-4">
+            <thead>
+                <tr><th>Setting</th><th>Value</th><th><span class="ship-sr-only">Copy</span></th></tr>
+            </thead>
+            <tbody>
+                @foreach (var setting in settings.General())
+                {
+                    @SettingRow(setting, setting.Label)
+                }
+            </tbody>
+        </MudSimpleTable>
+
+        <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mt-6 mb-2">Fill in an app</MudText>
+        <MudExpansionPanels MultiExpansion="true">
+            @foreach (var recipe in settings.Recipes())
+            {
+                <MudExpansionPanel Text="@recipe.App">
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">@recipe.Where</MudText>
+                    <MudSimpleTable Dense="true" Elevation="0">
+                        <tbody>
+                            @foreach (var setting in recipe.Settings)
+                            {
+                                @SettingRow(setting, $"{recipe.App} {setting.Label}")
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                </MudExpansionPanel>
+            }
+        </MudExpansionPanels>
+
+        <div class="ship-form-actions">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Done">I've copied the password</MudButton>
+        </div>
+    </MudPaper>
+}
+else
+{
+    <MudPaper Class="pa-6 mb-4" Outlined="true">
+        <form @onsubmit="CreateAsync">
+            <MudStack Spacing="3">
+                <MudTextField T="string" @bind-Value="_appName" Label="App name" Variant="Variant.Outlined" Immediate="true" MaxLength="AppConnector.MaxAppNameLength"
+                              Disabled="_busy" Error="@(_nameProblem is not null)" ErrorText="@_nameProblem" HelperText="For example Jellyfin. It names the account and tells you later what it is for." />
+                <div>
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary">Quick picks</MudText>
+                    <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
+                        @foreach (var pick in Picks)
+                        {
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" OnClick="() => _appName = pick" Disabled="_busy">@pick</MudChip>
+                        }
+                    </MudStack>
+                </div>
+
+                <details class="ship-setup-advanced">
+                    <summary>Server details the app should use</summary>
+                    <MudStack Spacing="3" Class="mt-3">
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                            SHIP guesses the directory server's name from the broker. Change it to the name your apps can reach, such as the NAS's
+                            name or address.
+                        </MudText>
+                        <MudTextField T="string" @bind-Value="_host" Label="Server name" Variant="Variant.Outlined" Immediate="true" MaxLength="253" Disabled="_busy"
+                                      UserAttributes="@(new Dictionary<string, object?> { ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
+                        <MudSwitch T="bool" @bind-Value="_ldaps" Label="Use LDAPS (encrypted, port 636)" Color="Color.Primary" Disabled="_busy" Class="ml-n2" />
+                        @if (!_ldaps)
+                        {
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary">The app then uses StartTLS on port 389. It never sends the password in the clear either way.</MudText>
+                        }
+                    </MudStack>
+                </details>
+
+                @if (_error is not null)
+                {
+                    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true">
+                        @_error
+                        @if (_made.Count > 0)
+                        {
+                            <div class="mt-1">Already made, and reused next time: @string.Join(", ", _made).</div>
+                        }
+                    </MudAlert>
+                }
+            </MudStack>
+            <div class="ship-form-actions">
+                <MudButton data-guard="admin" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy"
+                           StartIcon="@Icons.Material.Outlined.Link">@(_busy ? "Creating…" : "Create read-only account")</MudButton>
+            </div>
+        </form>
+    </MudPaper>
+
+    <MudText Typo="Typo.body2" Class="mud-text-secondary">
+        SHIP makes a plain account in an OU called <b>@AppConnector.OuName</b> and puts it in the <b>@AppConnector.GroupName</b> group, with a long
+        random password that never expires. You see the password once.
+    </MudText>
+}
+
+<NavigationLock ConfirmExternalNavigation="@(_result is not null)" OnBeforeInternalNavigation="ConfirmLeavingAsync" />
+
+@code {
+    private RenderFragment SettingRow(AppSetting setting, string copyLabel) => @<tr>
+        <td>
+            @setting.Label
+            @if (setting.Help is not null)
+            {
+                <div class="ship-admin-sub">@setting.Help</div>
+            }
+        </td>
+        <td><code class="ship-wrap-anywhere">@setting.Value</code></td>
+        <td><MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" aria-label="@($"Copy {copyLabel}")" OnClick="() => CopyAsync(setting.Value)" /></td>
+    </tr>;
+
+    private Task CopyPasswordAsync() => _result is { } app ? CopyAsync(app.Password, "Password copied.") : Task.CompletedTask;
+
+    /// <summary>How long the password stays on the page when it isn't dismissed.</summary>
+    internal static readonly TimeSpan ShownFor = TimeSpan.FromMinutes(5);
+
+    private static readonly string[] Picks = ["Jellyfin", "Nextcloud", "Gitea", "Portainer"];
+
+    private string? _appName;
+    private string? _host;
+    private bool _ldaps = true;
+    private string? _nameProblem;
+    private string? _error;
+    private List<string> _made = [];
+    private bool _busy;
+    private ConnectedApp? _result;
+    private LdapAppSettings? _settings;
+    private ITimer? _timer;
+    private int _generation;
+
+    protected override void OnInitialized()
+    {
+        _host = LdapAppSettings.Fqdn(Hub.Status.Hello?.MachineName, Hub.Status.Hello?.DomainName);
+        if (_host == LdapAppSettings.Fqdn(null, null))
+        {
+            _host = null;
+        }
+    }
+
+    private LdapAppSettings Settings(ConnectedApp app) =>
+        _settings ?? LdapAppSettings.For(Hub.Status.Hello?.MachineName, Hub.Status.Hello?.DomainName, app.BaseDn, app.BindDn, _host, null, _ldaps);
+
+    private async Task CreateAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _error = null;
+        _made = [];
+        _nameProblem = AppConnector.NameProblem(_appName);
+        if (_nameProblem is not null)
+        {
+            return;
+        }
+
+        var generation = ++_generation;
+        _busy = true;
+        try
+        {
+            // Setting a password for someone else needs a recent sign-in, like creating any user (and in a frame, the host's say-so).
+            if (!await EnsureRecentSignInAsync(true) || !await StillSetsPasswordsHereAsync() || !await ConfirmAgainAsync(stepUp: false))
+            {
+                return;
+            }
+
+            var user = await GetUserAsync();
+            var outcome = await Connector.CreateAsync(user, _appName!, CancellationToken.None);
+            if (outcome.App is { } app)
+            {
+                // Recorded once it's made, even if this page was left meanwhile.
+                await RecordFramedAsync($"made a read-only account for {app.AppName}");
+                DirectoryChanges.Notify();
+                if (generation != _generation)
+                {
+                    Snackbar.Add("The account was made, but you left this page before the password was shown. Set a new one on the account's page.", Severity.Warning);
+                    return;
+                }
+
+                _settings = LdapAppSettings.For(Hub.Status.Hello?.MachineName, Hub.Status.Hello?.DomainName, app.BaseDn, app.BindDn, _host, null, _ldaps);
+                _result = app;
+                _timer?.Dispose();
+                _timer = Time.CreateTimer(_ => _ = InvokeAsync(() =>
+                {
+                    if (ReferenceEquals(_result, app))
+                    {
+                        Done();
+                        Snackbar.Add("The password was removed from the page. Set a new one on the account's page if you didn't copy it.", Severity.Info);
+                        StateHasChanged();
+                    }
+                }), null, ShownFor, Timeout.InfiniteTimeSpan);
+                return;
+            }
+
+            if (generation != _generation)
+            {
+                return;
+            }
+
+            _made = [.. outcome.Made];
+            if (TryHandleSessionError(user, outcome.ErrorCode))
+            {
+                return;
+            }
+
+            _error = ShipText.Describe(outcome.ErrorCode, outcome.ErrorMessage);
+            if (outcome.ErrorCode == AdminCreateErrorCodes.NameTaken)
+            {
+                _error = $"There is already an account for that name ({AppConnector.AccountName(_appName)}). Choose another name, or set a new password on that account's page.";
+            }
+        }
+        finally
+        {
+            if (generation == _generation)
+            {
+                _busy = false;
+            }
+        }
+    }
+
+    private void Done()
+    {
+        _timer?.Dispose();
+        _timer = null;
+        _result = null;
+        _settings = null;
+        _appName = null;
+        _generation++;
+    }
+
+    private async Task ConfirmLeavingAsync(LocationChangingContext context)
+    {
+        if (_result is null)
+        {
+            return;
+        }
+
+        if (await Dialogs.ShowMessageBoxAsync("Leave this page?",
+                "The password is only shown here and SHIP doesn't keep it. Leave only once you've copied it.",
+                yesText: "Leave", cancelText: "Stay") != true)
+        {
+            context.PreventNavigation();
+        }
+    }
+
+    public void Dispose()
+    {
+        _timer?.Dispose();
+        _result = null;
+        _generation++;
+    }
+}
