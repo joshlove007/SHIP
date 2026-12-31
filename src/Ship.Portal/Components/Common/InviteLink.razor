@@ -1,0 +1,43 @@
+@using Ship.Portal.Profile
+@inject NavigationManager Navigation
+
+@* A one-time set-password link, to hand to the person it's for: as a QR code to scan with their phone, or as text. *@
+
+<div class="ship-qr-box">@((MarkupString)QrCodeSvg.Render(Full, "QR code of the set-password link"))</div>
+<div class="ship-admin-dn mb-2">
+    <code aria-label="The link">@Full</code>
+    <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" aria-label="Copy the link" OnClick="CopyAsync" />
+</div>
+<MudText Typo="Typo.body2" Class="mud-text-secondary">
+    It works once, until @ShipText.DateTime(ExpiresAt). Whoever opens it can set the password, so give it only to them.
+</MudText>
+
+@code {
+    /// <summary>The whole address, or "/set-password#..." to complete with the address this page is on.</summary>
+    [Parameter, EditorRequired]
+    public string Link { get; set; } = default!;
+
+    [Parameter]
+    public DateTimeOffset? ExpiresAt { get; set; }
+
+    [Inject]
+    private IJSRuntime JS { get; set; } = default!;
+
+    [Inject]
+    private ISnackbar Snackbar { get; set; } = default!;
+
+    private string Full => Link.StartsWith('/') ? Navigation.BaseUri.TrimEnd('/') + Link : Link;
+
+    private async Task CopyAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", Full);
+            Snackbar.Add("Copied.", Severity.Success);
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("Couldn't copy. Select the link and copy it.", Severity.Warning);
+        }
+    }
+}
