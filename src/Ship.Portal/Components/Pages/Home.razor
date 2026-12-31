@@ -49,7 +49,7 @@
                     <StatusBadge Text="@($"{setup.Remaining.Count} left")" Tone="StatusTone.Info" />
                 </div>
                 <MudText Typo="Typo.body2" Class="mud-text-secondary">
-                    A few choices are still open. Each takes a minute, and everything can be changed later in Settings.
+                    @(setup.Remaining.Count == 1 ? "One choice is still open. It takes a minute" : "A few choices are still open. Each takes a minute"), and everything can be changed later in Settings.
                 </MudText>
                 <ul class="ship-setup-list">
                     @foreach (var step in SetupWizard.Steps.Where(step => step.Tracked))

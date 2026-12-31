@@ -5557,3 +5557,8 @@ html[data-ship-other-person] .ship-surface > :not(.ship-other-person) {
     display: none;
   }
 }
+
+/* Toasts sit under the app bar, not over the account menu. */
+#mud-snackbar-container.mud-snackbar-location-top-right {
+  top: calc(var(--mud-appbar-height) + .5rem);
+}
