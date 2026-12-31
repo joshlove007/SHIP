@@ -106,20 +106,22 @@ internal sealed partial class BulkActions(
         }
 
         var self = AdminSelfChanges.IsSelf(admin, summary.Kind, summary.Id, sid);
-        var always = AsksAlways(admin, target, summary, sid);
+        var always = await AsksAlwaysAsync(admin, target, summary, sid, cancellationToken);
         return Guard(admin, always, await EvaluateReadAsync(admin, target, summary, entry, sid, self, cancellationToken));
     }
 
-    // Protected accounts and groups, and the admin's own account, need a recent sign-in whatever Admin:RequireFreshSignIn
-    // says, exactly as when they're changed one at a time.
-    private static bool AsksAlways(AdminSession admin, BulkTarget target, AdminObjectSummary summary, string? sid) =>
-        summary.IsProtected || target.Group?.Details.Summary.IsProtected == true || AdminSelfChanges.IsSelf(admin, summary.Kind, summary.Id, sid);
+    // Protected accounts and groups, the admin's own account and adding to the admin group need a recent sign-in whatever
+    // Admin:RequireFreshSignIn says, exactly as when they're changed one at a time.
+    private async Task<bool> AsksAlwaysAsync(AdminSession admin, BulkTarget target, AdminObjectSummary summary, string? sid, CancellationToken cancellationToken) =>
+        summary.IsProtected || target.Group?.Details.Summary.IsProtected == true || AdminSelfChanges.IsSelf(admin, summary.Kind, summary.Id, sid) ||
+        (target.Request.Action == AdminBulkAction.AddToGroup && target.Group is { } group && !gate.HasStrictRecentSignIn(admin) &&
+            await routes.AddsAdminsAsync(admin, group, cancellationToken));
 
     private BulkEvaluation Guard(AdminSession admin, bool always, BulkEvaluation evaluation) =>
         !always || evaluation.State != AdminBulkItemState.Change || gate.HasStrictRecentSignIn(admin)
             ? evaluation
             : new(evaluation.Id, evaluation.Name, evaluation.Kind, evaluation.Location, AdminBulkItemState.Skip,
-                "It's protected (adminCount=1), in a protected group change, or your own account, so this needs a recent sign-in. Sign in again, then preview again.",
+                "It's protected (adminCount=1), in a protected group change, your own account, or being made a SHIP admin, so this needs a recent sign-in. Sign in again, then preview again.",
                 AdminErrorCodes.ReauthenticationRequired);
 
     private async Task<BulkEvaluation> EvaluateReadAsync(
@@ -568,7 +570,7 @@ internal sealed partial class BulkActions(
         }
 
         var sid = AdminObjectText.SidText(sheet.Head.Bytes("objectSid"));
-        return Guard(admin, AsksAlways(admin, target, summary, sid), await EvaluateSheetAsync(admin, target, sheet, cancellationToken));
+        return Guard(admin, await AsksAlwaysAsync(admin, target, summary, sid, cancellationToken), await EvaluateSheetAsync(admin, target, sheet, cancellationToken));
     }
 
     private async Task<BulkEvaluation> EvaluateSheetAsync(AdminSession admin, BulkTarget target, AdminSheetSource sheet, CancellationToken cancellationToken)

@@ -1,3 +1,4 @@
+using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -93,6 +94,12 @@ public sealed class AdminMembershipChangeOperation(
             if (actions.Check(request, admin, group, action, needsRecentSignIn: false) is { } refused)
             {
                 return refused;
+            }
+
+            if (input.Add && !actions.Gate.HasStrictRecentSignIn(admin) && await routes.AddsAdminsAsync(admin, group, cancellationToken))
+            {
+                var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
+                return actions.Refuse(request, admin, action, group, code, message, reason + " (adding to the admin group)");
             }
 
             groups.Add(group);

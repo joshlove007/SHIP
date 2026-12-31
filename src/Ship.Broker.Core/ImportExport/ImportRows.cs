@@ -198,7 +198,7 @@ internal sealed class ImportRows(
     }
 
     private const string ProtectedSignInProblem =
-        "It changes a protected account or group (adminCount=1), so it needs a recent sign-in. Sign in again, then preview again.";
+        "It changes a protected account or group (adminCount=1) or adds someone to the SHIP admin group, so it needs a recent sign-in. Sign in again, then preview again.";
 
     /// <summary>What <paramref name="row"/> would do now. Nothing changes.</summary>
     public Task<ImportWork> EvaluateAsync(AdminSession admin, ImportSetup setup, AdminImportRow row, BrokerRequest request, SessionRequest session, CancellationToken cancellationToken)
@@ -294,7 +294,7 @@ internal sealed class ImportRows(
             templateGroups = found;
         }
 
-        if (join.Concat(templateGroups).Any(group => group.IsProtected) && !gate.HasStrictRecentSignIn(admin))
+        if (join.Concat(templateGroups).Any(group => group.IsProtected || group.MakesAdmin) && !gate.HasStrictRecentSignIn(admin))
         {
             return ImportWork.Skip(row.Line, display, null, ProtectedSignInProblem, AdminErrorCodes.ReauthenticationRequired);
         }
@@ -555,7 +555,7 @@ internal sealed class ImportRows(
             }
         }
 
-        if (changes.Count > 0 && (summary.IsProtected || join.Concat(leave).Any(group => group.IsProtected)) && !gate.HasStrictRecentSignIn(admin))
+        if (changes.Count > 0 && (summary.IsProtected || join.Concat(leave).Any(group => group.IsProtected) || join.Any(group => group.MakesAdmin)) && !gate.HasStrictRecentSignIn(admin))
         {
             return Skip(ProtectedSignInProblem, AdminErrorCodes.ReauthenticationRequired);
         }
@@ -652,7 +652,14 @@ internal sealed class ImportRows(
 
             if (groups.All(group => group.Id != found.Group!.Id))
             {
-                groups.Add(new ImportGroup(found.Group!.Id, found.Group.Details.Summary.Name, found.Group.Details.Summary.IsProtected));
+                // Only matters without a fresh sign-in, so the walk up the group's memberships is skipped with one.
+                if (!setup.MakesAdmin.TryGetValue(found.Group!.Id, out var makesAdmin))
+                {
+                    makesAdmin = !gate.HasStrictRecentSignIn(admin) && await routes.AddsAdminsAsync(admin, found.Group, cancellationToken);
+                    setup.MakesAdmin[found.Group.Id] = makesAdmin;
+                }
+
+                groups.Add(new ImportGroup(found.Group.Id, found.Group.Details.Summary.Name, found.Group.Details.Summary.IsProtected, makesAdmin));
             }
         }
 

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.PasswordQuality;
@@ -14,7 +15,8 @@ namespace Ship.Broker.Core.AdminCreate;
 /// a user disabled, then its password, then its final flags, deleted again if a step fails, and the groups last.
 /// </summary>
 public sealed partial class AdminCreateOperation(
-    AdminObjectActions actions, AdminObjects objects, AdminTemplates templates, IAdminCreateDirectory directory, AdminObjectCreation creation, ILogger<AdminCreateOperation> logger)
+    AdminObjectActions actions, AdminObjects objects, AdminTemplates templates, IAdminCreateDirectory directory, AdminObjectCreation creation,
+    AdminGroupRoutes routes, ILogger<AdminCreateOperation> logger)
     : IDirectoryWriteOperation
 {
     public string Name => AdminCreateOperations.Create;
@@ -149,6 +151,12 @@ public sealed partial class AdminCreateOperation(
             if (actions.Check(request, admin, group, $"{action} (join the group)", needsRecentSignIn: false) is { } refused)
             {
                 return refused;
+            }
+
+            if (!actions.Gate.HasStrictRecentSignIn(admin) && await routes.AddsAdminsAsync(admin, group, cancellationToken))
+            {
+                var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
+                return actions.Refuse(request, admin, action, group, code, message, reason + " (adding to the admin group)");
             }
 
             groups.Add(group);

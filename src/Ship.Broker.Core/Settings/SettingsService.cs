@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
+using Ship.Broker.Core.Oidc;
 using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Dock;
 using Ship.Broker.Core.Admin;
@@ -1066,7 +1067,7 @@ public sealed partial class SettingsService : IDisposable
     /// matching) and the paired portals (Dock). Changing them needs a recent sign-in whatever the policy asks for.
     /// </summary>
     internal static bool AlwaysAsksFreshSignIn(string? section) =>
-        new[] { AdminPolicy.SectionName, EntraSignInPolicy.SectionName, DockPolicy.SectionName }.Contains(section, StringComparer.OrdinalIgnoreCase);
+        new[] { AdminPolicy.SectionName, EntraSignInPolicy.SectionName, DockPolicy.SectionName, OidcClientsPolicy.SectionName }.Contains(section, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether saving <paramref name="after"/> over <paramref name="before"/> in this section needs a fresh sign-in even when the

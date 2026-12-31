@@ -75,8 +75,12 @@ public sealed partial class AdminActions(
                     "protected account (adminCount=1) and the policy doesn't allow it");
             }
 
-            var always = current.Summary.IsProtected || AdminSelfChanges.IsSelf(admin, current.Summary.Id, current.Summary.Sid);
-            if (always ? !gate.HasStrictRecentSignIn(admin) : alwaysNeedsRecentSignIn && !gate.HasRecentSignIn(admin))
+            var self = AdminSelfChanges.IsSelf(admin, current.Summary.Id, current.Summary.Sid);
+
+            // Signing yourself out everywhere is how a compromised account is secured, so it never waits for a sign-in.
+            var never = self && request.Operation == AdminOperations.SignOutSessions;
+            var always = current.Summary.IsProtected || self;
+            if (!never && (always ? !gate.HasStrictRecentSignIn(admin) : alwaysNeedsRecentSignIn && !gate.HasRecentSignIn(admin)))
             {
                 return Refuse(AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.",
                     admin.Ticket.SignedInAt is { } signedIn

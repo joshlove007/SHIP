@@ -85,6 +85,19 @@ public sealed class AdminGroupRoutes(AdminObjects objects, IOptionsMonitor<Admin
         return answers;
     }
 
+    /// <summary>
+    /// Whether adding a member to <paramref name="group"/> can make someone a SHIP admin: it's the admin group or a security
+    /// group in it, directly or through others. A group that can't be told either way counts as one. Callers ask for a fresh
+    /// sign-in for these whatever <see cref="AdminPolicy.RequireFreshSignIn"/> says.
+    /// </summary>
+    public async Task<bool> AddsAdminsAsync(AdminSession admin, AdminObjectState group, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(group);
+        return policy.CurrentValue.IsAdminGroup(group.Details.Summary.SamAccountName, group.Entry.DistinguishedName) ||
+            group.Details.Sid is not { } sid || (await AreRoutesAsync(admin, [sid], cancellationToken))[sid] != false;
+    }
+
     /// <summary>The admin's groups as read during one check, each read once.</summary>
     private sealed class Graph(AdminObjects objects, AdminSession admin)
     {

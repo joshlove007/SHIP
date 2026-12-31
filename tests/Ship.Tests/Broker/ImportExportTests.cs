@@ -284,6 +284,7 @@ public class ImportExportTests
     [Theory]
     [InlineData("protected account")]
     [InlineData("protected group")]
+    [InlineData("admin group")]
     public async Task With_fresh_sign_ins_off_imports_still_need_one_to_change_protected_objects(string what)
     {
         _policy["Admin:RequireFreshSignIn"] = "false";
@@ -296,7 +297,7 @@ public class ImportExportTests
         _time.Advance(TimeSpan.FromHours(2));
         AdminImportRow[] rows = what == "protected account"
             ? [Row(2, "dana.admin", ("title", "x"))]
-            : [Row(2, "bob.locked") with { AddToGroups = ["All Staff"] }];
+            : [Row(2, "bob.locked") with { AddToGroups = [what == "admin group" ? FakeDirectory.AdminGroup : "All Staff"] }];
 
         var stale = await PreviewAsync(session, AdminImportMode.Update, rows);
 

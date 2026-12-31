@@ -233,6 +233,7 @@ public class SettingsTests
     [Theory]
     [InlineData("EntraSignIn")]
     [InlineData("Dock")]
+    [InlineData("OidcClients")]
     public async Task With_fresh_sign_ins_off_settings_that_decide_who_ship_trusts_still_need_one(string section)
     {
         _file.Write("""{ "Admin": { "Group": "SHIP Admins", "RequireFreshSignIn": false } }""");
