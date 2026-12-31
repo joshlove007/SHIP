@@ -31,7 +31,8 @@ public class ContactVerificationPortalTests
         var mailer = new FakeMailer();
         await using var portal = await PortalWithBroker.StartAsync(policy: Policy, brokerServices: services => services.AddSingleton<IBrokerMailer>(mailer));
         var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
-        var profiles = portal.Factory.Services.GetRequiredService<ProfileEditingClient>();
+        await using var scope = portal.Factory.Services.CreateAsyncScope();
+        var profiles = scope.ServiceProvider.GetRequiredService<ProfileEditingClient>();
         var ct = TestContext.Current.CancellationToken;
         var signIn = (await broker.SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, PortalSession, ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, PortalSession)], "test"));
