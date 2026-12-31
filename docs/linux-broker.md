@@ -166,7 +166,8 @@ In a backup: `policy.json`, `ldap.json`, `master.key`, the authenticator key and
 and push tokens, per-user authenticators, answers and push destinations, and the queries, reminders, cleanup and family files.
 Not in it: the "Sign in with SHIP" signing keys (apps pin the new one), the pairing with the portal (pair again), the session and
 "Wasn't me" keys and used-link lists (made again), and the activity log. The directory itself isn't SHIP's data: back up your
-domain controllers (or Samba) too.
+domain controllers (or Samba) too. The service account's password file is outside the data folder and isn't in a
+backup either.
 
 To restore, stop the broker, put the backup and the private key where the broker's user can read them, and run:
 

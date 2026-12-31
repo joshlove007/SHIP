@@ -108,9 +108,45 @@ public sealed class BackupTests : IDisposable
         Assert.True(code == 0, output);
         Assert.Equal("old", File.ReadAllText(_folder.In("authenticator-key.bin")));
         Assert.Equal("one", File.ReadAllText(_folder.In("authenticators/S-1.bin")));
+        // The authenticator key changed back, so one made under the newer key can't be read.
         Assert.False(File.Exists(_folder.In("authenticators/S-2.bin")));
         var aside = Assert.Single(Directory.GetDirectories(_folder.Path, "before-restore-*"));
         Assert.Equal("new", File.ReadAllText(Path.Combine(aside, "authenticator-key.bin")));
+    }
+
+    [Fact]
+    public void Files_made_since_the_backup_stay_when_the_keys_are_the_same()
+    {
+        Put("authenticator-key.bin", "same");
+        var (file, _) = Create().Backups.Run("test");
+        Put("authenticators/S-2.bin", "made later");
+
+        Assert.Equal(0, Restore(file!.Path, _key, out _));
+
+        Assert.True(File.Exists(_folder.In("authenticators/S-2.bin")));
+    }
+
+    [Fact]
+    public void A_restore_that_fails_partway_puts_back_what_was_there()
+    {
+        Put("authenticator-key.bin", "old");
+        Put("master.key", "old master");
+        Put("authenticators/S-1.bin", "old");
+        var (file, _) = Create().Backups.Run("test");
+        Put("authenticator-key.bin", "new");
+        Put("master.key", "new master");
+        Put("oidc-keys.json", "{}");
+        File.Delete(_folder.In("authenticators/S-1.bin"));
+        // A folder where the file belongs: writing it fails after others were written.
+        Directory.CreateDirectory(_folder.In("authenticators/S-1.bin"));
+
+        var code = Restore(file!.Path, _key, out var output);
+
+        Assert.Equal(2, code);
+        Assert.Contains("stopped partway", output, StringComparison.Ordinal);
+        Assert.Equal("new", File.ReadAllText(_folder.In("authenticator-key.bin")));
+        Assert.Equal("new master", File.ReadAllText(_folder.In("master.key")));
+        Assert.True(File.Exists(_folder.In("oidc-keys.json")));
     }
 
     [Fact]

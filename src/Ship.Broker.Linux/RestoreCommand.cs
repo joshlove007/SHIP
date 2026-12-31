@@ -54,7 +54,7 @@ internal static class RestoreCommand
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or CryptographicException or ArgumentException)
         {
-            error.WriteLine($"Nothing more was changed: {ex.Message}");
+            error.WriteLine($"Nothing was restored: {ex.Message}");
             return 2;
         }
     }
@@ -112,40 +112,62 @@ internal static class RestoreCommand
 
         // The signing keys aren't in a backup and are sealed with the master key here. Under another master key they can't be
         // read, so they're moved aside and the broker makes new ones.
-        if (targets.TryGetValue("master.key", out var master) && File.Exists(master.Path) && !File.ReadAllBytes(master.Path).AsSpan().SequenceEqual(master.Content))
-        {
-            MoveSigningKeys(folder, aside, output);
-        }
+        var signingKeysMoved = targets.TryGetValue("master.key", out var master) && File.Exists(master.Path) && !IsAlready(master.Path, master.Content);
 
         foreach (var entry in current)
         {
             Write(Path.Combine(aside, entry.Name), entry.Content);
         }
 
-        // A policy kept outside the data folder may be mounted read-only: then it's left to the admin.
-        var policyKept = false;
-        foreach (var (name, (path, content)) in targets)
+        // Only once everything else is safely aside.
+        if (signingKeysMoved)
         {
-            try
-            {
-                if (!File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(content))
-                {
-                    Write(path, content);
-                }
-            }
-            catch (Exception ex) when (name == "policy.json" && ex is IOException or UnauthorizedAccessException)
-            {
-                policyKept = true;
-                var copy = folder.In("policy.restored.json");
-                Write(copy, content);
-                error.WriteLine($"{path} can't be written ({ex.Message}). The backup's policy is in {copy}; put it in place yourself.");
-            }
+            MoveSigningKeys(folder, aside, output);
         }
 
-        // Files made since the backup would be sealed with keys that are gone now.
-        foreach (var entry in current.Where(entry => !targets.ContainsKey(entry.Name) && entry.Name != "policy.json"))
+        // Files made since the backup are kept, unless the keys they're sealed with are about to change.
+        var keysChange = KeyFiles.Any(name => targets.TryGetValue(name, out var key) && !IsAlready(key.Path, key.Content));
+        var written = new List<string>();
+        var policyKept = false;
+        try
         {
-            File.Delete(source.PathOf(entry.Name)!);
+            // A policy kept outside the data folder may be mounted read-only: then it's left to the admin.
+            foreach (var (name, (path, content)) in targets)
+            {
+                try
+                {
+                    if (!IsAlready(path, content))
+                    {
+                        written.Add(name);
+                        Write(path, content);
+                    }
+                }
+                catch (Exception ex) when (name == "policy.json" && ex is IOException or UnauthorizedAccessException)
+                {
+                    written.Remove(name);
+                    policyKept = true;
+                    var copy = folder.In("policy.restored.json");
+                    Write(copy, content);
+                    error.WriteLine($"{path} can't be written ({ex.Message}). The backup's policy is in {copy}; put it in place yourself.");
+                }
+            }
+
+            if (keysChange)
+            {
+                foreach (var entry in current.Where(entry => !targets.ContainsKey(entry.Name) && IsSealed(entry.Name)))
+                {
+                    written.Add(entry.Name);
+                    File.Delete(source.PathOf(entry.Name)!);
+                    output.WriteLine($"Removed {entry.Name}: it was made since the backup and can't be read with the backup's keys.");
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error.WriteLine($"The restore stopped partway: {ex.Message}");
+            PutBack(folder, source, current, written, signingKeysMoved ? aside : null, error);
+            error.WriteLine($"What was there before is in {aside}.");
+            return 2;
         }
 
         if (current.Count > 0)
@@ -156,6 +178,61 @@ internal static class RestoreCommand
         output.WriteLine("Restored. Delete the private key file from this computer now, then start the broker.");
         output.WriteLine("The portal pairing isn't in a backup: on a new computer, run ship-broker enroll with a token from the portal.");
         return policyKept ? 3 : 0;
+    }
+
+    private static readonly string[] KeyFiles = ["master.key", "authenticator-key.bin", "answer-pepper.bin"];
+
+    private static bool IsSealed(string name) => name.EndsWith(".bin", StringComparison.Ordinal);
+
+    private static bool IsAlready(string path, byte[] content) => File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(content);
+
+    // Undoes what was written or removed, as far as it can: a full disk may stop this too, and then the copies are still there.
+    private static void PutBack(BrokerFolder folder, LinuxBackupSource source, IReadOnlyList<BackupEntry> current, List<string> written, string? signingKeys, TextWriter error)
+    {
+        var before = current.ToDictionary(entry => entry.Name, entry => entry.Content, StringComparer.Ordinal);
+        var failed = false;
+        foreach (var name in written)
+        {
+            try
+            {
+                if (before.TryGetValue(name, out var content))
+                {
+                    Write(source.PathOf(name)!, content);
+                }
+                else
+                {
+                    File.Delete(source.PathOf(name)!);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                failed = true;
+                error.WriteLine($"{name} couldn't be put back: {ex.Message}");
+            }
+        }
+
+        if (signingKeys is not null)
+        {
+            try
+            {
+                if (Directory.Exists(Path.Combine(signingKeys, "oidc")))
+                {
+                    Directory.Move(Path.Combine(signingKeys, "oidc"), folder.In("oidc"));
+                }
+
+                if (File.Exists(Path.Combine(signingKeys, "oidc-keys.json")))
+                {
+                    File.Move(Path.Combine(signingKeys, "oidc-keys.json"), folder.In("oidc-keys.json"));
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                failed = true;
+                error.WriteLine($"The signing keys couldn't be put back: {ex.Message}");
+            }
+        }
+
+        error.WriteLine(failed ? "Not everything could be put back: copy the rest yourself before starting the broker." : "What was there before has been put back.");
     }
 
     private static void MoveSigningKeys(BrokerFolder folder, string aside, TextWriter output)
