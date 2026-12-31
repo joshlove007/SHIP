@@ -29,9 +29,18 @@ public class AppPresetTests
     }
 
     [Theory]
+    [InlineData("https://Grafana.example.com:443/", "https://grafana.example.com")]
+    [InlineData(" https://pve.example.com:8006 ", "https://pve.example.com:8006")]
+    [InlineData("http://localhost:3000/", "http://localhost:3000")]
+    public void An_address_is_reduced_to_scheme_host_and_port(string typed, string expected) => Assert.Equal(expected, AppPreset.Address(typed));
+
+    [Theory]
     [InlineData("grafana.example.com")]
     [InlineData("http://grafana.example.com")]
     [InlineData("https://jane@grafana.example.com")]
     [InlineData("https://grafana.example.com/?x=1")]
+    [InlineData("https://grafana.example.com/login")]
+    [InlineData("https://app.example.com/login?x=1")]
+    [InlineData("https://grafana.example.com/#/home")]
     public void An_address_SHIP_would_refuse_is_refused_in_the_dialog(string typed) => Assert.Null(AppPreset.Address(typed));
 }

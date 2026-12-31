@@ -73,12 +73,15 @@ public sealed record AppPreset(
             "New Proxmox users can't do anything until you give them permissions there."),
     ];
 
-    /// <summary>The app's address as redirect URIs are built from it, or null when SHIP wouldn't take it.</summary>
+    /// <summary>
+    /// The app's address as redirect URIs are built from it (scheme, host and port), or null when it isn't just that. A path is
+    /// refused rather than cut off: it's usually a page copied from the address bar, but could be an app served under a folder.
+    /// </summary>
     public static string? Address(string? typed) =>
         Uri.TryCreate(typed?.Trim(), UriKind.Absolute, out var uri) &&
         (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)) &&
-        uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0
-            ? typed!.Trim().TrimEnd('/')
+        uri.UserInfo.Length == 0 && uri.AbsolutePath == "/" && uri.Query.Length == 0 && uri.Fragment.Length == 0
+            ? uri.GetLeftPart(UriPartial.Authority)
             : null;
 
     /// <summary>The entry for SHIP's list of apps.</summary>

@@ -16,7 +16,7 @@
                     }
                 </MudSelect>
                 <MudTextField @bind-Value="_address" Label="The app's address" Placeholder="@_preset.AddressExample" Variant="Variant.Outlined" Immediate="true"
-                              HelperText="Exactly as people open it, for example the address in their browser." />
+                              HelperText="Just the start of the address people open it at, without any page: the example shows the shape." />
                 <MudTextField @bind-Value="_clientId" Label="Client ID" Variant="Variant.Outlined" Immediate="true" />
                 <MudTextField @bind-Value="_groups" Label="Who may sign in" Variant="Variant.Outlined" Immediate="true"
                               HelperText="Group names separated by commas, or everyone for everyone who can sign in to SHIP." />
@@ -53,7 +53,7 @@
     <DialogActions>
         @if (_done is null)
         {
-            <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+            <MudButton Disabled="_busy" OnClick="() => Dialog.Cancel()">Cancel</MudButton>
             <MudButton data-guard="settings" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy || !Ready" OnClick="AddAsync">Add app</MudButton>
         }
         else
@@ -98,7 +98,7 @@
 
         if (AppPreset.Address(_address) is not { } address)
         {
-            _error = "Enter the app's address starting with https:// (http only for localhost), with nothing after a ? or #.";
+            _error = $"Enter only the start of the app's address, like {_preset.AddressExample}: https:// (http only for localhost), the name and any port, with no page, ? or # after it. For an app served under a folder, add it to the list by hand.";
             return;
         }
 

@@ -90,7 +90,7 @@ internal sealed class OidcClientsPanel(SettingsClient settings, BrokerClient bro
             new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, BackdropClick = false, CloseOnEscapeKey = false });
         return await dialog.Result is { Canceled: false, Data: string name }
             ? new SettingsActionResult(true, $"{name} can sign people in with SHIP. Reload this page to see it in the list.")
-            : new SettingsActionResult(true, "No app was added.");
+            : new SettingsActionResult(true, "Closed without finishing. An app shows in the list only if it was saved.");
     }
 
     /// <summary>Adds the app to the saved list, then makes its client secret: what to type into the app, or what went wrong.</summary>
