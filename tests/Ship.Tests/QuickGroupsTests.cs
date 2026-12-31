@@ -104,6 +104,13 @@ public class QuickGroupsTests
         Assert.Same(root, QuickGroups.ParentFor([], [Item(AdminObjectKind.OrganizationalUnit, "Users")], root));
     }
 
+    [Theory]
+    [InlineData(AdminErrorCodes.NotAdmin, true)]
+    [InlineData(AdminErrorCodes.ObjectsUnavailable, true)]
+    [InlineData(AdminErrorCodes.ReauthenticationRequired, false)]
+    public void The_HomePort_table_is_left_out_where_it_could_only_fail(string errorCode, bool hidden) =>
+        Assert.Equal(hidden, Ship.Portal.Components.Admin.HomeGroupsCard.Hides(errorCode));
+
     [Fact]
     public async Task The_groups_page_has_the_quick_form_and_the_HomePort_table_is_with_the_portal_settings()
     {

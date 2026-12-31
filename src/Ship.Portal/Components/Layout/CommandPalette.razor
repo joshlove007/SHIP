@@ -12,10 +12,23 @@
 
 @if (RendererInfo.IsInteractive)
 {
-    <MudTooltip Text="Search and go to (Ctrl+K)" Placement="Placement.Bottom">
-        <MudIconButton Icon="@Icons.Material.Outlined.Search" Color="Color.Inherit" OnClick="OpenAsync" id="@OpenerId"
-                       aria-label="Search and go to" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" />
-    </MudTooltip>
+    @if (Box)
+    {
+        @* The sidebar layout's top bar shows a search box; on phones it shrinks to the icon. *@
+        <button type="button" class="ship-search-box" @onclick="OpenAsync" id="@OpenerId"
+                aria-label="Search and go to" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K">
+            <MudIcon Icon="@Icons.Material.Outlined.Search" Size="Size.Small" aria-hidden="true" />
+            <span>Search</span>
+            <kbd aria-hidden="true">Ctrl K</kbd>
+        </button>
+    }
+    else
+    {
+        <MudTooltip Text="Search and go to (Ctrl+K)" Placement="Placement.Bottom">
+            <MudIconButton Icon="@Icons.Material.Outlined.Search" Color="Color.Inherit" OnClick="OpenAsync" id="@OpenerId"
+                           aria-label="Search and go to" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" />
+        </MudTooltip>
+    }
 
     @if (_open)
     {
@@ -60,6 +73,10 @@
 }
 
 @code {
+    /// <summary>Show a "Search Ctrl K" box instead of the icon alone.</summary>
+    [Parameter]
+    public bool Box { get; set; }
+
     private const string OpenerId = "ship-palette-open";
     private const string ListId = "ship-palette-list";
     private static readonly TimeSpan SearchPause = TimeSpan.FromMilliseconds(250);

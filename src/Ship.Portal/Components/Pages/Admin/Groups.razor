@@ -1,6 +1,4 @@
 @page "/admin/groups"
-@implements IDisposable
-@inject ShipModeStore Modes
 
 <ShipPageTitle Text="Groups · Directory admin" />
 
@@ -34,12 +32,3 @@
         <MudTd DataLabel="Location" Class="ship-col-wide ship-card-hide ship-admin-sub-cell">@context.Item.Location</MudTd>
     </Row>
 </ObjectSearch>
-
-@code {
-    protected override void OnInitialized() => Modes.Changed += OnModeChanged;
-
-    // Switched in Settings from another tab: the Home groups card comes or goes.
-    private void OnModeChanged() => _ = InvokeAsync(StateHasChanged);
-
-    public void Dispose() => Modes.Changed -= OnModeChanged;
-}
