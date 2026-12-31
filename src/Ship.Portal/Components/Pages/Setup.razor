@@ -391,7 +391,7 @@
         // Checked again here: the code may have changed, or setup closed, since the page was unlocked.
         if (Unlocked)
         {
-            var (before, after) = Modes.Save(new ModeChoice(_shipMode, _source, _fullDc));
+            var (before, after) = Modes.SaveFromSetup(new ModeChoice(_shipMode, _source, _fullDc));
             if (before != after)
             {
                 ShipModeStore.LogModeChanged(Logger, $"Setup at {Client}", ShipModeStore.Describe(before), ShipModeStore.Describe(after));

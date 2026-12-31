@@ -30,12 +30,13 @@ public class FramedStepUpOrderTests
         ["Components/Settings/PwmImportSettings.razor"] = "ConfirmDangerous",
         // The portal's own changes; the logo upload's endpoint authorizes it.
         ["Components/Settings/GeneralSettings.razor"] = "ConfirmDangerous ConfirmPortalChange",
+        ["Components/Settings/ModeSettings.razor"] = "ConfirmPortalChange",
         ["Components/Settings/BrokerConnectionSettings.razor"] = "ConfirmPortalChange",
         ["Components/Settings/DirectLdapConnectionSettings.razor"] = "ConfirmPortalChange",
     };
 
     // What the portal changes itself from a component.
-    private static readonly Regex PortalChange = new(@"\b(Trust\.Forget|DirectLdap\.Stop|Branding\.Save|Branding\.RemoveLogo)\s*\(");
+    private static readonly Regex PortalChange = new(@"\b(Trust\.Forget|DirectLdap\.Stop|Branding\.Save|Branding\.RemoveLogo|Modes\.Save)\s*\(");
 
     private static readonly Regex StepUpCall = new(@"\bStepUp\.(Confirm|ConfirmDangerous|ConfirmPortalChange)Async\s*\(");
 
@@ -75,8 +76,8 @@ public class FramedStepUpOrderTests
             }
         }
 
-        // General settings (save, remove logo), unpairing the broker and turning direct LDAP off.
-        Assert.Equal(4, changes);
+        // General settings (save, remove logo), the mode, unpairing the broker and turning direct LDAP off.
+        Assert.Equal(5, changes);
     }
 
     [Fact]
