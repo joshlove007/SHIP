@@ -49,8 +49,22 @@ together on the NAS: it's convenient, and has exactly that limit.)
    ```sh
    sudo install -m 0644 ship-broker.service /etc/systemd/system/
    sudo systemctl daemon-reload && sudo systemctl enable --now ship-broker
-   sudo -u ship-broker SHIP_BROKER_DATA=/var/lib/ship-broker ship-broker check   # "OK: signed in to ..."
    ```
+
+   Then check the directory connection. The variables in the unit are set only for the service, so give `check` the same
+   values as your unit (with the password file in place of the service's own copy of it); it prints `OK: signed in to ...`:
+
+   ```sh
+   sudo -u ship-broker env SHIP_BROKER_DATA=/var/lib/ship-broker \
+     SHIP_LDAP_BIND_PASSWORD_FILE=/etc/ship-broker/bind-password \
+     Ship__Ldap__Server=dc1.example.com Ship__Ldap__Flavor=Samba \
+     "Ship__Ldap__BaseDn=DC=example,DC=com" \
+     "Ship__Ldap__BindDn=CN=svc-ship,CN=Users,DC=example,DC=com" \
+     Ship__Ldap__CaCertificateFile=/etc/ship-broker/ca.pem \
+     ship-broker check
+   ```
+
+   If you put the settings in `ldap.json` in the data folder instead of the unit, leave the `Ship__Ldap__*` values out.
 
 4. In the portal's setup page choose the broker option, copy the enrollment token and pair, on this machine:
 
