@@ -12,23 +12,23 @@ namespace Ship.Broker.Core.RecycleBin;
 /// goes back to its last known parent: an OU or container the admin can read that SHIP puts objects in, or, when that OU was
 /// deleted too, behind the deleted OUs it was in (outermost first), restored before it.
 /// </summary>
-public sealed class RestorePlans(RecycleBinActions actions, IAdminLifecycleDirectory names)
+public sealed class RestorePlans(RecycleBinActions actions, IAdminLifecycleDirectory names, AdminGroupRoutes routes)
 {
     /// <param name="Parent">Where it goes by default, read as the admin (the live OU at the top of <paramref name="DeletedParents"/>).</param>
     /// <param name="DeletedParents">The deleted OUs restored before it, outermost first.</param>
     /// <param name="ParentProblem">Why it can't go back where it was, or null.</param>
     /// <param name="NameTaken">Something in <paramref name="Parent"/> has its name.</param>
     /// <param name="Blocker">Why SHIP won't restore it at all (code, message, reason for the log), or null.</param>
+    /// <param name="NeedsRecentSignIn">It's protected, or restoring it can make a SHIP admin; asked whatever the policy says.</param>
     public sealed record Plan(
         DeletedObject Target,
         AdminObjectState? Parent,
         IReadOnlyList<DeletedObject> DeletedParents,
         string? ParentProblem,
         bool NameTaken,
-        (string Code, string Message, string Reason)? Blocker)
+        (string Code, string Message, string Reason)? Blocker,
+        bool NeedsRecentSignIn)
     {
-        public bool NeedsRecentSignIn => Target.Item.IsProtected;
-
         public AdminRestorePreview ToPreview() =>
             new(Target.Item, Parent?.Details.Summary, [.. DeletedParents.Select(parent => parent.Item)], ParentProblem, NameTaken, NeedsRecentSignIn, Blocker?.Message);
     }
@@ -42,7 +42,48 @@ public sealed class RestorePlans(RecycleBinActions actions, IAdminLifecycleDirec
         var blocker = await BlockerAsync(admin, target, cancellationToken);
         var (parent, chain, problem) = await WhereAsync(admin, target, cancellationToken);
         var nameTaken = parent is not null && chain.Count == 0 && await IsNameTakenAsync(admin, parent, item.Name, cancellationToken);
-        return new Plan(target, parent, chain, problem, nameTaken, blocker);
+        var fresh = item.IsProtected || (blocker is null && await MakesAdminAsync(admin, target, cancellationToken));
+        return new Plan(target, parent, chain, problem, nameTaken, blocker, fresh);
+    }
+
+    // Restoring puts the memberships back, so an object that was in the admin group (directly or through groups) comes back
+    // an admin, and the admin group itself comes back with its members. Whatever can't be told counts as yes.
+    private async Task<bool> MakesAdminAsync(AdminSession admin, DeletedObject target, CancellationToken cancellationToken)
+    {
+        var item = target.Item;
+        if (item.Kind == AdminObjectKind.OrganizationalUnit)
+        {
+            return false;
+        }
+
+        if (item.Kind == AdminObjectKind.Group &&
+            actions.Gate.Policy.IsAdminGroup(item.SamAccountName, $"{AdminLifecycleText.Rdn("CN", item.Name)},{target.ParentLink?.DistinguishedName}"))
+        {
+            return true;
+        }
+
+        var hidden = actions.Objects.Rules.NeverRead;
+        if (hidden.Contains("memberOf") || hidden.Contains("primaryGroupID") ||
+            await actions.Directory.ReadDeletedMemberOfAsync(admin.Account, item.Id, target.Entry.DistinguishedName, cancellationToken) is not { } memberOf)
+        {
+            return true;
+        }
+
+        var links = memberOf.Select(AdminObjectText.ParseLink).ToList();
+        if (links.Any(link => link.Id is null))
+        {
+            return true;
+        }
+
+        var groups = links.Select(link => link.Id!.Value.ToString("D")).ToList();
+
+        // The primary group is never in memberOf.
+        if (target.Entry.Number("primaryGroupID") is { } rid && AdminObjectText.SidText(target.Entry.Bytes("objectSid")) is { } sid)
+        {
+            groups.Add($"{sid[..sid.LastIndexOf('-')]}-{rid}");
+        }
+
+        return await routes.AnyLeadsToAdminsAsync(admin, groups, cancellationToken);
     }
 
     /// <summary>Why nothing can be restored into <paramref name="destination"/>, or null.</summary>

@@ -16,6 +16,9 @@ internal sealed partial class LdapDirectory : IRecycleBinDirectory
     public Task<AdminEntry?> ReadDeletedAsync(DirectoryAccount admin, Guid id, IReadOnlyList<string> attributes, CancellationToken cancellationToken) =>
         throw RecycleBinUnavailable();
 
+    public Task<IReadOnlyList<string>?> ReadDeletedMemberOfAsync(DirectoryAccount admin, Guid id, string deletedDistinguishedName, CancellationToken cancellationToken) =>
+        throw RecycleBinUnavailable();
+
     public Task<AdminChangeOutcome> RestoreAsync(DirectoryAccount admin, Guid id, string newDistinguishedName, CancellationToken cancellationToken) =>
         throw RecycleBinUnavailable();
 

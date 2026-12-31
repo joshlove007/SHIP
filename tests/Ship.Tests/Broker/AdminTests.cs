@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
@@ -305,6 +306,41 @@ public class AdminTests
         Assert.Empty(Changes());
         var fresh = await Join(await SignInAsync());
         Assert.True(fresh.Success, fresh.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task Making_a_group_inside_the_admin_group_a_security_group_always_needs_a_fresh_sign_in(bool asksForFreshSignIns, bool inside)
+    {
+        _policy["Admin:RequireFreshSignIn"] = asksForFreshSignIns ? "true" : "false";
+        var list = _directory.Object(FakeDirectory.AllStaffListId);
+        if (inside)
+        {
+            _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(list.DistinguishedName);
+        }
+
+        var current = list.Values["groupType"][0];
+        var security = (int.Parse(current, CultureInfo.InvariantCulture) | int.MinValue).ToString(CultureInfo.InvariantCulture);
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromHours(2));
+        Task<BrokerResponse> Convert(SessionRequest from) => SendAsync(AdminObjectOperations.ChangeAttributes,
+            new AdminAttributeChangeRequest(from, FakeDirectory.AllStaffListId.ToString("D"), [new AdminAttributeEdit("groupType", [current], [security])]));
+
+        var stale = await Convert(session);
+
+        if (inside)
+        {
+            Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
+            Assert.Empty(Changes());
+            var fresh = await Convert(await SignInAsync());
+            Assert.True(fresh.Success, fresh.ErrorMessage);
+        }
+        else
+        {
+            Assert.True(stale.Success, stale.ErrorMessage);
+        }
     }
 
     [Theory]

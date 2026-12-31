@@ -373,6 +373,57 @@ public class RecycleBinTests
         Assert.Empty(Restores());
     }
 
+    [Theory]
+    [InlineData("in the admin group", false)]
+    [InlineData("in the admin group", true)]
+    [InlineData("nested in the admin group", false)]
+    [InlineData("memberships unreadable", false)]
+    [InlineData("the admin group", false)]
+    [InlineData("protected", false)]
+    public async Task Restoring_something_that_can_make_a_SHIP_admin_or_was_protected_always_needs_a_fresh_sign_in(string what, bool asksForFreshSignIns)
+    {
+        _policy["Admin:RequireFreshSignIn"] = asksForFreshSignIns ? "true" : "false";
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        var target = what == "the admin group" ? FakeDirectory.ShipAdminsGroupId : Ann;
+        if (what == "in the admin group")
+        {
+            admins.Add(_directory.Object(Ann).DistinguishedName);
+        }
+        else if (what == "nested in the admin group")
+        {
+            admins.Add(_directory.Object(FakeDirectory.StaffGroupId).DistinguishedName);
+        }
+        else if (what == "protected")
+        {
+            target = FakeDirectory.ProtectedDana.Summary.Id;
+        }
+
+        _directory.DeletedMembershipsUnreadable = what == "memberships unreadable";
+        var session = await SignInAsync();
+        Delete(target);
+        _time.Advance(TimeSpan.FromHours(2));
+        var restore = await SendAsync(RecycleBinOperations.Restore, new AdminRestoreRequest(session, Id(target)));
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, restore.ErrorCode);
+        Assert.Empty(Restores());
+        Assert.True((await PreviewAsync(await SignInAsync(), target)).NeedsRecentSignIn);
+        var fresh = await SendAsync(RecycleBinOperations.Restore, new AdminRestoreRequest(await SignInAsync(), Id(target)));
+        Assert.True(fresh.Success, fresh.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Restoring_an_ordinary_object_still_follows_the_fresh_sign_in_switch()
+    {
+        _policy["Admin:RequireFreshSignIn"] = "false";
+        Delete(Ann);
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromHours(2));
+
+        var restore = await SendAsync(RecycleBinOperations.Restore, new AdminRestoreRequest(session, Id(Ann)));
+
+        Assert.True(restore.Success, restore.ErrorMessage);
+    }
+
     [Fact]
     public async Task Protected_accounts_need_a_recent_sign_in_and_the_policy_can_turn_them_or_restoring_off()
     {

@@ -161,7 +161,8 @@ public sealed partial class AdminGate(
     /// <summary>
     /// The same check, whatever <see cref="AdminPolicy.RequireFreshSignIn"/> says, for the tier-0 actions that always ask: changes
     /// to protected accounts and groups (adminCount=1) and to the admin's own account (except signing themselves out everywhere,
-    /// which never asks), adding anyone to the admin group or a group inside it, changes to who SHIP trusts (the Directory
+    /// which never asks), adding anyone to the admin group or a group inside it (also by restoring a deleted
+    /// object that was in it, or by making a group inside it a security group), changes to who SHIP trusts (the Directory
     /// admin, Sign in with Microsoft, Dock and OidcClients settings; the portal's directory connection, broker pairing and portal pairing), showing LAPS passwords and BitLocker keys (AdminSecretGate), OIDC client secrets and signing keys, and claiming the admin group at setup.
     /// </summary>
     public bool HasStrictRecentSignIn(AdminSession admin)
