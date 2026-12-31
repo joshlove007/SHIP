@@ -16,7 +16,7 @@ internal static class DirectoryFeedModel
     public static Result Compute(IReadOnlyList<FeedSourceUser> users, IReadOnlyList<FeedSourceGroup> groups, DirectoryFeedScope scope)
     {
         var usersById = users.GroupBy(user => user.Id).ToDictionary(group => group.Key, group => group.First());
-        var groupsById = groups.GroupBy(group => group.Id).ToDictionary(group => group.Key, group => group.First());
+        var groupsById = WithPrimaryMembers(usersById.Values, groups);
 
         var inScope = scope.Everyone ? usersById.Keys.ToHashSet() : PeopleOf(scope.AllowedGroups, usersById, groupsById);
         inScope.RemoveWhere(id => string.Equals(usersById[id].SamAccountName, Krbtgt, StringComparison.OrdinalIgnoreCase));
@@ -105,6 +105,27 @@ internal static class DirectoryFeedModel
         }
 
         return people;
+    }
+
+    // AD never lists a primary group (normally Domain Users) in member, but it's membership like any other: the sign-in counts
+    // it. A primary group that wasn't read would leave someone out of a list that looks whole, so there's no answer then.
+    private static Dictionary<Guid, FeedSourceGroup> WithPrimaryMembers(IEnumerable<FeedSourceUser> users, IReadOnlyList<FeedSourceGroup> groups)
+    {
+        var distinct = groups.GroupBy(group => group.Id).Select(group => group.First()).ToList();
+        var bySid = distinct.ToDictionary(group => group.Sid, group => new List<Guid>(), StringComparer.OrdinalIgnoreCase);
+        foreach (var user in users)
+        {
+            if (!bySid.TryGetValue(user.PrimaryGroupSid, out var members))
+            {
+                throw new DirectoryFeedUnreadableException("An account's primary group wasn't found.");
+            }
+
+            members.Add(user.Id);
+        }
+
+        return distinct.ToDictionary(group => group.Id, group => bySid[group.Sid] is { Count: > 0 } primary
+            ? group with { MemberIds = [.. group.MemberIds, .. primary] }
+            : group);
     }
 
     // By name (sAMAccountName) or by distinguished name, like the groups claim, ignoring ASCII case only.

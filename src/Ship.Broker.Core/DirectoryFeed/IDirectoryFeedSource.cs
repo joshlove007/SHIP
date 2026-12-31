@@ -25,10 +25,14 @@ public interface IDirectoryFeedSource
 /// <summary>A person account as the directory has it.</summary>
 /// <param name="Id">The account's objectGUID (the feed's key).</param>
 /// <param name="Locked">Locked out now (a lockout that has timed out is not locked).</param>
-public sealed record FeedSourceUser(Guid Id, string SamAccountName, string? DisplayName, string? Mail, bool Enabled, bool Locked);
+/// <param name="PrimaryGroupSid">The objectSid of the account's primary group (primaryGroupID), which AD leaves out of <c>member</c>.</param>
+public sealed record FeedSourceUser(Guid Id, string SamAccountName, string? DisplayName, string? Mail, bool Enabled, bool Locked, string PrimaryGroupSid);
 
-/// <summary>A group with its direct members, by objectGUID (people and groups alike; anything else is left out).</summary>
-public sealed record FeedSourceGroup(Guid Id, string Name, string DistinguishedName, IReadOnlyList<Guid> MemberIds);
+/// <summary>
+/// A group with the members its <c>member</c> attribute lists, by objectGUID (people and groups alike; anything else is left
+/// out). The people who have it as their primary group are added by <see cref="DirectoryFeed"/>, through <paramref name="Sid"/>.
+/// </summary>
+public sealed record FeedSourceGroup(Guid Id, string Name, string DistinguishedName, IReadOnlyList<Guid> MemberIds, string Sid);
 
 /// <summary>The directory couldn't be read completely, so the feed answers "unavailable" rather than a list that looks whole.</summary>
 public sealed class DirectoryFeedUnreadableException : Exception
