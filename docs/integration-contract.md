@@ -211,6 +211,12 @@ from the last hour. Neither ever answers an empty key set.
 | `/.well-known/openid-configuration` | Discovery (OpenID Connect Discovery 1.0): `issuer` is `Ship__Hosting__PublicUrl` exactly; `jwks_uri`; the authorization, token, userinfo and end-session endpoints at `/oidc/authorize`, `/oidc/token`, `/oidc/userinfo` and `/oidc/logout`; `response_types_supported` `["code"]`, `response_modes_supported` `["query"]`, `authorization_response_iss_parameter_supported` `true`, `grant_types_supported` `["authorization_code"]`, `subject_types_supported` `["public"]`, `id_token_signing_alg_values_supported` `["RS256"]`, `code_challenge_methods_supported` `["S256"]`, `token_endpoint_auth_methods_supported` `["client_secret_basic","client_secret_post"]`, `scopes_supported` `["openid","profile","email","groups"]`, `acr_values_supported` `["mfa","pwd"]`, `claims_supported`, `request_parameter_supported` and `request_uri_parameter_supported` `false`, and `backchannel_logout_supported` and `backchannel_logout_session_supported` `false` for now | `max-age=300` |
 | `/oidc/jwks` | The signing keys (RFC 7517): every published RSA key (`use` `sig`, `alg` `RS256`), the current one first, plus an announced next key and replaced keys still in use. Each `kid` is the key's RFC 7638 thumbprint, which is what an app pins. The portal reads them from the broker at most once a minute | `max-age=60` |
 
+## Directory feed (planned)
+
+A read-only copy of people and groups for an app that keeps its own tables (HomePort first), keyed by `objectGUID`, with
+paging, an opaque change cursor and removals. It isn't built yet; its contract is [directory-feed.md](directory-feed.md)
+(suite contract C24), and it joins this page, as contract version 4, with its first endpoint.
+
 ## Signing in (suite profile)
 
 The apps in the suite (SHIP, HomePort, Rigging and any that join) follow one written sign-in profile instead of sharing
