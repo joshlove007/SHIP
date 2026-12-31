@@ -34,8 +34,8 @@ public sealed class AdminShell : IDisposable
     ];
 
     /// <summary>
-    /// "Connect an app" (a read-only LDAP account for an app). Its address is stable: other apps link to it. Home mode puts it in
-    /// the menu; in Company AD the page is still there at its address, just not in the menu.
+    /// "Connect an app" (a read-only LDAP account for an app). Its address is stable: other apps link to it. Home mode puts it
+    /// with people and groups; in Company AD the console's menu lists it under Manage.
     /// </summary>
     public static readonly AdminSection ConnectApp = new("/admin/apps/connect", "Connect an app", Icons.Material.Outlined.Cable, "People and groups");
 
