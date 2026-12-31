@@ -35,6 +35,11 @@ else if (Profile is null)
 }
 else
 {
+    @if (Surface is not null)
+    {
+        @* The real view is up: dock-ship.js keeps the card's height for its next first paint (SH-16). *@
+        <span hidden data-ship-surface-ready></span>
+    }
     @if (Shows(Part.Profile))
     {
     <MudPaper Class="ship-profile-hero pa-6 mb-4" Outlined="true">

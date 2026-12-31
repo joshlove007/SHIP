@@ -11,6 +11,20 @@
     }, dock.noWelcomeMs);
   }
 
+  // A surface's height from the first paint (SH-16): what it settled at last time in this browser (dock-ship.js keeps it,
+  // a number per surface and nothing else), so the card's box doesn't grow step by step while it loads.
+  const surfaceName = root.dataset.shipSurface;
+  if (root.dataset.shipEmbed === 'framed' && dock && surfaceName && dock.surfaceHeight) {
+    try {
+      const kept = Number.parseInt(window.localStorage.getItem(dock.surfaceHeight.key + surfaceName) || '', 10);
+      if (kept >= dock.surfaceHeight.min && kept <= dock.surfaceHeight.max) {
+        root.style.setProperty('--ship-surface-reserve', `${kept}px`);
+      }
+    } catch {
+      // No storage in this frame: the stylesheet's first guess stays.
+    }
+  }
+
   // With a portal allowed the account and password pages, a page that offers SHIP's own window instead (a password page's
   // button, a "This page opens in its own window" note) stays hidden while frame.js finds out whether this frame is in that
   // portal, and then loads the page itself: at most 2.5 s, and frame.js shows it at once when the portal isn't allowed.
