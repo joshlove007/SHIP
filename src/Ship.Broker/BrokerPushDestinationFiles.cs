@@ -10,7 +10,7 @@ namespace Ship.Broker;
 internal sealed class BrokerPushDestinationFiles()
     : PushDestinationFileStore(DefaultPath, path => ProtectedFile.Load(path, Entropy), (path, bytes) => ProtectedFile.Save(path, bytes, Entropy))
 {
-    private static readonly byte[] Entropy = "SHIP Broker push destinations v1"u8.ToArray();
+    private static readonly byte[] Entropy = System.Text.Encoding.UTF8.GetBytes(Ship.Broker.Core.Backup.DpapiBackupFolder.PushDestinationsEntropy);
 
     public static string DefaultPath { get; } = Path.Combine(BrokerDataDirectory.Path, "push");
 }

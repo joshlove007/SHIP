@@ -1,0 +1,31 @@
+@using Ship.Portal.Preferences
+
+@* Which columns a list shows. A plain disclosure with checkboxes, so it works by keyboard and screen reader as it is. *@
+
+<details class="ship-columns">
+    <summary class="mud-button-root mud-button mud-button-text mud-button-text-default mud-button-text-size-small">
+        <MudIcon Icon="@Icons.Material.Outlined.ViewColumn" Size="Size.Small" Class="mr-1" aria-hidden="true" />Columns
+    </summary>
+    <fieldset>
+        <legend class="ship-sr-only">Columns to show</legend>
+        @foreach (var column in GridLists.Of(List))
+        {
+            <label @key="column.Id">
+                <input type="checkbox" checked="@(!Hidden.Contains(column.Id))" @onchange="args => Changed.InvokeAsync((column.Id, args.Value is true))" />
+                @column.Label
+            </label>
+        }
+    </fieldset>
+</details>
+
+@code {
+    [Parameter, EditorRequired]
+    public string List { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public IReadOnlySet<string> Hidden { get; set; } = default!;
+
+    /// <summary>A column and whether it should show now.</summary>
+    [Parameter]
+    public EventCallback<(string Column, bool Shown)> Changed { get; set; }
+}

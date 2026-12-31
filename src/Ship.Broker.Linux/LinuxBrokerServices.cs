@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Backup;
 using Ship.Broker.Core.Family;
 using Ship.Broker.Core.Hygiene;
 using Ship.Broker.Core.Mail;
@@ -85,6 +86,8 @@ internal static class LinuxBrokerServices
         services.AddSingleton<Ship.Broker.Core.History.IAuditLogReader>(activity);
 
         services.AddShipBrokerCore(policy, configure);
+        services.AddSingleton<IBackupSource>(new LinuxBackupSource(folder));
+        services.AddBackups(policy.Configuration);
         services.AddDirectLdap(ldap, password, policy.Configuration);
         services.AddDirectLdapAuthenticatorFiles(folder.In("authenticators"));
         var answers = sealer.For("security answers");

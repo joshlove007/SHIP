@@ -1,11 +1,14 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.WebSockets;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Routing;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Ship.Channel;
+using Ship.Portal.Broker;
 using Ship.Portal.Components.Setup;
 
 namespace Ship.Tests.Hosting;
@@ -80,7 +83,9 @@ public class BrokerInstallTests
     {
         using var factory = new PortalFactory(Release);
 
-        var html = await RenderAsync<BrokerUpdateNotice>(factory, new() { ["Hello"] = new BrokerHello(ChannelProtocol.Version, brokerVersion, "DC1", "example.test") });
+        await using var broker = await ConnectedBroker.StartAsync(factory, brokerVersion);
+
+        var html = await RenderAsync<BrokerUpdateNotice>(factory, []);
 
         if (expected is null)
         {
@@ -119,9 +124,68 @@ public class BrokerInstallTests
     {
         using var factory = new PortalFactory();
 
-        var html = await RenderAsync<BrokerUpdateNotice>(factory, new() { ["Hello"] = new BrokerHello(ChannelProtocol.Version, "0.9.0", "DC1", null) });
+        await using var broker = await ConnectedBroker.StartAsync(factory, "0.9.0");
+
+        var html = await RenderAsync<BrokerUpdateNotice>(factory, []);
 
         Assert.Equal(string.Empty, html.Trim());
+    }
+
+    // The portal restarts first after an upgrade and the broker a little later.
+    [Fact]
+    public async Task The_notice_follows_the_broker_and_goes_once_the_versions_match()
+    {
+        using var factory = new PortalFactory(Release);
+        await using var scope = factory.Services.CreateAsyncScope();
+        ((IHostEnvironmentNavigationManager)scope.ServiceProvider.GetRequiredService<NavigationManager>()).Initialize("http://localhost/", "http://localhost/setup");
+        await using var renderer = new HtmlRenderer(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<ILoggerFactory>());
+        await using var old = await ConnectedBroker.StartAsync(factory, "1.2.2");
+        var page = await renderer.Dispatcher.InvokeAsync(() => renderer.RenderComponentAsync<BrokerUpdateNotice>());
+        Task<string> HtmlAsync() => renderer.Dispatcher.InvokeAsync(() => WebUtility.HtmlDecode(page.ToHtmlString()).Trim());
+        Assert.Contains("is version 1.2.2", await HtmlAsync(), StringComparison.Ordinal);
+
+        await using var upgraded = await ConnectedBroker.StartAsync(factory, "1.2.3");
+
+        for (var wait = 0; wait < 200 && (await HtmlAsync()).Length > 0; wait++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(string.Empty, await HtmlAsync());
+    }
+
+    // A broker connected to the portal's hub, saying it is this version.
+    private sealed class ConnectedBroker(WebSocket socket, Task connection) : IAsyncDisposable
+    {
+        public static async Task<ConnectedBroker> StartAsync(PortalFactory factory, string version)
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var hub = factory.Services.GetRequiredService<BrokerHub>();
+            var (server, client) = WebSocketPair.Create();
+            var connection = hub.RunConnectionAsync(server, ct);
+            var broker = new BrokerChannelClient(new SilentHandler(), new ReplayGuard(TimeProvider.System), NullLogger<BrokerChannelClient>.Instance);
+            _ = broker.RunSessionAsync(client, new BrokerHello(ChannelProtocol.Version, version, "DC1", "example.test"), ct)
+                .ContinueWith(_ => { }, TaskScheduler.Default);
+            for (var wait = 0; wait < 500 && hub.Status.Hello?.BrokerVersion != version; wait++)
+            {
+                await Task.Delay(10, ct);
+            }
+
+            Assert.Equal(version, hub.Status.Hello?.BrokerVersion);
+            return new ConnectedBroker(client, connection);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            socket.Abort();
+            await connection;
+        }
+
+        private sealed class SilentHandler : IBrokerRequestHandler
+        {
+            public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken) =>
+                Task.FromResult(BrokerResponse.Fail(request.Id, BrokerErrorCodes.BrokerError, "Not asked for here."));
+        }
     }
 
     // The one-line command hashes the script as text it re-encodes as UTF-8, which is only the file's own hash when the

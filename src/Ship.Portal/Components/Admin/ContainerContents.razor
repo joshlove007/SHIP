@@ -1,4 +1,6 @@
 @inherits AdminPageBase
+@using Ship.Portal.Preferences
+@inject GridColumns Preferences
 @implements IDisposable
 
 @* What's inside an OU or container (or the domain), containers first, a page at a time. The filter, page and Advanced
@@ -16,16 +18,33 @@
     </MudAlert>
 }
 
+@if (_list is { Items.Count: > 0 } shown)
+{
+    <div class="ship-grid-toolbar mb-2">
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">
+            <span>@(shown.Page > 0 || shown.HasMore ? $"Page {shown.Page + 1}: " : null)@(shown.Items.Count == 1 ? "1 item." : $"{shown.Items.Count} items.")</span>
+            @if (shown.Page > 0 || shown.HasMore)
+            {
+                <span class="d-none d-sm-inline"> Sorting a column orders this page only.</span>
+            }
+        </MudText>
+        <ColumnsMenu List="@GridLists.Browse" Hidden="_hidden" Changed="ShowColumn" />
+    </div>
+}
+
 <MudTable T="AdminObjectSummary" Items="@(_list?.Items ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_loading && _list is { Items.Count: > 0 })"
-          Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" Class="ship-card-table" RowsPerPage="PageSize" LoadingProgressColor="Color.Primary"
+          Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" Class="ship-card-table ship-grid" RowsPerPage="PageSize" LoadingProgressColor="Color.Primary"
           MultiSelection="@CanMove" SelectOnRowClick="false" @bind-SelectedItems="_selection.Selected"
           ToolBarContent="@(_selection.Selected.Count > 0 && _selection.CanAct ? SelectionBar : null)">
     <HeaderContent>
-        <MudTh>Name</MudTh>
-        <MudTh>Type</MudTh>
+        <SortHeader T="AdminObjectSummary" Label="Name" SortBy="@(item => item.Name)" />
+        @if (Shows("type"))
+        {
+            <SortHeader T="AdminObjectSummary" Label="Type" SortBy="@(item => AdminObjectUi.Label(item.Kind))" />
+        }
         @if (Descriptions)
         {
-            <MudTh>Description</MudTh>
+            <SortHeader T="AdminObjectSummary" Label="Description" SortBy="@(item => item.Description ?? string.Empty)" />
         }
         @if (AnyStatus)
         {
@@ -34,7 +53,10 @@
     </HeaderContent>
     <RowTemplate>
         <MudTd DataLabel="Name" Class="ship-card-main"><ObjectName Item="context" Sub="@context.Detail" /></MudTd>
-        <MudTd DataLabel="Type" Class="ship-nowrap">@AdminObjectUi.Label(context.Kind)</MudTd>
+        @if (Shows("type"))
+        {
+            <MudTd DataLabel="Type" Class="ship-nowrap">@AdminObjectUi.Label(context.Kind)</MudTd>
+        }
         @if (Descriptions)
         {
             <MudTd DataLabel="Description" Class="@(context.Description is null ? "ship-card-hide" : null)"><DetailValue Value="@context.Description" /></MudTd>
@@ -79,10 +101,21 @@
     // Selecting is only for moving, which a limited connection (the Linux broker) refuses.
     private bool CanMove => Capabilities?.DirectoryObjects != false;
 
-    private bool Descriptions => _list?.Items.Any(item => !string.IsNullOrWhiteSpace(item.Description)) == true;
+    private IReadOnlySet<string> _hidden = new HashSet<string>();
+
+    private bool Shows(string column) => !_hidden.Contains(column);
+
+    private async Task ShowColumn((string Column, bool Shown) change)
+    {
+        var user = await GetUserAsync();
+        Preferences.Set(user, GridLists.Browse, change.Column, change.Shown);
+        _hidden = Preferences.Hidden(user, GridLists.Browse);
+    }
+
+    private bool Descriptions => Shows("description") && _list?.Items.Any(item => !string.IsNullOrWhiteSpace(item.Description)) == true;
 
     // Enabled and unremarkable is the norm and shows nothing, so a folder of containers has no status column at all.
-    private bool AnyStatus => _list?.Items.Any(item => item.Enabled == false || item.IsProtected) == true;
+    private bool AnyStatus => Shows("status") && _list?.Items.Any(item => item.Enabled == false || item.IsProtected) == true;
 
     // Only while something is selected: no empty band above the list.
     private RenderFragment SelectionBar => __builder =>
@@ -191,6 +224,8 @@
     }
 
     // This list shows the one Advanced switch; while it's on screen the tree beside it doesn't.
+    protected override async Task OnInitializedAsync() => _hidden = Preferences.Hidden(await GetUserAsync(), GridLists.Browse);
+
     protected override void OnInitialized()
     {
         Shell.AdvancedChanged += OnAdvancedSwitched;

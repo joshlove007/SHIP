@@ -4937,7 +4937,7 @@ html .ship-query-run:focus-visible {
 }
 
 /* Cards on a phone have no column headings to sort by; MudTable's own sort picker would sit there unlabelled. */
-.ship-users-table .mud-table-smalldevices-sortselect {
+.ship-grid .mud-table-smalldevices-sortselect {
   display: none;
 }
 
@@ -5657,4 +5657,82 @@ html[data-ship-other-person] .ship-surface > :not(.ship-other-person) {
   margin: .25rem 0 0;
   color: var(--mud-palette-error-darken);
   font-size: .875rem;
+}
+
+/* The console's lists: a count and the column choice above, and on wide screens a header that stays while you scroll. */
+.ship-grid-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .5rem;
+}
+
+.ship-columns {
+  margin-left: auto;
+}
+
+.ship-columns summary {
+  list-style: none;
+}
+
+.ship-columns summary::-webkit-details-marker {
+  display: none;
+}
+
+.ship-columns fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1rem;
+  border: 0;
+  margin: 0;
+  padding: .25rem .5rem;
+}
+
+.ship-columns label {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  min-height: 2rem;
+  cursor: pointer;
+}
+
+/* The table's box normally scrolls sideways, which would keep the header inside it. Only where there is room for
+   the whole table; narrower windows keep the sideways scroll. */
+@media (min-width: 1280px) {
+  /* Narrower cell padding, so a usual row of names, locations and addresses fits without breaking them. */
+  .ship-grid .mud-table-root .mud-table-row .mud-table-cell {
+    padding-inline: 8px;
+  }
+
+  /* Nothing scrolls sideways now, so addresses, locations and descriptions wrap instead of widening the page. Only those:
+     headings and short values would otherwise break in the middle of a word. */
+  .ship-grid td.ship-admin-sub-cell,
+  .ship-grid td .ship-admin-sub,
+  .ship-grid td[data-label="Username"],
+  .ship-grid td[data-label="Description"] {
+    overflow-wrap: anywhere;
+  }
+
+  .ship-grid .mud-table-container {
+    overflow: visible;
+  }
+
+  .ship-grid .mud-table-head .mud-table-cell {
+    position: sticky;
+    top: var(--mud-appbar-height);
+    z-index: 2;
+    background-color: var(--mud-palette-surface);
+  }
+}
+
+/* The sort heading's button, which is only there so the keyboard can reach it. */
+.ship-sort {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+  cursor: pointer;
 }
