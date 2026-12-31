@@ -13,6 +13,21 @@ public static class PublicSuffixes
 {
     public const string ResourceName = "Ship.Core.Dock.public_suffix_list.dat";
 
+    /// <summary>
+    /// The date of the upstream commit the checked-in file comes from (publicsuffix/list fb7b2f6c, 2026-12-23). Used when the
+    /// file has no <c>// VERSION:</c> line (the GitHub copy doesn't); change it with the file.
+    /// </summary>
+    public static readonly DateOnly PinnedCommitDate = new(2026, 12, 23);
+
+    /// <summary>From this age a list is old enough that admins are told to update SHIP (Dock §13.1).</summary>
+    public const int WarnAfterDays = 180;
+
+    /// <summary>Past this age a list counts as not known: nothing is the same site by it and nothing starts ticked (Dock §13.1).</summary>
+    public const int OutdatedAfterDays = 365;
+
+    /// <summary>What admins are told once the list is past <see cref="WarnAfterDays"/>.</summary>
+    public const string AgeWarning = "SHIP's public suffix list is over 6 months old; update SHIP.";
+
     private static readonly Lazy<Rules> Loaded = new(() =>
     {
         using var stream = typeof(PublicSuffixes).Assembly.GetManifestResourceStream(ResourceName)
@@ -28,8 +43,14 @@ public static class PublicSuffixes
     /// </summary>
     public static string? RegistrableDomainOf(string host) => Loaded.Value.RegistrableDomainOf(host);
 
-    /// <summary>The checked-in list's rules.</summary>
+    /// <summary>The checked-in list's rules, whatever their age.</summary>
     public static Rules List => Loaded.Value;
+
+    /// <summary>The checked-in list's rules, or null once they're past <see cref="OutdatedAfterDays"/> and count as not known.</summary>
+    public static Rules? Usable(TimeProvider time) => Loaded.Value.AgeOn(time) == ListAge.Outdated ? null : Loaded.Value;
+
+    /// <summary>How old the checked-in list is today.</summary>
+    public static ListAge Age(TimeProvider time) => Loaded.Value.AgeOn(time);
 
     /// <summary>Reads the list's text (exposed for tests).</summary>
     public static Rules Parse(string list)
@@ -40,6 +61,14 @@ public static class PublicSuffixes
         {
             // Each rule is the first word of its line; comments start with //.
             var line = raw.Trim();
+            // The upstream file's "// VERSION: 2026-12-23_14-21-45_UTC" line dates it.
+            const string VersionLine = "// VERSION:";
+            if (line.StartsWith(VersionLine, StringComparison.Ordinal) && line[VersionLine.Length..].Trim() is { Length: >= 10 } stamp &&
+                DateOnly.TryParseExact(stamp[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var version))
+            {
+                rules.Version = version;
+            }
+
             if (line.Length == 0 || line.StartsWith("//", StringComparison.Ordinal))
             {
                 continue;
@@ -93,6 +122,20 @@ public static class PublicSuffixes
 
         public HashSet<string> Exceptions { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>The date on the file's VERSION line, or null when it has none.</summary>
+        public DateOnly? Version { get; internal set; }
+
+        /// <summary>The list's date: its VERSION line, else <see cref="PinnedCommitDate"/>.</summary>
+        public DateOnly Date => Version ?? PinnedCommitDate;
+
+        /// <summary>How old the list is on the clock's UTC date.</summary>
+        public ListAge AgeOn(TimeProvider time)
+        {
+            ArgumentNullException.ThrowIfNull(time);
+            var days = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime).DayNumber - Date.DayNumber;
+            return days > OutdatedAfterDays ? ListAge.Outdated : days > WarnAfterDays ? ListAge.Old : ListAge.Current;
+        }
+
         /// <summary>The list's algorithm: the longest matching rule wins, an exception beats it, and "*" is the default.</summary>
         public string? RegistrableDomainOf(string host)
         {
@@ -126,4 +169,17 @@ public static class PublicSuffixes
             return labels.Length > suffixLength ? string.Join('.', labels[^(suffixLength + 1)..]) + dot : null;
         }
     }
+}
+
+/// <summary>How old SHIP's public suffix list is (Dock §13.1).</summary>
+public enum ListAge
+{
+    /// <summary>Up to <see cref="PublicSuffixes.WarnAfterDays"/> days.</summary>
+    Current,
+
+    /// <summary>Still used, but admins are told to update SHIP.</summary>
+    Old,
+
+    /// <summary>Past <see cref="PublicSuffixes.OutdatedAfterDays"/> days: counts as not known.</summary>
+    Outdated,
 }

@@ -5,6 +5,7 @@
 @inject FrameAncestors Ancestors
 @inject NavigationManager Navigation
 @inject DockPairing Pairing
+@inject TimeProvider Time
 
 @* A home portal (a Dock host) asks to show SHIP inside it (Dock protocol §10). It opens this page top-level: it's never
    framed (frame-ancestors 'none'). A SHIP admin with a recent sign-in sees the portal's address and each capability it
@@ -68,6 +69,16 @@
                         <text>SHIP can't confirm this portal is on the same site as SHIP (@_appHost). If it's on another site, browsers
                         keep SHIP's sign-in apart from it, so people would have to sign in every time, or can't at all. Put both
                         under one domain, for example home.example.com and ship.example.com.</text>
+                    }
+                </div>
+            }
+            @if (_listAge != ListAge.Current)
+            {
+                <div class="ship-auth-alert ship-auth-alert-info" role="status">
+                    @PublicSuffixes.AgeWarning
+                    @if (_listAge == ListAge.Outdated)
+                    {
+                        <span> Until then SHIP can't tell which portals are on its own site, so it treats every other name as another site.</span>
                     }
                 </div>
             }
@@ -269,6 +280,7 @@
     private string? _refusal;
     private bool _signInAgain;
     private bool _sameSite = true;
+    private ListAge _listAge;
     private string? _sharedParent;
     private bool _accountPagesByDefault;
 
@@ -288,9 +300,10 @@
         }
 
         _appHost = new Uri(Navigation.BaseUri).Host;
-        _sameSite = DockOrigin.LooksSameSite(request.Origin, Navigation.BaseUri);
+        _sameSite = DockOrigin.LooksSameSite(request.Origin, Navigation.BaseUri, Time);
         _sharedParent = SharedParent(request.Origin, Navigation.BaseUri);
-        _accountPagesByDefault = AccountPagesByDefault(request.Origin, Navigation.BaseUri);
+        _accountPagesByDefault = AccountPagesByDefault(request.Origin, Navigation.BaseUri, Time);
+        _listAge = PublicSuffixes.Age(Time);
         // A gated request is answered at once, before signing in: nothing is shown or saved, and the pairing stays as it was.
         if (Gated is not null)
         {
@@ -401,7 +414,7 @@
     /// single-label hosts start unticked; the admin may still tick it. The app address may be a bare host when its scheme is
     /// already known.
     /// </summary>
-    internal static bool AccountPagesByDefault(string hostOrigin, string appHost)
+    internal static bool AccountPagesByDefault(string hostOrigin, string appHost, TimeProvider? time = null)
     {
         if (!Uri.TryCreate(hostOrigin, UriKind.Absolute, out var host) || host.Scheme != Uri.UriSchemeHttps ||
             host.HostNameType != UriHostNameType.Dns || !host.IdnHost.TrimEnd('.').Contains('.') ||
@@ -413,6 +426,6 @@
         var app = Uri.TryCreate(appHost, UriKind.Absolute, out var address) &&
             (address.Scheme == Uri.UriSchemeHttps || address.Scheme == Uri.UriSchemeHttp) ? address.Host : appHost;
         return Uri.CheckHostName(app) == UriHostNameType.Dns && !System.Net.IPAddress.TryParse(app.TrimEnd('.'), out _) &&
-            DockOrigin.LooksSameSite(hostOrigin, appHost);
+            DockOrigin.LooksSameSite(hostOrigin, appHost, time);
     }
 }

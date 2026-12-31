@@ -99,21 +99,83 @@ public class PublicSuffixesTests
     [InlineData("https://a.b.kawasaki.jp", "c.b.kawasaki.jp", false)]
     [InlineData("https://a.city.kawasaki.jp", "b.city.kawasaki.jp", true)]
     [InlineData("https://home.example.com.", "ship.example.com", false)]
-    [InlineData("https://home.example.com.", "ship.example.com.", true)]
+    [InlineData("https://home.example.com.", "ship.example.com.", false)]
+    [InlineData("https://co.uk", "https://co.uk/", false)]
     [InlineData("http://home.example.com", "https://ship.example.com/", false)]
     [InlineData("https://home.example.com", "http://ship.example.com/", false)]
-    [InlineData("http://home.example.com", "http://ship.example.com/", true)]
+    [InlineData("http://home.example.com", "http://ship.example.com/", false)]
     [InlineData("https://192.168.1.10", "192.168.1.11", false)]
-    [InlineData("https://192.168.1.10", "192.168.1.10", true)]
+    [InlineData("https://192.168.1.10", "192.168.1.10", false)]
     [InlineData("https://ship.example.com", "https://ship.example.com@evil.example/", false)]
     [InlineData("https://xn--bcher-kva.example", "shop.bücher.example", true)]
     public void Names_under_one_registrable_domain_are_one_site(string host, string app, bool same) =>
         Assert.Equal(same, DockOrigin.LooksSameSite(host, app));
 
     [Fact]
-    public void Without_a_list_only_the_same_name_is_one_site()
+    public void Without_a_list_nothing_is_one_site()
     {
-        Assert.False(DockOrigin.LooksSameSite("https://home.example.com", "ship.example.com", null));
-        Assert.True(DockOrigin.LooksSameSite("https://ship.example.com", "ship.example.com", null));
+        Assert.False(DockOrigin.LooksSameSiteBy("https://home.example.com", "ship.example.com", null));
+        Assert.False(DockOrigin.LooksSameSiteBy("https://ship.example.com", "ship.example.com", null));
     }
+
+    private static Microsoft.Extensions.Time.Testing.FakeTimeProvider DaysAfterTheList(int days) =>
+        new(new DateTimeOffset(PublicSuffixes.PinnedCommitDate.AddDays(days).ToDateTime(new TimeOnly(12, 0)), TimeSpan.Zero));
+
+    [Theory]
+    [InlineData(0, ListAge.Current)]
+    [InlineData(179, ListAge.Current)]
+    [InlineData(180, ListAge.Current)]
+    [InlineData(181, ListAge.Old)]
+    [InlineData(364, ListAge.Old)]
+    [InlineData(365, ListAge.Old)]
+    [InlineData(366, ListAge.Outdated)]
+    public void The_list_warns_after_180_days_and_is_not_known_after_365(int days, ListAge age) =>
+        Assert.Equal(age, PublicSuffixes.Age(DaysAfterTheList(days)));
+
+    [Theory]
+    [InlineData(181, true)]
+    [InlineData(364, true)]
+    [InlineData(366, false)]
+    public void An_outdated_list_makes_nothing_the_same_site(int days, bool sameSite)
+    {
+        var clock = DaysAfterTheList(days);
+        Assert.Equal(sameSite, DockOrigin.LooksSameSite("https://home.example.com", "https://ship.example.com/", clock));
+        Assert.Equal(sameSite, Ship.Portal.Components.Pages.ConnectDock.AccountPagesByDefault("https://home.example.com", "https://ship.example.com/", clock));
+        Assert.Equal(sameSite, DockOrigin.LooksSameSite("https://ship.example.com", "https://ship.example.com/", clock));
+    }
+
+    [Fact]
+    public void The_list_is_dated_by_its_version_line_or_else_the_pinned_commit()
+    {
+        Assert.Null(PublicSuffixes.List.Version);
+        Assert.Equal(new DateOnly(2026, 12, 23), PublicSuffixes.List.Date);
+        var dated = PublicSuffixes.Parse("// VERSION: 2027-03-01_10-00-00_UTC\ncom\n");
+        Assert.Equal(new DateOnly(2027, 3, 1), dated.Date);
+        // 200 days after the pinned date is 132 after the VERSION line: current by the line, old by the pin.
+        Assert.Equal(ListAge.Current, dated.AgeOn(DaysAfterTheList(200)));
+        Assert.Equal(ListAge.Old, PublicSuffixes.List.AgeOn(DaysAfterTheList(200)));
+    }
+
+    // Dock 1.7.0 §13.1, row by row.
+    [Theory]
+    [InlineData("https://home.example.com", "https://ship.example.com/", true)]
+    [InlineData("https://example.com", "https://ship.example.com:8443/", true)]
+    [InlineData("https://home.example.co.uk", "https://ship.example.co.uk/", true)]
+    [InlineData("https://home.one.github.io", "https://ship.one.github.io/", true)]
+    [InlineData("https://one.co.uk", "https://two.co.uk/", false)]
+    [InlineData("https://one.github.io", "https://two.github.io/", false)]
+    [InlineData("https://ship.example.com", "https://ship.example.net/", false)]
+    [InlineData("http://home.example.com", "https://ship.example.com/", false)]
+    [InlineData("https://home.example.com.", "https://ship.example.com/", false)]
+    [InlineData("https://192.168.1.10", "https://192.168.1.11/", false)]
+    [InlineData("https://192.168.1.10", "https://192.168.1.10/", false)]
+    [InlineData("https://home", "https://ship/", false)]
+    [InlineData("https://ship", "https://ship/", false)]
+    [InlineData("https://ship.example.com", "https://ship.example.com/", true)]
+    [InlineData("https://github.io", "https://ship.github.io/", false)]
+    [InlineData("https://co.uk", "https://ship.co.uk/", false)]
+    [InlineData("https://HOME.Example.COM", "https://ship.example.com/", true)]
+    [InlineData("https://home.xn--bcher-kva.example", "https://ship.bücher.example/", true)]
+    public void Dock_13_1_table(string host, string app, bool same) =>
+        Assert.Equal(same, DockOrigin.LooksSameSite(host, app, DaysAfterTheList(1)));
 }
