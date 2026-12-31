@@ -54,7 +54,16 @@ with SHIP)**. See [Sign in with SHIP](https://github.com/joshlove007/SHIP/blob/m
 
 ## Good to know
 
-- The account is an ordinary user, so in principle it can also sign in to SHIP or log on to a PC. It has no admin rights,
-  and the long random password is the protection. Don't reuse it anywhere else.
+- **SHIP refuses these accounts everywhere**: signing in with the password or with Microsoft, "Sign in with SHIP", changing the
+  password in SHIP and password recovery all behave as if the account didn't exist. That covers an account in the **SHIP Apps** OU
+  and any member of the **SHIP App Readers** group, even one you moved. The account can still bind over LDAP, which is its job.
+- **SHIP can't stop it logging on to a Windows PC.** On a domain with joined PCs, add **SHIP App Readers** to the policy settings
+  *Deny log on locally* and *Deny log on through Remote Desktop Services* for those PCs (Group Policy, Computer Configuration,
+  Windows Settings, Security Settings, Local Policies, User Rights Assignment). With the directory for apps no PC joins, so there is
+  nothing to do. Don't apply *Deny access to this computer from the network* to a domain controller, and don't restrict the
+  account's "Log On To" list or logon hours: Active Directory can enforce those for an LDAP bind too (a failed bind, error 52e
+  with data 531 or 530), which would break the app. SHIP leaves them alone, because we can't test them on your directory for you.
+  If you want to try on Samba, set it on a spare account first and check `ldapwhoami -x -H ldaps://server -D "<bind DN>" -w ...`
+  still answers.
 - To stop an app reading the directory, disable or delete its account in **SHIP Apps**.
 - Direct LDAP installs (no broker) don't have this page, because making an OU and a group needs the broker.

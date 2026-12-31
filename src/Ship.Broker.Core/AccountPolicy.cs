@@ -11,6 +11,7 @@ public static class AccountPolicy
     {
         ArgumentNullException.ThrowIfNull(account);
         var rid = account.Sid[(account.Sid.LastIndexOf('-') + 1)..];
-        return account.IsEnabled && !account.SamAccountName.EndsWith('$') && !DeniedRids.Contains(rid);
+        // The bind accounts "Connect an app" makes are for apps to look people up with, never for a person to sign in as.
+        return account.IsEnabled && !account.SamAccountName.EndsWith('$') && !DeniedRids.Contains(rid) && !AppAccounts.Is(account);
     }
 }

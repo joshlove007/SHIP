@@ -180,6 +180,14 @@ accounts or disabled accounts, with a password or with Microsoft, and they can't
 Administrator is what password spraying goes after, because it never locks out. Its password still works everywhere else
 (RSAT, WinRM, Remote Desktop); only SHIP refuses it.
 
+The read-only bind accounts that **Connect an app** makes for LDAP apps are refused the same way, by every route: password
+sign-in, Microsoft sign-in, "Sign in with SHIP" (OpenID Connect), changing a password, authenticator codes and password
+recovery. An account counts when it is in the `SHIP Apps` OU at the top of the domain (or any OU below it), or the directory
+reports it as a member of the `SHIP App Readers` group in that OU. Both are checked, because an account may have been moved,
+or another one added to the group by hand. There is no setting for this. The account's password still works for what it is
+for: an app's LDAP bind, which SHIP isn't part of. SHIP doesn't set `userWorkstations` or `logonHours` on these accounts,
+because the directory can apply both to an LDAP bind too.
+
 A password sign-in for these accounts gets exactly the answer a wrong password gets ("That username and password didn't
 work"), so the public page can't be used to find out which accounts exist or may sign in. The broker records the real
 reason: event 1002, `Sign-in refused for 'Administrator': account may not use SHIP.` A Microsoft sign-in that matches one
