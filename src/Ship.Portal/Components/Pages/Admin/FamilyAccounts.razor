@@ -175,8 +175,8 @@ else
                     <div><a href="@AdminObjectUi.Href(ou.Id)">@ou.Location</a></div>
                 }
             </dd>
-            <dt>Parent link</dt>
-            <dd>@overview.ParentAttribute</dd>
+            <dt>Parents are recorded in</dt>
+            <dd>Each child's @(overview.ParentAttribute.Equals("manager", StringComparison.OrdinalIgnoreCase) ? "Manager" : overview.ParentAttribute.Equals("secretary", StringComparison.OrdinalIgnoreCase) ? "Secretary" : overview.ParentAttribute) field</dd>
             <dt>My family for parents</dt>
             <dd>
                 @if (overview.ParentsCanManage)

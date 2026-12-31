@@ -941,6 +941,19 @@ span.ship-appbar-wide {
   text-decoration: none;
 }
 
+.ship-auth-secondary {
+  width: 100%;
+  min-height: 44px;
+  margin-top: .5rem;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--mud-palette-text-secondary);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* The password field with its Show button inside its right edge. */
 .ship-auth-password {
   display: grid;
@@ -5487,4 +5500,9 @@ html[data-ship-other-person] .ship-surface > :not(.ship-other-person) {
 .ship-quick-group-name {
   flex: 1 1 14rem;
   min-width: 12rem;
+}
+
+/* Toasts sit under the app bar, not over the account menu. */
+#mud-snackbar-container.mud-snackbar-location-top-right {
+  top: calc(var(--mud-appbar-height) + .5rem);
 }

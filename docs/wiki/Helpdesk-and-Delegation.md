@@ -74,8 +74,15 @@ Members of the helpdesk group see **Helpdesk** in the top bar.
 
    ![Helping a locked-out caller after checking it's them](images/helpdesk-user.png)
 
+When the caller can't get mail, **Show a link or QR code here** gives you a one-time link to hand over instead. They
+choose their own password with it, then set up an authenticator app. It's offered only where generated passwords are
+also allowed, since whoever sees the link can set the password.
+
+Admins have the same thing on a user's page and after creating a user: **Invite link** (24 hours, single use). See
+[broker.md](https://github.com/joshlove007/SHIP/blob/main/docs/broker.md#invite-links).
+
 The user gets a security notice naming the helpdesk user for every change (never the password), and every action is in
-the DC's event log with the check that was used (events 7560 to 7581).
+the DC's event log with the check that was used (events 7560 to 7582).
 
 ## Good to know
 

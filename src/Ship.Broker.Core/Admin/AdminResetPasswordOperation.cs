@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.PasswordQuality;
 using Ship.Channel;
@@ -16,7 +17,7 @@ namespace Ship.Broker.Core.Admin;
 /// </remarks>
 public sealed class AdminResetPasswordOperation(
     AdminActions actions, IAdminDirectory directory, IAdminAccountDirectory accounts, AdminSelfChanges selfChanges, AdminPasswordScreen screen,
-    AdminResetNotice notice) : IDirectoryWriteOperation
+    AdminResetNotice notice, HelpdeskLinks links) : IDirectoryWriteOperation
 {
     public string Name => AdminOperations.ResetPassword;
 
@@ -56,6 +57,12 @@ public sealed class AdminResetPasswordOperation(
                               await PasswordChangeAllowed.MayChangeAsync(accounts, admin.Account, user.Summary.Id, ct) != true
                         ? AdminChangeOutcome.MayNotChangePassword
                         : await directory.ResetPasswordAsync(admin.Account, user.Summary.Id, input.NewPassword, input.MustChangeAtNextSignIn, input.Unlock, ct);
+                }
+
+                // Any set-password link or invite still out would let its holder undo this.
+                if (outcome is AdminChangeOutcome.Done or AdminChangeOutcome.PartiallyApplied)
+                {
+                    links.EndFor(user.Summary.Sid);
                 }
 
                 // The password changed in both cases, so the user hears about it either way.

@@ -121,6 +121,7 @@ app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages:
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseShipSilentSignIn();
+app.UseShipRecoverySetup();
 app.UseAntiforgery();
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30), KeepAliveTimeout = TimeSpan.FromSeconds(30) });
 
@@ -130,6 +131,7 @@ app.MapShipBrokerChannel();
 app.MapShipAuthentication();
 app.MapShipBotCheck();
 app.MapShipEntraSignIn();
+app.MapShipRecoverySetup();
 app.MapShipProfilePhoto();
 app.MapShipProfileEditing();
 app.MapShipBranding();

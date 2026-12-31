@@ -27,8 +27,10 @@
             }
         </MudTd>
         <MudTd DataLabel="Event">
-            <div>@context.EventId</div>
-            <div class="ship-admin-sub">@(AdminActivityFeatures.Find(context.Feature)?.Label ?? "Other")</div>
+            <div>
+                @(AdminActivityFeatures.Find(context.Feature)?.Label ?? "Other")
+                <div class="ship-admin-sub">Event @context.EventId</div>
+            </div>
         </MudTd>
         <MudTd DataLabel="Who">
             @if (context.Actor is { } actor)
@@ -40,7 +42,10 @@
                 <span class="mud-text-secondary">Not signed in</span>
             }
         </MudTd>
-        <MudTd DataLabel="What happened"><span class="ship-activity-message">@context.Message</span></MudTd>
+        <MudTd DataLabel="What happened">
+            @{ var plain = Ship.Portal.History.ActivityText.Plain(context.Message); }
+            <span class="ship-activity-message" title="@(plain == context.Message ? null : context.Message)">@plain</span>
+        </MudTd>
     </RowTemplate>
     <NoRecordsContent>
         @if (Loading)
