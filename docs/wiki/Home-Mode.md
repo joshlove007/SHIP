@@ -36,6 +36,11 @@ signed in to SHIP, and, for a child, their parents and sign-in hours. Directory 
 controller's sign-in records and the More menu (copy, rename, move, delete). SHIP remembers the switch for each admin.
 It only changes what the page shows, never what you're allowed to do.
 
+## The People list
+
+Windows' own accounts (Administrator, Guest, krbtgt and the like) are left off the list; searching for one by name still
+finds it, and the account you're signed in with always shows. Admin accounts are marked **Admin**.
+
 ## First setup
 
 Setup asks **Who is SHIP for?** while it is open. Choose **Home and homelab** and it asks where your people and groups live:

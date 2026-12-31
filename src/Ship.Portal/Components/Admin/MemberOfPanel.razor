@@ -24,7 +24,7 @@
 @if (_details?.PrimaryGroup is { } primary)
 {
     <MudText Typo="Typo.body2" Class="mb-2">
-        Primary group:
+        @(Plain ? "Also in:" : "Primary group:")
         @if (primary.Id is { } primaryId)
         {
             <a href="@AdminObjectUi.Href(primaryId)">@primary.Name</a>

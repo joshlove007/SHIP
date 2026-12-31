@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Claims;
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core.People;
+using Ship.Channel;
 using Ship.Portal.Components.Admin;
 using Ship.Portal.Components.Settings;
 using Ship.Portal.Favorites;
@@ -161,6 +162,40 @@ public class HomeModeConsoleTests
         }
     }
 
+    [Theory]
+    [InlineData("S-1-5-21-1-2-3-500", "Administrator", true)]
+    [InlineData("S-1-5-21-1-2-3-501", "Guest", true)]
+    [InlineData("S-1-5-21-1-2-3-502", "krbtgt", true)]
+    [InlineData("S-1-5-21-1-2-3-503", "DefaultAccount", true)]
+    [InlineData("S-1-5-21-1-2-3-8123", "krbtgt_8123", true)]
+    [InlineData("S-1-5-21-1-2-3-1104", "jane.doe", false)]
+    [InlineData("S-1-5-21-1-2-3-1500", "guest.house", false)]
+    public void The_home_people_list_leaves_out_windows_own_accounts_but_never_the_one_signed_in(string sid, string sam, bool builtIn)
+    {
+        var user = new AdminUserSummary(Guid.NewGuid(), sid, sam, sam, sam + "@example.test", null, "example.test/Staff", Enabled: true, LockedOut: false, IsProtected: false);
+
+        Assert.Equal(builtIn, Ship.Portal.Components.Pages.Admin.Users.IsBuiltIn(user, "S-1-5-21-1-2-3-9999"));
+        Assert.False(Ship.Portal.Components.Pages.Admin.Users.IsBuiltIn(user, sid));
+    }
+
+    [Fact]
+    public async Task The_people_list_says_Admin_in_home_mode()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
+        var ct = TestContext.Current.CancellationToken;
+        async Task<string> GetAsync() => WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/admin/users", UriKind.Relative), ct));
+
+        var company = await GetAsync();
+        portal.Factory.Services.GetRequiredService<ShipModeStore>().Save(new ModeChoice(ShipMode.Home));
+        var home = await GetAsync();
+
+        Assert.Contains("adminCount=1", company, StringComparison.Ordinal);
+        Assert.DoesNotContain("adminCount", home, StringComparison.Ordinal);
+        Assert.Contains("Has, or used to have, admin rights.", home, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Home_mode_shows_a_plain_person_page_until_the_admin_turns_on_Advanced()
     {
@@ -204,6 +239,58 @@ public class HomeModeConsoleTests
     }
 
     private static ClaimsPrincipal Principal(string sid) => new(new ClaimsIdentity([new Claim(ClaimTypes.PrimarySid, sid)], "test"));
+
+    [Theory]
+    // An adult, on and off.
+    [InlineData(null, false, false, true, false, false, true, false)]
+    [InlineData(null, false, false, false, false, false, false, true)]
+    // The family settings couldn't be read: never a plain Enable.
+    [InlineData(null, true, false, false, false, false, false, false)]
+    [InlineData(null, true, false, true, false, false, true, false)]
+    // A paused child has Unpause, with or without a problem.
+    [InlineData("paused", false, false, false, true, false, false, false)]
+    [InlineData("paused", false, true, false, true, false, false, false)]
+    // At bedtime the hours turn it back on; with a problem they may not, so Enable stays.
+    [InlineData("bedtime", false, false, false, false, true, false, false)]
+    [InlineData("bedtime", false, true, false, false, false, false, true)]
+    // An awake child.
+    [InlineData("awake", false, false, true, false, true, true, false)]
+    [InlineData("awake", false, false, false, false, false, false, true)]
+    public void The_person_page_offers_the_right_on_and_off_buttons(
+        string? state, bool unread, bool problem, bool enabled, bool unpause, bool pause, bool disable, bool enable)
+    {
+        var kid = state is null ? null : new FamilyKid(Guid.NewGuid(), "Emma", "emma", enabled, false, null, state == "paused", state == "bedtime",
+            FamilyHoursMode.NotManaged, [], true, true, null, null, [], Problem: problem ? "Something is wrong." : null);
+
+        Assert.Equal((unpause, pause, disable, enable), Ship.Portal.Components.Pages.Admin.UserDetail.TogglesFor(kid, unread, enabled));
+    }
+
+    [Fact]
+    public async Task The_person_page_says_so_when_the_family_settings_cant_be_read()
+    {
+        var policy = new Dictionary<string, string?>(AdminPolicy) { ["Family:Enabled"] = "true", ["Family:KidOus:0"] = FakeDirectory.KidsOu };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        var (kid, _) = portal.Directory.AddKid(1, "Emma Langley", "emma", parentDn: null);
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
+        portal.Factory.Services.GetRequiredService<ShipModeStore>().Save(new ModeChoice(ShipMode.Home));
+        portal.Directory.FailCleanupSearches = true;
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri($"/admin/users/{kid:D}", UriKind.Relative), TestContext.Current.CancellationToken));
+
+        Assert.Contains("couldn't read the family settings", page, StringComparison.Ordinal);
+        Assert.DoesNotContain(">Pause<", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Plain_lockout_wording_has_no_directory_words()
+    {
+        var words = Enum.GetValues<AdminLockoutEventKind>().Select(SignInActivityCard.PlainDetail)
+            .Concat(Enum.GetValues<AdminLockoutSourceKind>().Select(kind =>
+                SignInActivityCard.PlainHint(new AdminLockoutSource("PHONE", kind, 1, 1, 0, 0, default, default, [], "Kerberos on the domain controller", []))));
+
+        Assert.All(words, text => Assert.DoesNotMatch("Kerberos|NTLM|domain controller|Security log", text));
+    }
 
     [Fact]
     public async Task People_in_home_mode_neither_searches_nor_shows_job_title_or_department()

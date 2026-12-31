@@ -55,22 +55,19 @@ else
                 <MudButton data-guard="account" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockOpen"
                            Disabled="@(!CanAct || _busy)" OnClick="UnlockAsync">Unlock</MudButton>
             }
-            @if (Kid is { Problem: null } pausable && (pausable.Paused || pausable.Enabled || pausable.AtBedtime))
+            @{ var toggles = TogglesFor(Kid, _familyUnread, user.Summary.Enabled); }
+            @if (toggles.Unpause || toggles.Pause)
             {
                 <MudButton data-guard="family" Variant="Variant.Outlined" Color="Color.Primary" Disabled="_busy"
-                           StartIcon="@(pausable.Paused ? Icons.Material.Outlined.PlayCircle : Icons.Material.Outlined.PauseCircle)"
-                           OnClick="() => PauseAsync(!pausable.Paused)">@(pausable.Paused ? "Unpause" : "Pause")</MudButton>
+                           StartIcon="@(toggles.Unpause ? Icons.Material.Outlined.PlayCircle : Icons.Material.Outlined.PauseCircle)"
+                           OnClick="() => PauseAsync(toggles.Pause)">@(toggles.Unpause ? "Unpause" : "Pause")</MudButton>
             }
-            @if (Kid is { Paused: true } or { AtBedtime: true })
-            {
-                @* Family accounts turned it off; Unpause, or the hours, turn it back on. *@
-            }
-            else if (user.Summary.Enabled)
+            @if (toggles.Disable)
             {
                 <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Block"
                            Disabled="@(!CanAct || _busy)" OnClick="() => SetEnabledAsync(false)">Disable</MudButton>
             }
-            else
+            @if (toggles.Enable)
             {
                 <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.CheckCircle"
                            Disabled="@(!CanAct || _busy)" OnClick="() => SetEnabledAsync(true)">Enable</MudButton>
@@ -91,6 +88,13 @@ else
             }
         </Actions>
         <Notes>
+            @if (_familyUnread)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">
+                    SHIP couldn't read the family settings, so it can't tell whether this is a child's account. Pause and Enable are hidden until it can.
+                    <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="() => LoadFamilyAsync(again: true)">Try again</MudButton>
+                </MudAlert>
+            }
             @if (user.Summary.LockedOut && !Full)
             {
                 <MudAlert Severity="Severity.Error" Class="mt-3" Icon="@Icons.Material.Outlined.Lock">
@@ -469,6 +473,8 @@ else
         {
             User = value;
         }
+
+        await LoadFamilyAsync(again: true);
     }
 
     /// <summary>
@@ -484,6 +490,7 @@ else
             return;
         }
 
+        await LoadFamilyAsync(again: true);
         var principal = await GetUserAsync();
         var result = await Admin.GetUserAsync(principal, id, CancellationToken.None);
         if (!KeepsRefresh(shown, User, _busy, id, Id))
@@ -541,27 +548,53 @@ else
         }
     }
 
-    // The family settings' view of this person, when they're in a kids' OU (read in Home mode only).
+    // The family settings' view of this person, when they're in a kids' OU (read in Home mode only). Read again after every
+    // change, since it says whether the account is paused or at bedtime; a read that failed is said, and tried again.
     private FamilyAdminOverview? _family;
     private Guid _familyFor;
+    private bool _familyUnread;
+    private int _familyVersion;
 
     private FamilyKid? Kid => Modes.IsHome ? _family?.Kids.FirstOrDefault(kid => kid.Id == Id) : null;
 
-    private async Task LoadFamilyAsync()
+    private async Task LoadFamilyAsync(bool again = false)
     {
         var id = Id;
-        if (_familyFor == id || !Modes.IsHome || Capabilities?.FamilyAccountsOn != true)
+        if (!Modes.IsHome || Capabilities?.FamilyAccountsOn != true || (!again && _familyFor == id))
         {
             return;
         }
 
-        _familyFor = id;
-        _family = null;
-        var result = await Family.GetOverviewAsync(await GetUserAsync(), CancellationToken.None);
-        if (id == Id)
+        if (_familyFor != id)
         {
-            _family = result.Value;
+            _family = null;
         }
+
+        var version = ++_familyVersion;
+        var result = await Family.GetOverviewAsync(await GetUserAsync(), CancellationToken.None);
+        if (version != _familyVersion || id != Id)
+        {
+            return;
+        }
+
+        _family = result.Value;
+        _familyUnread = result.Value is null;
+        _familyFor = _familyUnread ? Guid.Empty : id;
+    }
+
+    /// <summary>
+    /// Which of the header's on and off buttons to show. A paused child can always be unpaused, problem or not; while family
+    /// accounts turned the account off (paused, or bedtime with nothing wrong) Enable and Disable stay out of the way; and
+    /// while the family settings can't be read nothing is offered that could lift a pause.
+    /// </summary>
+    internal static (bool Unpause, bool Pause, bool Disable, bool Enable) TogglesFor(FamilyKid? kid, bool familyUnread, bool enabled)
+    {
+        var familyOff = kid is { Paused: true } or { AtBedtime: true, Problem: null };
+        return (
+            kid is { Paused: true },
+            kid is { Paused: false, Problem: null } && (enabled || kid.AtBedtime),
+            !familyOff && enabled,
+            !familyOff && !enabled && !familyUnread);
     }
 
     private static IEnumerable<string> HoursLines(FamilyKid kid, FamilyAdminOverview family)
@@ -595,7 +628,7 @@ else
             var principal = await GetUserAsync();
             var success = paused ? $"{kid.DisplayName} is paused." : $"{kid.DisplayName} is unpaused.";
             var result = await Family.PauseAsync(principal, id, paused, asAdmin: true, CancellationToken.None);
-            if (result.Value is not { } updated)
+            if (result.Value is null)
             {
                 if (!TryHandleSessionError(principal, result.ErrorCode))
                 {
@@ -607,11 +640,6 @@ else
 
             await RecordFramedAsync($"Family accounts: {success}");
             Snackbar.Add(success, Severity.Success);
-            if (_family is { } family)
-            {
-                _family = family with { Kids = [.. family.Kids.Select(item => item.Id == updated.Id ? updated : item)] };
-            }
-
             if (id == Id)
             {
                 await ReloadAsync();
@@ -759,6 +787,7 @@ else
         if (!outcome.Receipt)
         {
             await ApplyAsync(principal, user.Summary.Id, outcome.Result, $"The password for {user.Summary.DisplayName} has been reset.");
+            await LoadFamilyAsync(again: true);
             return;
         }
 
@@ -771,6 +800,7 @@ else
         if (outcome.Now is { } now && now.Summary.Id == Id)
         {
             User = now;
+            await LoadFamilyAsync(again: true);
         }
         else
         {
@@ -843,6 +873,7 @@ else
         {
             var principal = await GetUserAsync();
             await ApplyAsync(principal, target, await action(principal), success);
+            await LoadFamilyAsync(again: true);
         }
         finally
         {
