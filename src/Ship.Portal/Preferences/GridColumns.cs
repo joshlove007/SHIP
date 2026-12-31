@@ -15,12 +15,16 @@ public static class GridLists
     public const string Users = "users";
     public const string Groups = "groups";
     public const string Computers = "computers";
+    public const string Browse = "browse";
+    public const string Activity = "activity";
 
     public static IReadOnlyList<GridColumn> Of(string list) => list switch
     {
         Users => [new("username", "Username"), new("status", "Status"), new("location", "Location"), new("email", "Email")],
         Groups => [new("type", "Type"), new("description", "Description"), new("location", "Location")],
         Computers => [new("description", "Description"), new("location", "Location"), new("status", "Status")],
+        Browse => [new("type", "Type"), new("description", "Description"), new("status", "Status")],
+        Activity => [new("outcome", "Outcome"), new("event", "Event"), new("who", "Who")],
         _ => [],
     };
 }
