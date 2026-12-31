@@ -32,7 +32,7 @@ This page is the step-by-step version. [entra.md](https://github.com/joshlove007
 | Claim | Why |
 |---|---|
 | `onprem_sid` | How SHIP finds the AD account (the default matching). **Required** |
-| `auth_time` | When the person last entered credentials, so an Entra sign-in can count as recent for protected admin actions. Without it, admins re-enter their AD password for those |
+| `auth_time` | When the person last entered credentials, so an Entra sign-in can count as recent for protected admin actions. Without it, admins re-enter their AD password for those, and apps that sign in with SHIP turn Microsoft sign-ins away |
 | `upn` | Only if you match accounts by user principal name (not recommended) |
 
 If the portal offers to add the Microsoft Graph `email` or `profile` permission for these claims, accept.
