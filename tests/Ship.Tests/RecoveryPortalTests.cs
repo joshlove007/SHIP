@@ -52,6 +52,25 @@ public class RecoveryPortalTests
     }
 
     [Fact]
+    public async Task A_finished_recovery_can_just_unlock_through_the_portal_and_the_page_says_so()
+    {
+        var mailer = new FakeMailer();
+        await using var portal = await PortalWithBroker.StartAsync(policy: Enabled, brokerServices: services => services.AddSingleton<IBrokerMailer>(mailer));
+        var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
+        var ct = TestContext.Current.CancellationToken;
+
+        await recovery.StartAsync("203.0.113.5", "jordan.langley", PortalSession, await Proof(portal, "203.0.113.5"), ct);
+        var verified = await recovery.VerifyAsync("203.0.113.5", "jordan.langley", FakeMailer.CodeIn(await mailer.NextAsync()), PortalSession, ct);
+        var unlocked = await recovery.UnlockAsync("203.0.113.5", verified.Value!.ResetToken!, PortalSession, ct);
+
+        Assert.True(verified.Value.CanUnlock);
+        Assert.Equal("jordan.langley", unlocked.Value?.SamAccountName);
+        using var browser = portal.CreateBrowser();
+        Assert.Contains("href=\"/forgot?for=unlock\"", await browser.GetStringAsync(new Uri("/signin", UriKind.Relative), ct), StringComparison.Ordinal);
+        Assert.Contains("Unlock your account", await browser.GetStringAsync(new Uri("/forgot?for=unlock", UriKind.Relative), ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_reset_whose_answer_is_lost_still_signs_the_account_out_since_the_password_may_be_set()
     {
         var mailer = new FakeMailer();

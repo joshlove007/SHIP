@@ -163,6 +163,15 @@ public sealed class NotificationTests : IDisposable
     }
 
     [Fact]
+    public async Task An_unlock_through_recovery_says_where_it_came_from()
+    {
+        await Service<SecurityNoticeSender>().SendAsync(
+            new SecurityNotice(SecurityEvent.AccountUnlocked, FakeDirectory.Jordan.Sid, "jordan.langley", _time.GetUtcNow(), Ip), TestContext.Current.CancellationToken);
+
+        Assert.Contains($"from {Ip}", Assert.Single(_mailer.Sent).TextBody, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Helpdesk_notices_name_the_helpdesk_user_and_a_used_link_says_where_from()
     {
         var at = _time.GetUtcNow();
@@ -195,7 +204,7 @@ public sealed class NotificationTests : IDisposable
         await lockouts.CheckAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(("pat@personal.example", "Your account was locked"), (mail.To, mail.Subject));
-        Assert.Contains($"{Portal}/forgot", mail.TextBody, StringComparison.Ordinal);
+        Assert.Contains($"{Portal}/forgot?for=unlock", mail.TextBody, StringComparison.Ordinal);
         Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 6207);
     }
 

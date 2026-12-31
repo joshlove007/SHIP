@@ -812,11 +812,12 @@ emailed code, never for protected accounts. That's how recovery has always worke
 | `Authenticator` | `Off` | For everyone no profile matches: a code from an authenticator app (or a recovery code), `Off`, `Optional` or `Required`. Needs `Authenticator:Enabled` |
 | `MinimumOptionalMethods` | `0` | Optional methods needed on top of the required ones (0 to 4). With no required method at least one is always needed. It can't be more than the methods set to `Optional` (Settings refuses that; a hand-written policy that does it lets nobody recover rather than ask for less) |
 | `CorrectAnswersRequired` | `2` | How many of the questions asked must be answered right (out of `SecurityQuestions:QuestionsToAsk`) |
-| `UnlockOnReset` | `true` | Clears a lockout when the password is reset |
-| `NotifyOnReset` | `true` | Emails the recovery address after a reset (if there is one), so the owner notices a reset they didn't make |
+| `Allows` | `PasswordOrUnlock` | What a finished recovery may do: `PasswordOrUnlock` (choose a new password, or just unlock and keep it), `PasswordOnly`, or `UnlockOnly` (see [Just unlocking](#just-unlocking)) |
+| `UnlockOnReset` | `true` | Clears a lockout when the password is reset. With `PasswordOrUnlock`, unlocking without a new password is offered only while this is on |
+| `NotifyOnReset` | `true` | Tells the owner after a reset (an email to the recovery address, if there is one) or an unlock (the "account unlocked" [security notice](#notifications-security-notices-and-password-expiry-reminders)), so they notice one they didn't make |
 
 Each profile has a `Name` (for the event log) and the same method settings (`EmailCode`, `PushCode`, `SecurityQuestions`,
-`Authenticator`, `MinimumOptionalMethods`, `CorrectAnswersRequired`, `UnlockOnReset`, `NotifyOnReset`), plus who it's for:
+`Authenticator`, `MinimumOptionalMethods`, `CorrectAnswersRequired`, `Allows`, `UnlockOnReset`, `NotifyOnReset`), plus who it's for:
 
 | Profile setting | Default | Meaning |
 |---|---|---|
@@ -844,6 +845,14 @@ Set a user's recovery email in ADUC (Attribute Editor, `otherMailbox`) or with P
 ```powershell
 Set-ADUser jane.doe -Add @{ otherMailbox = 'jane@personal.example' }
 ```
+
+#### Just unlocking
+
+Someone who is locked out but knows their password doesn't need a new one. After the same proofs as a reset, SHIP offers
+**Unlock my account** next to the new password fields (and only that when the profile is `UnlockOnly`). The broker clears
+the lockout with its own rights and changes nothing else; the reset token is used up. The same accounts are eligible as for
+a reset, so protected accounts need a profile that allows them. "Account locked?" on the sign-in page leads there. An
+authenticator app kept in an attribute the account can write itself still doesn't count while the account is locked out.
 
 #### Forgotten usernames
 
@@ -1311,7 +1320,7 @@ administrator, plus `ContactText`).
 | `ContactChanged` | `true` | The recovery email or mobile phone was changed or removed in My profile. Not sent to a recovery email that was just set; the old one is told by `Profile:NotifyPreviousRecoveryEmail` |
 | `AuthenticatorChanged` | `true` | An authenticator app was set up (in My profile or while signing in) or removed, an admin or the helpdesk reset it, or new recovery codes were made |
 | `SecurityQuestionsChanged` | `true` | Security questions were saved in My profile, or an admin or the helpdesk cleared them |
-| `AccountUnlocked` | `true` | An admin (in the console, or with a bulk action) or the helpdesk unlocked the account |
+| `AccountUnlocked` | `true` | An admin (in the console, or with a bulk action) or the helpdesk unlocked the account, or its owner unlocked it through [password recovery](#just-unlocking) |
 | `PasswordReset` | `true` | The helpdesk reset the password (generated or typed), or the owner set one with a set-password link the helpdesk sent; the notice names the helpdesk user |
 | `AccountLocked` | `true` | The directory locked the account after too many wrong passwords, from anywhere (Windows, a phone's saved password, SHIP). The broker looks for new lockouts every minute (`lockoutTime`; `pwdAccountLockedTime` on OpenLDAP), tells each account at most once an hour and never about lockouts from before it started. The message links to Forgot password, where the person may be able to get back in, as their recovery profile allows |
 | `NewSignIn` | `true` | Someone signed in with a browser the portal hasn't seen the account in before. The portal remembers, in an encrypted cookie that lasts 400 days, hashes of the accounts that signed in with each browser (up to 20); clearing cookies makes a browser new again |
@@ -3362,6 +3371,8 @@ an object's history or activity doesn't name it as a target.
 | 6010 | Error | The password was reset, but unlocking the account failed |
 | 6011 | Warning | Active Directory refused the new password, with its result code |
 | 6012 | Error | Looking up an account for recovery failed; it was refused like any other |
+| 6013 | Information | Account unlocked through recovery without a new password, with how it was proven and the recovery profile |
+| 6014 | Warning | Unlock through recovery refused, with the reason |
 | **6100s** | | **Security questions and recovery profiles** |
 | 6101 | Information | Security answers accepted during recovery, with the profile and the stored format (PWM or SHIP) |
 | 6102 | Warning | Security answers refused, with the reason (wrong answers, decoys for an unknown or ineligible account, paused, code needed first) |

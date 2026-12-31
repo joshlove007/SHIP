@@ -241,8 +241,19 @@
             </div>
             break;
 
+        case Step.Password when _verified is { CanReset: false }:
+            <p class="ship-auth-note">Clear the lockout on <strong>@_verified.SamAccountName</strong>. Your password stays the same.</p>
+            @ErrorBlock
+            @UnlockButton(Variant.Filled)
+            break;
+
         case Step.Password:
             <p class="ship-auth-note">Choose a new password for <strong>@_verified?.SamAccountName</strong>.</p>
+            @if (_verified is { CanUnlock: true })
+            {
+                <p class="ship-auth-note">Only locked out, and you still know your password? Unlock the account and keep it.</p>
+                <div class="mb-4">@UnlockButton(Variant.Outlined)</div>
+            }
             <form @onsubmit="ResetAsync" novalidate>
                 <MudStack Spacing="3">
                     <MudTextField @ref="_newField" @bind-Value="_new" Label="New password" InputType="@(_showNew ? InputType.Text : InputType.Password)" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
@@ -277,7 +288,14 @@
 
         case Step.Done:
             <div class="ship-auth-alert ship-auth-alert-success" role="status">
-                Your password has been reset. Use the new one everywhere you sign in, including on your phone and other devices.
+                @if (_unlocked)
+                {
+                    <text>Your account is unlocked. Sign in with the password you already have. If a phone or another device still has an old password saved, update it, or the account may lock again.</text>
+                }
+                else
+                {
+                    <text>Your password has been reset. Use the new one everywhere you sign in, including on your phone and other devices.</text>
+                }
             </div>
             @if (_updateQuestions)
             {
@@ -301,6 +319,14 @@
     [CascadingParameter]
     private EmbedStart? Embed { get; set; }
 
+    /// <summary>"unlock" when someone came here because their account is locked: only changes the wording of the first step.</summary>
+    [SupplyParameterFromQuery(Name = "for")]
+    public string? For { get; set; }
+
+    private bool ForUnlock => For == "unlock";
+
+    private bool _unlocked;
+
     private enum Step
     {
         Account,
@@ -321,7 +347,11 @@
         Done,
     }
 
-    private static readonly (Stage Stage, string Label)[] Stages = [(Stage.Account, "Account"), (Stage.Verify, "Verify"), (Stage.Password, "New password")];
+    private (Stage Stage, string Label)[] Stages =>
+    [
+        (Stage.Account, "Account"), (Stage.Verify, "Verify"),
+        (Stage.Password, _verified is { CanReset: false } || (ForUnlock && _verified is null) ? "Unlock" : "New password"),
+    ];
 
     [PersistentState]
     public PasswordPolicy? Policy { get; set; }
@@ -368,12 +398,12 @@
 
     private string StepTitle => _step switch
     {
-        Step.Account => "Forgot your password?",
+        Step.Account => ForUnlock ? "Unlock your account" : "Forgot your password?",
         Step.Code => "Check your email",
         Step.Questions => "Answer your security questions",
         Step.Authenticator => "Enter a code from your app",
         Step.Push => "Check your phone",
-        Step.Password => "Choose a new password",
+        Step.Password => _verified is { CanReset: false } ? "Unlock your account" : "Choose a new password",
         _ => "All done",
     };
 
@@ -384,8 +414,8 @@
         Step.Questions => "Answer them the way you did when you set them up.",
         Step.Authenticator => "Open your authenticator app and enter the 6-digit code it shows.",
         Step.Push => _pushSent ? "Enter the code from the message. It expires 15 minutes after it was sent." : "Get a code through the push channel you set up.",
-        Step.Password => "Pick something you haven't used before.",
-        _ => "You can sign in with your new password now.",
+        Step.Password => _verified is { CanReset: false } ? "We've checked it's you." : "Pick something you haven't used before.",
+        _ => _unlocked ? "You can sign in now." : "You can sign in with your new password now.",
     };
 
     private RenderFragment StepSubtitle => @<span>@StepSubtitleText</span>;
@@ -878,6 +908,46 @@
         {
             _busy = false;
         }
+    }
+
+    private RenderFragment UnlockButton(Variant variant) => __builder =>
+    {
+        <MudButton data-guard="password" data-guard-proof Variant="@variant" Color="Color.Primary" FullWidth="true" Disabled="_busy" OnClick="UnlockAsync"
+                   StartIcon="@Icons.Material.Outlined.LockOpen">
+            Unlock my account
+        </MudButton>
+    };
+
+    private async Task UnlockAsync()
+    {
+        if (_busy || _verified?.ResetToken is not { } token)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var account = _verified.SamAccountName;
+            var result = await Recovery.UnlockAsync(Client.Value, token, _portalSessionId, CancellationToken.None);
+            if (result.Value is not null)
+            {
+                FramedAudit.Record(Embed, null, $"unlocked the account {account}");
+                _new = _confirm = null;
+                _refusal = null;
+                _verified = null;
+                _unlocked = true;
+                _step = Step.Done;
+                return;
+            }
+
+            _error = Describe(result.ErrorCode, result.ErrorMessage);
+            if (result.ErrorCode == RecoveryErrorCodes.InvalidToken)
+            {
+                _verified = null;
+                _proven = false;
+                _step = Step.Account;
+            }
+        });
     }
 
     private static string Describe(string? errorCode, string? message) => errorCode switch

@@ -69,7 +69,7 @@ apps, which needs a broker.
 **Self-service**
 - Sign in with an AD password or **Microsoft Entra ID**, plus an **authenticator app** (TOTP) with recovery codes
 - **Forgot password** with a code by email or push, security questions or an authenticator app, combined by recovery
-  profiles (even for admins, when you allow it); **forgot username** too
+  profiles (even for admins, when you allow it); **unlock only** when you still know your password; **forgot username** too
 - **Change password** with a live checklist, a strength meter and a breached-password check (Have I Been Pwned,
   k-anonymity, or an offline file)
 - **Create an account** with email confirmation and optional admin approval

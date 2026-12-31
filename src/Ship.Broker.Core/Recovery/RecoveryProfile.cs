@@ -71,12 +71,16 @@ public sealed class RecoveryProfile : IValidatableObject
     [Range(1, 10)]
     public int CorrectAnswersRequired { get; set; } = 2;
 
+    /// <summary>Reset the password, only unlock, or either. Default: either.</summary>
+    [Display(Name = "What they can do", Description = "\"Just unlock\" clears a lockout and keeps the password. With the choice of both, it's offered while \"Unlock the account on reset\" is on.", GroupName = "After the reset", Order = 19)]
+    public RecoveryAllows Allows { get; set; } = RecoveryAllows.PasswordOrUnlock;
+
     /// <summary>Clears a lockout when the password is reset. Default: on.</summary>
     [Display(Name = "Unlock the account on reset", Description = "Clears a lockout when the password is reset.", GroupName = "After the reset", Order = 20)]
     public bool UnlockOnReset { get; set; } = true;
 
     /// <summary>Emails the recovery address after a reset, so the owner notices a reset they didn't make. Default: on.</summary>
-    [Display(Name = "Email the user after a reset", Description = "So they notice a reset they didn't make.", GroupName = "After the reset", Order = 21)]
+    [Display(Name = "Tell the user after a reset or unlock", Description = "So they notice one they didn't make.", GroupName = "After the reset", Order = 21)]
     public bool NotifyOnReset { get; set; } = true;
 
     /// <summary>True when it names groups or OUs (not just blank entries), which is what lets it apply to protected accounts.</summary>
@@ -125,6 +129,12 @@ public sealed class RecoveryProfile : IValidatableObject
 
     /// <summary>Whether <paramref name="correctAnswers"/> right answers (with <paramref name="asked"/> asked now) are enough for this profile.</summary>
     public bool AnswersSuffice(int correctAnswers, int asked) => correctAnswers > 0 && correctAnswers >= CorrectAnswersNeeded(asked);
+
+    /// <summary>Whether this profile lets recovery set a new password.</summary>
+    public bool CanResetPassword => Allows != RecoveryAllows.UnlockOnly;
+
+    /// <summary>Whether this profile lets recovery clear a lockout without a new password.</summary>
+    public bool CanUnlockOnly => Allows == RecoveryAllows.UnlockOnly || (Allows == RecoveryAllows.PasswordOrUnlock && UnlockOnReset);
 
     /// <summary>What the account has to do next, given what it has proven and which methods it can use at all.</summary>
     public RecoveryStep Next(

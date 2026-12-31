@@ -42,8 +42,10 @@ says how many optional ones count on top.
 2. **Users in these OUs**: the OUs whose users may recover (sub-OUs included). Leave it empty for the whole domain.
 3. Set each method for everyone (Code by email, Code by push notification, Security questions, Code from an
    authenticator app) and **Optional methods needed**.
-4. Keep **Unlock the account on reset** and **Email the user after a reset** on (the owner gets an email after a reset,
-   with a "Wasn't me" link).
+4. **What they can do**: leave it on **Reset the password, or just unlock** so people who are only locked out can clear
+   the lockout and keep their password. Keep **Unlock the account on reset** and **Tell the user after a reset or unlock**
+   on (the owner gets an email after a reset,
+   with a "Wasn't me" link, and the "account unlocked" notice after an unlock).
 5. Save, then use **Check a user** with a username to see which profile applies to them and whether they have what it
    needs.
 
