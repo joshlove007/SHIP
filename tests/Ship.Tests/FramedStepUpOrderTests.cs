@@ -36,7 +36,7 @@ public class FramedStepUpOrderTests
     };
 
     // What the portal changes itself from a component.
-    private static readonly Regex PortalChange = new(@"\b(Trust\.Forget|DirectLdap\.Stop|Branding\.Save|Branding\.RemoveLogo|Modes\.Save)\s*\(");
+    private static readonly Regex PortalChange = new(@"\b(Trust\.Forget|DirectLdap\.Stop|Branding\.Save|Branding\.RemoveLogo|Modes\.SaveIfUnchanged)\s*\(");
 
     private static readonly Regex StepUpCall = new(@"\bStepUp\.(Confirm|ConfirmDangerous|ConfirmPortalChange)Async\s*\(");
 

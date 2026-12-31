@@ -5,7 +5,7 @@ namespace Ship.Broker.Core;
 /// <summary>
 /// The read-only bind accounts SHIP's "Connect an app" page makes for LDAP apps. They exist for an app to look people up, never
 /// for a person to sign in with, so every SHIP sign-in path refuses them (<see cref="AccountPolicy.CanSignIn"/>). An account is
-/// one when it is in the <c>SHIP Apps</c> OU at the top of the domain, or a member of the <c>SHIP App Readers</c> group in it.
+/// one when it is in the <c>SHIP Apps</c> OU at the top of the domain, or a member of a <c>SHIP App Readers</c> group.
 /// Both are checked because an admin may have moved the account, or added another one to the group by hand.
 /// </summary>
 public static class AppAccounts
@@ -24,14 +24,20 @@ public static class AppAccounts
     public const string OutsideJoinMessage =
         "SHIP App Readers is only for the app accounts in the SHIP Apps OU, because its members can't sign in to SHIP. Use another group.";
 
-    /// <summary>Whether a distinguished name is the readers group, in the <c>SHIP Apps</c> OU.</summary>
-    public static bool IsReadersGroup(string? distinguishedName)
-    {
-        var parts = Split(distinguishedName);
-        return parts.Count > 2 &&
-               string.Equals(parts[0], $"CN={GroupName}", StringComparison.OrdinalIgnoreCase) &&
-               IsInAppOu(string.Join(',', parts.Skip(1)));
-    }
+    /// <summary>
+    /// Whether a distinguished name is the readers group, wherever it is: its members stay refused even if the group or its OU was
+    /// moved outside SHIP, so a move can't quietly let the app passwords sign in.
+    /// </summary>
+    public static bool IsReadersGroup(string? distinguishedName) =>
+        string.Equals(Split(distinguishedName)[0], $"CN={GroupName}", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether a distinguished name is the <c>SHIP Apps</c> OU at the top of a domain itself, which SHIP never renames or moves.</summary>
+    public static bool IsAppOu(string? distinguishedName) =>
+        IsInAppOu(distinguishedName) && string.Equals(Split(distinguishedName)[0], $"OU={OuName}", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>What an admin is told when renaming or moving that OU.</summary>
+    public const string AppOuFixedMessage =
+        "SHIP doesn't rename or move the SHIP Apps OU: it's how SHIP knows the app accounts, and they could sign in to SHIP if it changed.";
 
     /// <summary>
     /// Why the object <paramref name="memberDn"/> may not be added to the group <paramref name="groupDn"/>, or null: only what's

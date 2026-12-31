@@ -525,6 +525,20 @@ public class AdminLifecycleTests
     }
 
     [Fact]
+    public async Task The_SHIP_Apps_OU_is_never_renamed_or_moved()
+    {
+        var (ou, _, _) = _directory.AddAppReaders();
+        var session = await SignInAsync();
+
+        var renamed = await SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(ou), "Apps"));
+        var moved = await OkAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move, new AdminMoveRequest(session, [Id(ou)], Id(FakeDirectory.StaffOuId)));
+
+        Assert.Equal(AppAccounts.AppOuFixedMessage, renamed.ErrorMessage);
+        Assert.Equal(AppAccounts.AppOuFixedMessage, Assert.Single(moved.Objects).ErrorMessage);
+        Assert.Empty(_directory.LifecycleCalls);
+    }
+
+    [Fact]
     public async Task The_admin_group_is_recognised_by_its_dn_however_the_policy_writes_it()
     {
         var actual = _directory.Object(FakeDirectory.ShipAdminsGroupId).DistinguishedName;

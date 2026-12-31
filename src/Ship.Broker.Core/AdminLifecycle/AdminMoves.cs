@@ -65,6 +65,11 @@ public sealed class AdminMoves(AdminLifecycleActions actions)
                 "it would change the DN Admin:Group uses"), false);
         }
 
+        if (AppAccounts.IsAppOu(dn))
+        {
+            return ((AdminErrorCodes.WrongKind, AppAccounts.AppOuFixedMessage, "the app accounts OU stays where it is"), false);
+        }
+
         // Also catches an OU named SHIP Apps, with the admin inside, moved up to the domain root.
         if (PutsAdminInAppOu(state, admin, $"{AdminDirectoryText.SplitRdns(dn)[0]},{destinationDn}"))
         {

@@ -37,7 +37,7 @@
 
     @if (_mode == ShipMode.Home)
     {
-        <HomeDirectoryChoice @bind-Source="_source" @bind-FullDomainController="_full" Disabled="_saving" Class="mt-4" />
+        <HomeDirectoryChoice @bind-Source="_source" @bind-FullDomainController="_full" Disabled="_saving" InSettings="true" Class="mt-4" />
     }
 
     @if (_error is not null)
@@ -56,6 +56,8 @@
     private ShipMode _mode;
     private DirectorySource _source;
     private bool _full;
+    // What the page was showing when it loaded: what "changed" and "someone else changed it" are measured against.
+    private ModeChoice _loaded = new();
     private bool _saving;
     private string? _error;
 
@@ -67,7 +69,7 @@
 
     private ModeChoice Draft => new ModeChoice(_mode, _source, _full).Normalized();
 
-    private bool IsDirty => Draft != Modes.Current;
+    private bool IsDirty => Draft != _loaded;
 
     protected override void OnInitialized()
     {
@@ -77,17 +79,17 @@
 
     private void Load()
     {
-        var current = Modes.Current;
+        var current = _loaded = Modes.Current;
         _mode = current.Mode;
         _source = current.Source;
         _full = current.FullDomainController;
         _error = null;
     }
 
-    // Another admin (or setup) changed it: show that, unless this admin is in the middle of a choice.
+    // Another admin (or setup) changed it: show that, unless this admin is in the middle of a choice (saving then says so).
     private void OnChanged() => _ = InvokeAsync(() =>
     {
-        if (!IsDirty || _saving)
+        if (!IsDirty && !_saving)
         {
             Load();
         }
@@ -111,7 +113,12 @@
                 return;
             }
 
-            var (before, after) = Modes.Save(Draft);
+            if (Modes.SaveIfUnchanged(_loaded, Draft) is not var (before, after))
+            {
+                _error = "Someone else changed the mode since you opened this page. Reload the page and choose again.";
+                return;
+            }
+
             ShipModeStore.LogModeChanged(Logger, User.Identity?.Name ?? "someone", ShipModeStore.Describe(before), ShipModeStore.Describe(after));
             FramedAudit.Record(Embed, User, "changed the mode");
             Load();

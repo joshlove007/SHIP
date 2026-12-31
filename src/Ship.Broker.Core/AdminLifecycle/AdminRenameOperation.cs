@@ -156,6 +156,11 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IDirec
                 "it would change the name Admin:Group uses");
         }
 
+        if (renames && AppAccounts.IsAppOu(dn))
+        {
+            return actions.Refuse(request, admin, Action, state, AdminErrorCodes.WrongKind, AppAccounts.AppOuFixedMessage, "the app accounts OU keeps its name");
+        }
+
         if (renames && AdminMoves.PutsAdminInAppOu(state, admin, $"{AdminLifecycleText.Rdn(rdnType, name)},{AdminLifecycleText.Parent(dn)}"))
         {
             return actions.Refuse(request, admin, Action, state, AdminErrorCodes.SelfAction,
