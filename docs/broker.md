@@ -1497,7 +1497,7 @@ Microsoft sign-in that asked for MFA is `pwd mfa`, proven at its `auth_time`, as
 The portal keeps these with the session for later features (step-up for framed pages, an OIDC provider's `amr`, `acr` and
 `auth_time`). When a code from the authenticator app finishes a sign-in whose password (or Microsoft authentication) was
 at most 2 minutes old, the ticket also records that moment, which only the ID token's `auth_time` and `max_age` use.
-Tickets issued by the version before (`t1.`) are still accepted for one release, as "no second factor known".
+Tickets from before that (`t1.`) are no longer accepted: they lived 8 hours, so anyone still holding one signs in again.
 
 ### Admin: the directory admin console
 
