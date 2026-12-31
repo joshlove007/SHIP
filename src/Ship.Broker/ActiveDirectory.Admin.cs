@@ -278,14 +278,17 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
     private static string GuidDn(Guid id) => $"<GUID={id:D}>";
 
 
+    // The computed flag knows about the lockout duration; lockoutTime alone stays set after a lockout has timed out.
+    private static bool IsLockedOut(SearchResultEntry entry) =>
+        AccountAttributeText.ComputedFlags(Text(entry, "msDS-User-Account-Control-Computed")) is { } computed
+            ? (computed & LockedOutFlag) != 0
+            : AccountAttributeText.LockoutTimeSaysLocked(Text(entry, "lockoutTime"));
+
     private AdminUserSummary ToAdminSummary(SearchResultEntry entry)
     {
         var account = ToAccount(entry);
         var guid = new Guid(Bytes(entry, "objectGUID") ?? throw new InvalidOperationException("User has no objectGUID."));
-        // The computed flag knows about the lockout duration; lockoutTime alone stays set after a lockout has timed out.
-        var lockedOut = AccountAttributeText.ComputedFlags(Text(entry, "msDS-User-Account-Control-Computed")) is { } computed
-            ? (computed & LockedOutFlag) != 0
-            : AccountAttributeText.LockoutTimeSaysLocked(Text(entry, "lockoutTime"));
+        var lockedOut = IsLockedOut(entry);
         return new AdminUserSummary(
             guid,
             account.Sid,

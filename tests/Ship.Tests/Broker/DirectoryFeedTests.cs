@@ -1,7 +1,12 @@
 using System.Globalization;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core;
 using Ship.Broker.Core.DirectoryFeed;
+using Ship.Broker.Core.Oidc;
+using Ship.Broker.Core.Settings;
 using Ship.Channel;
 
 namespace Ship.Tests.Broker;
@@ -43,7 +48,8 @@ public class DirectoryFeedTests
     private static string Sid(Guid group) => "S-1-5-21-1-2-3-" + int.Parse(group.ToString("N")[20..], CultureInfo.InvariantCulture);
 
     private static FeedSourceUser User(Guid id, string sam, bool enabled = true, bool locked = false, Guid? primaryGroup = null) =>
-        new(id, sam, sam.ToUpperInvariant(), $"{sam}@example.test", enabled, locked, Sid(primaryGroup ?? DomainUsers));
+        new(id, sam, sam.ToUpperInvariant(), $"{sam}@example.test", enabled, locked, Sid(primaryGroup ?? DomainUsers),
+            "S-1-5-21-1-2-3-" + (1000 + int.Parse(id.ToString("N")[20..], CultureInfo.InvariantCulture)));
 
     private async Task<(List<DirectoryFeedItem> Items, string Cursor)> SnapshotAsync(DirectoryFeedScope? scope = null, int limit = 100)
     {
@@ -232,7 +238,7 @@ public class DirectoryFeedTests
         Assert.Equal(DirectoryFeedErrorCodes.ResyncRequired, (await ChangesAsync("c1.0000.5")).ErrorCode);
         Assert.Equal(DirectoryFeedErrorCodes.ResyncRequired, (await ChangesAsync(cursor + "9")).ErrorCode);
         // A changed filter ends every cursor made before it, and so does a changed list of who may sign in.
-        Assert.Equal(DirectoryFeedErrorCodes.ResyncRequired, (await ChangesAsync(cursor, other)).ErrorCode);
+        Assert.Equal(DirectoryFeedErrorCodes.FilterChanged, (await ChangesAsync(cursor, other)).ErrorCode);
         Assert.Equal(DirectoryFeedErrorCodes.ResyncRequired, (await ChangesAsync(cursor)).ErrorCode);
         Assert.Equal(DirectoryFeedErrorCodes.ResyncRequired, (await _feed.SnapshotAsync(Scope, "s1.0000.0." + Family.ToString("D"), 10, TestContext.Current.CancellationToken)).ErrorCode);
     }
@@ -266,7 +272,7 @@ public class DirectoryFeedTests
         // A group that says who may use the app and can't be found isn't "nobody".
         _source.Failure = null;
         _time.Advance(TimeSpan.FromSeconds(11));
-        await Assert.ThrowsAsync<DirectoryFeedUnreadableException>(() => _feed.SnapshotAsync(Scope with { AllowedGroups = ["Nonexistent"] }, null, 10, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<DirectoryFeedGroupUnresolvedException>(() => _feed.SnapshotAsync(Scope with { AllowedGroups = ["Nonexistent"] }, null, 10, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -274,7 +280,152 @@ public class DirectoryFeedTests
     {
         _source.Groups = [.. _source.Groups, new FeedSourceGroup(Id(20), "family", "CN=family,OU=Other,DC=example,DC=test", [Cy], Sid(Id(20)))];
 
-        await Assert.ThrowsAsync<DirectoryFeedUnreadableException>(() => _feed.SnapshotAsync(Scope, null, 10, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<DirectoryFeedGroupUnresolvedException>(() => _feed.SnapshotAsync(Scope, null, 10, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task A_listed_group_that_was_renamed_gives_no_answer_rather_than_reading_as_removed()
+    {
+        var (_, cursor) = await SnapshotAsync();
+        var before = _source.Groups;
+        _source.Groups = [.. before.Select(group => group.Id == Admins ? group with { Name = "Bosses", DistinguishedName = "CN=Bosses,DC=example,DC=test" } : group)];
+        _time.Advance(TimeSpan.FromSeconds(11));
+
+        await Assert.ThrowsAsync<DirectoryFeedGroupUnresolvedException>(() => ChangesAsync(cursor));
+        var reads = _source.UserReads;
+        // Within the interval the answer is the same, without reading again.
+        await Assert.ThrowsAsync<DirectoryFeedGroupUnresolvedException>(() => ChangesAsync(cursor));
+        Assert.Equal(reads, _source.UserReads);
+
+        // Put right, the same cursor goes on, and nothing was ever removed.
+        _source.Groups = before;
+        _time.Advance(TimeSpan.FromSeconds(11));
+        Assert.Empty((await ChangesAsync(cursor)).Page!.Items);
+    }
+
+    [Fact]
+    public async Task A_resync_says_when_the_apps_settings_changed_even_after_a_restart()
+    {
+        var (_, cursor) = await SnapshotAsync();
+        var first = await _feed.SnapshotAsync(Scope, null, 1, TestContext.Current.CancellationToken);
+        var other = Scope with { GroupFilter = ["Family"] };
+        var restarted = new DirectoryFeed(_source, _time, NullLogger<DirectoryFeed>.Instance);
+
+        Assert.Equal(DirectoryFeedErrorCodes.ResyncRequired, (await restarted.ChangesAsync(Scope, cursor, 10, TestContext.Current.CancellationToken)).ErrorCode);
+        Assert.Equal(DirectoryFeedErrorCodes.FilterChanged, (await restarted.ChangesAsync(other, cursor, 10, TestContext.Current.CancellationToken)).ErrorCode);
+        Assert.Equal(DirectoryFeedErrorCodes.FilterChanged, (await _feed.SnapshotAsync(other, first.Page!.Next, 1, TestContext.Current.CancellationToken)).ErrorCode);
+    }
+
+    [Fact]
+    public async Task A_page_whose_cursor_the_log_no_longer_reaches_needs_a_new_snapshot()
+    {
+        var first = await _feed.SnapshotAsync(Scope, null, 1, TestContext.Current.CancellationToken);
+        _source.Users = [User(Ann, "ann", enabled: false), .. _source.Users.Skip(1)];
+        _time.Advance(TimeSpan.FromSeconds(11));
+        await SnapshotAsync();
+        _time.Advance(DirectoryFeed.LogRetention + TimeSpan.FromMinutes(1));
+
+        var next = await _feed.SnapshotAsync(Scope, first.Page!.Next, 1, TestContext.Current.CancellationToken);
+
+        Assert.Equal(DirectoryFeedErrorCodes.ResyncRequired, next.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Totals_count_what_the_app_sees_and_disabled_people_stay_while_app_accounts_dont()
+    {
+        _source.Users = [User(Ann, "ann", enabled: false), User(Bob, "bob") with { AppAccount = true }, User(Cy, "cy"), User(Krbtgt, "krbtgt")];
+
+        var page = (await _feed.SnapshotAsync(new DirectoryFeedScope("homeport", true, ["everyone"], ["Family"]), null, 1, TestContext.Current.CancellationToken)).Page!;
+        var (items, _) = await SnapshotAsync(new DirectoryFeedScope("homeport", true, ["everyone"], ["Family"]));
+
+        Assert.Equal(new DirectoryFeedTotals(2, 2), page.Totals);
+        Assert.False(Assert.Single(items, item => item.Id == Ann).Enabled);
+        Assert.DoesNotContain(items, item => item.Id == Bob);
+        Assert.Null((await ChangesAsync(page.Cursor, new DirectoryFeedScope("homeport", true, ["everyone"], ["Family"]))).Page!.Totals);
+    }
+
+    [Fact]
+    public async Task The_built_in_administrator_and_guest_are_left_out_by_their_sids_never_by_name()
+    {
+        _source.Users =
+        [
+            User(Ann, "renamed-admin") with { Sid = "S-1-5-21-1-2-3-500" },
+            User(Bob, "renamed-guest") with { Sid = "S-1-5-21-1-2-3-501" },
+            User(Cy, "Administrator"),
+        ];
+
+        var (items, _) = await SnapshotAsync(new DirectoryFeedScope("homeport", true, ["everyone"], ["Family"]));
+
+        Assert.Equal([Cy], items.Where(item => item.Type == DirectoryFeedTypes.User).Select(item => item.Id));
+        // Nor through a group they're in.
+        var family = Assert.Single(items, item => item.Id == Family);
+        Assert.DoesNotContain(Ann, family.Members!);
+    }
+
+    [Theory]
+    [InlineData("c1.0123456789abcdef.5")]
+    [InlineData("c1.0123456789abcdef.0")]
+    public async Task A_cursor_from_before_the_upgrade_is_told_the_filter_changed(string cursor) =>
+        Assert.Equal(DirectoryFeedErrorCodes.FilterChanged, (await ChangesAsync(cursor)).ErrorCode);
+
+    [Fact]
+    public async Task Settings_names_the_app_and_group_that_dont_resolve_until_they_do()
+    {
+        var client = new OidcClient { ClientId = "homeport", Name = "HomePort", DirectoryFeed = true, AllowedGroups = ["Family"], GroupClaimFilter = ["Bosses"] };
+        var scope = DirectoryFeedScope.For(client);
+        Assert.Empty(_feed.Unresolved([client]));
+
+        await Assert.ThrowsAsync<DirectoryFeedGroupUnresolvedException>(() => _feed.SnapshotAsync(scope, null, 10, TestContext.Current.CancellationToken));
+
+        var notice = new DirectoryFeedNotice(_feed, new FixedPolicy(new OidcClientsPolicy { Clients = [client] }));
+        Assert.Contains("HomePort", notice.Warning, StringComparison.Ordinal);
+        Assert.Contains("Bosses", notice.Warning, StringComparison.Ordinal);
+        Assert.Equal("homeport", Assert.Single(((ISettingsNotice)notice).Rows).Value);
+
+        _source.Groups = [.. _source.Groups, new FeedSourceGroup(Id(30), "Bosses", "CN=Bosses,DC=example,DC=test", [], Sid(Id(30)))];
+        _time.Advance(TimeSpan.FromSeconds(11));
+        await SnapshotAsync(scope);
+        Assert.Null(notice.Warning);
+    }
+
+    [Fact]
+    public async Task An_app_account_record_that_goes_bad_halfway_through_a_read_removes_nobody()
+    {
+        var file = new InMemoryPolicyFile($$"""{ "AppAccounts": { "Ou": "{{Id(40):D}}" } }""");
+        var document = new BrokerPolicyDocument(file);
+        var records = new AppAccountRecords(document);
+        var source = new FakeSource { Groups = _source.Groups };
+        var feed = new DirectoryFeed(source, _time, NullLogger<DirectoryFeed>.Instance);
+        source.Users = [User(Ann, "ann"), User(Bob, "bob"), User(Cy, "cy")];
+        var first = (await feed.SnapshotAsync(Scope, null, 100, TestContext.Current.CancellationToken)).Page!;
+
+        // As the AD reader does it: the record is read once, then asked about each account, while a hand edit spoils it.
+        var isApp = records.ForOnePass(_ => "OU=SHIP Apps,DC=example,DC=test")!;
+        var people = source.Users.Select((user, index) =>
+        {
+            if (index == 1)
+            {
+                document.Apply(JsonNode.Parse("""{ "AppAccounts": { "Ou": "not a guid" } }""")!.AsObject(), null);
+                Assert.True(records.IsAppAccount("CN=bob,DC=example,DC=test", [], _ => null));
+            }
+
+            return user with { AppAccount = isApp($"CN={user.SamAccountName},DC=example,DC=test", []) };
+        }).ToList();
+        source.Users = people;
+        _time.Advance(TimeSpan.FromSeconds(11));
+
+        Assert.Empty((await feed.ChangesAsync(Scope, first.Cursor, 100, TestContext.Current.CancellationToken)).Page!.Items);
+        // The next read finds it unreadable and is refused.
+        Assert.Null(records.ForOnePass(_ => null));
+    }
+
+    private sealed class FixedPolicy(OidcClientsPolicy value) : IOptionsMonitor<OidcClientsPolicy>
+    {
+        public OidcClientsPolicy CurrentValue => value;
+
+        public OidcClientsPolicy Get(string? name) => value;
+
+        public IDisposable? OnChange(Action<OidcClientsPolicy, string?> listener) => null;
     }
 
     private sealed class FakeSource : IDirectoryFeedSource

@@ -146,6 +146,12 @@ public sealed record SettingsOverview(
 /// <param name="Key">The section's name in policy.json, for example <c>Recovery</c>.</param>
 public sealed record SettingsSectionSummary(string Key, string Title, string? Description, int Order);
 
+/// <summary>
+/// Something to check about one item of a list setting: the item of the list <paramref name="Setting"/> whose
+/// <paramref name="Field"/> is <paramref name="Value"/>.
+/// </summary>
+public sealed record SettingRowWarning(string Setting, string Field, string Value, string Message);
+
 /// <summary>One page of settings with its current values.</summary>
 /// <param name="Version">Identifies the values as read; send it back with a change so the broker can refuse when they changed meanwhile.</param>
 /// <param name="Problem">
@@ -168,7 +174,8 @@ public sealed record SettingsSection(
     IReadOnlyList<SettingsActionInfo> Actions,
     string? Problem = null,
     string? Warning = null,
-    IReadOnlyList<string>? Written = null)
+    IReadOnlyList<string>? Written = null,
+    IReadOnlyList<SettingRowWarning>? RowWarnings = null)
 {
     /// <summary>False when the section's settings can't be read (see <see cref="Problem"/>).</summary>
     public bool CanSave => Problem is null;

@@ -1,10 +1,8 @@
 # Directory feed (suite contract C24)
 
-**Status: Draft, implementation in #404 to #406** (the broker's reads, the per-app switch and the client credentials grant, then
-the two endpoints). The Suite chat signed off on this contract. When the endpoints land, the
-[integration contract](integration-contract.md) goes to version 4 and pins their paths. Still to come after that: `lockedUntil` in the
-people items (it needs the lockout duration work from Dock status), the Logbook event when an app gains or loses the scope (Logbook
-sending isn't built), and HomePort's side.
+The Suite chat signed off on this contract. It is version 4 of the [integration contract](integration-contract.md), which pins its
+paths. Not built yet: `lockedUntil` in the people items (`locked` itself is right without it, below), the Logbook event when an app
+gains or loses the scope (Logbook sending isn't built), and HomePort's side.
 
 A read-only copy of the directory's people and groups, for an app that keeps its own user and group tables (HomePort first),
 so it can show who's who and end sessions when someone is disabled or locked. It sits next to
@@ -21,6 +19,16 @@ rule as the sign-in: **an app never sees more than its own sign-in would show it
   `groups` claim, and which people from the same client's `AllowedGroups`, so the feed and the sign-in can't disagree.
 - **Fail closed.** If SHIP can't read part of a page (a group's members, a person's state), that call answers `503`. It never
   sends a list that looks complete but isn't.
+- **A group that can't be resolved is an error, never a removal.** Every group the app's settings name (who may sign in, and
+  `GroupClaimFilter`) must resolve to exactly one group. One that was renamed, deleted or never existed makes every call answer
+  `503` with `{ "error": "group_unresolved" }` and no data. The app keeps what it has and tries again. An admin puts the group's
+  name back, or corrects the app's settings in Settings, Apps (which is a `filter_changed` resync, below). Sign-in is affected
+  less: people in another of the app's allowed groups still sign in while one of them is missing, and a missing
+  `GroupClaimFilter` group only refuses sign-ins that ask for the `groups` scope.
+  **While the feed answers `group_unresolved`, disables and lockouts don't reach the app.** The answer has `Retry-After: 60`, as
+  only an admin can put it right. It never names the group: Settings,
+  Apps shows a warning with the app and the group, at the top and on the app itself (as of the app's last read), and the broker's
+  log has it too (event 8457).
 - **Additive.** New fields may appear; apps ignore fields they don't know. Nothing is renamed or removed within version 1.
 
 ## Who may read it, and how
@@ -48,9 +56,14 @@ The Suite chat agreed to this: the consumer's existing SHIP sign-in client, with
   the portal's memory for five minutes, and is **bound to the feed**: it's for that client, that scope and the feed's own
   audience (`/api/directory/v1`) only, and userinfo and everything else refuse it. There's no refresh token; a restart means
   asking again.
+- The token endpoint's errors, as `{ "error": … }`: `invalid_client` (`401`: an unknown app or a wrong secret, and an app with no
+  secret), `unauthorized_client` (`400`: the secret is right but the feed isn't on for this app), `invalid_scope` (`400`: the
+  secret is right but `scope` isn't exactly `ship.directory.read`), `temporarily_unavailable` (`429` with `Retry-After`, or `503`).
+  One app gets at most 30 tokens a minute; wrong secrets are limited to 30 a minute from one address and 300 in all.
 - Every feed call sends `Authorization: Bearer <token>`.
 - Errors: `401` (no, bad or expired token; `WWW-Authenticate: Bearer`), `403` (the app isn't allowed the feed, or the token isn't
-  for this scope), `404` (provider or feed off), `429` (with `Retry-After`), `503` (SHIP can't read the directory now). All
+  for this scope), `404` (provider or feed off), `410` (start again, below), `429` (with `Retry-After`), `503`
+  (`group_unresolved` as above, or `temporarily_unavailable`: SHIP can't read the directory completely now). All
   answers are `Cache-Control: no-store` and `application/json`, are never framed, and carry no CORS headers: the feed is for an
   app's server, not a browser.
 
@@ -66,17 +79,25 @@ The Suite chat agreed to this: the consumer's existing SHIP sign-in client, with
 | `username` | `sAMAccountName`, as the `preferred_username` claim |
 | `displayName` | The account's display name, or null |
 | `email` | `mail`, or null. Not verified (the sign-in's `email_verified` rule applies) |
-| `enabled` | The account isn't disabled |
-| `locked` | Locked out now |
-| `lockedUntil` | When the lockout ends by itself, when known (RFC 3339 UTC, as in Dock status). Absent for "until an admin unlocks it" and when unknown. A lockout that times out changes nothing in the directory, so an app treats `locked` as false once `lockedUntil` has passed |
+| `enabled` | The account isn't disabled. An account that has only expired is still `enabled` |
+| `locked` | Locked out now. It turns `false` by itself when a lockout times out: SHIP reads the domain controller's computed lockout flag, so the next `changes` after the lockout duration has passed has the person as unlocked |
+| `lockedUntil` | Reserved: when the lockout ends by itself (RFC 3339 UTC). **Not sent yet.** When it is, it's optional and absent for "until an admin unlocks it" and when unknown |
 | `changedAt` | When SHIP last saw the entry change (RFC 3339 UTC), for display. Ordering is by the cursor |
 
 Never in the feed: passwords or hashes, security answers, authenticator or recovery details, phone numbers, addresses, photos,
 the groups a person is in beyond the groups below, or any attribute beyond this table.
 
-**Who's in it:** the people who may sign in to the app (members of its `AllowedGroups`, nested membership counting, or everyone
-who can sign in to SHIP when the app is open to everyone), except accounts SHIP never lets a portal manage (`krbtgt`). A person
-who stops qualifying (removed from the allowed groups) is sent as a removal, like a deletion, with `"reason": "out-of-scope"`.
+**Who's in it:** the members of the app's `AllowedGroups` (nested membership counting), or, when the app is open to everyone,
+every person account in the domain (user objects; never computers or managed service accounts). Either way:
+
+- **Disabled people stay in the feed**, with `"enabled": false`. Disabling someone is never a removal.
+- **"Everyone" includes service accounts** that are ordinary user accounts.
+- **Never in it:** the built-in `Administrator` and `Guest` (known by `objectSid`: the domain's SID with RID 500 or 501, whatever
+  they're called, in Active Directory and Samba alike), `krbtgt`, and the app accounts "Connect an app" makes (the SHIP Apps OU and SHIP App Readers group). Those are
+  an app's way to read the directory over LDAP, not people, and SHIP signs none of these in.
+
+A person who stops qualifying (removed from the allowed groups) is sent as a removal, like a deletion, with
+`"reason": "out-of-scope"`.
 
 ### Groups
 
@@ -92,7 +113,9 @@ who stops qualifying (removed from the allowed groups) is sent as a removal, lik
 - **Hidden helper groups.** A nested group the filter doesn't list is still needed to expand membership correctly, so it
   appears as `{ "type": "group", "id", "name": null, "hidden": true, "members", "memberGroups" }`: an id and structure, **never
   a name**. An app can't tell what it is and has no reason to show it. People appear in one only if they're in the feed.
-- A group that stops being listed (the admin took it out of the filter) is sent as a removal with `"reason": "out-of-scope"`.
+- A nested group that is no longer under any listed group (taken out of its parent) is sent as a removal with
+  `"reason": "out-of-scope"`. **A group the admin takes out of the filter is not:** changing the app's settings ends every cursor
+  (`410`, `"reason": "filter_changed"`), and the new snapshot simply doesn't have it.
 
 ### Removals
 
@@ -107,21 +130,31 @@ All calls are `GET` under `/api/directory/v1` and answer `200` with JSON.
 
 | Path | Purpose |
 |---|---|
-| `/snapshot?page=&limit=` | **Full resync.** Every person and group in scope, in pages. `limit` is 1 to 500 (default 200). Each answer is `{ "items": [...], "next": "<page token>" or null, "cursor": "<cursor>" }`. `page` is the `next` of the call before. `cursor` is the same on every page of one snapshot: SHIP takes it **before** reading the first page, so changes made while the app pages are in the first `changes` read. Items are idempotent upserts by `id`. After the last page (`next` is null) the app deletes anything it holds that the snapshot didn't send, then starts `changes` from `cursor` |
+| `/snapshot?page=&limit=` | **Full resync.** Every person and group in scope, in pages. `limit` is 1 to 500 (default 200). Each answer is `{ "items": [...], "next": "<page token>" or null, "cursor": "<cursor>", "totals": { "people": n, "groups": n } }`. `totals` counts what the app sees as of that page's answer (hidden groups included); if something changed while paging it may differ from what was paged, and `changes` brings that up to date. `page` is the `next` of the call before. `cursor` is the same on every page of one snapshot: SHIP takes it **before** reading the first page, so changes made while the app pages are in the first `changes` read. Items are idempotent upserts by `id`. After the last page (`next` is null) the app deletes anything it holds that the snapshot didn't send, then starts `changes` from `cursor` |
 | `/changes?cursor=&limit=` | **What changed since `cursor`:** items in the same shapes, removals included. The answer is `{ "items": [...], "cursor": "<new cursor>", "more": true or false }`. While `more` is true the app calls again at once with the new cursor. When it's false the app waits (it may poll every 15 to 30 seconds) and calls again with the new cursor. Reusing a cursor is safe: the same cursor gives the same items again, and an app that processes items twice ends in the same state |
 
 - **The cursor is opaque.** An app stores it as it is and never builds, reads or compares one. `changes` without a `cursor` is
   `400`: the start is always a snapshot.
-- **Full resync needed.** A cursor that's too old (SHIP keeps changes for 24 hours), isn't one SHIP made, or belongs to
-  an earlier arrangement (the admin changed the app's allowed groups or group filter, or the SHIP broker restarted: it keeps its
-  comparison in memory) gets **`410 Gone`** with `{ "error": "resync_required" }`. The app then runs `snapshot` and carries on from
-  its cursor. It never guesses.
+- **Full resync needed.** A cursor or page token SHIP can't go on from gets **`410 Gone`** with
+  `{ "error": "resync_required", "reason": … }`. The app then runs `snapshot` and carries on from its cursor. It never guesses.
+  `reason` is `filter_changed` (an admin changed who may sign in to the app, or its group filter; also every cursor made by a
+  SHIP from before app accounts, `Administrator` and `Guest` were left out, so that an app that was sent them drops them) or `cursor_expired` (anything
+  else: older than the 24 hours of changes SHIP keeps, from before the SHIP broker restarted, as it keeps its comparison in
+  memory, or not one SHIP made). A page token has no timer of its own: it expires when its snapshot's cursor would, or on one of
+  those changes.
 - **Order.** Within a call a group may come before the people it names, or the other way round. An app resolves `id`
   references after the call, not during it. A change to someone's enabled or locked state is always its own item, so an app can
   end sessions as soon as it reads `enabled: false` or `locked: true`.
 - **Quickly.** SHIP reads the directory when asked (no cache older than 10 seconds), so a disable or lockout shows in the next
   `changes` call after it reached the domain controller SHIP reads. An app that must react within a minute polls every 15 to
-  30 seconds. A calls-per-minute limit applies per app (`429` with `Retry-After`).
+  30 seconds. **One app may make 120 feed reads a minute** (snapshot pages and `changes` calls together; 1,200 for all apps),
+  then `429` with `Retry-After: 60`.
+- **Size.** The feed reads at most **20,000 person accounts** (every one in the domain, whether the app sees them or not), 5,000
+  groups and 5,000 direct members in a group. A directory past any of them gets `503`, never a shortened list.
+- **Cost to the domain controller.** SHIP reads the directory at most once every 10 seconds for each app; a call within that
+  answers from memory with no LDAP query. A read is one paged search for people (one query per 500), one for groups (one per 500,
+  plus one for each further 1,500 members of a large group) and, when app accounts are set up, two single-object lookups. A small
+  domain is about four queries a read, whether or not anything changed.
 - **Audit.** Each call is recorded (the app, the call, how many items), never what was in it.
 
 ## Building it (small steps, each its own PR)
@@ -140,4 +173,4 @@ All calls are `GET` under `/api/directory/v1` and answer `200` with JSON.
 
 Writes of any kind; creating people or groups; passwords; computer and device objects; a push or webhook (the app polls); and
 a per-person group list (an app builds that from group membership). Direct LDAP mode and OpenLDAP aren't covered by the first
-version: the feed answers `404` there.
+version: direct LDAP mode answers `404`, and the Linux broker, which has no reader for the feed yet, answers `503`.

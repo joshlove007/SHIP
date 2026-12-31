@@ -3670,6 +3670,7 @@ an object's history or activity doesn't name it as a target.
 | 8454 | Warning | The token endpoint refused a client secret for an app's directory feed |
 | 8455 | Information | An app read the directory feed (a snapshot page or changes, how many items, never what was in them) |
 | 8456 | Warning | A directory feed read was refused: no live proof from the app's token, or an admin turned the feed off |
+| 8457 | Warning | The directory feed has no answer because a group in the app's settings doesn't resolve to exactly one group (naming it): renamed, deleted or never there |
 | 8440 | Warning | (Portal) The signing keys couldn't be read from the broker, with why; the last key set read is served for at most an hour. Once per outage |
 | 8441 | Warning | (Portal) The provider (discovery, key set, sign-in, userinfo, sign-out) answers 404, with why (`Ship__Hosting__PublicUrl` not set or not a valid issuer, or the broker's issuer differs from it). Once per reason |
 | **9000s** | | **People search** |

@@ -958,7 +958,8 @@ public sealed partial class SettingsService : IDisposable
             [.. _actions.Where(action => string.Equals(action.Section, section.Name, StringComparison.OrdinalIgnoreCase)).Select(action => action.Info)],
             problem,
             Warning(section.Name),
-            PolicyJson.SectionKeys(document, section.Name).Count == 0 ? null : Written(section, stored as JsonObject));
+            PolicyJson.SectionKeys(document, section.Name).Count == 0 ? null : Written(section, stored as JsonObject),
+            [.. _notices.Where(notice => string.Equals(notice.Section, section.Name, StringComparison.OrdinalIgnoreCase)).SelectMany(notice => notice.Rows)]);
     }
 
     // The name a section is written back under: the one it has in the file, or its own when it's only flattened names.

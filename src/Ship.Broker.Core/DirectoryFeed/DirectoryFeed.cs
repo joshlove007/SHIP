@@ -4,7 +4,9 @@ using System.Security.Cryptography;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Oidc;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Settings;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.DirectoryFeed;
@@ -46,8 +48,29 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
     {
         services.TryAddSingleton<IDirectoryFeedSource, NoDirectoryFeedSource>();
         services.AddSingleton<DirectoryFeed>();
+        services.AddSingleton<ISettingsNotice, DirectoryFeedNotice>();
         services.AddSingleton<IBrokerOperation>(provider => ActivatorUtilities.CreateInstance<DirectoryFeedOperation>(provider, DirectoryFeedOperations.Snapshot));
         services.AddSingleton<IBrokerOperation>(provider => ActivatorUtilities.CreateInstance<DirectoryFeedOperation>(provider, DirectoryFeedOperations.Changes));
+    }
+
+    /// <summary>
+    /// The apps among <paramref name="clients"/> whose last read found a group their settings name that doesn't resolve, with that
+    /// group, for Settings. One whose settings changed since, or whose feed was turned off, isn't listed.
+    /// </summary>
+    public IReadOnlyList<(OidcClient Client, string Group)> Unresolved(IReadOnlyList<OidcClient> clients)
+    {
+        ArgumentNullException.ThrowIfNull(clients);
+        var found = new List<(OidcClient, string)>();
+        foreach (var client in clients)
+        {
+            if (client is { DirectoryFeed: true } && _states.TryGetValue(client.ClientId, out var state) && state.Unresolved is { } group &&
+                state.Fingerprint == DirectoryFeedScope.For(client).Fingerprint)
+            {
+                found.Add((client, group));
+            }
+        }
+
+        return found;
     }
 
     /// <summary>
@@ -68,9 +91,11 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
             {
                 seq = state.Seq;
             }
-            else if (!TryParse(page, PagePrefix, state, out seq, out var rest) || !Guid.TryParseExact(rest, "D", out var last))
+            // A page whose cursor the log no longer reaches is as dead as that cursor, so the app hears now, not after the last page.
+            else if (!TryParse(page, PagePrefix, state, out seq, out var rest) || !Guid.TryParseExact(rest, "D", out var last) ||
+                seq < state.BaseSeq || seq > state.Seq)
             {
-                return Outcome.Failed(DirectoryFeedErrorCodes.ResyncRequired);
+                return Outcome.Failed(ResyncCode(state, page));
             }
             else
             {
@@ -85,7 +110,10 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
             var more = ordered.Count > limit;
             var taken = ordered.Take(limit).ToList();
             var next = more ? $"{PagePrefix}.{state.Epoch}.{seq.ToString(CultureInfo.InvariantCulture)}.{taken[^1]:D}" : null;
-            return Outcome.Of(new DirectoryFeedPage([.. taken.Select(id => state.Current[id].Item)], next, Cursor(state, seq), more));
+            var people = state.Current.Values.Count(entry => entry.Item.Type == DirectoryFeedTypes.User);
+            return Outcome.Of(new DirectoryFeedPage(
+                [.. taken.Select(id => state.Current[id].Item)], next, Cursor(state, seq), more,
+                new DirectoryFeedTotals(people, state.Current.Count - people)));
         }
     }
 
@@ -100,7 +128,7 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
         {
             if (!TryParse(cursor, CursorPrefix, state, out var seq, out var rest) || rest.Length != 0 || seq < state.BaseSeq || seq > state.Seq)
             {
-                return Outcome.Failed(DirectoryFeedErrorCodes.ResyncRequired);
+                return Outcome.Failed(ResyncCode(state, cursor));
             }
 
             var changes = state.Log.Where(entry => entry.Seq > seq).Take(limit + 1).ToList();
@@ -124,7 +152,7 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
             var now = time.GetUtcNow();
             if (state.Refreshed is { } last && now >= last && now - last < MinimumReadInterval)
             {
-                return state;
+                return state.Unresolved is { } group ? throw new DirectoryFeedGroupUnresolvedException(group) : state;
             }
 
             IReadOnlyList<FeedSourceUser> users;
@@ -142,10 +170,24 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
                 throw new DirectoryFeedUnreadableException("The directory couldn't be read.", ex);
             }
 
-            var model = DirectoryFeedModel.Compute(users, groups, scope);
+            DirectoryFeedModel.Result model;
+            try
+            {
+                model = DirectoryFeedModel.Compute(users, groups, scope);
+            }
+            catch (DirectoryFeedGroupUnresolvedException ex)
+            {
+                // It stays so until someone changes a group or the settings, so it's kept like a read: no full read per call.
+                LogGroupUnresolved(logger, ex.Group, scope.ClientId);
+                state.Unresolved = ex.Group;
+                state.Refreshed = now;
+                throw;
+            }
+
             lock (state.Gate)
             {
                 Apply(state, model, now);
+                state.Unresolved = null;
                 state.Refreshed = now;
             }
 
@@ -218,11 +260,28 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
         return true;
     }
 
+    // Before the arrangement was part of them, cursors and page tokens carried 16 hex digits alone. An app holding one may have
+    // been sent entries the feed no longer lists (app accounts, Administrator and Guest), so it's told to start over for that.
+    // Every cursor and page token carries the arrangement it was made under, so a changed one can be told from the rest
+    // (too old, from before a restart, or not SHIP's at all), even after a restart.
+    private static string ResyncCode(State state, string value) =>
+        value.Split('.') is [CursorPrefix or PagePrefix, var epoch, _, ..] && epoch.Split('-') switch
+        {
+            [{ Length: 16 } old] => old.All(char.IsAsciiHexDigitLower),
+            [{ Length: 16 } fingerprint, { Length: 16 }] => fingerprint != state.Fingerprint,
+            _ => false,
+        }
+            ? DirectoryFeedErrorCodes.FilterChanged
+            : DirectoryFeedErrorCodes.ResyncRequired;
+
     // Guids by their text, so the order is the one the app sees and stays the same from one page to the next.
     private static int Compare(Guid left, Guid right) => string.CompareOrdinal(left.ToString("D"), right.ToString("D"));
 
     [LoggerMessage(EventId = 8450, Level = LogLevel.Warning, Message = "The directory feed for {Client} couldn't read the directory, so it has no answer.")]
     private static partial void LogUnreadable(ILogger logger, Exception exception, string client);
+
+    [LoggerMessage(EventId = 8457, Level = LogLevel.Warning, Message = "The directory feed for {Client} has no answer: the group '{Group}' in its settings doesn't resolve to exactly one group. Was it renamed or removed?")]
+    private static partial void LogGroupUnresolved(ILogger logger, string group, string client);
 
     private sealed record Entry(DirectoryFeedItem Item);
 
@@ -233,7 +292,10 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
         public string Fingerprint { get; } = fingerprint;
 
         // New with every arrangement and every start, so an older cursor never matches.
-        public string Epoch { get; } = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8));
+        public string Epoch { get; } = $"{fingerprint}-{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8))}";
+
+        // The group in the settings the last read couldn't resolve, so there is no answer until a read can.
+        public string? Unresolved { get; set; }
 
         public Lock Gate { get; } = new();
 
