@@ -56,7 +56,7 @@ internal sealed partial class BulkPreviewOperation(QueryAccess access, BulkActio
         if (evaluations.Any(evaluation => evaluation.Code == AdminErrorCodes.ReauthenticationRequired))
         {
             return access.RefuseBulk(request, admin!, AdminErrorCodes.ReauthenticationRequired,
-                "Some of these are protected or your own account, so this needs a recent sign-in. Sign in again to continue.",
+                "Some of these are protected, your own account or app accounts, so this needs a recent sign-in. Sign in again to continue.",
                 "the selection holds protected objects or the admin's own account, and the sign-in isn't recent");
         }
 

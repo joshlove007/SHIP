@@ -24,6 +24,9 @@ public sealed partial class HelpdeskTargets(
     public const string UnknownMessage =
         "SHIP couldn't check whether this account is protected, so the helpdesk can't change it right now. Try again, or ask an administrator.";
 
+    public const string AppAccountMessage =
+        "This is an app account, so the helpdesk can't change it. An administrator can, with Connect an app or in the admin console.";
+
     public const string OwnAccountMessage = "That's your own account. Use My profile for it, or ask someone else on the helpdesk.";
 
     // The built-in Administrator, Guest and krbtgt.
@@ -116,6 +119,12 @@ public sealed partial class HelpdeskTargets(
         if (account is null || !string.Equals(account.Account.Sid, summary.Sid, StringComparison.OrdinalIgnoreCase))
         {
             return (null, UnknownMessage, "its group membership couldn't be read");
+        }
+
+        // Its password reads the directory ("Connect an app"), so it isn't the helpdesk's to reset.
+        if (account.Account.IsAppAccount)
+        {
+            return (account, AppAccountMessage, "an app account");
         }
 
         if (RecoveryEligibility.IsProtected(account))

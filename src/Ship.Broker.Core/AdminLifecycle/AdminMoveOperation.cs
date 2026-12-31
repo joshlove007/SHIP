@@ -81,6 +81,18 @@ public sealed class AdminMoveOperation(AdminLifecycleActions actions, AdminMoves
             return actions.Refuse(request, admin, Action, where, code, message, reason + " (protected objects among them or inside them)");
         }
 
+        if (!actions.Gate.HasStrictRecentSignIn(admin))
+        {
+            foreach (var state in found)
+            {
+                if (await moves.TouchesAppAccountsAsync(state, destination, cancellationToken))
+                {
+                    var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
+                    return actions.Refuse(request, admin, Action, where, code, message, reason + " (into or out of the app accounts OU)");
+                }
+            }
+        }
+
         if (!input.ConfirmSelf && found.FirstOrDefault(state => AdminMoves.IsOrHoldsAdmin(state, admin) || inside[state.Id].HoldsAdmin) is { } self)
         {
             return actions.Refuse(request, admin, Action, self, AdminLifecycleErrorCodes.SelfMoveUnconfirmed,

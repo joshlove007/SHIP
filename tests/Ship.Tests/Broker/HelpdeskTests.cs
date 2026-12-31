@@ -130,6 +130,20 @@ public partial class HelpdeskTests
     }
 
     [Fact]
+    public async Task The_helpdesk_never_changes_an_app_account()
+    {
+        _directory.Replace((await _directory.FindBySidAsync(FakeDirectory.Ann.Summary.Sid, TestContext.Current.CancellationToken))! with { IsAppAccount = true });
+        var kim = await SignInAsync();
+
+        var card = (await GetAsync(kim, FakeDirectory.Ann)).PayloadAs<HelpdeskUserCard>()!;
+
+        Assert.Equal(HelpdeskTargets.AppAccountMessage, card.Refusal);
+        Assert.Empty(card.Actions);
+        Assert.Equal(HelpdeskErrorCodes.Protected, (await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Generated)).ErrorCode);
+        Assert.Empty(Changes());
+    }
+
+    [Fact]
     public async Task Search_and_cards_stay_inside_the_scope_and_leave_out_protected_accounts()
     {
         var kim = await SignInAsync();

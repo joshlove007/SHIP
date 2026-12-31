@@ -112,6 +112,19 @@ public class FamilyTests
     }
 
     [Fact]
+    public async Task Family_accounts_never_change_an_app_account()
+    {
+        var sid = _directory.Named("emma").Sid;
+        _directory.Replace((await _directory.FindBySidAsync(sid, TestContext.Current.CancellationToken))! with { IsAppAccount = true });
+        var session = await SignInAsync();
+
+        var refused = await SendAsync(FamilyOperations.ResetPassword, new FamilyPasswordRequest(session, _emma.ToString("D"), NewPassword));
+
+        Assert.Equal(FamilyErrorCodes.Protected, refused.ErrorCode);
+        Assert.Empty(_directory.ResetPasswords);
+    }
+
+    [Fact]
     public async Task Parents_are_refused_when_they_may_not_manage_or_are_kids_themselves()
     {
         var kid = await SignInAsync("emma");

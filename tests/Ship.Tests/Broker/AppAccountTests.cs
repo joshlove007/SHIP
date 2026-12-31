@@ -140,6 +140,39 @@ public class AppAccountTests
     }
 
     [Fact]
+    public async Task With_fresh_sign_ins_off_moving_into_or_out_of_the_app_OU_still_needs_one()
+    {
+        _broker = TestBroker.Create(_directory, _time, policy: new Dictionary<string, string?> { ["Admin:Group"] = FakeDirectory.AdminGroup, ["Admin:RequireFreshSignIn"] = "false" });
+        var session = await Broker.SignInAsync(_time);
+        var ou = await CreateAsync(session, AdminNewObjectKind.OrganizationalUnit, FakeDirectory.DomainId, AppAccounts.OuName);
+        var sub = await CreateAsync(session, AdminNewObjectKind.OrganizationalUnit, ou, "Media");
+        _time.Advance(TimeSpan.FromHours(2));
+        var ann = FakeDirectory.Ann.Summary.Id;
+
+        Task<BrokerResponse> Move(Guid target, Guid to) =>
+            Broker.SendAsync(_time, AdminLifecycleOperations.Move, new AdminMoveRequest(session, [target.ToString("D")], to.ToString("D")));
+        Task<BrokerResponse> PreviewMoveAsync(Guid target, Guid to) =>
+            Broker.SendAsync(_time, AdminQueryOperations.BulkPreview,
+                new AdminBulkPreviewRequest(session, AdminBulkAction.Move, [target.ToString("D")], Container: to.ToString("D")));
+
+        foreach (var (target, to) in new[] { (ann, ou), (ann, sub), (sub, FakeDirectory.StaffOuId) })
+        {
+            Assert.Equal(AdminErrorCodes.ReauthenticationRequired, (await Move(target, to)).ErrorCode);
+            // Bulk actions take accounts and groups, not OUs.
+            if (target == ann)
+            {
+                Assert.Equal(AdminErrorCodes.ReauthenticationRequired, (await PreviewMoveAsync(target, to)).ErrorCode);
+            }
+        }
+
+        var elsewhere = await Move(ann, FakeDirectory.GroupsOuId);
+        Assert.True(Assert.Single(elsewhere.PayloadAs<AdminLifecycleResult>()!.Objects).Done);
+        var fresh = await Broker.SignInAsync(_time);
+        var moved = await Broker.SendAsync(_time, AdminLifecycleOperations.Move, new AdminMoveRequest(fresh, [ann.ToString("D")], ou.ToString("D")));
+        Assert.True(Assert.Single(moved.PayloadAs<AdminLifecycleResult>()!.Objects).Done);
+    }
+
+    [Fact]
     public async Task A_group_created_with_members_is_not_recorded()
     {
         var session = await Broker.SignInAsync(_time);

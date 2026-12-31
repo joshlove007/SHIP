@@ -161,6 +161,12 @@ public sealed partial class FamilyKids(
             return "its group membership couldn't be read";
         }
 
+        // Its password reads the directory ("Connect an app"), so nobody changes it through family accounts.
+        if (account.Account.IsAppAccount)
+        {
+            return "an app account";
+        }
+
         // Read later than the kid: if it moved out of the kids' OUs meanwhile, that's where it is now.
         if (!InKidOus(account.Account.DistinguishedName, policy))
         {
