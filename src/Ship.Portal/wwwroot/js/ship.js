@@ -801,3 +801,44 @@ window.addEventListener('click', (event) => {
     main.scrollIntoView();
   }
 }, true);
+
+// The pairing page's "SHIP's tab" field: a hash link copied from the portal's address bar becomes the tab's path, and
+// anything else that won't do is explained under the field instead of in the browser's own bubble. The server does the same.
+(() => {
+  const field = (event) => (event.target && event.target.id === 'ship-tab' ? event.target : null);
+  const showProblem = (input, shown) => {
+    const problem = document.getElementById('ship-tab-error');
+    if (problem) {
+      problem.hidden = !shown;
+    }
+    if (shown) {
+      input.setAttribute('aria-invalid', 'true');
+      input.setAttribute('aria-describedby', 'ship-tab-hint ship-tab-error');
+    } else {
+      input.removeAttribute('aria-invalid');
+      input.setAttribute('aria-describedby', 'ship-tab-hint');
+    }
+  };
+  document.addEventListener('change', (event) => {
+    const input = field(event);
+    if (input) {
+      input.value = input.value.trim().replace(/^(?:\/tab\/#|\/#|#)(?=.)/, '/tab/');
+      showProblem(input, !input.checkValidity());
+    }
+  });
+  document.addEventListener('input', (event) => {
+    const input = field(event);
+    if (input) {
+      showProblem(input, false);
+    }
+  });
+  // "invalid" doesn't bubble, so it's caught on the way down.
+  document.addEventListener('invalid', (event) => {
+    const input = field(event);
+    if (input) {
+      event.preventDefault();
+      showProblem(input, true);
+      input.focus();
+    }
+  }, true);
+})();

@@ -5653,6 +5653,12 @@ html[data-ship-other-person] .ship-surface > :not(.ship-other-person) {
   border-top: 1px solid var(--mud-palette-lines-default);
 }
 
+.ship-connect-tab-error {
+  margin: .25rem 0 0;
+  color: var(--mud-palette-error-darken);
+  font-size: .875rem;
+}
+
 /* The console's lists: a count and the column choice above, and on wide screens a header that stays while you scroll. */
 .ship-grid-toolbar {
   display: flex;

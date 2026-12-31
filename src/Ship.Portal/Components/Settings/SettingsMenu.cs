@@ -19,60 +19,72 @@ public static class SettingsMenu
     /// <summary>The group headings, in menu order.</summary>
     public static readonly IReadOnlyList<string> Groups =
     [
-        "Site",
-        "Sign-in & security",
-        "Password recovery",
-        "Registration & profile",
-        "Admin console",
-        "Helpdesk",
-        "Email & notifications",
-        "Directory connection",
-        "Advanced",
+        Site,
+        SignIn,
+        PeopleGroup,
+        Email,
+        Apps,
+        Directory,
+        Maintenance,
+        Advanced,
     ];
 
+    private const string Site = "Site";
+    private const string SignIn = "Sign-in & security";
+    private const string PeopleGroup = "People & accounts";
+    private const string Email = "Email & notifications";
+    private const string Apps = "Apps & connections";
+    private const string Directory = "Directory";
+    private const string Maintenance = "Maintenance";
     private const string Advanced = "Advanced";
 
     private static readonly Dictionary<string, (string Group, string Icon, string Words)> Known = new(StringComparer.OrdinalIgnoreCase)
     {
-        [General] = ("Site", Icons.Material.Outlined.Palette, "branding logo site name tagline accent color colour look theme appearance"),
-        ["AppTiles"] = ("Site", Icons.Material.Outlined.Apps, "app tiles apps shortcuts links launcher home page icons favicon jellyfin immich vaultwarden"),
-        ["Dock"] = ("Site", Icons.Material.Outlined.Dock, "docking dock home portal homeport frame iframe embed pair unpair connect tab"),
+        [General] = (Site, Icons.Material.Outlined.Palette, "branding logo site name tagline accent color colour look theme appearance"),
 
-        ["EntraSignIn"] = ("Sign-in & security", Icons.Material.Outlined.Login, "entra azure microsoft sso single sign-on oidc openid app registration"),
-        ["OidcClients"] = ("Sign-in & security", Icons.Material.Outlined.Key, "apps sign in with ship oidc openid connect provider sso single sign-on clients issuer jwks signing key rotation homeport grafana portainer"),
-        ["Authenticator"] = ("Sign-in & security", Icons.Material.Outlined.PhonelinkLock, "mfa 2fa two-factor second factor totp otp authenticator app"),
-        ["ProofOfWork"] = ("Sign-in & security", Icons.Material.Outlined.SmartToy, "captcha bot robot spam proof of work pow"),
-        ["SecureAccount"] = ("Sign-in & security", Icons.Material.Outlined.GppMaybe, "wasn't me sign out everywhere sessions secure account"),
-        ["PasswordRules"] = ("Sign-in & security", Icons.Material.Outlined.Rule, "password rules strength breach pwned banned words length complexity"),
+        ["EntraSignIn"] = (SignIn, Icons.Material.Outlined.Login, "entra azure microsoft sso single sign-on oidc openid app registration"),
+        ["Authenticator"] = (SignIn, Icons.Material.Outlined.PhonelinkLock, "mfa 2fa two-factor second factor totp otp authenticator app"),
+        ["PasswordRules"] = (SignIn, Icons.Material.Outlined.Rule, "password rules strength breach pwned banned words length complexity"),
+        ["Recovery"] = (SignIn, Icons.Material.Outlined.LockReset, "forgot forgotten reset recovery profiles verify"),
+        ["SecurityQuestions"] = (SignIn, Icons.Material.Outlined.Quiz, "security questions answers"),
+        ["SecureAccount"] = (SignIn, Icons.Material.Outlined.GppMaybe, "wasn't me sign out everywhere sessions secure account"),
+        ["AdminAlerts"] = (SignIn, Icons.Material.Outlined.NotificationImportant, "admin alerts privileged group changes webhook broker lost security warnings"),
+        ["ProofOfWork"] = (SignIn, Icons.Material.Outlined.SmartToy, "captcha bot robot spam proof of work pow"),
+        // The "Confirm it's you" settings belong here, with the rest of signing in.
 
-        ["Recovery"] = ("Password recovery", Icons.Material.Outlined.LockReset, "forgot forgotten reset recovery profiles verify"),
-        ["SecurityQuestions"] = ("Password recovery", Icons.Material.Outlined.Quiz, "security questions answers"),
+        ["Registration"] = (PeopleGroup, Icons.Material.Outlined.PersonAdd, "register sign up self-service new accounts"),
+        ["Profile"] = (PeopleGroup, Icons.Material.Outlined.Badge, "my profile edit contact details phone photo"),
+        ["People"] = (PeopleGroup, Icons.Material.Outlined.Groups, "people search directory colleagues org chart photos"),
+        ["Family"] = (PeopleGroup, Icons.Material.Outlined.FamilyRestroom, "family kids children parents bedtime pause"),
+        ["Helpdesk"] = (PeopleGroup, Icons.Material.Outlined.SupportAgent, "helpdesk support caller verify unlock reset"),
 
-        ["Registration"] = ("Registration & profile", Icons.Material.Outlined.PersonAdd, "register sign up self-service new accounts"),
-        ["Profile"] = ("Registration & profile", Icons.Material.Outlined.Badge, "my profile edit contact details phone photo"),
-        ["People"] = ("Registration & profile", Icons.Material.Outlined.Groups, "people search directory colleagues org chart photos"),
+        ["Mail"] = (Email, Icons.Material.Outlined.Email, "mail email smtp server relay tls test email"),
+        ["MailTemplates"] = (Email, Icons.Material.Outlined.Drafts, "emails templates wording subject body messages"),
+        ["Notifications"] = (Email, Icons.Material.Outlined.NotificationsActive, "notifications notices reminders password expiry portal address"),
+        ["PushChannels"] = (Email, Icons.Material.Outlined.PhoneIphone, "push channels phone notifications ntfy gotify webhook"),
 
-        ["Admin"] = ("Admin console", Icons.Material.Outlined.AdminPanelSettings, "admin group console access protected accounts allowed networks"),
-        ["AdminTemplates"] = ("Admin console", Icons.Material.Outlined.ContentCopy, "templates new user create objects"),
-        ["AdminLifecycle"] = ("Admin console", Icons.Material.Outlined.DriveFileMove, "copy rename move delete lifecycle"),
-        ["Queries"] = ("Admin console", Icons.Material.Outlined.ManageSearch, "queries reports bulk actions export csv"),
-        ["RecycleBin"] = ("Admin console", Icons.Material.Outlined.SettingsBackupRestore, "recycle bin deleted objects restore undelete"),
-        ["PasswordPolicies"] = ("Admin console", Icons.Material.Outlined.Policy, "fine-grained password policies pso fgpp"),
-        ["History"] = ("Admin console", Icons.Material.Outlined.History, "history activity audit log replication metadata"),
-        ["AdminDelegation"] = ("Admin console", Icons.Material.Outlined.HowToReg, "delegation delegate control permissions acl rights ou"),
-        ["AdminLockout"] = ("Admin console", Icons.Material.Outlined.LockClock, "lockout locked out bad password last sign-in security log event"),
+        ["AppTiles"] = (Apps, Icons.Material.Outlined.Apps, "app tiles apps shortcuts links launcher home page icons favicon jellyfin immich vaultwarden"),
+        ["Dock"] = (Apps, Icons.Material.Outlined.Dock, "docking dock home portal homeport frame iframe embed pair unpair connect tab"),
+        ["OidcClients"] = (Apps, Icons.Material.Outlined.Key, "apps sign in with ship oidc openid connect provider sso single sign-on clients issuer jwks signing key rotation homeport grafana portainer"),
 
-        ["Helpdesk"] = ("Helpdesk", Icons.Material.Outlined.SupportAgent, "helpdesk support caller verify unlock reset"),
+        ["Admin"] = (Directory, Icons.Material.Outlined.AdminPanelSettings, "admin group console access protected accounts allowed networks"),
+        ["AdminTemplates"] = (Directory, Icons.Material.Outlined.ContentCopy, "templates new user create objects"),
+        ["AdminLifecycle"] = (Directory, Icons.Material.Outlined.DriveFileMove, "copy rename move delete lifecycle"),
+        ["AdminDelegation"] = (Directory, Icons.Material.Outlined.HowToReg, "delegation delegate control permissions acl rights ou"),
+        ["AdminLockout"] = (Directory, Icons.Material.Outlined.LockClock, "lockout locked out bad password last sign-in security log event"),
+        ["Queries"] = (Directory, Icons.Material.Outlined.ManageSearch, "queries reports bulk actions export csv"),
+        ["RecycleBin"] = (Directory, Icons.Material.Outlined.SettingsBackupRestore, "recycle bin deleted objects restore undelete"),
+        ["PasswordPolicies"] = (Directory, Icons.Material.Outlined.Policy, "fine-grained password policies pso fgpp"),
+        ["History"] = (Directory, Icons.Material.Outlined.History, "history activity audit log replication metadata"),
+        [Broker] = (Directory, Icons.Material.Outlined.Lan, "broker domain controller dc connection channel certificate ldap"),
+        ["DirectLdap"] = (Directory, Icons.Material.Outlined.Cable, "direct ldap service account ldaps"),
 
-        ["Mail"] = ("Email & notifications", Icons.Material.Outlined.Email, "mail email smtp server relay tls test email"),
-        ["MailTemplates"] = ("Email & notifications", Icons.Material.Outlined.Drafts, "emails templates wording subject body messages"),
-        ["Notifications"] = ("Email & notifications", Icons.Material.Outlined.NotificationsActive, "notifications notices reminders password expiry portal address"),
-
-        [Broker] = ("Directory connection", Icons.Material.Outlined.Lan, "broker domain controller dc connection channel certificate ldap"),
-        ["DirectLdap"] = ("Directory connection", Icons.Material.Outlined.Cable, "direct ldap service account ldaps"),
-
-        [Transfer] = (Advanced, Icons.Material.Outlined.ImportExport, "export import backup copy restore settings file json diff compare migrate"),
-        [Import] = (Advanced, Icons.Material.Outlined.UploadFile, "pwm import migrate migration configuration"),
+        ["Cleanup"] = (Maintenance, Icons.Material.Outlined.CleaningServices, "stale accounts cleanup inactive disable move report"),
+        ["Reports"] = (Maintenance, Icons.Material.Outlined.Assessment, "reports enrollment usage expiring email schedule"),
+        ["AuditForwarding"] = (Maintenance, Icons.Material.Outlined.Forward, "audit forwarding syslog siem events log"),
+        ["ImportExport"] = (Maintenance, Icons.Material.Outlined.ImportExport, "import export csv ldif objects"),
+        [Transfer] = (Maintenance, Icons.Material.Outlined.SwapHoriz, "export import backup copy restore settings file json diff compare migrate"),
+        [Import] = (Maintenance, Icons.Material.Outlined.UploadFile, "pwm import migrate migration configuration"),
     };
 
     /// <summary>The section's group heading.</summary>
@@ -81,20 +93,20 @@ public static class SettingsMenu
     /// <summary>The group heading Home mode tucks away: the heading itself, so the page can fold it.</summary>
     public const string AdvancedGroup = Advanced;
 
-    // The enterprise sections Home mode moves under Advanced. Nothing is removed: they are one click further away.
-    private static readonly HashSet<string> HomeAdvanced = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "AdminTemplates", "AdminLifecycle", "AdminLockout", "AdminDelegation", "Queries", "RecycleBin", "PasswordPolicies", "History",
-        "Helpdesk", "ProofOfWork", "SecureAccount", "People",
-    };
+    // Home mode shows fewer areas: everything in Directory and Maintenance, and the enterprise sections of the others, goes
+    // under Advanced. Nothing is removed: it is one click further away.
+    private static readonly HashSet<string> HomeAdvanced = new(
+        Known.Where(pair => pair.Value.Group is Directory or Maintenance).Select(pair => pair.Key)
+            .Concat(["Helpdesk", "ProofOfWork", "SecureAccount", "People", "Family"]),
+        StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// The section's group heading in <paramref name="mode"/>: Home mode moves the enterprise sections under Advanced, and brings
-    /// Family accounts (otherwise there) up into the menu while they're on.
+    /// The section's group heading in <paramref name="mode"/>: Home mode moves the directory, maintenance and
+    /// enterprise sections under Advanced, and Family accounts too while they're off.
     /// </summary>
     public static string GroupOf(string key, ShipMode mode, bool familyOn = false) =>
         mode != ShipMode.Home ? GroupOf(key)
-        : familyOn && string.Equals(key, "Family", StringComparison.OrdinalIgnoreCase) ? "Registration & profile"
+        : familyOn && string.Equals(key, "Family", StringComparison.OrdinalIgnoreCase) ? PeopleGroup
         : HomeAdvanced.Contains(key) ? Advanced
         : GroupOf(key);
 
@@ -103,6 +115,9 @@ public static class SettingsMenu
 
     /// <summary>Every section key this menu knows.</summary>
     internal static IEnumerable<string> KnownKeys => Known.Keys;
+
+    /// <summary>The heading for the guided setup's menu entry, which isn't a settings section.</summary>
+    public static string GuidedSetupGroup(ShipMode mode) => mode == ShipMode.Home ? Advanced : Maintenance;
 
     /// <summary>The section's icon.</summary>
     public static string IconOf(string key) => Known.TryGetValue(key, out var known) ? known.Icon : Icons.Material.Outlined.Tune;

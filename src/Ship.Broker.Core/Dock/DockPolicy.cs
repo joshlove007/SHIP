@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
+using Ship.Broker.Core.Settings;
 using Ship.Core.Dock;
 
 namespace Ship.Broker.Core.Dock;
@@ -103,9 +104,17 @@ public sealed class DockHost : IValidatableObject
     public bool OpenInside { get; set; }
 
     /// <summary>SHIP's tab in the portal: a path on <see cref="Origin"/>, for <see cref="OpenInside"/>.</summary>
-    [Display(Name = "SHIP's tab in the portal", Description = "The path of SHIP's tab on the portal's address, for example /tab/SHIP (use your tab's name, with %20 for a space). Used with Always open SHIP inside this portal.", Order = 9)]
+    [Display(Name = "SHIP's tab in the portal", Description = "The tab's path on the portal, like /tab/SHIP (use your tab's name, with %20 for a space). If your address bar shows /#SHIP, that's the same tab. Used with Always open SHIP inside this portal.", Order = 9)]
     [MaxLength(DockTab.MaxLength)]
-    public string Tab { get; set; } = DockTab.Default;
+    [SettingEditor(SettingEditor.PortalTab)]
+    public string Tab
+    {
+        get => _tab;
+        // A hash link to the tab (/#SHIP) is kept as its path; anything else stays as written, for Validate to judge.
+        set => _tab = value is not null && DockTab.Normalize(value) is var path && path != value.Trim() ? path : value!;
+    }
+
+    private string _tab = DockTab.Default;
 
     /// <summary>When it was paired (ISO 8601). Information only.</summary>
     [Display(Name = "Paired at", Order = 10)]
@@ -157,8 +166,7 @@ public sealed class DockHost : IValidatableObject
 
         if (!DockTab.IsValid(Tab))
         {
-            yield return new ValidationResult(
-                "Use a path on the portal, like /tab/SHIP: it starts with one /, with no //, backslash, spaces, ? or #.", [nameof(Tab)]);
+            yield return new ValidationResult(DockTab.Problem, [nameof(Tab)]);
         }
 
         if (PairedAt is not null && !DateTimeOffset.TryParse(PairedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _))
