@@ -327,7 +327,7 @@ public sealed class HistoryTests : IDisposable
         Assert.Equal(AdminHistoryErrorCodes.LogUnreadable, broken.ErrorCode);
         Assert.Contains(_log.Records, record => record.EventId == 7504);
         Assert.Equal(AdminHistoryErrorCodes.ActivityUnavailable, none.ErrorCode);
-        Assert.Contains("direct LDAP mode", none.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("no activity log", none.ErrorMessage, StringComparison.Ordinal);
         Assert.Equal(AdminHistoryErrorCodes.ActivityDisabled, off.ErrorCode);
         Assert.Equal(BrokerErrorCodes.InvalidRequest, page.ErrorCode);
     }

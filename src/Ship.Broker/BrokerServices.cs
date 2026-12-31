@@ -99,6 +99,14 @@ internal static class BrokerServices
             new ReminderStateFile(Path.Combine(BrokerDataDirectory.Path, "offboard.json"), BrokerDataDirectory.Protect)));
 
     /// <summary>
+    /// Who still has to set up an authenticator app after an invite, in <c>invites.json</c> in the data folder, written in one
+    /// step and owned like the policy file. Registered before the broker core, which otherwise keeps it in memory.
+    /// </summary>
+    public static IServiceCollection AddInviteStateFile(this IServiceCollection services) =>
+        services.AddSingleton(new Core.Authenticator.InviteEnrollmentStore(
+            new ReminderStateFile(Path.Combine(BrokerDataDirectory.Path, "invites.json"), BrokerDataDirectory.Protect)));
+
+    /// <summary>
     /// What scheduled stale account cleanup remembers (who was warned when, and its latest reports), in <c>cleanup.json</c> in
     /// the data folder, written in one step and owned like the policy file. Registered before the broker core, which otherwise
     /// keeps it in memory (and would warn everyone again after a restart).

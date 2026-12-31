@@ -127,6 +127,30 @@ public class AdminOffboardTests
         Assert.Equal(2, Store.Read(Ann).Count);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Restore_never_adds_a_group_nested_in_the_admin_or_a_help_desk_group(bool helpdesk)
+    {
+        var parent = helpdesk ? FakeDirectory.DomainAdminsGroupId : FakeDirectory.ShipAdminsGroupId;
+        if (helpdesk)
+        {
+            _policy["Helpdesk:Groups:0"] = "Domain Admins";
+        }
+
+        Store.Write(Ann, [FakeDirectory.StaffGroupId]);
+        _directory.Object(parent).Values["member"].Add(_directory.Object(FakeDirectory.StaffGroupId).DistinguishedName);
+        _directory.Object(FakeDirectory.StaffGroupId).Values["member"].RemoveAll(member => member.Contains("Ann", StringComparison.Ordinal));
+        var session = await Broker.SignInAsync(_time);
+
+        var restored = await OkAsync<AdminOffboardResult>(AdminOffboardOperations.Restore,
+            new AdminOffboardRestoreRequest(session, Ann.ToString("D"), [FakeDirectory.StaffGroupId]));
+
+        Assert.Contains(restored.Steps, step => step is { Step: AdminOffboardSteps.Groups, Done: false } && step.Message.Contains("by hand", StringComparison.Ordinal));
+        Assert.False(AnnIsStaff());
+        Assert.Equal([FakeDirectory.StaffGroupId], Store.Read(Ann));
+    }
+
     [Fact]
     public async Task Nothing_changes_for_your_own_account_or_with_an_old_sign_in()
     {

@@ -25,7 +25,7 @@ public sealed partial class AdminOffboard(
     AdminActions actions, AdminObjects objects, AdminSetEnabledOperation setEnabled, AdminResetPasswordOperation resetPassword,
     AdminResetAuthenticatorOperation resetAuthenticator, AdminClearQuestionsOperation clearQuestions, AdminMembershipChangeOperation membership,
     AdminMoveOperation move, AdminGate gate, Authenticators authenticators, SecurityQuestions questions, PushDestinations push,
-    PushChannelAccess pushAccess, OffboardStore store, IOptionsMonitor<HelpdeskPolicy> helpdesk, ILogger<AdminOffboard> logger)
+    PushChannelAccess pushAccess, AdminGroupRoutes routes, OffboardStore store, IOptionsMonitor<HelpdeskPolicy> helpdesk, ILogger<AdminOffboard> logger)
 {
     private const string NotRecordable = "SHIP can't read or write its record of removed groups. Check the broker's log, or leave the groups.";
 
@@ -186,7 +186,7 @@ public sealed partial class AdminOffboard(
                     steps.Add(new(AdminOffboardSteps.Groups, false, $"{name} wasn't shown to you, so it was left. Open this again to add it."));
                 }
                 // Checked now, whatever it was when it was recorded: a click here never hands out admin or help desk rights.
-                else if (IsPrivileged(group))
+                else if (await IsPrivilegedAsync(admin, group, finish))
                 {
                     steps.Add(new(AdminOffboardSteps.Groups, false, $"{name} is a protected, admin or help desk group. Add it by hand if they should have it back."));
                 }
@@ -211,13 +211,17 @@ public sealed partial class AdminOffboard(
         return BrokerResponse.Ok(request.Id, new AdminOffboardResult(user.Summary.Sid, user.Summary.SamAccountName, !user.Summary.Enabled, steps));
     }
 
-    private bool IsPrivileged(AdminObjectState group)
+    // The group itself, or anything it is nested in: membership of a group inside the admin or a help desk group gives the
+    // same rights. A walk that can't be finished counts as privileged.
+    private async Task<bool> IsPrivilegedAsync(AdminSession admin, AdminObjectState group, CancellationToken cancellationToken)
     {
         var summary = group.Details.Summary;
         return summary.IsProtected || (group.Details.Sid is { } sid && RecoveryEligibility.IsProtectedGroup(sid)) ||
                gate.Policy.IsAdminGroup(summary.SamAccountName, group.Entry.DistinguishedName) ||
                helpdesk.CurrentValue.Groups.Any(name => new[] { summary.Name, summary.SamAccountName, group.Details.Sid, group.Entry.DistinguishedName }
-                   .Contains(name?.Trim(), StringComparer.OrdinalIgnoreCase));
+                   .Contains(name?.Trim(), StringComparer.OrdinalIgnoreCase)) ||
+               await routes.AddsAdminsAsync(admin, group, cancellationToken) ||
+               await routes.LeadsToAsync(admin, group, helpdesk.CurrentValue.Groups, cancellationToken);
     }
 
     private async Task TryStepAsync(List<AdminOffboardStep> steps, string step, Func<Task> work)

@@ -150,6 +150,10 @@ else
                     @(_step == Step.Previewing ? "Checking every row…" : "Preview")
                 </MudButton>
             </MudStack>
+            @if (!Locked && _file is { Records.Count: > 0 } && _mappingProblem is null && !CanPreview)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">Choose where new users go first.</MudText>
+            }
         </MudPaper>
     }
 

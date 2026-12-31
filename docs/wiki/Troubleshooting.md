@@ -66,7 +66,7 @@ Start with the logs:
 | A parent's change is refused | 7661 | Not their kid, outside the kids' OUs, a protected account, or the parents' group lacks the Family preset ("Access denied") |
 | Family changes and the scheduler stopped | 7662 | `family.json` in the broker's data folder can't be read. Repair it or restore it from a backup. Deleting it makes SHIP forget extra time to take back and accounts bedtime disabled, so check those kids' hours and accounts by hand if you must |
 | A kid's hours aren't followed | 7667 | They were changed outside SHIP: apply them again on the Family page |
-| Helpdesk refused | 7560 to 7581 | The check the action needs wasn't done, the account is protected, or AD's delegation refuses |
+| Helpdesk refused | 7560 to 7582 | The check the action needs wasn't done, the account is protected, or AD's delegation refuses |
 | Syslog server unreachable | 8301, 8302 (dropped), 8303 (back) | Check the server, port, protocol and certificate; **Send test event** shows the error |
 | `/metrics` returns 404 | Portal 8311 | Metrics are on but not protected yet: set a token or networks ([Monitoring](Monitoring.md)) |
 | Dates are a day off in the evening, or times look like UTC | Portal 3050 (the zone in use), 3051 (`TZ` not found) | Set `TZ` on the container to your zone, such as `TZ=America/Chicago`. Older images (0.1.0-beta.12 and before) had no time zone files and always used UTC: update |
