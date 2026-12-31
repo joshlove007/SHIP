@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Ship.Broker.Core.Dock;
 using Ship.Broker.Core.Settings;
@@ -48,8 +49,18 @@ public class OpenInPortalTests
             }
         }
 
-        return await client.SendAsync(request, Ct);
+        var response = await client.SendAsync(request, Ct);
+        // The page on the way to the portal: its target stands in for a redirect's Location.
+        if (response.StatusCode == HttpStatusCode.OK && response.Content.Headers.ContentType?.MediaType == "text/html" &&
+            Refresh.Match(await response.Content.ReadAsStringAsync(Ct)) is { Success: true } refresh)
+        {
+            response.Headers.Location = new Uri(WebUtility.HtmlDecode(refresh.Groups[1].Value), UriKind.RelativeOrAbsolute);
+        }
+
+        return response;
     }
+
+    private static readonly Regex Refresh = new("<meta http-equiv=\"refresh\" content=\"3;url=([^\"]*)\">", RegexOptions.None, TimeSpan.FromSeconds(1));
 
     private static bool GoesToPortal(HttpResponseMessage response) =>
         response.Headers.Location?.OriginalString.StartsWith(Host, StringComparison.Ordinal) == true;
@@ -72,7 +83,7 @@ public class OpenInPortalTests
         {
             using var response = await LoadAsync(anonymous, page);
 
-            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             // The empty fragment keeps the browser from adding the page's own to the portal's address.
             Assert.Equal($"{Host}/tab/SHIP?at={Uri.EscapeDataString(page)}#", response.Headers.Location?.OriginalString);
         }
@@ -289,6 +300,40 @@ public class OpenInPortalTests
         Assert.False(GoesToPortal(later));
         Assert.True(GoesToPortal(ended));
         Assert.Contains(SetCookies(ended), value => value.StartsWith(OpenInPortal.StandaloneCookie + "=;", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_page_on_the_way_offers_Stay_here_which_keeps_SHIP_by_itself()
+    {
+        await using var portal = await StartAsync();
+        using var client = Client(portal);
+
+        using var leaving = await LoadAsync(client, "/people?q=a&page=1");
+        var body = WebUtility.HtmlDecode(await leaving.Content.ReadAsStringAsync(Ct));
+
+        Assert.True(GoesToPortal(leaving));
+        Assert.Contains("Opening SHIP in HomePort", body, StringComparison.Ordinal);
+        Assert.Contains("<a href=\"/people?q=a&page=1&dock_standalone=1\">Stay here</a>", body, StringComparison.Ordinal);
+        Assert.Equal("no-store", leaving.Headers.CacheControl?.ToString());
+    }
+
+    [Theory]
+    [InlineData("/me?dock_standalone=1")]
+    [InlineData("/?dock_standalone=1&standalone=0")]
+    public async Task A_visit_marked_dock_standalone_stays_for_the_browser_session(string path)
+    {
+        await using var portal = await StartAsync();
+        using var client = Client(portal);
+        const string kept = OpenInPortal.StandaloneCookie + "=1";
+
+        using var asked = await LoadAsync(client, path);
+        using var later = await LoadAsync(client, "/people", cookie: kept);
+        var cookie = Assert.Single(SetCookies(asked), value => value.StartsWith(kept, StringComparison.Ordinal));
+
+        Assert.False(GoesToPortal(asked));
+        Assert.DoesNotContain("expires=", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("max-age=", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.False(GoesToPortal(later));
     }
 
     [Theory]

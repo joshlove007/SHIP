@@ -2767,7 +2767,8 @@ Each host:
 
 With `OpenInside`, the portal answers a top-level page load (`GET` with `Sec-Fetch-Dest: document`, or the service
 worker's `empty` with `Sec-Fetch-Mode: navigate`) of Home, My profile, People, My family, the helpdesk or the admin
-console with a redirect to `{Origin}{Tab}?at={the page, percent-encoded}`. The target is only ever built from this entry.
+console with a short page that says it is going to the portal, offers **Stay here**, and after 3 seconds goes to
+`{Origin}{Tab}?at={the page, percent-encoded}`. The target is only ever built from this entry.
 Where everything works inside the portal (`FullApp` with both grants), every SHIP page goes, Settings and setup included
 (Change password only for someone signed in to SHIP); sign-in and its steps, forgotten password or username, registration,
 set-password and "Wasn't me" links, surfaces and SHIP's frame and error pages stay. It isn't done for:
@@ -2782,7 +2783,8 @@ set-password and "Wasn't me" links, surfaces and SHIP's frame and error pages st
 - the first app page within a minute of signing in on SHIP (the one-use `ship-signed-in-here` cookie; the way back from
   Microsoft has no SHIP `Referer`);
 - the same page asked for again within 15 seconds (the `ship-opened-inside` cookie), so the two can't loop;
-- after `?standalone=1`, for the rest of the browser session (the `ship-standalone` cookie; `?standalone=0` ends it).
+- after `?standalone=1`, or `dock_standalone=1` (the **Stay here** link, and a portal's "Open in a new window", Dock 1.3
+  §9.1), for the rest of the browser session (the `ship-standalone` cookie; `?standalone=0` ends it).
 
 Each change to it is recorded with events 8031 and 8032 (besides 8001).
 
