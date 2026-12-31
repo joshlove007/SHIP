@@ -31,6 +31,37 @@
 
                 <button type="submit">Continue</button>
             </form>
+
+            @if (_pending.Passkey)
+            {
+                @if (_framed)
+                {
+                    @* WebAuthn doesn't run in a cross-origin frame without the host's say, so this goes to SHIP's own window. *@
+                    <p class="ship-auth-hint">
+                        Want to use a passkey instead? <a href="@ShipAuthentication.SignInPath" target="_blank" rel="noopener">Open SHIP in its own window</a>
+                        and sign in there.
+                    </p>
+                }
+                else
+                {
+                    @* Shown by passkey-signin.js where the browser can use passkeys. *@
+                    <div data-passkey-signin data-options-url="@SecondFactorSignIn.PasskeyOptionsPath" hidden>
+                        <p class="ship-auth-hint">Or use a passkey on this device, your phone or a security key.</p>
+                        <form method="post" action="@SecondFactorSignIn.PasskeyPostPath" class="ship-auth-form">
+                            <AntiforgeryToken />
+                            @if (SurfaceReturn is { } passkeyReturn)
+                            {
+                                <input type="hidden" name="returnUrl" value="@passkeyReturn" />
+                            }
+
+                            <input type="hidden" name="response" />
+                            <button type="button" class="ship-auth-button-secondary">Use a passkey</button>
+                            <p class="ship-auth-hint" role="status" aria-live="polite" data-passkey-status></p>
+                        </form>
+                    </div>
+                    <script type="module" src="@Assets["js/passkey-signin.js"]"></script>
+                }
+            }
         }
     </ChildContent>
 </AuthShell>
@@ -40,6 +71,7 @@
     private RenderFragment CancelLink => @<a href="@SignInAgain">Cancel and sign in again</a>;
 
     private SecondFactorSignIn.Pending? _pending;
+    private bool _framed;
 
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
@@ -57,6 +89,7 @@
     protected override void OnInitialized()
     {
         _pending = SecondFactorSignIn.ReadPending(HttpContext);
+        _framed = FramePaths.IsNested(HttpContext.Request);
         HttpContext.Response.Headers.CacheControl = "no-store";
     }
 

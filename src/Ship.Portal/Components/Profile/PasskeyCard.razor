@@ -29,7 +29,7 @@
 
     <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
         A passkey is kept by your phone, computer or security key, which checks it's you with a fingerprint, face or PIN.
-        You can't sign in with one yet; keep using your authenticator app for now.
+        When you sign in, one can stand in for the code from your authenticator app.
     </MudText>
 
     @foreach (var passkey in Status.Items)
@@ -44,6 +44,13 @@
                 @if (!passkey.Works)
                 {
                     <MudText Typo="Typo.caption" Color="Color.Warning" Class="d-block">Made for another address, so it no longer works. Remove it and add a new one.</MudText>
+                }
+                else if (!passkey.CountsAtSignIn)
+                {
+                    @* Added with only a password, so it would add nothing to one (docs/broker.md, Passkeys). *@
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">
+                        Not used at sign-in: it was added without a second step. To use it, set up an authenticator app, sign in with its code, then remove this passkey and add it again.
+                    </MudText>
                 }
             </div>
             @if (!Framed)

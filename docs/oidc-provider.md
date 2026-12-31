@@ -98,7 +98,8 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
   carries it** (suite sign-in profile 1.2, §2.8): a session that doesn't know when the person signed in (a Microsoft sign-in
   without the optional `auth_time` claim) gets `login_required` rather than a token with an invented time.
 - **`amr` and `acr`**: `mfa` is in `amr` (and `acr` is `mfa`) whenever a second factor SHIP relies on happened: a code from
-  an authenticator app gives `pwd`, `otp`, `mfa`; a Microsoft sign-in whose own second factor shows in Entra's `amr` gives
+  an authenticator app gives `pwd`, `otp`, `mfa`; a passkey used instead of that code gives `pwd`, `swk`, `mfa` (suite sign-in
+  profile 1.3; never `hwk`, since SHIP asks for no attestation, and never `user` or `pin`); a Microsoft sign-in whose own second factor shows in Entra's `amr` gives
   `pwd`, `mfa`, but only with `TrustEntraMfa` on (the default). With it off and no SHIP code asked for, the token says `pwd`.
   Never `mfa` when none was proved.
 - **`prompt=login` and `max_age=0`** need a genuinely new sign-in: the first step and the finished sign-in are both after the

@@ -34,7 +34,7 @@ public static class PasskeyRegistration
 {
     public const int MaxResponseLength = 64 * 1024;
 
-    private static Fido2 For(PasskeySite site, string siteName) => new(new Fido2Configuration
+    internal static Fido2 For(PasskeySite site, string siteName) => new(new Fido2Configuration
     {
         RPID = site.Id,
         RPName = siteName,

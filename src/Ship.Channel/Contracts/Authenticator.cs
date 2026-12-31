@@ -119,9 +119,10 @@ public sealed record AuthenticatorSaved(AuthenticatorStatus Status, IReadOnlyLis
 /// A sign-in that proved the password (or Entra) but still needs a code from the account's authenticator app, or must set
 /// one up first (<see cref="SetupRequired"/>). The token works only for the portal session that signed in.
 /// </summary>
-public sealed record AuthenticatorChallenge(string Token, DateTimeOffset ExpiresAt, bool SetupRequired)
+/// <param name="PasskeyAllowed">The account has a passkey that may be used instead of the code (<see cref="PasskeyOperations.SignInBegin"/>).</param>
+public sealed record AuthenticatorChallenge(string Token, DateTimeOffset ExpiresAt, bool SetupRequired, bool PasskeyAllowed = false)
 {
-    public override string ToString() => $"{nameof(AuthenticatorChallenge)} {{ ExpiresAt = {ExpiresAt:O}, SetupRequired = {SetupRequired} }}";
+    public override string ToString() => $"{nameof(AuthenticatorChallenge)} {{ ExpiresAt = {ExpiresAt:O}, SetupRequired = {SetupRequired}, PasskeyAllowed = {PasskeyAllowed} }}";
 }
 
 /// <summary>Payload of <see cref="AuthenticatorOperations.SignInVerify"/>. <see cref="Code"/> may also be a recovery code.</summary>

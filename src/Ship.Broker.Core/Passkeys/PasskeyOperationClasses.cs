@@ -198,6 +198,14 @@ public sealed partial class PasskeyRemoveOperation(Passkeys passkeys, SecurityNo
                 return BrokerResponse.Ok(request.Id, Passkeys.Status(caller, stored));
             }
 
+            // One that counts at sign-in is a way in: someone with only the password mustn't swap it for their own.
+            if (Passkeys.CountsAtSignIn(removed, caller.Site) && !caller.Session.Ticket.HasMfa)
+            {
+                return passkeys.Refuse(request, "remove", caller.Session.Account.SamAccountName,
+                    "the passkey counts at sign-in and this session didn't prove a second factor", PasskeyErrorCodes.SecondFactorRequired,
+                    "Removing this passkey needs a sign-in with a second step: a code from your authenticator app, a recovery code or a passkey. Sign out, then sign in again with one.");
+            }
+
             IReadOnlyList<Passkey> rest = [.. stored.Where(passkey => passkey.Id != input.Id)];
             if (!await passkeys.WriteAsync(caller, rest, cancellationToken))
             {

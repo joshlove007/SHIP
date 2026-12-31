@@ -23,6 +23,8 @@ internal static class PasskeyServices
         services.AddSingleton<IBrokerOperation, PasskeyBeginAddOperation>();
         services.AddSingleton<IBrokerOperation, PasskeyCompleteAddOperation>();
         services.AddSingleton<IBrokerOperation, PasskeyRemoveOperation>();
+        services.AddSingleton<IBrokerOperation, PasskeySignInBeginOperation>();
+        services.AddSingleton<IBrokerOperation, PasskeySignInVerifyOperation>();
         return services;
     }
 }

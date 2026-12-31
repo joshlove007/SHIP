@@ -22,6 +22,15 @@ internal sealed class PasskeyClient(BrokerClient broker)
         broker.CallAsync<PasskeyStatus>(
             PasskeyOperations.Remove, new PasskeyRemoveRequest(ShipClaims.ToSessionRequest(user), id), cancellationToken, clientAddress: clientAddress);
 
+    /// <summary>For a sign-in waiting for its second step: what the browser needs to use a passkey.</summary>
+    public Task<BrokerResult<PasskeySetup>> SignInBeginAsync(string challenge, string portalSessionId, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasskeySetup>(PasskeyOperations.SignInBegin, new AuthenticatorChallengeRequest(challenge, portalSessionId), cancellationToken);
+
+    /// <summary>Finishes that sign-in with the passkey's answer; only the broker's answer creates the session.</summary>
+    public Task<BrokerResult<SignInResult>> SignInVerifyAsync(string challenge, string portalSessionId, string responseJson, string? clientAddress, CancellationToken cancellationToken) =>
+        broker.CallAsync<SignInResult>(
+            PasskeyOperations.SignInVerify, new PasskeySignInRequest(challenge, portalSessionId, responseJson), cancellationToken, clientAddress: clientAddress);
+
     /// <summary>What to tell the user when a change didn't work (session and re-sign-in cases are handled by the caller).</summary>
     public static string Explain<T>(BrokerResult<T> result)
         where T : class

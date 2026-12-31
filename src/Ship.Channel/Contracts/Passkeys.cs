@@ -15,8 +15,24 @@ public static class PasskeyOperations
     /// <summary><see cref="PasskeyAddRequest"/> → <see cref="PasskeyStatus"/>: saves it once the browser's answer checks out.</summary>
     public const string CompleteAdd = "passkey.add.complete";
 
-    /// <summary><see cref="PasskeyRemoveRequest"/> → <see cref="PasskeyStatus"/>. Needs a recent sign-in.</summary>
+    /// <summary>
+    /// <see cref="PasskeyRemoveRequest"/> → <see cref="PasskeyStatus"/>. Needs a recent sign-in, and for a passkey that counts at
+    /// sign-in, a session that proved a second factor.
+    /// </summary>
     public const string Remove = "passkey.remove";
+
+    /// <summary>
+    /// <see cref="AuthenticatorChallengeRequest"/> → <see cref="PasskeySetup"/>: for a sign-in waiting for its second step that
+    /// offers a passkey (<see cref="AuthenticatorChallenge.PasskeyAllowed"/>), what the browser needs to use one. Anonymous: the
+    /// challenge is the proof that the first step checked out.
+    /// </summary>
+    public const string SignInBegin = "passkey.signIn.begin";
+
+    /// <summary>
+    /// <see cref="PasskeySignInRequest"/> → <see cref="SignInResult"/>: finishes that sign-in once the passkey's answer checks
+    /// out. Wrong answers count against the same limits as wrong codes.
+    /// </summary>
+    public const string SignInVerify = "passkey.signIn.verify";
 }
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to passkeys. Generic ones come from <see cref="BrokerErrorCodes"/>.</summary>
@@ -44,7 +60,10 @@ public static class PasskeyErrorCodes
 /// <param name="Name">What the person called it.</param>
 /// <param name="Synced">The key can be synced to their other devices.</param>
 /// <param name="Works">False when it was made for another site address, so browsers won't use it any more.</param>
-public sealed record PasskeyItem(string Id, string Name, DateTimeOffset CreatedAt, DateTimeOffset? LastUsedAt, bool Synced, bool Works);
+/// <param name="CountsAtSignIn">
+/// It can be used instead of the authenticator code at sign-in: it was added from a session that proved a second factor.
+/// </param>
+public sealed record PasskeyItem(string Id, string Name, DateTimeOffset CreatedAt, DateTimeOffset? LastUsedAt, bool Synced, bool Works, bool CountsAtSignIn = false);
 
 /// <summary>The signed-in user's passkeys.</summary>
 /// <param name="ChangesAllowedUntil">Until when this session may add or remove one; null when it has to sign in again first.</param>
@@ -64,4 +83,10 @@ public sealed record PasskeyAddRequest(SessionRequest Session, string Name, stri
 public sealed record PasskeyRemoveRequest(SessionRequest Session, string Id)
 {
     public override string ToString() => nameof(PasskeyRemoveRequest);
+}
+
+/// <param name="ResponseJson">The browser's answer from <c>navigator.credentials.get</c>, as JSON.</param>
+public sealed record PasskeySignInRequest(string Challenge, string PortalSessionId, string ResponseJson)
+{
+    public override string ToString() => nameof(PasskeySignInRequest);
 }
