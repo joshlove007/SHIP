@@ -15,6 +15,7 @@ public sealed record FramedSearchResult(string Kind, string Label, string? Detai
     {
         [PaletteCatalog.PagesGroup] = DockProtocol.ResultKinds.Page,
         [PaletteCatalog.UsersGroup] = DockProtocol.ResultKinds.User,
+        [PaletteCatalog.PeopleGroup] = DockProtocol.ResultKinds.User,
         [PaletteCatalog.GroupsGroup] = DockProtocol.ResultKinds.Group,
         [PaletteCatalog.ComputersGroup] = DockProtocol.ResultKinds.Device,
     };
