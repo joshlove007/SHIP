@@ -1,6 +1,6 @@
 namespace Ship.Broker.Core.Helpdesk;
 
-/// <summary>A "set your password" link the helpdesk sent, as the broker keeps it (never the token itself).</summary>
+/// <summary>A "set your password" link the helpdesk or an admin made, as the broker keeps it (never the token itself).</summary>
 /// <param name="Id">A hash of the token.</param>
 /// <param name="HelpdeskSid">Who sent it: the password is set as them when the link is used, so AD's delegation still decides.</param>
 /// <param name="TargetId">The objectGUID of the account the link sets the password of.</param>
@@ -20,4 +20,6 @@ public sealed record HelpdeskLink(
     DateTimeOffset ExpiresAt,
     int TriesLeft,
     (DateTimeOffset? LastSet, bool MustChange) PasswordState = default,
-    bool MayUnlock = false);
+    bool MayUnlock = false,
+    bool FromAdmin = false,
+    bool Enrol = false);

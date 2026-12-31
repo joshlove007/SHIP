@@ -1858,6 +1858,23 @@ Active Directory's permissions decide where each admin may create what; direct L
   the new object; the wizard says which one.
 - Events 7250 to 7258 record every creation and refusal, never a password or an attribute value.
 
+#### Invite links
+
+**Invite link** on a user's page (and after **New user**) shows a one-time link and QR code to hand to them. They choose
+their own password, and their next sign-in sets up an authenticator app (when `Authenticator` is on, even where the
+policy doesn't require one; the broker remembers this for 7 days, until it restarts).
+
+- It works once, for 24 hours, and ends on a broker restart, when a newer link is made, when their password changes, or
+  when an admin or the helpdesk resets it. Their current password keeps working until they use it.
+- The password is set as the admin who made the link, after checking again that they're still an admin and the account
+  is enabled and not protected. Protected accounts, disabled accounts and your own can't be invited.
+- Making one always needs a recent sign-in. Events 7022 (made) and 7023 (refused); using it is logged like any
+  set-password link.
+- The link points to `Notifications:PortalAddress`, or without one to the address the admin is on.
+
+The helpdesk's **Show a link or QR code here** is the same link under the helpdesk's own rules (its caller check, scope
+and `SetPasswordLinkLifetime`; offered when `AllowSetPasswordLink` and `AllowGeneratedPassword` are both on).
+
 ### AdminTemplates: object templates
 
 Named templates the **New** wizards offer, one list for every kind of object. A template only fills in defaults: the object

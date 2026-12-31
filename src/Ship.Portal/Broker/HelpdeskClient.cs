@@ -82,7 +82,7 @@ internal sealed class HelpdeskClient(
     {
         var result = await broker.CallAsync<HelpdeskResetResult>(HelpdeskOperations.ResetPassword,
             new HelpdeskResetRequest(Session(user), Target(id), mode, password, mustChange, unlock), cancellationToken);
-        if (result.Value is { LinkSentTo: null } reset && reset.User.Summary.Id == id)
+        if (result.Value is { LinkSentTo: null, Link: null } reset && reset.User.Summary.Id == id)
         {
             revocations.PasswordResetByAdmin(user, reset.Sid, reset.User.Summary.SamAccountName);
         }

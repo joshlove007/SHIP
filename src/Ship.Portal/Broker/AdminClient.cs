@@ -185,6 +185,9 @@ internal sealed class AdminClient(
     public Task<BrokerResult<AdminAttributeSheet>> ChangeAttributesAsync(
         ClaimsPrincipal user, Guid id, IReadOnlyList<AdminAttributeEdit> edits, bool confirmSelfLockout, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminAttributeSheet>(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(Session(user), Target(id), edits, confirmSelfLockout), cancellationToken);
+    public Task<BrokerResult<AdminInviteResult>> InviteAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminInviteResult>(AdminInviteOperations.Create, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
+
     public async Task<BrokerResult<AdminUserDetails>> ResetAuthenticatorAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken)
     {
         var result = await broker.CallAsync<AdminUserDetails>(AdminOperations.ResetAuthenticator, new AdminUserRequest(Session(user), Target(id)), cancellationToken);

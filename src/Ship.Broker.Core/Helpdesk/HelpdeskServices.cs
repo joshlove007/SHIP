@@ -16,6 +16,8 @@ internal static class HelpdeskServices
         services.AddSingleton<HelpdeskVerifications>();
         services.AddSingleton<HelpdeskThrottle>();
         services.AddSingleton<HelpdeskLinks>();
+        services.AddSingleton<AdminInvites>();
+        services.AddSingleton<IBrokerOperation, AdminInviteOperation>();
         services.AddSingleton<HelpdeskCards>();
         services.AddSingleton<HelpdeskActions>();
         services.AddSingleton<HelpdeskCallers>();

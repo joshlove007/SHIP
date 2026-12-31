@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.PasswordQuality;
@@ -30,6 +31,9 @@ public sealed partial class HelpdeskLinkResetOperation(
     BrokerOperationOptions options,
     TimeProvider timeProvider,
     DirectoryWriteLock writes,
+    AdminInvites invites,
+    InviteEnrollments enrollments,
+    Authenticators authenticators,
     ILogger<HelpdeskLinkResetOperation> logger) : IBrokerOperation, IDisposable
 {
     /// <summary>Links being used at the same time, across the broker; more are told it's busy.</summary>
@@ -95,7 +99,9 @@ public sealed partial class HelpdeskLinkResetOperation(
         var usedATry = false;
         try
         {
-            var (current, helpdesk, target, reason) = await CheckAsync(link, cancellationToken);
+            var (current, helpdesk, target, reason) = link.FromAdmin
+                ? await invites.CheckAsync(link, cancellationToken)
+                : await CheckAsync(link, cancellationToken);
             if (reason is not null)
             {
                 links.Spend(link);
@@ -116,7 +122,7 @@ public sealed partial class HelpdeskLinkResetOperation(
             }
 
             AdminChangeOutcome outcome;
-            var unlock = current!.AllowUnlock && link.MayUnlock && user.Summary.LockedOut;
+            var unlock = (link.FromAdmin || current!.AllowUnlock) && link.MayUnlock && user.Summary.LockedOut;
             try
             {
                 outcome = await directory.ResetPasswordAsync(helpdesk, user.Summary.Id, input.NewPassword, mustChangeAtNextSignIn: false, unlock, cancellationToken);
@@ -135,10 +141,25 @@ public sealed partial class HelpdeskLinkResetOperation(
                     links.Spend(link);
                     spent = true;
                     LogReset(logger, target.Label, helpdesk.SamAccountName, outcome == AdminChangeOutcome.Done ? string.Empty : " Unlocking it didn't work.");
-                    notices.ByHelpdesk(SecurityEvent.PasswordSetWithLink, target.Sid, user.Summary.SamAccountName, helpdesk, request);
+                    if (link.FromAdmin)
+                    {
+                        notices.ByAdmin(SecurityEvent.PasswordReset, target.Sid, user.Summary.SamAccountName, helpdesk);
+                    }
+                    else
+                    {
+                        notices.ByHelpdesk(SecurityEvent.PasswordSetWithLink, target.Sid, user.Summary.SamAccountName, helpdesk, request);
+                    }
+
+                    // An invite also sets up the second factor: the next sign-in asks for it.
+                    var enrol = link.Enrol && authenticators.PolicyOrNull is { Enabled: true, SignIn: not AuthenticatorSignIn.Off };
+                    if (enrol)
+                    {
+                        enrollments.Add(target.Sid);
+                    }
+
                     // Unlocking wasn't allowed, or it didn't work: the page mustn't tell them they can sign in now.
                     var stillLocked = user.Summary.LockedOut && (!unlock || outcome == AdminChangeOutcome.PartiallyApplied);
-                    return (BrokerResponse.Ok(request.Id, new HelpdeskLinkResetResult(user.Summary.SamAccountName, target.Sid, stillLocked)), false);
+                    return (BrokerResponse.Ok(request.Id, new HelpdeskLinkResetResult(user.Summary.SamAccountName, target.Sid, stillLocked, enrol)), false);
                 case AdminChangeOutcome.PasswordRejected:
                     usedATry = true;
                     LogRefused(logger, link.SamAccountName, "the new password breaks a domain rule");
@@ -195,7 +216,7 @@ public sealed partial class HelpdeskLinkResetOperation(
 
         // A password set since the link went out (by the owner, an admin or another reset) ends the link, so whoever holds it
         // can't undo that change.
-        return link.PasswordState.LastSet is null || (target.User.PasswordLastSet, target.User.PasswordMustChange) != link.PasswordState
+        return link.PasswordState is (null, false) || (target.User.PasswordLastSet, target.User.PasswordMustChange) != link.PasswordState
             ? (null, null, null, "the account's password changed since the link was sent")
             : (current, helpdesk, target, null);
     }

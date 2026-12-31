@@ -25,6 +25,7 @@ internal static class AuthenticatorServices
         services.AddSingleton<AuthenticatorGate>();
         services.AddSingleton<PendingSetups>();
         services.AddSingleton<SignInChallenges>();
+        services.AddSingleton<InviteEnrollments>();
         services.AddSingleton<SignInSecondStep>();
         services.AddSingleton<IBrokerOperation, AuthenticatorMineOperation>();
         services.AddSingleton<IBrokerOperation, AuthenticatorBeginSetupOperation>();

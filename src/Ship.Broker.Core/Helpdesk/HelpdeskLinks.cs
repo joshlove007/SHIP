@@ -26,13 +26,14 @@ public sealed class HelpdeskLinks(TimeProvider timeProvider)
     /// <summary>A new link for the account, ending any earlier one; null when the table is full of live links.</summary>
     public (string Token, HelpdeskLink Link)? Issue(
         string helpdeskSid, string helpdeskName, Guid targetId, string targetSid, string samAccountName, string displayName, TimeSpan lifetime,
-        (DateTimeOffset? LastSet, bool MustChange) passwordState = default, bool mayUnlock = false)
+        (DateTimeOffset? LastSet, bool MustChange) passwordState = default, bool mayUnlock = false,
+        bool fromAdmin = false, bool enrol = false)
     {
         Span<byte> secret = stackalloc byte[32];
         RandomNumberGenerator.Fill(secret);
         var token = Prefix + Base64Url.EncodeToString(secret);
         CryptographicOperations.ZeroMemory(secret);
-        var link = new HelpdeskLink(Hash(token), helpdeskSid, helpdeskName, targetId, targetSid, samAccountName, displayName, timeProvider.GetUtcNow() + lifetime, MaxTries, passwordState, mayUnlock);
+        var link = new HelpdeskLink(Hash(token), helpdeskSid, helpdeskName, targetId, targetSid, samAccountName, displayName, timeProvider.GetUtcNow() + lifetime, MaxTries, passwordState, mayUnlock, fromAdmin, enrol);
         lock (_gate)
         {
             foreach (var earlier in _links.Where(entry => string.Equals(entry.Value.Link.TargetSid, targetSid, StringComparison.OrdinalIgnoreCase)).Select(entry => entry.Key).ToList())
@@ -47,6 +48,18 @@ public sealed class HelpdeskLinks(TimeProvider timeProvider)
 
             _links[link.Id] = (link, false);
             return (token, link);
+        }
+    }
+
+    /// <summary>Ends the account's link, if it has one: its password was just set another way.</summary>
+    public void EndFor(string targetSid)
+    {
+        lock (_gate)
+        {
+            foreach (var id in _links.Where(entry => string.Equals(entry.Value.Link.TargetSid, targetSid, StringComparison.OrdinalIgnoreCase)).Select(entry => entry.Key).ToList())
+            {
+                _links.Remove(id);
+            }
         }
     }
 
