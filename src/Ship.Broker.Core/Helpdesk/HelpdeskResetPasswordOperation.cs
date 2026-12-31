@@ -56,11 +56,13 @@ public sealed partial class HelpdeskResetPasswordOperation(
         }
 
         var mode = input.Mode;
-        var unlock = mode != HelpdeskResetMode.Link && input.Unlock;
-        var mustChange = mode != HelpdeskResetMode.Link && input.MustChangeAtNextSignIn;
+        var isLink = mode is HelpdeskResetMode.Link or HelpdeskResetMode.Shown;
+        var unlock = !isLink && input.Unlock;
+        var mustChange = !isLink && input.MustChangeAtNextSignIn;
         var what = mode switch
         {
             HelpdeskResetMode.Link => "send a set-password link",
+            HelpdeskResetMode.Shown => "show a set-password link",
             HelpdeskResetMode.Generated => "reset password (generated)",
             _ => "reset password (typed)",
         } + (mustChange ? ", must change at next sign-in" : string.Empty) + (unlock ? ", unlock" : string.Empty);
@@ -90,6 +92,11 @@ public sealed partial class HelpdeskResetPasswordOperation(
                     return throttle.TryTake((HelpdeskThrottle.MailKey(target.Sid), HelpdeskThrottle.MailsPerAccount))
                         ? null
                         : Refuse(BrokerErrorCodes.Throttled, "This account has been sent enough mail for now. Try again later.", "the hourly limit of mails to this account was reached");
+                // Whoever sees the link can set the password with it, so it takes being allowed to see a password too.
+                case HelpdeskResetMode.Shown when !policy.AllowSetPasswordLink || !policy.AllowGeneratedPassword:
+                    return Refuse(HelpdeskErrorCodes.ActionOff, "Showing set-password links isn't allowed here.", "links or generated passwords are off");
+                case HelpdeskResetMode.Shown:
+                    return null;
                 case HelpdeskResetMode.Generated when !policy.AllowGeneratedPassword:
                     return Refuse(HelpdeskErrorCodes.ActionOff, "Generated passwords aren't allowed here.", "generated passwords are off");
                 case HelpdeskResetMode.Typed when !policy.AllowTypedPassword:
@@ -141,6 +148,18 @@ public sealed partial class HelpdeskResetPasswordOperation(
                 return SendLink(helpdesk, policy, target, out issued);
             }
 
+            if (mode == HelpdeskResetMode.Shown)
+            {
+                issued = Issue(helpdesk, policy, target, enrol: true);
+                if (issued is not { } shown)
+                {
+                    return AdminChangeOutcome.Failed;
+                }
+
+                LogLinkShown(logger, helpdesk.Account.SamAccountName, target.Label, shown.Link.ExpiresAt);
+                return AdminChangeOutcome.Done;
+            }
+
             // As the admin console's reset does, right before the reset (under the directory write lock): a user who may not
             // change their password couldn't sign in having to.
             var outcome = mustChange && await PasswordChangeAllowed.MayChangeAsync(accounts, helpdesk.Account, target.User.Summary.Id, ct) != true
@@ -148,6 +167,7 @@ public sealed partial class HelpdeskResetPasswordOperation(
                 : await directory.ResetPasswordAsync(helpdesk.Account, target.User.Summary.Id, password!, mustChange, unlock, ct);
             if (outcome is AdminChangeOutcome.Done or AdminChangeOutcome.PartiallyApplied)
             {
+                links.EndFor(target.Sid);
                 notices.ByHelpdesk(SecurityEvent.PasswordReset, target.Sid, target.User.Summary.SamAccountName, helpdesk.Account);
             }
 
@@ -159,21 +179,29 @@ public sealed partial class HelpdeskResetPasswordOperation(
             BrokerResponse.Ok(r.Id, new HelpdeskResetResult(
                 await actions.CardAsync(helpdesk.Account, policy, target, ct),
                 mode == HelpdeskResetMode.Generated ? password : null,
-                issued is not null && target.RecoveryEmail is { } address ? ContactMail.Mask(address) : null,
+                mode == HelpdeskResetMode.Link && issued is not null && target.RecoveryEmail is { } address ? ContactMail.Mask(address) : null,
                 issued?.Link.ExpiresAt,
                 outcome == AdminChangeOutcome.PartiallyApplied,
-                target.Sid));
+                target.Sid,
+                // Without a portal address the portal completes it with its own.
+                mode == HelpdeskResetMode.Shown && issued is { } made ? (policy.LinkAddress(portal.Current) ?? string.Empty) + LinkPath + made.Token : null));
 
         return actions.RunAsync(request, input.Session, input.Target, needed, what, ScreenAsync, ChangeAsync, RespondAsync, cancellationToken);
     }
 
-    private AdminChangeOutcome SendLink(HelpdeskSession helpdesk, HelpdeskPolicy policy, HelpdeskTarget target, out (string Token, HelpdeskLink Link)? issued)
+    private (string Token, HelpdeskLink Link)? Issue(HelpdeskSession helpdesk, HelpdeskPolicy policy, HelpdeskTarget target, bool enrol)
     {
         var user = target.User.Summary;
-        issued = links.Issue(helpdesk.Account.Sid, helpdesk.Account.SamAccountName, user.Id, user.Sid, user.SamAccountName, user.DisplayName, policy.SetPasswordLinkLifetime,
+        return links.Issue(helpdesk.Account.Sid, helpdesk.Account.SamAccountName, user.Id, user.Sid, user.SamAccountName, user.DisplayName, policy.SetPasswordLinkLifetime,
             (target.User.PasswordLastSet, target.User.PasswordMustChange),
             // Using the link unlocks the account only when the caller check done now also meets the unlock rule.
-            policy.AllowUnlock && HelpdeskVerifications.Satisfies(policy, HelpdeskAction.Unlock, verifications.Current(helpdesk.Account.Sid, target.Sid, policy.VerificationLifetime)).Satisfied);
+            policy.AllowUnlock && HelpdeskVerifications.Satisfies(policy, HelpdeskAction.Unlock, verifications.Current(helpdesk.Account.Sid, target.Sid, policy.VerificationLifetime)).Satisfied,
+            enrol: enrol);
+    }
+
+    private AdminChangeOutcome SendLink(HelpdeskSession helpdesk, HelpdeskPolicy policy, HelpdeskTarget target, out (string Token, HelpdeskLink Link)? issued)
+    {
+        issued = Issue(helpdesk, policy, target, enrol: false);
         if (issued is not { } sent || target.RecoveryEmail is not { } address || policy.LinkAddress(portal.Current) is not { } site)
         {
             return AdminChangeOutcome.Failed;
@@ -203,6 +231,9 @@ public sealed partial class HelpdeskResetPasswordOperation(
 
     [LoggerMessage(EventId = 7567, Level = LogLevel.Information, Message = "Helpdesk {Helpdesk}: a set-password link for {Target} was sent to their recovery email; it works until {ExpiresAt:u}.")]
     private static partial void LogLinkSent(ILogger logger, string helpdesk, string target, DateTimeOffset expiresAt);
+
+    [LoggerMessage(EventId = 7582, Level = LogLevel.Information, Message = "Helpdesk {Helpdesk}: a set-password link for {Target} was shown to them; it works until {ExpiresAt:u}.")]
+    private static partial void LogLinkShown(ILogger logger, string helpdesk, string target, DateTimeOffset expiresAt);
 
     [LoggerMessage(EventId = 7568, Level = LogLevel.Error, Message = "Helpdesk {Helpdesk}: sending the set-password link for {Target} failed, so the link was ended.")]
     private static partial void LogLinkSendFailed(ILogger logger, Exception exception, string helpdesk, string target);

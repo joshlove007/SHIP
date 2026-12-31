@@ -1,0 +1,89 @@
+@inject AdminClient Admin
+
+<MudDialog>
+    <DialogContent>
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">@_error</MudAlert>
+        }
+
+        @if (_invite is { } invite)
+        {
+            <InviteLink Link="@invite.Link" ExpiresAt="invite.ExpiresAt" />
+        }
+        else
+        {
+            <MudText>
+                Makes a link for <b>@Name</b> to choose their own password and then set up an authenticator app. Nobody else
+                learns the password. Their current one keeps working until they use the link.
+            </MudText>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Close()">@(_invite is null ? "Cancel" : "Done")</MudButton>
+        @if (_invite is null)
+        {
+            <MudButton data-guard="account" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="CreateAsync">Make the link</MudButton>
+        }
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public System.Security.Claims.ClaimsPrincipal Principal { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public Guid UserId { get; set; }
+
+    [Parameter, EditorRequired]
+    public string Name { get; set; } = default!;
+
+    [Parameter]
+    public Func<Task<bool>>? Confirm { get; set; }
+
+    [Parameter]
+    public Func<string?, Task<bool>>? SessionError { get; set; }
+
+    private AdminInviteResult? _invite;
+    private bool _busy;
+    private string? _error;
+
+    private async Task CreateAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            if (Confirm is { } confirm && !await confirm())
+            {
+                return;
+            }
+
+            var result = await Admin.InviteAsync(Principal, UserId, CancellationToken.None);
+            if (result.Value is { } invite)
+            {
+                _invite = invite;
+            }
+            else if (SessionError is { } handle && await handle(result.ErrorCode))
+            {
+                Dialog.Cancel();
+            }
+            else
+            {
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
