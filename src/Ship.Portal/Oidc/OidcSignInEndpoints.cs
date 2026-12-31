@@ -178,7 +178,7 @@ internal static partial class OidcSignInEndpoints
         var brokerMaxAge = proof is not null && mustSignIn ? Math.Min(proof.Age, recent ?? proof.Age) : recent;
         var signed = await broker.CallAsync<OidcIdTokenResult>(OidcOperations.SignIdToken, new OidcIdTokenRequest(
             ShipClaims.ToSessionRequest(context.User), clientId, redirectUri, scopes, nonce,
-            brokerMaxAge, acr.Length == 0 ? null : acr, hint), context.RequestAborted);
+            brokerMaxAge, acr.Length == 0 ? null : acr, hint, proof is not null && mustSignIn ? proof.Age : null), context.RequestAborted);
         if (signed.Value is not { } token)
         {
             return signed.ErrorCode switch

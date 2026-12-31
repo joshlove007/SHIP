@@ -23,6 +23,29 @@ internal sealed class NovellLdapSession(LdapConnection connection, PasswordPolic
         return found;
     }
 
+    public async Task<IReadOnlyList<LdapEntry>> SearchExtendedAsync(
+        string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit, CancellationToken cancellationToken)
+    {
+        var found = new List<LdapEntry>();
+        await SearchPagesAsync(baseDn, scope, filter, attributes, sizeLimit, entry =>
+        {
+            found.Add(entry);
+            return sizeLimit <= 0 || found.Count < sizeLimit;
+        }, cancellationToken, new Novell.Directory.Ldap.LdapControl(LdapAsn.ExtendedDnOid, false, LdapAsn.ExtendedDnValue()));
+        return found;
+    }
+
+    public async Task<byte[]?> ReadDaclAsync(string distinguishedName, CancellationToken cancellationToken)
+    {
+        byte[]? found = null;
+        await SearchPagesAsync(distinguishedName, LdapScope.Base, "(objectClass=*)", ["nTSecurityDescriptor"], 1, entry =>
+        {
+            found = entry.FirstBytes("nTSecurityDescriptor");
+            return false;
+        }, cancellationToken, new Novell.Directory.Ldap.LdapControl(LdapAsn.SdFlagsOid, true, LdapAsn.DaclOnlyValue()));
+        return found;
+    }
+
     public Task SearchEachAsync(
         string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, Func<LdapEntry, bool> onEntry, CancellationToken cancellationToken) =>
         SearchPagesAsync(baseDn, scope, filter, attributes, 0, onEntry, cancellationToken);
@@ -30,7 +53,8 @@ internal sealed class NovellLdapSession(LdapConnection connection, PasswordPolic
     // Hands each entry over as its page arrives; once onEntry says stop, the rest of that page is read and dropped and no
     // further page is asked for.
     private async Task SearchPagesAsync(
-        string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit, Func<LdapEntry, bool> onEntry, CancellationToken cancellationToken)
+        string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit, Func<LdapEntry, bool> onEntry, CancellationToken cancellationToken,
+        Novell.Directory.Ldap.LdapControl? extra = null)
     {
         var taken = 0;
         var more = true;
@@ -46,10 +70,21 @@ internal sealed class NovellLdapSession(LdapConnection connection, PasswordPolic
                 TimeLimit = TimeoutMilliseconds,
                 ServerTimeLimit = TimeoutMilliseconds / 1000,
             };
+            var controls = new List<Novell.Directory.Ldap.LdapControl>();
             if (paged)
             {
                 var size = sizeLimit > 0 ? Math.Clamp(sizeLimit - taken, 1, PageSize) : PageSize;
-                constraints.SetControls(new Novell.Directory.Ldap.LdapControl(LdapAsn.PagedResultsOid, false, LdapAsn.PagedResults(size, cookie)));
+                controls.Add(new Novell.Directory.Ldap.LdapControl(LdapAsn.PagedResultsOid, false, LdapAsn.PagedResults(size, cookie)));
+            }
+
+            if (extra is not null)
+            {
+                controls.Add(extra);
+            }
+
+            if (controls.Count > 0)
+            {
+                constraints.SetControls([.. controls]);
             }
 
             try

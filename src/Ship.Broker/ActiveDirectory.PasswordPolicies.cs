@@ -27,6 +27,13 @@ internal sealed partial class ActiveDirectory : IPasswordPolicyDirectory
             }
         }), cancellationToken);
 
+    public Task<AdminEntry?> ReadDomainPolicyAsync(IReadOnlyCollection<string> attributes, CancellationToken cancellationToken) =>
+        Task.Run(() => AsBroker(connection =>
+        {
+            var response = (SearchResponse)connection.SendRequest(new SearchRequest(_baseDn.Value, "(objectClass=*)", SearchScope.Base, Requested(attributes)));
+            return response.Entries.Count == 1 ? ToAdminEntry(connection, response.Entries[0], AdminObjects.MaxValues, followRanges: false) : null;
+        }), cancellationToken);
+
     public Task<ResultantPolicyRead> ReadResultantPolicyAsync(DirectoryAccount account, IReadOnlyCollection<string> attributes, CancellationToken cancellationToken) =>
         Task.Run(() => NormalizeSid(account.Sid) is { } sid
             ? AsBroker(connection =>
