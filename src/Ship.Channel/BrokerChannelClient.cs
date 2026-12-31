@@ -74,7 +74,11 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
     }
 
     /// <summary>Introduces the broker and serves requests until the portal closes the connection.</summary>
-    public async Task RunSessionAsync(WebSocket socket, BrokerHello hello, CancellationToken cancellationToken)
+    /// <param name="connected">
+    /// Called once the hello has been sent (event 2001). The broker writes <c>connected.json</c> there, which tells the updater
+    /// that a new version came up. An exception from it is logged and otherwise ignored.
+    /// </param>
+    public async Task RunSessionAsync(WebSocket socket, BrokerHello hello, CancellationToken cancellationToken, Action? connected = null)
     {
         using var connection = new ChannelConnection(socket);
         using var concurrency = new SemaphoreSlim(MaxConcurrentRequests);
@@ -84,6 +88,19 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
 
         await connection.SendAsync(new ChannelMessage { Type = ChannelMessageType.Hello, Hello = hello }, session.Token);
         LogConnected(logger);
+        if (connected is not null)
+        {
+            try
+            {
+                connected();
+            }
+#pragma warning disable CA1031 // Recording the connection must never cost it.
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                LogConnectedCallbackFailed(logger, ex);
+            }
+        }
 
         try
         {
@@ -180,6 +197,9 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
 
     [LoggerMessage(EventId = 2001, Level = LogLevel.Information, Message = "Connected to the SHIP portal.")]
     private static partial void LogConnected(ILogger logger);
+
+    [LoggerMessage(EventId = 2007, Level = LogLevel.Warning, Message = "Couldn't record that the broker connected (connected.json); an update waiting for it will roll back.")]
+    private static partial void LogConnectedCallbackFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(EventId = 2004, Level = LogLevel.Warning, Message = "Ignoring an unexpected {Type} message from the portal.")]
     private static partial void LogUnexpectedMessage(ILogger logger, ChannelMessageType type);

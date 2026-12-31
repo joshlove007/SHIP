@@ -163,6 +163,9 @@ public sealed partial class BackupTests : IDisposable
         // A downloaded release's manifest and signature only ever sit in a staging folder for one update: temporary, and a
         // backup never carries anything downloaded.
         "broker-manifest.json", "broker-manifest.sig",
+        // Where an update is and when the broker last connected: they describe this moment, and a restored old update.json
+        // could set an updater going on a finished update.
+        "update.json", "connected.json",
     ];
 
     // Read from the source, so a state file added later can't be left out of backups without anyone deciding to.

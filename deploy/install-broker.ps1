@@ -121,6 +121,7 @@ $EventUpgraded = 3102
 $EventHashMismatch = 3103
 $EventAttestationFailed = 3104
 $EventUninstalled = 3105
+$UpdateTaskName = 'SHIP Broker update'
 $EventUntrustedFolder = 3106
 
 # Who may own or change anything in the install folder: SYSTEM, Administrators and TrustedInstaller.
@@ -767,6 +768,14 @@ function Uninstall-Broker {
     param([bool] $RemoveData)
 
     Write-Step 'Removing the SHIP broker'
+    # The one-off task an update from the portal runs (it deletes itself when the update is done).
+    $schtasks = [IO.Path]::Combine($env:SystemRoot, 'System32\schtasks.exe')
+    if ((Invoke-Native $schtasks @('/Query', '/TN', $UpdateTaskName)).ExitCode -eq 0 -and
+        $PSCmdlet.ShouldProcess($UpdateTaskName, 'Delete the scheduled task')) {
+        $null = Invoke-Native $schtasks @('/Delete', '/TN', $UpdateTaskName, '/F')
+        Write-Ok "Deleted the '$UpdateTaskName' scheduled task."
+    }
+
     if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
         Invoke-BrokerStop
         if ($PSCmdlet.ShouldProcess($ServiceName, 'Delete the service')) {
@@ -827,10 +836,11 @@ function Uninstall-Broker {
         Write-Info "$InstallDir doesn't exist."
     }
 
-    # Earlier installs kept for a rollback go too; folders moved aside because they couldn't be trusted are left for a look.
+    # Earlier installs kept for a rollback go too, and so do an update's folders (staged, updater, failed); folders moved
+    # aside because they couldn't be trusted are left for a look.
     $parent = [IO.Path]::GetDirectoryName($InstallDir)
     $name = [IO.Path]::GetFileName($InstallDir)
-    foreach ($previous in @(Get-ChildItem -LiteralPath $parent -Directory -Force | Where-Object { $_.Name -like "$name.previous*" })) {
+    foreach ($previous in @(Get-ChildItem -LiteralPath $parent -Directory -Force | Where-Object { $_.Name -like "$name.previous*" -or $_.Name -in @("$name.update", "$name.updater", "$name.failed") })) {
         if (Get-UntrustedReason $previous.FullName) {
             Write-Warning "$($previous.FullName) wasn't deleted: it can't be trusted. Look at it, then delete it yourself."
         }
