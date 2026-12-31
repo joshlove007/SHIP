@@ -80,6 +80,9 @@ public class DevHarness
             // Authenticator apps: admins (jordan.langley, dana.admin) set one up while signing in; ann.example may in My profile.
             ["Authenticator:Enabled"] = "true",
             ["Authenticator:SignIn"] = "RequiredForAdmins",
+            // Passkeys: add one in My profile (open the harness as http://localhost, which browsers treat as secure).
+            ["Passkeys:Enabled"] = "true",
+            ["Passkeys:SiteAddress"] = $"http://localhost:{port}",
             // Settings: every section has something to look at; mail "sends" to the file below.
             ["Mail:Host"] = "mail.example.test",
             ["Mail:From"] = "ship@example.test",
@@ -231,6 +234,8 @@ public class DevHarness
             });
         // Groups, computers and OUs come with the fake directory; one big group shows ranged membership and paging.
         portal.Directory.AddBigGroup(2500);
+        // Passkeys are kept by objectGUID.
+        portal.Directory.Replace(FakeDirectory.Jordan with { ObjectGuid = Guid.NewGuid() });
         // Everyone so far signed in lately; the stale accounts are the ones the samples below add.
         portal.Directory.MarkAllSignedIn(DateTimeOffset.UtcNow.AddDays(-2));
         // WS-ANN has a Windows LAPS password (encrypted, decrypted "as the admin") and two BitLocker keys; DC01 has one key SHIP won't show.

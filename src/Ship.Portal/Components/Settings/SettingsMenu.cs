@@ -41,6 +41,7 @@ public static class SettingsMenu
         ["EntraSignIn"] = ("Sign-in & security", Icons.Material.Outlined.Login, "entra azure microsoft sso single sign-on oidc openid app registration"),
         ["OidcClients"] = ("Sign-in & security", Icons.Material.Outlined.Key, "apps sign in with ship oidc openid connect provider sso single sign-on clients issuer jwks signing key rotation homeport grafana portainer"),
         ["Authenticator"] = ("Sign-in & security", Icons.Material.Outlined.PhonelinkLock, "mfa 2fa two-factor second factor totp otp authenticator app"),
+        ["Passkeys"] = ("Sign-in & security", Icons.Material.Outlined.Fingerprint, "passkey webauthn fido2 security key biometric phone"),
         ["ProofOfWork"] = ("Sign-in & security", Icons.Material.Outlined.SmartToy, "captcha bot robot spam proof of work pow"),
         ["SecureAccount"] = ("Sign-in & security", Icons.Material.Outlined.GppMaybe, "wasn't me sign out everywhere sessions secure account"),
         ["PasswordRules"] = ("Sign-in & security", Icons.Material.Outlined.Rule, "password rules strength breach pwned banned words length complexity"),

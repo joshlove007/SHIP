@@ -136,6 +136,7 @@ internal static class BrokerServices
         services.AddSingleton<IResponseStore, BrokerResponseFiles>();
         services.AddSingleton<IAuthenticatorKey, AuthenticatorKeyFile>();
         services.AddSingleton<IAuthenticatorStore, BrokerAuthenticatorFiles>();
+        services.AddSingleton<Ship.WebAuthn.IPasskeyStore>(BrokerPasskeyFiles.Create(Path.Combine(BrokerDataDirectory.Path, "passkeys")));
         services.AddSingleton<IPushDestinationStore, BrokerPushDestinationFiles>();
         services.AddSingleton<Core.SecureAccount.ISecureLinkKey, SecureLinkKeyFile>();
         services.AddSingleton(new Core.SecureAccount.SecureLinkStorage(Path.Combine(BrokerDataDirectory.Path, "secure-links-used.json"), BrokerDataDirectory.Protect));

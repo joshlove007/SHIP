@@ -1148,6 +1148,8 @@ public sealed partial class SettingsService : IDisposable
     private static readonly string[] AlwaysFreshSections =
     [
         AdminPolicy.SectionName, EntraSignInPolicy.SectionName, DockPolicy.SectionName, OidcClientsPolicy.SectionName,
+        // The site passkeys are made for: a wrong one stops them all working.
+        Passkeys.PasskeyPolicy.SectionName,
         // Ship.Ldap's section: this project doesn't reference it.
         "DirectLdap",
         AuditForwardingPolicy.SectionName, MailPolicy.SectionName, MailTemplatesPolicy.SectionName, PushChannelsPolicy.SectionName,

@@ -1,0 +1,206 @@
+using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Notifications;
+using Ship.Broker.Core.Operations;
+using Ship.Channel;
+using Ship.WebAuthn;
+
+namespace Ship.Broker.Core.Passkeys;
+
+/// <summary><see cref="PasskeyOperations.Mine"/>.</summary>
+public sealed class PasskeyMineOperation(Passkeys passkeys) : IBrokerOperation
+{
+    public string Name => PasskeyOperations.Mine;
+
+    public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+    {
+        if (!BrokerRequests.TryRead<SessionRequest>(request, out var input))
+        {
+            return BrokerRequests.InvalidRequest(request);
+        }
+
+        var (caller, refusal) = await passkeys.EnterAsync(request, input, change: null, cancellationToken);
+        if (caller is null)
+        {
+            // Turned off is an answer here, not an error: the page just leaves passkeys out.
+            return refusal!.ErrorCode == PasskeyErrorCodes.Disabled ? BrokerResponse.Ok(request.Id, new PasskeyStatus(false, [], null)) : refusal;
+        }
+
+        return await passkeys.ReadAsync(caller, cancellationToken) is { } stored
+            ? BrokerResponse.Ok(request.Id, Passkeys.Status(caller, stored))
+            : BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, Passkeys.UnavailableMessage);
+    }
+}
+
+/// <summary><see cref="PasskeyOperations.BeginAdd"/>: a new challenge for the signed-in browser session.</summary>
+public sealed class PasskeyBeginAddOperation(Passkeys passkeys, PendingPasskeys pending) : IBrokerOperation
+{
+    private const string Change = "add";
+
+    public string Name => PasskeyOperations.BeginAdd;
+
+    public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+    {
+        if (!BrokerRequests.TryRead<SessionRequest>(request, out var input))
+        {
+            return BrokerRequests.InvalidRequest(request);
+        }
+
+        var (caller, refusal) = await passkeys.EnterAsync(request, input, Change, cancellationToken);
+        if (caller is null)
+        {
+            return refusal!;
+        }
+
+        var account = caller.Session.Account;
+        if (await passkeys.ReadAsync(caller, cancellationToken) is not { } stored)
+        {
+            return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, Passkeys.UnavailableMessage);
+        }
+
+        if (stored.Count >= Passkeys.MaxPerAccount)
+        {
+            return passkeys.Refuse(request, Change, account.SamAccountName, "the account has the most it may", PasskeyErrorCodes.TooMany,
+                "You have as many passkeys as SHIP keeps. Remove one first.");
+        }
+
+        var start = PasskeyRegistration.Begin(
+            caller.Site, "SHIP", caller.User, account.SamAccountName,
+            string.IsNullOrWhiteSpace(account.DisplayName) ? account.SamAccountName : account.DisplayName, stored);
+        return pending.TryAdd(input.PortalSessionId, caller.User, start)
+            ? BrokerResponse.Ok(request.Id, new PasskeySetup(start.OptionsJson))
+            : BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "Too many passkeys are being set up. Try again in a moment.");
+    }
+}
+
+/// <summary><see cref="PasskeyOperations.CompleteAdd"/>: checks the browser's answer and keeps the public key.</summary>
+public sealed partial class PasskeyCompleteAddOperation(
+    Passkeys passkeys, PendingPasskeys pending, SecurityNotices notices, ILogger<PasskeyCompleteAddOperation> logger) : IBrokerOperation
+{
+    private const string Change = "add";
+    private const string StartAgain = "That passkey couldn't be added. Start again.";
+
+    public string Name => PasskeyOperations.CompleteAdd;
+
+    public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+    {
+        if (!BrokerRequests.TryRead<PasskeyAddRequest>(request, out var input) || input is not { Session: not null, Name: not null, ResponseJson: not null } ||
+            CleanName(input.Name) is not { } name)
+        {
+            return BrokerRequests.InvalidRequest(request);
+        }
+
+        var (caller, refusal) = await passkeys.EnterAsync(request, input.Session, Change, cancellationToken);
+        if (caller is null)
+        {
+            return refusal!;
+        }
+
+        var account = caller.Session.Account;
+        if (pending.Take(input.Session.PortalSessionId, caller.User) is not { } start)
+        {
+            return passkeys.Refuse(request, Change, account.SamAccountName, "no setup was waiting (expired or already used)", PasskeyErrorCodes.NotAccepted, StartAgain);
+        }
+
+        Passkey added;
+        try
+        {
+            added = await PasskeyRegistration.CompleteAsync(caller.Site, "SHIP", start, input.ResponseJson, name, passkeys.Now, cancellationToken);
+        }
+        catch (PasskeyException ex)
+        {
+            return passkeys.Refuse(request, Change, account.SamAccountName, ex.InnerException?.Message ?? ex.Message, PasskeyErrorCodes.NotAccepted, StartAgain);
+        }
+
+        await passkeys.Gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (await passkeys.ReadAsync(caller, cancellationToken) is not { } stored)
+            {
+                return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, Passkeys.UnavailableMessage);
+            }
+
+            if (stored.Count >= Passkeys.MaxPerAccount || stored.Any(passkey => passkey.Id == added.Id))
+            {
+                return passkeys.Refuse(request, Change, account.SamAccountName, "it's already there, or the account has the most it may",
+                    PasskeyErrorCodes.NotAccepted, StartAgain);
+            }
+
+            IReadOnlyList<Passkey> all = [.. stored, added];
+            if (!await passkeys.WriteAsync(caller, all, cancellationToken))
+            {
+                return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, Passkeys.UnavailableMessage);
+            }
+
+            LogAdded(logger, account.SamAccountName, name, added.BackupEligible);
+            notices.ByOwner(SecurityEvent.PasskeyAdded, account, request);
+            return BrokerResponse.Ok(request.Id, Passkeys.Status(caller, all));
+        }
+        finally
+        {
+            passkeys.Gate.Release();
+        }
+    }
+
+    // What the person typed, without control or direction characters that could disguise a log line or a list entry.
+    private static string? CleanName(string name)
+    {
+        var clean = new string([.. name.Where(c => !char.IsControl(c) && char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format)]).Trim();
+        return clean.Length is > 0 and <= PasskeyAddRequest.MaxNameLength ? clean : null;
+    }
+
+    [LoggerMessage(EventId = 7800, Level = LogLevel.Information, Message = "{Account} added the passkey \"{Name}\" (can be synced: {Synced}).")]
+    private static partial void LogAdded(ILogger logger, string account, string name, bool synced);
+}
+
+/// <summary><see cref="PasskeyOperations.Remove"/>.</summary>
+public sealed partial class PasskeyRemoveOperation(Passkeys passkeys, SecurityNotices notices, ILogger<PasskeyRemoveOperation> logger) : IBrokerOperation
+{
+    public string Name => PasskeyOperations.Remove;
+
+    public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+    {
+        if (!BrokerRequests.TryRead<PasskeyRemoveRequest>(request, out var input) || input is not { Session: not null, Id: not null })
+        {
+            return BrokerRequests.InvalidRequest(request);
+        }
+
+        var (caller, refusal) = await passkeys.EnterAsync(request, input.Session, "remove", cancellationToken);
+        if (caller is null)
+        {
+            return refusal!;
+        }
+
+        await passkeys.Gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (await passkeys.ReadAsync(caller, cancellationToken) is not { } stored)
+            {
+                return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, Passkeys.UnavailableMessage);
+            }
+
+            // Already gone (removed in another window) is the state that was asked for.
+            if (stored.FirstOrDefault(passkey => passkey.Id == input.Id) is not { } removed)
+            {
+                return BrokerResponse.Ok(request.Id, Passkeys.Status(caller, stored));
+            }
+
+            IReadOnlyList<Passkey> rest = [.. stored.Where(passkey => passkey.Id != input.Id)];
+            if (!await passkeys.WriteAsync(caller, rest, cancellationToken))
+            {
+                return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, Passkeys.UnavailableMessage);
+            }
+
+            var account = caller.Session.Account;
+            LogRemoved(logger, account.SamAccountName, removed.Name);
+            notices.ByOwner(SecurityEvent.PasskeyRemoved, account, request);
+            return BrokerResponse.Ok(request.Id, Passkeys.Status(caller, rest));
+        }
+        finally
+        {
+            passkeys.Gate.Release();
+        }
+    }
+
+    [LoggerMessage(EventId = 7801, Level = LogLevel.Information, Message = "{Account} removed the passkey \"{Name}\".")]
+    private static partial void LogRemoved(ILogger logger, string account, string name);
+}

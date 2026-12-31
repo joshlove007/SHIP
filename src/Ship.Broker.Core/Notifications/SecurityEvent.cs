@@ -47,4 +47,10 @@ public enum SecurityEvent
 
     /// <summary>The directory locked the account after too many wrong passwords.</summary>
     AccountLocked,
+
+    /// <summary>The owner added a passkey in My profile.</summary>
+    PasskeyAdded,
+
+    /// <summary>The owner removed a passkey.</summary>
+    PasskeyRemoved,
 }

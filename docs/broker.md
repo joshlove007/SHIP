@@ -472,6 +472,10 @@ Here is a complete example with every section. Copy the parts you need:
     "EnrollmentDeadline": "2027-03-31",
     "Storage": "BrokerFiles"
   },
+  "Passkeys": {
+    "Enabled": true,
+    "SiteAddress": "https://id.example.com"
+  },
   "ProofOfWork": {
     "Enabled": true,
     "BaseDifficulty": 18,
@@ -1181,6 +1185,28 @@ authenticator (event 1219) until the lockout ends; `BrokerFiles` storage needs n
 access to `pwmOtpSecret` so PWM can save it as them: remove it, and if PWM keeps running with `PwmFormat`, let PWM write it
 with its proxy account instead. To see who can write it, check the attribute's permissions on your user OUs (for example
 `dsacls "OU=People,DC=example,DC=com"` and look for `pwmOtpSecret`).
+
+### Passkeys: passkeys
+
+People add passkeys (WebAuthn: a phone, computer or security key that checks who's holding it) in **My profile**, name
+them and remove them. **In this version they can't be used to sign in yet**, so the authenticator app stays as it is.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Lets people add passkeys |
+| `SiteAddress` | none | The address people open SHIP at, such as `https://id.example.com`. `https` with a host name (not an IP address) and nothing after it; `http://localhost` works for development |
+| `ChangeMaxSignInAge` | `00:15:00` | Adding and removing a passkey need a sign-in at most this old |
+
+- **The host name is part of every passkey.** Changing it later makes existing passkeys stop working: My profile says so,
+  and people have to add them again.
+- The broker makes each challenge (used once, five minutes, tied to the browser session), checks the answer against
+  `SiteAddress` (never against anything the request says) and keeps only the public key. The device must check who's
+  holding it (PIN, fingerprint or face). No attestation is asked for.
+- Passkeys are kept by the account's objectGUID in `passkeys` in the broker's data folder (the portal's key folder in
+  direct LDAP mode), one encrypted file per person, at most 10 each. Nothing goes into the directory.
+- Passkeys are added and removed only in SHIP's own window. Inside a home portal's frame the list is read-only, with
+  **Open in SHIP**.
+- The owner gets a security notice when one is added or removed (`Notifications:AuthenticatorChanged`).
 
 ### ProofOfWork: the bot check on public forms
 
@@ -3698,6 +3724,11 @@ an object's history or activity doesn't name it as a target.
 | 7684 | Warning | An import row was skipped or failed when applying it, with why (it changed since the preview, a password that isn't the one the preview checked, Active Directory refused it) |
 | 7685 | Information | An import plan ended (applied, stopped, replaced by a newer preview, expired, or still open when the broker stopped), with how many rows were done, already that way, skipped, failed and not applied |
 | 7687 | Error | An import step failed with an error, including the exception; the other rows went on |
+| **7800s** | | **Passkeys** |
+| 7800 | Information | A user added a passkey: its name, and whether it can be synced to other devices |
+| 7801 | Information | A user removed a passkey, with its name |
+| 7802 | Warning | Adding or removing a passkey was refused, with the reason (turned off, sign in again, the answer didn't check out, too many) |
+| 7803 | Error | A user's passkeys couldn't be read or saved, including the exception |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

@@ -89,6 +89,8 @@ internal static class LinuxBrokerServices
         services.AddDirectLdapResponseFiles(folder.In("responses"), answers.Protect, answers.Unprotect);
         var destinations = sealer.For("push destinations");
         services.AddDirectLdapPushDestinationFiles(folder.In("push"), destinations.Protect, destinations.Unprotect);
+        var passkeys = sealer.For("passkeys");
+        services.AddDirectLdapPasskeyFiles(folder.In("passkeys"), passkeys.Protect, passkeys.Unprotect);
         return services;
     }
 
