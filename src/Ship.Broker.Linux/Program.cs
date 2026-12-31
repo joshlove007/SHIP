@@ -13,6 +13,8 @@ internal static class BrokerCommandLine
                 return await CheckCommand.RunAsync(Console.Out, Console.Error, CancellationToken.None);
             case ["sessions", "rotate-key"]:
                 return await SessionsCommand.RotateKeyAsync(BrokerFolder.FromEnvironment(), Console.Out, Console.Error);
+            case ["activity", "verify"]:
+                return ActivityCommand.Verify(BrokerFolder.FromEnvironment(), Console.Out, Console.Error);
             case ["version" or "--version"]:
                 Console.WriteLine(Pairing.BrokerInfo.Version);
                 return 0;
@@ -34,6 +36,7 @@ internal static class BrokerCommandLine
         write.WriteLine("  ship-broker check                 Try the directory connection and say what is wrong, if anything");
         write.WriteLine("  ship-broker sessions rotate-key   Make a new session key; sessions signed before keep working until they expire");
         write.WriteLine("                                    (running it twice signs everyone out)");
+        write.WriteLine("  ship-broker activity verify       Check that nobody changed the activity log");
         write.WriteLine("  ship-broker version");
         write.WriteLine("  ship-broker [run]                 Run the broker (the container's or the systemd service's main process)");
         write.WriteLine();

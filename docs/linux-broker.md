@@ -11,7 +11,7 @@ the service on. It pairs with the portal over the same pinned, outbound-only cha
 - **What you don't get:** the Windows broker acts as each signed-in person (S4U), so Active Directory's own permissions decide
   what they can do. LDAP has no such thing, so the Linux broker binds as one service account and SHIP's own checks limit it,
   exactly like direct LDAP mode. Everything [direct LDAP mode lists as working differently](ldap.md#what-works-differently)
-  applies here too: computers, LAPS, BitLocker, the attribute editor, history, the activity log and a user's sign-ins on every DC
+  applies here too: computers, LAPS, BitLocker, the attribute editor, history and a user's sign-ins on every DC
   are shown as unavailable in the portal rather than failing. The admin console can change only accounts in `DirectLdap:AdminOus`.
 
 ## Where to run it
@@ -140,6 +140,7 @@ permissions, and the volume's if it's a Docker volume. Treat the folder and its 
 | `ticket-key.bin`, `*-used.bin` | The session key and the single-use token lists | Everyone signs in again |
 | `oidc/`, `oidc-keys.json` | "Sign in with SHIP" signing keys (RSA-3072) and which is current | A new key is made; apps pin it again |
 | `policy.json`, `queries.json`, `reminders.json`, `cleanup.json`, `family.json` | Settings and state | As on a DC |
+| `activity/` | The activity log | Past activity is gone; a new log starts |
 | `authenticators/`, `responses/`, `push/` | Per-user authenticators, answers and push destinations | As in [direct LDAP mode](ldap.md#what-works-differently) |
 
 Unlike the Windows broker, the channel key and the signing keys can be copied by anyone who can read this folder, because Linux has
@@ -151,8 +152,19 @@ Everything goes to stdout, one line per event, with the same event IDs as the Wi
 ([broker.md](broker.md#7-event-ids)): `2026-12-30T12:00:00.000Z warn [3004] Couldn't reach the SHIP portal ...`. Under systemd the
 journal gets the priorities instead, so `journalctl -u ship-broker` and `-p warning` work. The IDs 3002 to 3006 mean what they do on
 Windows (3003: the pinned certificate isn't in `identity.pfx`). 3202, 3208 and 3220 come from the directory settings, the password
-file and a normal start. SHIP's **audit forwarding** to syslog works as on a DC. There is no activity log browser: the broker keeps
-no log to read, so the portal's Activity page says so.
+file and a normal start. SHIP's **audit forwarding** to syslog works as on a DC.
+
+### The activity log
+
+The broker also keeps every SHIP event (Information and above) in `activity/` in the data folder, which is what the portal's
+**Activity** page reads. It only ever appends; each line holds the hash of the line before it, in eight files of 8 MB at most
+(the oldest is deleted when a new one starts). `ship-broker activity verify` checks the whole chain, and the broker does the same
+at every start: event 7506 names the first line that was changed, removed or cut short, and event 7508 logs the newest record's
+hash.
+
+The hashes aren't keyed, so this catches edits and damage, not someone who can write the folder and rebuild the chain or cut off
+the newest lines. For that, keep the 7508 lines somewhere the broker can't change (audit forwarding to a syslog server does) and
+compare them.
 
 ## Upgrading
 

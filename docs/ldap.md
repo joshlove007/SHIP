@@ -82,10 +82,12 @@ If you can install the broker, prefer it.
   hides them, and the in-process broker refuses them (event 7104). A user's page lists their groups without changes. Copying
   users and renaming, moving and deleting objects build on the same pages and aren't offered either, nor are a user's sign-ins
   on every DC and the lockout search, which need the broker on a DC.
-- **No History tab and no activity log.** Attribute history is Active Directory's replication metadata, which SHIP reads as
-  the admin through the broker, so user pages have no History tab and the in-process broker refuses it (event 7503). The
-  activity log is the broker's event log on a domain controller; the portal keeps no log of its own to browse (its events go
-  to the container's log, `docker logs`), so the Activity page says so and its searches are refused.
+- **No History tab.** Attribute history is Active Directory's replication metadata, which SHIP reads as the admin through
+  the broker, so user pages have no History tab and the in-process broker refuses it (event 7503).
+- **The activity log is a file, not the Windows event log.** The Activity page reads `/config/activity/`: SHIP's events,
+  appended only, each line holding the hash of the one before, in eight files of 8 MB at most. SHIP checks the chain when
+  direct LDAP starts (events 7506 to 7509; see [the Linux broker](linux-broker.md#the-activity-log) for what that does and
+  doesn't prove). Whoever can write `/config` can rewrite the log, so forward it to a syslog server if that matters.
 - <a id="authenticator-apps"></a>**Authenticator apps** work, kept in SHIP's own encrypted files: one per user in
   `/config/keys/authenticators/`, each secret encrypted with `/config/keys/authenticator-key.bin` (created on first use).
   If `/config/keys` is lost, accounts listed in `/config/authenticators.json` are refused at sign-in until an admin resets
