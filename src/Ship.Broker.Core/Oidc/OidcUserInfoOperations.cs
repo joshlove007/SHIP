@@ -175,7 +175,7 @@ public sealed class OidcLogoutOperation(IOidcKeyStore store, IOptionsMonitor<Oid
             }
         }
 
-        if (input.PostLogoutRedirectUri is { } redirect && client?.PostLogoutRedirectUris.Contains(redirect, StringComparer.Ordinal) != true)
+        if (input.PostLogoutRedirectUri is { } redirect && (client is null || !OidcHomePort.AllowsPostLogout(client, redirect)))
         {
             return Task.FromResult(BrokerResponse.Fail(request.Id, OidcErrorCodes.InvalidRedirectUri, "This logout URI wasn't registered exactly."));
         }

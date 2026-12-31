@@ -127,6 +127,40 @@ internal sealed partial class SessionActivity
     /// </summary>
     public event Action<string, string>? SignedOut;
 
+    /// <summary>
+    /// Raised after sessions were ended by someone (signed out, signed out elsewhere, by an admin, after a password change or
+    /// reset, "Wasn't me"), with their records as they were, so the apps they signed in to can be told (back-channel logout).
+    /// Not for sessions that only went idle or expired, or that a newer one pushed out. Handlers run on the caller's thread.
+    /// </summary>
+    public event Action<IReadOnlyList<SessionRecord>>? SessionsEnded;
+
+    /// <summary>The most apps one session's record keeps for back-channel logout.</summary>
+    public const int MaxOidcClients = 20;
+
+    /// <summary>Remembers that this live session signed in to the app <paramref name="clientId"/> with "Sign in with SHIP".</summary>
+    public void AddOidcClient(string? portalSessionId, string clientId)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(clientId);
+        if (string.IsNullOrEmpty(portalSessionId))
+        {
+            return;
+        }
+
+        var id = IdOf(portalSessionId);
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(id, out var session) || session.OidcClients?.Contains(clientId, StringComparer.Ordinal) == true ||
+                session.OidcClients?.Count >= MaxOidcClients)
+            {
+                return;
+            }
+
+            _sessions[id] = session with { OidcClients = [.. session.OidcClients ?? [], clientId] };
+            // Written now: an app that isn't told when the session ends stays signed in.
+            Save(_timeProvider.GetUtcNow(), removed: false);
+        }
+    }
+
     /// <summary>How a session is named in memory, in the file and on pages: a hash of its id, which can't be turned back into one.</summary>
     public static string IdOf(string portalSessionId) =>
         Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes(portalSessionId)));
@@ -348,6 +382,7 @@ internal sealed partial class SessionActivity
 
         var keep = string.IsNullOrEmpty(keepPortalSessionId) ? null : IdOf(keepPortalSessionId);
         var ended = new HashSet<string>(StringComparer.Ordinal);
+        var records = new List<SessionRecord>();
         lock (_gate)
         {
             // Read under the lock, so of two at once the later time is the one kept.
@@ -356,6 +391,7 @@ internal sealed partial class SessionActivity
             {
                 _sessions.Remove(session.Id);
                 ended.Add(session.Id);
+                records.Add(session);
                 RememberSignedOut(session.Id);
             }
 
@@ -366,14 +402,16 @@ internal sealed partial class SessionActivity
         }
 
         Notify(ended);
+        NotifyEnded(records);
         return ended.Count;
     }
 
     private bool Remove(string id)
     {
+        SessionRecord? record;
         lock (_gate)
         {
-            if (!_sessions.Remove(id))
+            if (!_sessions.Remove(id, out record))
             {
                 return false;
             }
@@ -383,7 +421,16 @@ internal sealed partial class SessionActivity
         }
 
         Notify(new HashSet<string>(StringComparer.Ordinal) { id });
+        NotifyEnded([record]);
         return true;
+    }
+
+    private void NotifyEnded(List<SessionRecord> records)
+    {
+        if (records.Count > 0)
+        {
+            SessionsEnded?.Invoke(records);
+        }
     }
 
     /// <summary>

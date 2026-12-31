@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.WebUtilities;
@@ -18,9 +19,12 @@ namespace Ship.Portal.Oidc;
 /// <c>/oidc/userinfo</c>, the profile picture it links to, and <c>/oidc/logout</c> (RP-initiated sign-out). The broker
 /// decides what an app may be told and whether a sign-out request is genuine.
 /// </summary>
-internal static class OidcUserInfoEndpoints
+internal static partial class OidcUserInfoEndpoints
 {
     public const string PicturePath = "/oidc/picture";
+
+    /// <summary>Where "Sign out of SHIP?" posts its Yes.</summary>
+    public const string ConfirmLogoutPath = "/oidc/logout/confirm";
 
     private const int MaxTokenLength = 128;
     private const int MaxStateLength = 1024;
@@ -33,6 +37,8 @@ internal static class OidcUserInfoEndpoints
         endpoints.MapMethods(OidcEndpoints.UserInfoPath, [HttpMethods.Get, HttpMethods.Post], UserInfoAsync);
         endpoints.MapGet(PicturePath, PictureAsync);
         endpoints.MapMethods(OidcEndpoints.EndSessionPath, [HttpMethods.Get, HttpMethods.Post], LogoutAsync);
+        // Its form fields are read by hand after the antiforgery check, as for /auth/signout.
+        endpoints.MapPost(ConfirmLogoutPath, ConfirmLogoutAsync).DisableAntiforgery();
         return endpoints;
     }
 
@@ -118,7 +124,8 @@ internal static class OidcUserInfoEndpoints
     /// there is a session looked at, ended, or said to be absent.
     /// </summary>
     public static async Task<IResult> LogoutAsync(
-        HttpContext context, OidcIssuer issuer, BrokerClient broker, SessionActivity sessions, OidcKeyCache keys, ILogger<OidcKeyCache> logger)
+        HttpContext context, OidcIssuer issuer, BrokerClient broker, SessionActivity sessions, OidcKeyCache keys, ILogger<OidcKeyCache> logger,
+        IAntiforgery antiforgery)
     {
         NoStore(context);
         if (await OffAsync(context, issuer, keys, logger) is { } off)
@@ -196,15 +203,17 @@ internal static class OidcUserInfoEndpoints
         var signedIn = context.User.Identity?.IsAuthenticated == true;
         if (signedIn)
         {
-            // Without a hint, any site could send someone here to sign them out.
+            // Without a hint, any site could send someone here to sign them out: so they're asked, and only their own click on
+            // this page (a post with its antiforgery token) signs them out. An older HomePort keeps no ID token to send.
             if (hint is null)
             {
-                return Message("You're still signed in to SHIP. " + fromAccountPage);
+                return ConfirmPage(context, antiforgery, checkedLogout.ClientId ?? client!, checkedLogout.RedirectUri, state);
             }
 
+            // Someone other than the hint names is signed in here: asked too, by name, never signed out on a GET.
             if (ShipClaims.DockPersonOf(context.User) is not { } person || !string.Equals(person, checkedLogout.Subject, StringComparison.OrdinalIgnoreCase))
             {
-                return Message("SHIP didn't sign you out: it can't tell that the app means the person signed in here. " + fromAccountPage, StatusCodes.Status400BadRequest);
+                return ConfirmPage(context, antiforgery, checkedLogout.ClientId ?? client!, checkedLogout.RedirectUri, state, someoneElse: true);
             }
 
             sessions.End(context.User.FindFirstValue(ShipClaims.PortalSession));
@@ -218,6 +227,102 @@ internal static class OidcUserInfoEndpoints
 
         return Message(signedIn ? "You're signed out of SHIP." : "You aren't signed in to SHIP in this browser.");
     }
+
+    /// <summary>
+    /// The Yes on "Sign out of SHIP?": checked like the request it came from (the app, and its sign-out address against the app's
+    /// registered ones), and only with this session's antiforgery token, so another site can't press it.
+    /// </summary>
+    public static async Task<IResult> ConfirmLogoutAsync(
+        HttpContext context, OidcIssuer issuer, BrokerClient broker, SessionActivity sessions, OidcKeyCache keys, ILogger<OidcKeyCache> logger,
+        IAntiforgery antiforgery)
+    {
+        NoStore(context);
+        if (await OffAsync(context, issuer, keys, logger) is { } off)
+        {
+            return off;
+        }
+
+        if (!context.Request.HasFormContentType || !await antiforgery.IsRequestValidAsync(context))
+        {
+            return Message("This sign-out page has expired. Sign out of SHIP from your account page.", StatusCodes.Status400BadRequest);
+        }
+
+        var form = await context.Request.ReadFormAsync(context.RequestAborted);
+        string? One(string key) => form.TryGetValue(key, out var values) && values.Count == 1 && values[0] is { Length: > 0 } value ? value : null;
+        var client = One("client_id");
+        var redirect = One("post_logout_redirect_uri");
+        var state = One("state");
+        if (client is null || state is { Length: > MaxStateLength })
+        {
+            return Results.BadRequest();
+        }
+
+        var result = await broker.CallAsync<OidcLogoutResult>(OidcUserInfoOperations.Logout, new OidcLogoutRequest(client, null, redirect), context.RequestAborted);
+        if (result.Value is not { } checkedLogout)
+        {
+            return result.ErrorCode switch
+            {
+                OidcErrorCodes.InvalidRedirectUri or OidcErrorCodes.UnknownClient or BrokerErrorCodes.InvalidRequest => Results.BadRequest(),
+                OidcErrorCodes.NotConfigured or OidcErrorCodes.Unavailable => Results.NotFound(),
+                _ => Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
+            };
+        }
+
+        SilentSignInMark.SignOut(context);
+        if (context.User.Identity?.IsAuthenticated == true)
+        {
+            LogConfirmedLogout(logger, context.User.Identity.Name ?? "someone", checkedLogout.ClientId ?? client);
+            sessions.End(context.User.FindFirstValue(ShipClaims.PortalSession));
+            await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        }
+
+        return checkedLogout.RedirectUri is { } uri
+            ? Results.Redirect(state is null ? uri : QueryHelpers.AddQueryString(uri, "state", state))
+            : Message("You're signed out of SHIP.");
+    }
+
+    // "Sign out of SHIP?", for an app's sign-out without an id_token_hint, or with one for someone other than the person signed
+    // in here. "No, go back" goes back to the app, still signed in.
+    private static IResult ConfirmPage(HttpContext context, IAntiforgery antiforgery, string clientId, string? redirect, string? state, bool someoneElse = false)
+    {
+        var tokens = antiforgery.GetAndStoreTokens(context);
+        var encoder = System.Text.Encodings.Web.HtmlEncoder.Default;
+        string Hidden(string name, string? value) =>
+            value is null ? string.Empty : $"""<input type="hidden" name="{encoder.Encode(name)}" value="{encoder.Encode(value)}" />""";
+        var back = redirect is null ? null : state is null ? redirect : QueryHelpers.AddQueryString(redirect, "state", state);
+        var stay = back is null ? string.Empty : $"""<p><a href="{encoder.Encode(back)}">No, go back</a></p>""";
+        var name = encoder.Encode(context.User.FindFirstValue(ShipClaims.DisplayName) is { Length: > 0 } display ? display : context.User.Identity?.Name ?? "someone");
+        var why = someoneElse
+            ? $"You signed out of an app, but someone else is signed in to SHIP in this browser: {name}."
+            : $"You signed out of an app. You're still signed in to SHIP in this browser as {name}.";
+        return Results.Content($$"""
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+                <meta charset="utf-8" />
+                <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+                <meta name="color-scheme" content="light dark" />
+                <meta name="referrer" content="no-referrer" />
+                <title>Sign out of SHIP?</title>
+            </head>
+            <body>
+                <h1>Sign out of SHIP?</h1>
+                <p>{{why}}</p>
+                <form method="post" action="{{encoder.Encode(context.Request.PathBase + ConfirmLogoutPath)}}">
+                    {{Hidden(tokens.FormFieldName, tokens.RequestToken)}}
+                    {{Hidden("client_id", clientId)}}
+                    {{Hidden("post_logout_redirect_uri", redirect)}}
+                    {{Hidden("state", state)}}
+                    <button type="submit">Yes, sign out of SHIP</button>
+                </form>
+                {{stay}}
+            </body>
+            </html>
+            """, "text/html; charset=utf-8");
+    }
+
+    [LoggerMessage(EventId = 8449, Level = LogLevel.Information, Message = "{Account} signed out of SHIP after signing out of the app {Client}.")]
+    private static partial void LogConfirmedLogout(ILogger logger, string account, string client);
 
     // The same issuer-agreement rule as discovery and sign-in: null while the provider is on, else 404, or 503 when that
     // can't be told.

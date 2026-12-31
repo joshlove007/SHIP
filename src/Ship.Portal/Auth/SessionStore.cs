@@ -113,8 +113,13 @@ internal class SessionStore(string path)
 /// <param name="Device">The browser and system, simplified from the User-Agent (<see cref="UserAgentText"/>).</param>
 /// <param name="Address">The browser's address at sign-in, when known.</param>
 /// <param name="Method">How the user signed in (<see cref="SignInMethods"/>).</param>
+/// <param name="OidcClients">
+/// The apps this session signed in to with "Sign in with SHIP", by client ID, so they can be told when it ends (back-channel
+/// logout). Null for none.
+/// </param>
 public sealed record SessionRecord(
-    string Id, string Sid, string Account, string Device, string? Address, string Method, DateTimeOffset SignedInAt, DateTimeOffset LastSeen, DateTimeOffset ExpiresAt);
+    string Id, string Sid, string Account, string Device, string? Address, string Method, DateTimeOffset SignedInAt, DateTimeOffset LastSeen, DateTimeOffset ExpiresAt,
+    IReadOnlyList<string>? OidcClients = null);
 
 /// <summary>What the portal learns about a session when it signs in.</summary>
 /// <param name="ProvedAt">When the sign-in's first step started; null skips the check against ended sessions (tests only).</param>

@@ -1,0 +1,198 @@
+using System.Net;
+using Ship.Channel;
+using Ship.Portal.Auth;
+using Ship.Portal.Broker;
+
+namespace Ship.Portal.Oidc;
+
+/// <summary>
+/// Back-channel logout (OpenID Connect Back-Channel Logout 1.0): when someone ends a SHIP session (signing out, here or in a
+/// docked frame, signing out elsewhere, an admin, a password change or reset, "Wasn't me"), every app that session signed in
+/// to and that has a back-channel address is sent a <c>logout_token</c> for that session's <c>sid</c>, from the server. A
+/// HomePort set up for "Sign in with SHIP" gets one without anyone registering anything (<c>OidcHomePort</c> on the broker).
+/// </summary>
+/// <remarks>
+/// Never in the way of the sign-out itself: the work is queued and done here in the background, with a short timeout per try.
+/// A <c>429</c>, a <c>5xx</c> or no answer is tried again a few times; any other answer (<c>200</c>, <c>400</c> for a token the
+/// app refused, <c>404</c> when it has this switched off) is final. Redirects aren't followed. Sessions that only went idle
+/// or expired aren't sent: the app keeps its own session as long as it likes.
+/// </remarks>
+internal sealed partial class OidcBackchannelLogout : BackgroundService
+{
+    public const string HttpClientName = "ship.oidc.backchannel";
+
+    /// <summary>How long one try may take.</summary>
+    public static readonly TimeSpan TryTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>The waits before the second, third and fourth try.</summary>
+    public static readonly IReadOnlyList<TimeSpan> RetryDelays = [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30)];
+
+    private const int MaxQueued = 1000;
+
+    private readonly System.Threading.Channels.Channel<Job> _queue = System.Threading.Channels.Channel.CreateBounded<Job>(new System.Threading.Channels.BoundedChannelOptions(MaxQueued)
+    {
+        FullMode = System.Threading.Channels.BoundedChannelFullMode.DropWrite,
+        SingleReader = true,
+    });
+
+    private readonly BrokerClient _broker;
+    private readonly IHttpClientFactory _http;
+    private readonly TimeProvider _time;
+    private readonly ILogger<OidcBackchannelLogout> _logger;
+
+    public OidcBackchannelLogout(SessionActivity sessions, BrokerClient broker, IHttpClientFactory http, TimeProvider time, ILogger<OidcBackchannelLogout> logger)
+    {
+        ArgumentNullException.ThrowIfNull(sessions);
+        _broker = broker;
+        _http = http;
+        _time = time;
+        _logger = logger;
+        sessions.SessionsEnded += Enqueue;
+    }
+
+    /// <summary>One app to tell about one ended session (<see cref="Sid"/>), or about a person (<see cref="Subject"/> alone).</summary>
+    /// <param name="ClientId">The app; null for the one ticked Home portal.</param>
+    internal sealed record Job(string? ClientId, string? Sid, string Account, string? Subject = null);
+
+    public static void AddTo(IServiceCollection services)
+    {
+        services.AddHttpClient(HttpClientName, client => client.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
+            .RemoveAllLoggers();
+        services.AddSingleton<OidcBackchannelLogout>();
+        services.AddHostedService(provider => provider.GetRequiredService<OidcBackchannelLogout>());
+    }
+
+    /// <summary>Queues a logout token for each app each session signed in to. Returns at once.</summary>
+    internal void Enqueue(IReadOnlyList<SessionRecord> ended)
+    {
+        foreach (var session in ended)
+        {
+            foreach (var client in session.OidcClients ?? [])
+            {
+                if (!_queue.Writer.TryWrite(new Job(client, OidcSessionIds.ForSessionRecord(session.Id), session.Account)))
+                {
+                    LogDropped(_logger, client, session.Account);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Signing out inside the home portal's frame: the home portal ends all of the person's sessions from SHIP (<c>sub</c>
+    /// alone), since the frame's SHIP session may not be the one they signed in to the portal with. Returns at once.
+    /// </summary>
+    internal void EnqueueHomePortal(string subject, string account)
+    {
+        if (!_queue.Writer.TryWrite(new Job(null, null, account, subject)))
+        {
+            LogDropped(_logger, "home portal", account);
+        }
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await foreach (var job in _queue.Reader.ReadAllAsync(stoppingToken))
+        {
+            // One at a time would let one slow app hold up every other; each job runs on its own.
+            _ = Task.Run(() => SendAsync(job, stoppingToken), stoppingToken);
+        }
+    }
+
+    /// <summary>Signs and sends one job, with its retries. Never throws.</summary>
+    internal async Task<HttpStatusCode?> SendAsync(Job job, CancellationToken cancellationToken)
+    {
+        HttpStatusCode? last = null;
+        try
+        {
+            for (var attempt = 0; attempt <= RetryDelays.Count; attempt++)
+            {
+                if (attempt > 0)
+                {
+                    await Task.Delay(RetryDelays[attempt - 1], _time, cancellationToken);
+                }
+
+                // A fresh token every try: each has its own jti and a recent iat.
+                var signed = await _broker.CallAsync<OidcLogoutTokenResult>(OidcOperations.SignLogoutToken, new OidcLogoutTokenRequest(job.ClientId, job.Sid, job.Subject), cancellationToken);
+                if (signed.Value is not { } token)
+                {
+                    if (signed.ErrorCode is OidcErrorCodes.NoBackchannel or OidcErrorCodes.UnknownClient or OidcErrorCodes.NotConfigured or OidcErrorCodes.Unavailable or BrokerErrorCodes.InvalidRequest)
+                    {
+                        return null;
+                    }
+
+                    LogNotSigned(_logger, job.ClientId ?? "home portal", job.Account, signed.ErrorCode ?? "no answer");
+                    continue;
+                }
+
+                using var attemptLimit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                attemptLimit.CancelAfter(TryTimeout);
+                try
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Post, token.Address)
+                    {
+                        Content = new FormUrlEncodedContent([new("logout_token", token.LogoutToken)]),
+                    };
+                    using var response = await _http.CreateClient(HttpClientName).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptLimit.Token);
+                    last = response.StatusCode;
+                    if (response.StatusCode is HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500)
+                    {
+                        LogTryFailed(_logger, job.ClientId ?? "home portal", job.Account, response.StatusCode is HttpStatusCode.TooManyRequests ? "it's busy (429)" : "it had a server error (5xx)");
+                        continue;
+                    }
+
+                    if (response.IsSuccessStatusCode)
+                    {
+                        LogSent(_logger, job.ClientId ?? "home portal", job.Account);
+                    }
+                    else
+                    {
+                        LogRefused(_logger, job.ClientId ?? "home portal", job.Account, (int)response.StatusCode);
+                    }
+
+                    return last;
+                }
+                catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+                {
+                    last = null;
+                    LogTryFailed(_logger, job.ClientId ?? "home portal", job.Account, ex is OperationCanceledException ? "it didn't answer in time" : ex.Message);
+                }
+            }
+
+            LogGaveUp(_logger, job.ClientId ?? "home portal", job.Account);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Stopping.
+        }
+#pragma warning disable CA1031 // A sign-out elsewhere must never take the portal down.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            LogFailed(_logger, ex, job.ClientId ?? "home portal", job.Account);
+        }
+
+        return last;
+    }
+
+    [LoggerMessage(EventId = 8442, Level = LogLevel.Information, Message = "Told the app {Client} that {Account} signed out of SHIP (back-channel logout).")]
+    private static partial void LogSent(ILogger logger, string client, string account);
+
+    [LoggerMessage(EventId = 8443, Level = LogLevel.Warning, Message = "The app {Client} refused the back-channel sign-out for {Account} with {Status}; it isn't sent again.")]
+    private static partial void LogRefused(ILogger logger, string client, string account, int status);
+
+    [LoggerMessage(EventId = 8444, Level = LogLevel.Information, Message = "Telling the app {Client} that {Account} signed out didn't work this time ({Reason}); it's tried again shortly.")]
+    private static partial void LogTryFailed(ILogger logger, string client, string account, string reason);
+
+    [LoggerMessage(EventId = 8445, Level = LogLevel.Warning, Message = "The app {Client} couldn't be told that {Account} signed out of SHIP after several tries, so {Account} may still be signed in there.")]
+    private static partial void LogGaveUp(ILogger logger, string client, string account);
+
+    [LoggerMessage(EventId = 8446, Level = LogLevel.Warning, Message = "The broker didn't sign a back-channel sign-out for the app {Client} and {Account} ({Error}); it's tried again shortly.")]
+    private static partial void LogNotSigned(ILogger logger, string client, string account, string error);
+
+    [LoggerMessage(EventId = 8447, Level = LogLevel.Warning, Message = "Too many sign-outs are waiting to be sent, so the app {Client} isn't told that {Account} signed out.")]
+    private static partial void LogDropped(ILogger logger, string client, string account);
+
+    [LoggerMessage(EventId = 8448, Level = LogLevel.Error, Message = "Telling the app {Client} that {Account} signed out failed.")]
+    private static partial void LogFailed(ILogger logger, Exception exception, string client, string account);
+}

@@ -31,6 +31,14 @@ public static class OidcOperations
     public const string SignIdToken = "oidc.idtoken.sign";
 
     /// <summary>
+    /// <see cref="OidcLogoutTokenRequest"/> → <see cref="OidcLogoutTokenResult"/>: a back-channel <c>logout_token</c> (OpenID
+    /// Connect Back-Channel Logout 1.0) for a registered app with a back-channel address, and that address. The broker builds
+    /// every claim and the header; the portal names only the app and the session (<c>sid</c>) or person (<c>sub</c>). It can only
+    /// ever sign someone out of an app, never in.
+    /// </summary>
+    public const string SignLogoutToken = "oidc.logouttoken.sign";
+
+    /// <summary>
     /// <see cref="OidcAuthorizeCheckRequest"/> → <see cref="OidcAuthorizeCheckResult"/>: whether an authorization request names a
     /// registered app, one of its exact redirect URIs and scopes it may ask for, and whether its <c>id_token_hint</c> is one this
     /// provider signed for that app. Anonymous: the portal asks before it knows who's signed in.
@@ -95,6 +103,9 @@ public static class OidcErrorCodes
 
     /// <summary>Userinfo without the broker's own proof for this person, app and scopes (forged, expired, or the broker restarted).</summary>
     public const string InvalidUserInfoProof = "oidc_invalid_userinfo_proof";
+
+    /// <summary>The app has no back-channel sign-out address (none registered, and none SHIP can tell from a HomePort's callback).</summary>
+    public const string NoBackchannel = "oidc_no_backchannel";
 
     /// <summary>The app's secret is right, but an admin hasn't turned the directory feed on for it.</summary>
     public const string FeedNotAllowed = "oidc_feed_not_allowed";
@@ -221,4 +232,17 @@ public sealed record OidcFeedAuthorizeRequest(string ClientId, string Secret)
 public sealed record OidcFeedAuthorizeResult(string ClientId, string Proof)
 {
     public override string ToString() => $"{nameof(OidcFeedAuthorizeResult)} {{ ClientId = {ClientId} }}";
+}
+
+/// <summary>Payload of <see cref="OidcOperations.SignLogoutToken"/>: at least one of <paramref name="Sid"/> and <paramref name="Subject"/>.</summary>
+/// <param name="ClientId">The app; null for the one ticked Home portal (signing out inside its frame).</param>
+/// <param name="Sid">The SHIP session that ended, as the app's ID tokens named it (<see cref="OidcSessionIds"/>).</param>
+/// <param name="Subject">The person (their objectGUID, as <c>sub</c>): alone, it signs them out of all their sessions in the app.</param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record OidcLogoutTokenRequest(string? ClientId, string? Sid, string? Subject = null);
+
+/// <summary>A signed <c>logout_token</c> and where to post it (https, the app's registered or HomePort's own back-channel address).</summary>
+public sealed record OidcLogoutTokenResult(string LogoutToken, string Address)
+{
+    public override string ToString() => $"{nameof(OidcLogoutTokenResult)} {{ Address = {Address} }}";
 }

@@ -6,7 +6,7 @@ gets a signed token saying who they are. The app never sees a password.
 
 ## Status
 
-**Signing in, userinfo and sign-out work.** Back-channel logout isn't built yet. It's being built in small steps:
+**Signing in, userinfo, sign-out and back-channel logout work.** It was built in small steps:
 
 | Step | What | State |
 |---|---|---|
@@ -16,7 +16,7 @@ gets a signed token saying who they are. The app never sees a password.
 | | The ID token signing operation on the broker | **This release** |
 | S6 | Sign-in itself: `/oidc/authorize` and `/oidc/token` (code flow with PKCE) | **This release** |
 | S6, S7 | Userinfo, the profile picture, sign-out, and the profile, email and group claims | **This release** |
-| S8 | Back-channel logout | Later |
+| S8 | Back-channel logout, and HomePort's sign-out addresses without registering them | **This release** |
 
 Apps follow the suite's [sign-in profile](https://github.com/joshlove007/OwnWaters/blob/main/docs/suite/sign-in-profile.md). An app that also keeps its own people and groups may
 read them through the [directory feed](directory-feed.md), with its sign-in registration as the credential and the
@@ -181,9 +181,45 @@ is exactly one the app registered, before anything happens.
   goes on to the same request as a GET of its own, which has the cookie.
 - With a hint naming the person signed in to SHIP in this browser, SHIP ends that session and goes to the redirect URI,
   with `state`. With nobody signed in there, it goes to the redirect URI too.
-- A hint naming someone else ends nothing and says so. Without a hint SHIP never ends a session: it says to sign out from
-  the account page, so another site can't sign people out.
-- Only SHIP's own session ends. Other apps keep theirs until they next check with SHIP (back-channel logout comes later).
+- A hint naming someone other than the person signed in here ends nothing on its own: SHIP asks **Sign out of SHIP?** with
+  the signed-in name, as below. With nobody signed in, it goes straight to the redirect URI (with `state`), hint or not.
+- Without a hint (an older HomePort keeps no ID token to send) but with the app's `client_id`, SHIP asks **Sign out of
+  SHIP?**. Only **Yes**, a form post from that page with its antiforgery token, ends the session; it goes to the redirect
+  URI, already checked against the app's registered ones. **No, stay signed in to SHIP** goes back to the app. A GET
+  without a hint never ends a session, so another site can't sign people out.
+- After any sign-out from a browser (of SHIP, or an app's sign-out through this page), the next sign-in to an app from
+  that browser shows the **Continue** page first, as for `prompt=select_account`, and `prompt=none` gets
+  `interaction_required`. A cookie, `ship.oidc.out`, remembers it for 8 hours (as long as a SHIP session lasts); Continue
+  or a new sign-in to SHIP clears it. It grants nothing; it only adds a click.
+
+### Back-channel logout
+
+SHIP supports OpenID Connect Back-Channel Logout 1.0 (`backchannel_logout_supported` and
+`backchannel_logout_session_supported` are `true`). Every ID token carries `sid`, the same for every app one SHIP session
+signs in to. When someone ends a SHIP session (Sign out, also inside a frame; signing out elsewhere; an admin's **Sign out
+all sessions**; a password change or reset; a "Wasn't me" link), each app that session signed in to and that has a
+back-channel address gets a POST with a form field `logout_token`:
+
+- signed by the broker with the provider's key (the same `kid`s as `/oidc/jwks`), header `RS256`/`JWT`;
+- `iss`, `aud` (the app's client ID), `iat`, `exp` (two minutes on), a fresh `jti`, `events` with
+  `http://schemas.openid.net/event/backchannel-logout`, and `sid`; never a `nonce`.
+
+It's sent from the portal's server in the background, so it never holds up the sign-out: five seconds a try, and a `429`,
+a `5xx` or no answer is tried again after 2, 10 and 30 seconds with a new token. Any other answer is final (`200`, also
+when the app had no such session; `400` for a token it refused; `404` while it has this off). Redirects aren't followed.
+Sessions that only went idle or expired send nothing: the app keeps its own session as long as it likes.
+
+**HomePort, with nothing to copy.** For the app ticked **Home portal** whose redirect URI is HomePort's SHIP callback
+(`https://home.example.com[/base]/api/v2/oidc/ship/callback`), SHIP works out HomePort's back-channel address
+(`.../api/v2/oidc/ship/backchannel-logout`) and its sign-out return page (`.../signed-out`) from that callback, so existing
+setups get both as soon as SHIP is upgraded. An address an admin entered in **Back-channel logout URI** or
+**Sign-out redirect URIs** always wins, and nothing is written to the settings. Signing out inside HomePort's frame also
+sends HomePort a token with only `sub` (the person's objectGUID): a browser may keep a frame's cookies apart, so the frame's
+SHIP session needn't be the one HomePort was signed in with, and HomePort then ends all of that person's sessions from SHIP.
+
+Events: 8429 on the broker for each token signed (the app, the address, one session or a person); on the portal 8442 sent,
+8443 refused by the app, 8444 a try that failed and will be retried, 8445 given up, 8446 the broker didn't sign,
+8447 too many waiting, 8448 an unexpected failure, and 8449 someone said Yes to **Sign out of SHIP?**.
 
 ## The signing key
 

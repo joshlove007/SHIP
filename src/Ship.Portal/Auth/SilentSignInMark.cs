@@ -43,6 +43,8 @@ internal static class SilentSignInMark
     /// <summary>A sign-out, or a session someone ended.</summary>
     public static void SignOut(HttpContext context)
     {
+        // Apps' sign-ins from this browser need a click too.
+        Oidc.OidcSignedOutMark.Set(context);
         context.Items[SignedOutItem] = true;
         Set(context, SignedOut, SignedOutLifetime);
     }

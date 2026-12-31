@@ -209,6 +209,13 @@ internal static class ShipAuthentication
             // The page the button was on, so that page isn't sent to sign-in again (see SignInRedirect). The antiforgery
             // check has read the form already.
             var form = context.Request.HasFormContentType ? await context.Request.ReadFormAsync(context.RequestAborted) : null;
+            // Inside the home portal's frame, signing out of SHIP signs out of the portal too (back-channel logout).
+            if (Embedding.DockEndpoints.IsFramed(context.Request, context.RequestServices.GetRequiredService<Embedding.FrameAncestors>()) &&
+                ShipClaims.DockPersonOf(context.User) is { } person)
+            {
+                context.RequestServices.GetRequiredService<Oidc.OidcBackchannelLogout>().EnqueueHomePortal(person, context.User.Identity?.Name ?? "someone");
+            }
+
             activity.End(context.User.FindFirstValue(ShipClaims.PortalSession), form?[SignInRedirect.FormField]);
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             // A Dock surface signs out back to itself, where it offers its own sign-in (in its frame or SHIP's window).
@@ -380,6 +387,7 @@ internal static class ShipAuthentication
 
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
         SilentSignInMark.SignedIn(context);
+        Oidc.OidcSignedOutMark.Clear(context);
         // Kept at SHIP's own address after signing in here, unless this visit was on its way into an "Always open" portal.
         if (!context.Items.ContainsKey(SilentSignInMark.OnwardItem))
         {
