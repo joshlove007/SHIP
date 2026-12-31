@@ -568,7 +568,7 @@ else
 
     private string SignInAgainUrl => DockRoutes.ReauthenticationUrl(
         ProfileErrorCodes.ReauthenticationRequired,
-        Surface == Ship.Core.Dock.DockProtocol.SurfaceNames.AccountProfile ? DockRoutes.SurfacePath(Surface) : "/me");
+        Surface is null ? "/me" : DockRoutes.SurfacePath(Surface));
 
     private void StartEditing()
     {

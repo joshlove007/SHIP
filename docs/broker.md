@@ -1769,7 +1769,7 @@ What the console never does, whatever AD would allow:
   Windows marks as critical (Users, Builtin, Domain Controllers, System). Critical users and groups such as Administrator
   and Domain Admins are protected accounts instead: they follow `AllowProtectedAccounts` and need a recent sign-in.
 
-A recent sign-in (`ProtectedActionMaxSignInAge`) is also needed for changes to `servicePrincipalName`, delegation
+A recent sign-in (`ProtectedActionMaxSignInAge`) is also needed for changes to the recovery email (`otherMailbox`) and `mobile`, `servicePrincipalName`, delegation
 (`msDS-AllowedToDelegateTo`, `msDS-AllowedToActOnBehalfOfOtherIdentity`), `userAccountControl`, `sIDHistory`, `adminCount`,
 `msDS-KeyCredentialLink`, `altSecurityIdentities`, `primaryGroupID`, `msDS-SupportedEncryptionTypes`, `dNSHostName`,
 `msDS-AdditionalDnsHostName`, `scriptPath` and the sign-in names (`sAMAccountName`, `userPrincipalName`, as in Rename), and for adding or removing protected members or members of protected

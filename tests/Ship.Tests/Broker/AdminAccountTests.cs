@@ -516,6 +516,29 @@ public class AdminAccountTests
         Assert.Equal(2, _logs.GetSnapshot().Count(record => record.Id.Id == 7602));
     }
 
+    [Theory]
+    [InlineData("otherMailbox", "ann@new.example")]
+    [InlineData("mobile", "+1 555 010 0199")]
+    public async Task Changing_anyones_recovery_details_needs_a_recent_sign_in(string attribute, string value)
+    {
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromMinutes(16));
+        AdminAttributeEdit[] edit = [new(attribute, [], [value])];
+
+        var all = await EditAsync(session, Ann, confirm: false, edit);
+        var organization = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Ann), edit));
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, all.ErrorCode);
+        // The recovery email isn't on the Organization tab at all, so it's refused there either way.
+        Assert.False(organization.Success);
+        if (attribute == "mobile")
+        {
+            Assert.Equal(AdminErrorCodes.ReauthenticationRequired, organization.ErrorCode);
+        }
+
+        Assert.Empty(Modifies());
+    }
+
     [Fact]
     public async Task Changes_to_your_own_account_always_need_a_recent_sign_in()
     {

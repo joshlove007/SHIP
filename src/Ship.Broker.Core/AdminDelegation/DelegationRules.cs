@@ -47,7 +47,10 @@ public static partial class DelegationRules
     /// Attributes whose write lets someone take over an account or run code elsewhere (on top of what
     /// <see cref="AdminAttributeRules.NeedRecentSignIn"/> lists): writing them is flagged like full control.
     /// </summary>
-    private static readonly HashSet<string> TakeoverAttributes = new(AdminAttributeRules.NeedRecentSignIn, StringComparer.OrdinalIgnoreCase)
+    // The mobile number needs a recent sign-in, but writing it takes over nothing: no code is ever sent to it.
+    private static readonly HashSet<string> TakeoverAttributes = new(
+        AdminAttributeRules.NeedRecentSignIn.Where(name => !string.Equals(name, ProfileAttributes.Mobile, StringComparison.OrdinalIgnoreCase)),
+        StringComparer.OrdinalIgnoreCase)
     {
         "gPLink", "gPOptions", "msDS-AllowedToActOnBehalfOfOtherIdentity", "msDS-KeyCredentialLink",
     };
