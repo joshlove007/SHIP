@@ -941,6 +941,46 @@ span.ship-appbar-wide {
   text-decoration: none;
 }
 
+/* The password field with its Show button inside its right edge. */
+.ship-auth-password {
+  display: grid;
+}
+
+.ship-auth-password > * {
+  grid-area: 1 / 1;
+}
+
+.ship-auth-password input {
+  padding-right: 4.5rem;
+}
+
+.ship-auth-form .ship-auth-reveal {
+  justify-self: end;
+  align-self: center;
+  margin: 0 .25rem 0 0;
+  min-height: 36px;
+  padding: .25rem .6rem;
+  background: none;
+  color: var(--mud-palette-primary);
+  font-size: .85rem;
+}
+
+.ship-auth-form .ship-auth-reveal:hover {
+  background: var(--mud-palette-action-default-hover);
+  filter: none;
+}
+
+.ship-auth-link {
+  display: block;
+  margin-top: .75rem;
+  padding: .55rem;
+  border: 1px solid var(--mud-palette-lines-inputs, #cbd5e1);
+  border-radius: 8px;
+  text-align: center;
+  text-decoration: none;
+  color: var(--mud-palette-primary);
+}
+
 .ship-auth-code,
 .ship-auth-card .ship-code-input input {
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
@@ -2331,13 +2371,24 @@ img.ship-avatar {
   }
 
   /* A selection checkbox sits before the name; the lines under the name move over by its width too. */
-  .ship-card-table .mud-table-body .mud-table-row > .mud-table-cell:has(.mud-checkbox) {
+  .ship-card-table .mud-table-body .mud-table-row > .mud-table-cell:has(.mud-checkbox, > input[type="checkbox"]) {
     flex: 0 0 auto;
     padding: 0 !important;
   }
 
   .ship-card-table .mud-table-body .mud-table-row:has(> .mud-table-cell .mud-checkbox) > .mud-table-cell:not(.ship-card-main):not(:has(.mud-checkbox)) {
     padding-left: calc(48px + 2rem) !important;
+  }
+
+  /* The plain checkboxes of Stale accounts and cleanup reports: a comfortable size, and the lines under the name follow. */
+  .ship-card-table .mud-table-body .mud-table-cell > input[type="checkbox"] {
+    width: 1.25rem;
+    height: 1.25rem;
+    display: block;
+  }
+
+  .ship-card-table .mud-table-body .mud-table-row:has(> .mud-table-cell > input[type="checkbox"]) > .mud-table-cell:not(.ship-card-main):not(:has(> input[type="checkbox"])) {
+    padding-left: calc(48px + 1.75rem) !important;
   }
 
   .ship-card-table .mud-table-body .ship-card-hide {
@@ -4712,7 +4763,7 @@ html .ship-query-run:focus-visible {
     padding: 0 !important;
   }
 
-  .ship-card-table .mud-table-body .mud-table-row:has(> .ship-card-main) > .mud-table-cell:not(.ship-card-main):not(.ship-row-actions):not(:has(.mud-checkbox)) {
+  .ship-card-table .mud-table-body .mud-table-row:has(> .ship-card-main) > .mud-table-cell:not(.ship-card-main):not(.ship-row-actions):not(:has(.mud-checkbox, > input[type="checkbox"])) {
     order: 1;
   }
 }

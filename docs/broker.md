@@ -1985,7 +1985,8 @@ working.
 
 ### ImportExport: import and export
 
-The Users, Groups and Computers lists and every query's results have an **Export…** button, and the console has an
+The Users, Groups and Computers lists and every query's results have an **Export…** button (beside a query's own **Export CSV**, it reads
+**Choose columns or format…**), and the console has an
 **Import** page that creates users or changes existing users, groups, computers and contacts from a CSV file. Both need
 the broker (direct LDAP mode doesn't offer them) and run as the signed-in admin, so Active Directory decides what each admin
 can read and change.

@@ -92,6 +92,23 @@ public class AppTilesTests
     }
 
     [Fact]
+    public async Task An_admin_sees_the_tiles_another_person_would_and_nobody_else_can_ask()
+    {
+        _policy["Admin:Group"] = FakeDirectory.AdminGroup;
+        _directory.GroupMembers[Family] = [FakeDirectory.Ann.Summary.Sid];
+        var session = await Broker.SignInAsync(_time);
+        Task<BrokerResponse> OfAnnAsync() =>
+            Broker.SendAsync(_time, AppTileOperations.OfUser, new AdminUserRequest(session, FakeDirectory.Ann.Summary.Id.ToString("D")));
+
+        var response = await OfAnnAsync();
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.Equal(["Jellyfin", "Vaultwarden"], response.PayloadAs<AppTileList>()!.Tiles.Select(tile => tile.Name));
+
+        _directory.GroupMembers[FakeDirectory.AdminGroup].Clear();
+        Assert.Equal(AdminErrorCodes.NotAdmin, (await OfAnnAsync()).ErrorCode);
+    }
+
+    [Fact]
     public async Task Only_a_signed_in_user_gets_tiles()
     {
         var forged = new SessionRequest("t1.forged.ticket", TestBroker.PortalSession);
