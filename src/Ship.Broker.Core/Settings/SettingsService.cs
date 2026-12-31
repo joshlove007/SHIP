@@ -4,11 +4,21 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
-using Ship.Broker.Core.Oidc;
-using Ship.Broker.Core.Entra;
-using Ship.Broker.Core.Dock;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Authenticator;
+using Ship.Broker.Core.Dock;
+using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.Family;
+using Ship.Broker.Core.Helpdesk;
+using Ship.Broker.Core.Mail;
+using Ship.Broker.Core.Notifications;
+using Ship.Broker.Core.Observability;
+using Ship.Broker.Core.Oidc;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.PushChannels;
+using Ship.Broker.Core.Questions;
+using Ship.Broker.Core.Recovery;
+using Ship.Broker.Core.Registration;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Settings;
@@ -1063,11 +1073,28 @@ public sealed partial class SettingsService : IDisposable
     }
 
     /// <summary>
-    /// The sections that decide who SHIP trusts: who is an admin (Admin), Sign in with Microsoft (tenant, app and account
-    /// matching) and the paired portals (Dock). Changing them needs a recent sign-in whatever the policy asks for.
+    /// The sections that can hand someone another person's account, or change who SHIP trusts. Saving or resetting them needs
+    /// a recent sign-in whatever the policy asks for:
+    /// <list type="bullet">
+    /// <item>who is trusted: who is an admin (Admin), Sign in with Microsoft, the paired portals (Dock), the apps that sign in
+    /// with SHIP, the direct LDAP rules and where the audit trail is sent;</item>
+    /// <item>where codes and links go, and what they say: the mail server, the email wording, push servers and the portal
+    /// address in Notifications;</item>
+    /// <item>how an account is recovered or protected: password recovery, security questions and authenticator apps;</item>
+    /// <item>who may act on other people's accounts or create one: the helpdesk, parents (Family) and registration.</item>
+    /// </list>
     /// </summary>
-    internal static bool AlwaysAsksFreshSignIn(string? section) =>
-        new[] { AdminPolicy.SectionName, EntraSignInPolicy.SectionName, DockPolicy.SectionName, OidcClientsPolicy.SectionName }.Contains(section, StringComparer.OrdinalIgnoreCase);
+    private static readonly string[] AlwaysFreshSections =
+    [
+        AdminPolicy.SectionName, EntraSignInPolicy.SectionName, DockPolicy.SectionName, OidcClientsPolicy.SectionName,
+        // Ship.Ldap's section: this project doesn't reference it.
+        "DirectLdap",
+        AuditForwardingPolicy.SectionName, MailPolicy.SectionName, MailTemplatesPolicy.SectionName, PushChannelsPolicy.SectionName,
+        NotificationsPolicy.SectionName, RecoveryPolicy.SectionName, SecurityQuestionsPolicy.SectionName,
+        AuthenticatorPolicy.SectionName, HelpdeskPolicy.SectionName, FamilyPolicy.SectionName, RegistrationPolicy.SectionName,
+    ];
+
+    internal static bool AlwaysAsksFreshSignIn(string? section) => AlwaysFreshSections.Contains(section, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether saving <paramref name="after"/> over <paramref name="before"/> in this section needs a fresh sign-in even when the

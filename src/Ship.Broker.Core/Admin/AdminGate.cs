@@ -163,7 +163,9 @@ public sealed partial class AdminGate(
     /// to protected accounts and groups (adminCount=1) to the admin's own account and to accounts in the admin group
     /// (except signing out everywhere, which never asks for the admin's own and doesn't count group membership), adding anyone to the admin group or a group inside it (also by making a group inside it a
     /// security group), every Recycle Bin restore, changes to who SHIP trusts (the Directory
-    /// admin, Sign in with Microsoft, Dock and OidcClients settings; the portal's directory connection, broker pairing and portal pairing), showing LAPS passwords and BitLocker keys (AdminSecretGate), OIDC client secrets and signing keys, and claiming the admin group at setup.
+    /// admin, Sign in with Microsoft, Dock, OidcClients, DirectLdap and AuditForwarding settings), the settings that could be used to
+    /// take over an account (Mail, MailTemplates, Notifications, PushChannels, Recovery, SecurityQuestions, Authenticator,
+    /// Helpdesk, Family and Registration; see SettingsService.AlwaysAsksFreshSignIn); the portal's directory connection, broker pairing and portal pairing), showing LAPS passwords and BitLocker keys (AdminSecretGate), OIDC client secrets and signing keys, and claiming the admin group at setup.
     /// </summary>
     public bool HasStrictRecentSignIn(AdminSession admin)
     {

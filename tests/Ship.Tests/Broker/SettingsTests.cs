@@ -206,13 +206,13 @@ public class SettingsTests
     }
 
     [Fact]
-    public async Task With_fresh_sign_ins_off_settings_need_no_new_sign_in_except_the_admin_section_and_turning_it_on_needs_none()
+    public async Task With_fresh_sign_ins_off_other_settings_need_no_new_sign_in_and_turning_it_on_needs_none()
     {
         _file.Write("""{ "Admin": { "Group": "SHIP Admins", "RequireFreshSignIn": false } }""");
         var session = await Broker.SignInAsync(_time);
         _time.Advance(TimeSpan.FromHours(2));
 
-        var other = await UpdateAsync(session, "Recovery", new Dictionary<string, object?> { ["Enabled"] = true });
+        var other = await UpdateAsync(session, "History", new Dictionary<string, object?> { ["Activity"] = false });
         var overview = await GetAsync(session);
         var admin = await GetAsync(session, "Admin");
         var networks = await UpdateAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = "SHIP Admins", ["RequireFreshSignIn"] = false, ["AllowedNetworks"] = new List<string> { "0.0.0.0/0" } });
@@ -234,7 +234,18 @@ public class SettingsTests
     [InlineData("EntraSignIn")]
     [InlineData("Dock")]
     [InlineData("OidcClients")]
-    public async Task With_fresh_sign_ins_off_settings_that_decide_who_ship_trusts_still_need_one(string section)
+    [InlineData("AuditForwarding")]
+    [InlineData("Mail")]
+    [InlineData("MailTemplates")]
+    [InlineData("Notifications")]
+    [InlineData("PushChannels")]
+    [InlineData("Recovery")]
+    [InlineData("SecurityQuestions")]
+    [InlineData("Authenticator")]
+    [InlineData("Helpdesk")]
+    [InlineData("Family")]
+    [InlineData("Registration")]
+    public async Task With_fresh_sign_ins_off_settings_that_could_take_over_an_account_or_change_trust_still_need_one(string section)
     {
         _file.Write("""{ "Admin": { "Group": "SHIP Admins", "RequireFreshSignIn": false } }""");
         var session = await Broker.SignInAsync(_time);

@@ -71,8 +71,8 @@ internal sealed partial class EntraSettingsPanel(
 
     private async Task<SettingsActionResult> CreateCertificateAsync(SettingsPanelContext context, string? input, CancellationToken cancellationToken)
     {
-        // Asked again now, like any settings change: the page may have been open since before the admin lost the right.
-        var (allowed, errorCode) = await admin.AuthorizeChangeAsync(context.User, cancellationToken);
+        // Asked again now: the page may have been open since before the admin lost the right. A new certificate is a change of trust.
+        var (allowed, errorCode) = await admin.AuthorizeChangeAsync(context.User, cancellationToken, alwaysAsks: true);
         if (!allowed)
         {
             return new SettingsActionResult(false, Components.Common.ShipText.Describe(errorCode, "SHIP couldn't check that you may change settings. Try again."));
