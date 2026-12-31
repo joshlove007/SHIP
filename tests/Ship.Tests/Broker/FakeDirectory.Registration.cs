@@ -84,6 +84,14 @@ internal sealed partial class FakeDirectory : IRegistrationDirectory
         return Task.CompletedTask;
     }
 
+    public List<(string DistinguishedName, string? Replacement)> PendingMarksReplaced { get; } = [];
+
+    public Task ReplacePendingMarkAsync(string distinguishedName, string? replacement, CancellationToken cancellationToken)
+    {
+        PendingMarksReplaced.Add((distinguishedName, replacement));
+        return Task.CompletedTask;
+    }
+
     public Task DeleteAsync(string distinguishedName, CancellationToken cancellationToken)
     {
         Registered.Remove(distinguishedName);

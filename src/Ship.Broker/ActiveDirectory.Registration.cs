@@ -133,6 +133,22 @@ internal sealed partial class ActiveDirectory : IRegistrationDirectory
         Task.Run(() => AsBroker(connection => connection.SendRequest(new ModifyRequest(
             distinguishedName, DirectoryAttributeOperation.Replace, "userAccountControl", NormalAccount.ToString(CultureInfo.InvariantCulture)))), cancellationToken);
 
+    public Task ReplacePendingMarkAsync(string distinguishedName, string? replacement, CancellationToken cancellationToken) =>
+        Task.Run(() => AsBroker(connection =>
+        {
+            // Deleting the exact value first makes the change fail when someone else has decided meanwhile.
+            var request = new ModifyRequest(distinguishedName,
+                DirectoryAttributeOperation.Delete, "description", RegistrationPolicy.PendingApprovalDescription);
+            if (replacement is not null)
+            {
+                var add = new DirectoryAttributeModification { Name = "description", Operation = DirectoryAttributeOperation.Add };
+                add.Add(replacement);
+                request.Modifications.Add(add);
+            }
+
+            return connection.SendRequest(request);
+        }), cancellationToken);
+
     public Task DeleteAsync(string distinguishedName, CancellationToken cancellationToken) =>
         Task.Run(() => AsBroker(connection => connection.SendRequest(new DeleteRequest(distinguishedName))), cancellationToken);
 

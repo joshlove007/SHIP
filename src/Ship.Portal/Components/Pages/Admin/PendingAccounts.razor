@@ -1,0 +1,132 @@
+@page "/admin/registrations"
+
+@* Accounts people created themselves that wait for approval. Approving turns the account on; declining leaves it off and marks it. Both run
+   as the admin, and the person is emailed which it was. *@
+
+<ShipPageTitle Text="Pending accounts · Directory admin" />
+
+<ShipPageHeader Title="Pending accounts">
+    <ChildContent>Accounts people created themselves that wait for you. Approve turns the account on; decline keeps it off and marks it declined. Either way they're emailed, when mail is set up.</ChildContent>
+    <Actions>
+        <MudButton Href="/settings/Registration" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Tune">Registration settings</MudButton>
+        <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.Refresh" Disabled="_busy" OnClick="LoadAsync">Refresh</MudButton>
+    </Actions>
+</ShipPageHeader>
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Class="mb-4">
+        @_error
+        <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-2" OnClick="LoadAsync">Try again</MudButton>
+    </MudAlert>
+}
+else if (_list is null)
+{
+    <ListSkeleton Rows="3" Status="Looking for pending accounts…" />
+}
+else
+{
+    @if (!_list.ApprovalRequired)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">New accounts don't wait for approval at the moment. Turn on "Approve new accounts first" in Registration settings to use this page.</MudAlert>
+    }
+    @if (_list.Accounts.Count == 0)
+    {
+        <EmptyState Icon="@Icons.Material.Outlined.HowToReg" Title="Nothing is waiting">
+            <ChildContent>New accounts that need your approval show up here.</ChildContent>
+        </EmptyState>
+    }
+    else
+    {
+        @if (_list.More)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">More accounts are waiting than are listed. Decide these to see the rest.</MudAlert>
+        }
+        <MudStack Spacing="2">
+            @foreach (var account in _list.Accounts)
+            {
+                <MudPaper Class="pa-4" Outlined="true" @key="account.Id">
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Wrap="Wrap.Wrap" Spacing="3">
+                        <div>
+                            <MudText Typo="Typo.subtitle1" HtmlTag="h2"><a href="@($"/admin/users/{account.Id:D}")">@account.DisplayName</a></MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                                @account.UserPrincipalName@(account.RecoveryEmail is { } email ? $" · recovery email {email}" : null)@(account.Created is { } created ? $" · asked {TimeZoneInfo.ConvertTime(created, Time.LocalTimeZone):d MMM yyyy HH:mm}" : null)
+                            </MudText>
+                        </div>
+                        <MudStack Row="true" Spacing="2">
+                            <MudButton data-guard="account" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="() => DecideAsync(account, approve: true)"
+                                       StartIcon="@Icons.Material.Outlined.CheckCircle" aria-label="@($"Approve {account.DisplayName}")">Approve</MudButton>
+                            <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Error" Disabled="_busy" OnClick="() => DecideAsync(account, approve: false)"
+                                       StartIcon="@Icons.Material.Outlined.Block" aria-label="@($"Decline {account.DisplayName}")">Decline…</MudButton>
+                        </MudStack>
+                    </MudStack>
+                </MudPaper>
+            }
+        </MudStack>
+    }
+}
+
+@code {
+    private AdminPendingRegistrationList? _list;
+    private string? _error;
+    private bool _busy;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await LoadAsync();
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        var user = await GetUserAsync();
+        var result = await Admin.ListPendingRegistrationsAsync(user, CancellationToken.None);
+        if (result.Value is { } list)
+        {
+            _list = list;
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private async Task DecideAsync(AdminPendingRegistration account, bool approve)
+    {
+        if (_busy || (!approve && !await GuardedConfirmDialog.AskAsync(Dialogs, $"Decline {account.DisplayName}?",
+                $"The account {account.SamAccountName} stays turned off and is marked as declined. You can delete it from its page.", "Decline", "account")))
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            if (!await ConfirmAgainAsync(stepUp: true))
+            {
+                return;
+            }
+
+            var user = await GetUserAsync();
+            var result = await Admin.DecideRegistrationAsync(user, account.Id, approve, CancellationToken.None);
+            if (result.Value is not null)
+            {
+                Snackbar.Add(approve ? $"{account.DisplayName} can sign in now." : $"{account.DisplayName} was declined.", Severity.Success);
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+            }
+
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

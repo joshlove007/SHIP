@@ -46,4 +46,13 @@ public enum MailTemplateKind
 
     [Display(Name = "Password expiry reminder", Description = "Sent before someone's password expires, when reminders are on in Settings, Notifications.")]
     PasswordExpiryReminder,
+
+    [Display(Name = "New account waiting for approval", Description = "Sent to the addresses listed in Settings, Self-registration, when someone creates an account that waits for approval.")]
+    RegistrationWaiting,
+
+    [Display(Name = "Account approved", Description = "Sent to the recovery email of someone whose new account an admin approved.")]
+    RegistrationApproved,
+
+    [Display(Name = "Account declined", Description = "Sent to the recovery email of someone whose new account an admin declined.")]
+    RegistrationDeclined,
 }

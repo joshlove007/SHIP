@@ -22,6 +22,24 @@ internal sealed partial class FakeDirectory : IAdminDirectory
 
     private readonly List<AdminUserDetails> _adminUsers = [Ann, LockedBob, ProtectedDana, Krbtgt, JordanAsTarget];
 
+    /// <summary>A self-registered account waiting for approval, in the console's lists and as an object.</summary>
+    public AdminUserDetails AddPendingUser(string displayName, string sam, string recoveryEmail)
+    {
+        var user = User(60 + _adminUsers.Count, "-" + (6000 + _adminUsers.Count), displayName, sam, enabled: false) with
+        {
+            Description = Ship.Broker.Core.Registration.RegistrationPolicy.PendingApprovalDescription,
+            Created = new DateTimeOffset(2026, 12, 16, 9, 0, 0, TimeSpan.Zero),
+            PasswordLastSet = new DateTimeOffset(2026, 12, 16, 9, 0, 1, TimeSpan.Zero),
+            PasswordMustChange = false,
+            LastLogon = null,
+        };
+        _adminUsers.Add(user);
+        AddPendingObject(user);
+        Recovery[user.Summary.Sid] = (recoveryEmail, 0, [DomainUsers]);
+        _accounts.Add(new DirectoryAccount(user.Summary.Sid, sam, user.Summary.UserPrincipalName, displayName, user.DistinguishedName, false));
+        return user;
+    }
+
     /// <summary>Group name to member SIDs, nested membership already resolved (as the S4U token does on a DC).</summary>
     public Dictionary<string, HashSet<string>> GroupMembers { get; } = new(StringComparer.OrdinalIgnoreCase) { [AdminGroup] = [Jordan.Sid] };
 

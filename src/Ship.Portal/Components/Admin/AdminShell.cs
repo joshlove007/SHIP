@@ -25,6 +25,7 @@ public sealed class AdminShell : IDisposable
         new("/admin/queries", "Queries", Icons.Material.Outlined.ManageSearch, "Investigate"),
         new("/admin/activity", "Activity", Icons.Material.Outlined.History, "Investigate"),
         new("/admin/reports", "Reports", Icons.Material.Outlined.Assessment, "Investigate"),
+        new(PendingAccountsSection, "Pending accounts", Icons.Material.Outlined.HowToReg, "Manage"),
         new("/admin/family", "Family", Icons.Material.Outlined.FamilyRestroom, "Manage"),
         new("/admin/import", "Import", Icons.Material.Outlined.UploadFile, "Manage"),
         new("/admin/stale", "Stale accounts", Icons.Material.Outlined.PersonOff, "Manage"),
@@ -37,6 +38,9 @@ public sealed class AdminShell : IDisposable
     /// the menu; in Company AD the page is still there at its address, just not in the menu.
     /// </summary>
     public static readonly AdminSection ConnectApp = new("/admin/apps/connect", "Connect an app", Icons.Material.Outlined.Cable, "People and groups");
+
+    /// <summary>Accounts waiting for approval: in the menu only while new accounts need approval.</summary>
+    public const string PendingAccountsSection = "/admin/registrations";
 
     /// <summary>The heading the rest of the console sits under in Home mode.</summary>
     public const string AdvancedGroup = "Advanced";
@@ -53,18 +57,19 @@ public sealed class AdminShell : IDisposable
             {
                 "/admin/users" => section with { Label = "People", Group = "People and groups" },
                 "/admin/groups" => section with { Group = "People and groups" },
+                PendingAccountsSection => section with { Group = "People and groups" },
                 "/admin/family" when familyOn => section with { Group = "People and groups" },
                 _ => section with { Group = AdvancedGroup },
             }).Prepend(ConnectApp).OrderBy(section => section.Group == AdvancedGroup ? 1 : 0).ThenBy(section => section.Href == ConnectApp.Href ? 2 : 0)];
 
     /// <summary>The sections offered in direct LDAP mode (no broker): users, and Activity, which says why it's empty.</summary>
-    public static readonly IReadOnlyList<string> OfferedWithoutObjects = ["/admin/users", "/admin/activity"];
+    public static readonly IReadOnlyList<string> OfferedWithoutObjects = ["/admin/users", PendingAccountsSection, "/admin/activity"];
 
     /// <summary>
     /// The sections offered when the broker offers objects only in part (<see cref="AdminCapabilities.ObjectsLimited"/>, the Linux
     /// broker): users, groups, the tree, Connect an app (which only creates and joins), and Activity, which says why it's empty. The rest of the object pages are refused there.
     /// </summary>
-    public static readonly IReadOnlyList<string> OfferedWithLimitedObjects = ["/admin/users", "/admin/groups", "/admin/browse", "/admin/activity", "/admin/apps/connect"];
+    public static readonly IReadOnlyList<string> OfferedWithLimitedObjects = ["/admin/users", "/admin/groups", "/admin/browse", PendingAccountsSection, "/admin/activity", "/admin/apps/connect"];
 
     public const string BrowseSection = "/admin/browse";
 

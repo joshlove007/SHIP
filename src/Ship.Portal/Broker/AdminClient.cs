@@ -144,6 +144,13 @@ internal sealed class AdminClient(
     public Task<BrokerResult<AdminUserDetails>> SetEnabledAsync(ClaimsPrincipal user, Guid id, bool enabled, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminUserDetails>(AdminOperations.SetEnabled, new AdminSetEnabledRequest(Session(user), Target(id), enabled), cancellationToken);
 
+    /// <summary>Accounts waiting for approval (self-registration).</summary>
+    public Task<BrokerResult<AdminPendingRegistrationList>> ListPendingRegistrationsAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminPendingRegistrationList>(AdminRegistrationOperations.List, new AdminPendingRegistrationsRequest(Session(user)), cancellationToken);
+
+    public Task<BrokerResult<AdminUserDetails>> DecideRegistrationAsync(ClaimsPrincipal user, Guid account, bool approve, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminUserDetails>(AdminRegistrationOperations.Decide, new AdminRegistrationDecisionRequest(Session(user), account, approve), cancellationToken);
+
     public Task<BrokerResult<AdminUserDetails>> ClearQuestionsAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminUserDetails>(AdminOperations.ClearQuestions, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
 

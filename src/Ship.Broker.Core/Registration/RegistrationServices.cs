@@ -13,6 +13,10 @@ internal static class RegistrationServices
         services.AddSingleton<RegistrationThrottle>();
         services.AddSingleton<IBrokerOperation, RegistrationSettingsOperation>();
         services.AddSingleton<IBrokerOperation, RegistrationCreateOperation>();
+        services.AddSingleton<RegistrationMail>();
+        services.AddSingleton<PendingApprovalMark>();
+        services.AddSingleton<IBrokerOperation, PendingRegistrationsListOperation>();
+        services.AddSingleton<IBrokerOperation, PendingRegistrationDecideOperation>();
         return services;
     }
 }

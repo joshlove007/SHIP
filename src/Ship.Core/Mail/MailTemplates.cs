@@ -277,6 +277,39 @@ public static class MailTemplates
                 PortalAddressValue,
             ],
             [ChangePasswordLink]),
+        new(
+            MailTemplateKind.RegistrationWaiting,
+            "New account waiting for approval",
+            "Sent to the addresses listed in Settings, Self-registration, when someone creates an account that waits for approval.",
+            "A new account is waiting for approval",
+            "Hello,\n\n" +
+            "Someone created an account and it's waiting for an administrator to approve or decline it.\n\n" +
+            "{ReviewLink}",
+            [
+                new(ReviewLink, "The link to the console's Pending accounts page (shown as a button; left out without a portal address)",
+                    SamplePortalAddress + "/admin/registrations", Link: true, ButtonText: "Review it"),
+                PortalAddressValue,
+            ],
+            []),
+        new(
+            MailTemplateKind.RegistrationApproved,
+            "Account approved",
+            "Sent to the recovery email of someone whose new account an admin approved.",
+            "Your account is ready",
+            "Hi {DisplayName},\n\n" +
+            "Your account was approved. Sign in as {Username} with the password you chose.\n\n" +
+            "{PortalAddress}",
+            [DisplayNameValue, UsernameValue, PortalAddressValue],
+            []),
+        new(
+            MailTemplateKind.RegistrationDeclined,
+            "Account declined",
+            "Sent to the recovery email of someone whose new account an admin declined.",
+            "Your account wasn't approved",
+            "Hi {DisplayName},\n\n" +
+            "The account {Username} you asked for wasn't approved, so you can't sign in with it. Ask your administrator if you think that's a mistake.",
+            [DisplayNameValue, UsernameValue, PortalAddressValue],
+            []),
     ];
 
     public static MailTemplate Get(MailTemplateKind kind) =>

@@ -51,8 +51,13 @@ public sealed partial class RegistrationPolicy : IValidatableObject
     public string? UpnSuffix { get; set; }
 
     /// <summary>Leaves new accounts disabled until an administrator enables them. Default: off.</summary>
-    [Display(Name = "Approve new accounts first", Description = "New accounts stay disabled, described as Pending approval (SHIP self-registration), until you enable them.", Order = 40)]
+    [Display(Name = "Approve new accounts first", Description = "New accounts stay disabled until an administrator approves them on the console's Pending accounts page.", Order = 40)]
     public bool RequireApproval { get; set; }
+
+    /// <summary>Addresses told when an account is waiting for approval. Needs mail. Default: none.</summary>
+    [Display(Name = "Tell these addresses when one is waiting", Description = "Admins' email addresses. Needs mail, set up under Mail; the link needs Notifications' portal address.", Order = 41)]
+    [MaxLength(20)]
+    public IReadOnlyList<string> NotifyAddresses { get; set; } = [];
 
     /// <summary>
     /// Whether the recovery email has to be confirmed with a code emailed to it before the account is created. Needs mail.
