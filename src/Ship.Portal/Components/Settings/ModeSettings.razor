@@ -54,6 +54,8 @@
     </div>
 </MudPaper>
 
+<UnsavedChangesGuard Dirty="IsDirty" Saving="_saving" OnDiscard="Load" />
+
 @code {
     private ShipMode _mode;
     private DirectorySource _source;

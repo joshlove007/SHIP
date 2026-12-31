@@ -1,0 +1,76 @@
+@using System.Runtime.CompilerServices
+@inject NavigationManager Navigation
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
+
+@* Keeps typed work from being lost: asks "Discard your changes?" before a form with unsaved changes is left, by a link,
+   another section or tab, Back, or closing the page (the browser's own prompt for that one). Put it next to every form
+   with a save bar. *@
+
+<NavigationLock ConfirmExternalNavigation="Dirty" OnBeforeInternalNavigation="ConfirmLeavingAsync" />
+
+@code {
+    // Every guard on the page hears the same navigation, so two forms with changes share one question.
+    private static readonly ConditionalWeakTable<LocationChangingContext, Task<bool?>> Asked = [];
+
+    /// <summary>The form has changes that aren't saved.</summary>
+    [Parameter, EditorRequired]
+    public bool Dirty { get; set; }
+
+    /// <summary>A save is on its way: leaving waits for its answer.</summary>
+    [Parameter]
+    public bool Saving { get; set; }
+
+    /// <summary>Puts the form back as saved, for a navigation that keeps it on screen.</summary>
+    [Parameter]
+    public EventCallback OnDiscard { get; set; }
+
+    private async Task ConfirmLeavingAsync(LocationChangingContext context)
+    {
+        // An ended session goes to sign-in whatever is on screen: nothing here could be saved any more. A link that
+        // stays on this page and section (to a part of it, say) loses nothing either.
+        if (!Dirty && !Saving || EndsSession(context.TargetLocation) || Stays(context.TargetLocation))
+        {
+            return;
+        }
+
+        if (Saving)
+        {
+            // A save that finds the sign-in too old sends the admin to sign in again, and must get there.
+            if (Navigation.ToAbsoluteUri(context.TargetLocation).AbsolutePath.EndsWith(ShipAuthentication.SignInPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            // Its answer would otherwise land on the next page.
+            context.PreventNavigation();
+            Snackbar.Add("Wait until the change is saved, then try again.", Severity.Info);
+            return;
+        }
+
+        var discard = Asked.GetValue(context, _ => Dialogs.ShowMessageBoxAsync("Discard your changes?",
+            "You have changes on this page that aren't saved yet.", yesText: "Discard", cancelText: "Keep editing"));
+        if (await discard != true)
+        {
+            context.PreventNavigation();
+        }
+        else
+        {
+            await OnDiscard.InvokeAsync();
+        }
+    }
+
+    private bool EndsSession(string target) =>
+        target.Contains($"error={BrokerErrorCodes.InvalidSession}", StringComparison.Ordinal);
+
+    // The same path and ?tab=, but not the very same address: clicking the current section again is leaving nothing.
+    private bool Stays(string target)
+    {
+        var from = new Uri(Navigation.Uri);
+        var to = Navigation.ToAbsoluteUri(target);
+        return string.Equals(from.AbsolutePath, to.AbsolutePath, StringComparison.OrdinalIgnoreCase) && TabOf(from) == TabOf(to);
+    }
+
+    private static string TabOf(Uri address) =>
+        address.Query.TrimStart('?').Split('&').FirstOrDefault(part => part.StartsWith("tab=", StringComparison.OrdinalIgnoreCase))?.ToLowerInvariant() ?? string.Empty;
+}

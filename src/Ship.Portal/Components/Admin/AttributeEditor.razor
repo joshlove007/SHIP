@@ -147,6 +147,8 @@ else
             </div>
         </Virtualize>
     </div>
+
+    <UnsavedChangesGuard Dirty="_drafts.Count > 0" Saving="_busy" OnDiscard="Discard" />
 }
 
 @code {

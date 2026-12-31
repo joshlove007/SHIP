@@ -32,6 +32,20 @@ public class RecoveryPortalTests
     }
 
     [Fact]
+    public async Task Tab_goes_from_the_username_to_the_password_and_only_then_to_the_forgot_links()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: Enabled);
+        using var browser = portal.CreateBrowser();
+
+        var page = await browser.GetStringAsync(new Uri("/signin", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        string[] order = ["id=\"username\"", "id=\"password\"", "href=\"/forgot\"", "href=\"/forgot-username\""];
+        var places = order.Select(part => page.IndexOf(part, StringComparison.Ordinal)).ToList();
+        Assert.All(places, place => Assert.True(place >= 0));
+        Assert.Equal(places.Order(), places);
+    }
+
+    [Fact]
     public async Task A_code_from_the_recovery_email_resets_the_password_through_the_portal()
     {
         var mailer = new FakeMailer();

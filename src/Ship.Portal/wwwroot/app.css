@@ -1360,26 +1360,22 @@ button.ship-auth-microsoft {
   margin-top: 0;
 }
 
-/* Sign-in: "Forgot password?" next to the password label */
-.ship-auth-label-row {
+/* Sign-in: the "Forgot" links, under both fields */
+.ship-auth-forgot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  align-items: baseline;
-  margin-top: .5rem;
+  column-gap: 1rem;
 }
 
-.ship-auth-label-row label {
-  margin-top: 0;
-}
-
-.ship-auth-label-row a {
+.ship-auth-forgot a {
   padding: .35rem 0;
   font-size: .85rem;
   color: var(--mud-palette-primary);
   text-decoration: none;
 }
 
-.ship-auth-label-row a:hover {
+.ship-auth-forgot a:hover {
   text-decoration: underline;
 }
 

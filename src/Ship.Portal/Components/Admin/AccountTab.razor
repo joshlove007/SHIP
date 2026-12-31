@@ -175,6 +175,8 @@ else
             </div>
         }
     </form>
+
+    <UnsavedChangesGuard Dirty="@(Changes.Count > 0)" Saving="_busy" OnDiscard="DiscardAsync" />
 }
 
 @code {

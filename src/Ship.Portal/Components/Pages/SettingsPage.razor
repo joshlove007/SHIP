@@ -246,7 +246,7 @@
                 }
             </section>
         </div>
-        <NavigationLock ConfirmExternalNavigation="IsDirty" OnBeforeInternalNavigation="ConfirmLeavingAsync" />
+        <UnsavedChangesGuard Dirty="IsDirty" Saving="_saving" OnDiscard="Discard" />
         break;
 
     default:
@@ -1010,23 +1010,6 @@
         return changes;
     }
 
-    private async Task ConfirmLeavingAsync(LocationChangingContext context)
-    {
-        if (_saving)
-        {
-            // Its answer would otherwise land on the next page; the editors are locked until it arrives.
-            context.PreventNavigation();
-            Snackbar.Add("Wait until the change is saved, then try again.", Severity.Info);
-            return;
-        }
-
-        if (IsDirty && await Dialogs.ShowMessageBoxAsync("Discard your changes?", "You have changes on this page that aren't saved yet.",
-                yesText: "Discard", cancelText: "Keep editing") != true)
-        {
-            context.PreventNavigation();
-        }
-    }
-
     private async Task AskToSignInAgainAsync(string detail)
     {
         if (await Dialogs.ShowMessageBoxAsync("Confirm it's you", $"For your security, changing settings needs a recent sign-in. {detail}",
@@ -1034,6 +1017,8 @@
         {
             _state.Secrets.Clear();
             _original = _draft;
+            // The guard must hear there's nothing left to ask about before the page is left.
+            StateHasChanged();
             Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
         }
     }

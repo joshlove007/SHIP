@@ -68,17 +68,17 @@
             <AntiforgeryToken />
             <input type="hidden" name="returnUrl" value="@ReturnUrl" />
 
-            <div class="ship-auth-label-row">
-                <label for="username">Username</label>
-                <a href="/forgot-username">Forgot your username?</a>
-            </div>
+            <label for="username">Username</label>
             <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus />
 
-            <div class="ship-auth-label-row">
-                <label for="password">Password</label>
-                <a href="/forgot">Forgot your password?</a>
-            </div>
+            <label for="password">Password</label>
             <input id="password" name="password" type="password" autocomplete="current-password" required />
+
+            @* After both fields, so Tab goes from the username straight to the password. *@
+            <div class="ship-auth-forgot">
+                <a href="/forgot">Forgot your password?</a>
+                <a href="/forgot-username">Forgot your username?</a>
+            </div>
 
             @if (_botCheck is { } check)
             {
