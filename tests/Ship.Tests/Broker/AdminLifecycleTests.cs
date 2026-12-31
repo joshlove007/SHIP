@@ -496,6 +496,35 @@ public class AdminLifecycleTests
     }
 
     [Fact]
+    public async Task Renaming_an_OU_that_holds_the_admin_to_SHIP_Apps_is_refused()
+    {
+        var ou = _directory.AddOu($"OU=Team,{Domain}");
+        _directory.Replace(FakeDirectory.Josh with { DistinguishedName = $"CN=Josh Lovelace,OU=Team,{Domain}" });
+        var session = await SignInAsync();
+
+        var response = await SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(ou), "SHIP Apps"));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, response.ErrorCode);
+        Assert.Empty(_directory.LifecycleCalls);
+    }
+
+    [Fact]
+    public async Task Moving_a_SHIP_Apps_OU_that_holds_the_admin_to_the_domain_root_is_refused()
+    {
+        var ou = _directory.AddOu($"OU=SHIP Apps,OU=Staff,{Domain}");
+        _directory.Replace(FakeDirectory.Josh with { DistinguishedName = $"CN=Josh Lovelace,OU=SHIP Apps,OU=Staff,{Domain}" });
+        var session = await SignInAsync();
+
+        var moved = await OkAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move,
+            new AdminMoveRequest(session, [Id(ou)], Id(FakeDirectory.DomainId), ConfirmSelf: true));
+
+        var outcome = Assert.Single(moved.Objects);
+        Assert.Equal(AdminErrorCodes.SelfAction, outcome.ErrorCode);
+        Assert.Contains("SHIP Apps", outcome.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(_directory.LifecycleCalls);
+    }
+
+    [Fact]
     public async Task The_admin_group_is_recognised_by_its_dn_however_the_policy_writes_it()
     {
         var actual = _directory.Object(FakeDirectory.ShipAdminsGroupId).DistinguishedName;
