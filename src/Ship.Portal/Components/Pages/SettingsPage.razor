@@ -217,6 +217,10 @@
                                         }
                                         else
                                         {
+                                            @if (details.Key == "Admin" && details.CanSave)
+                                            {
+                                                <ConfirmShortcuts Values="_draft" Disabled="_saving" OnApply="ApplyPresetAsync" />
+                                            }
                                             <SettingsFields Fields="details.Fields" Values="_draft" />
                                         }
                                     </MudPaper>
@@ -727,6 +731,27 @@
     {
         _draftFor = null;
         return PrepareSectionAsync();
+    }
+
+    // One click: the preset, then the usual save (its list of changes is the one confirmation). Cancelled or refused, the
+    // draft goes back to how it was.
+    private async Task ApplyPresetAsync(Action<JsonObject> preset)
+    {
+        if (_draft is not { } draft)
+        {
+            return;
+        }
+
+        var before = (JsonObject)draft.DeepClone();
+        preset(draft);
+        await SubmitAsync();
+        if (ReferenceEquals(draft, _draft) && IsDirty)
+        {
+            foreach (var (key, value) in before)
+            {
+                draft[key] = value?.DeepClone();
+            }
+        }
     }
 
     private async Task SubmitAsync()

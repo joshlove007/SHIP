@@ -119,6 +119,23 @@ public class ConfirmItsYouTests
     }
 
     [Fact]
+    public async Task Turning_everything_off_is_one_save_and_one_audit_entry_listing_the_changes()
+    {
+        var logs = new Microsoft.Extensions.Logging.Testing.FakeLogCollector();
+        _broker = TestBroker.Create(new FakeDirectory(), _time, policyFile: _file, logs: logs);
+        var session = await Broker.SignInAsync(_time);
+        var values = new System.Text.Json.Nodes.JsonObject();
+        Ship.Portal.Components.Settings.ConfirmPresets.TurnOffEverything(values);
+
+        var saved = await SaveAsync(session, values.ToDictionary(pair => pair.Key, pair => (object?)pair.Value!.DeepClone()));
+
+        Assert.True(saved.Success, saved.ErrorMessage);
+        var audit = Assert.Single(logs.GetSnapshot(), record => record.Id.Id == 8001);
+        Assert.Contains("RequireFreshSignIn = false", audit.Message, StringComparison.Ordinal);
+        Assert.Contains("ConfirmTrustSettings = \"DontAsk\"", audit.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_import_keeps_the_stronger_choice_for_the_switch_and_each_group()
     {
         Admin("\"ConfirmEveryHours\": 2, \"ConfirmAccountChanges\": \"EveryTime\"");
