@@ -1,14 +1,24 @@
 @* Tells an admin when the connected broker isn't the version this portal was released with, and how to update it. *@
+@* It follows the connection itself: after an upgrade the portal restarts first and the broker a little later, so a page opened
+   in between would otherwise keep naming the old version until reloaded. *@
+@implements IDisposable
 @inject BrokerRelease Release
+@inject BrokerHub Hub
 
-@switch (Release.Compare(Hello?.BrokerVersion))
+@* Read once: the broker can drop while this renders, on another thread. *@
+@{
+    var hello = Hello;
+    var reported = hello?.BrokerVersion.Split('+')[0];
+}
+
+@switch (Release.Compare(hello?.BrokerVersion))
 {
     case BrokerVersionStatus.UpdateAvailable:
         <div class="@Class">
             <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-3">
-                <b>Broker update available.</b> The broker on @Hello!.MachineName is version @Reported; this portal comes with
+                <b>Broker update available.</b> The broker on @hello!.MachineName is version @reported; this portal comes with
                 @Release.Version. To update it, paste this into PowerShell opened with <b>Run as administrator</b> on
-                @Hello.MachineName. Its settings and pairing are kept.
+                @hello.MachineName. Its settings and pairing are kept.
             </MudAlert>
             <CommandBlock Command="@Release.InstallCommand(token: null)" CopyLabel="Copy update command" />
         </div>
@@ -16,19 +26,22 @@
 
     case BrokerVersionStatus.Newer:
         <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="@Class">
-            The broker on @Hello!.MachineName is version @Reported, newer than this portal (@Release.Version). Update the
+            The broker on @hello!.MachineName is version @reported, newer than this portal (@Release.Version). Update the
             portal's container image to match.
         </MudAlert>
         break;
 }
 
 @code {
-    /// <summary>What the connected broker said about itself, or null when none is connected.</summary>
-    [Parameter]
-    public BrokerHello? Hello { get; set; }
-
     [Parameter]
     public string? Class { get; set; }
 
-    private string? Reported => Hello?.BrokerVersion.Split('+')[0];
+    // What the connected broker said about itself, or null when none is connected. Direct LDAP has no broker to update.
+    private BrokerHello? Hello => Hub.Status is { IsDirectLdap: false, Hello: var hello } ? hello : null;
+
+    protected override void OnInitialized() => Hub.StatusChanged += OnStatusChanged;
+
+    private void OnStatusChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Hub.StatusChanged -= OnStatusChanged;
 }
