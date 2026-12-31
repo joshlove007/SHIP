@@ -12,7 +12,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// new one is added), so a change made meanwhile is refused instead of overwritten. Computers keep their pre-Windows 2000
 /// and DNS names: renaming those here would break the computer's trust with the domain.
 /// </summary>
-public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IDirectoryWriteOperation
+public sealed class AdminRenameOperation(AdminLifecycleActions actions, AppAccountGuard appAccounts) : IDirectoryWriteOperation
 {
     private const string Action = "rename";
 
@@ -156,16 +156,9 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IDirec
                 "it would change the name Admin:Group uses");
         }
 
-        if (renames && AppAccounts.IsAppOu(dn))
+        if (renames && appAccounts.IsRecorded(state.Id))
         {
-            return actions.Refuse(request, admin, Action, state, AdminErrorCodes.WrongKind, AppAccounts.AppOuFixedMessage, "the app accounts OU keeps its name");
-        }
-
-        if (renames && AdminMoves.PutsAdminInAppOu(state, admin, $"{AdminLifecycleText.Rdn(rdnType, name)},{AdminLifecycleText.Parent(dn)}"))
-        {
-            return actions.Refuse(request, admin, Action, state, AdminErrorCodes.SelfAction,
-                "Accounts in the SHIP Apps OU can't sign in to SHIP, so this name would lock you out. Choose another one.",
-                "it would put the admin's own account in the app accounts OU");
+            return actions.Refuse(request, admin, Action, state, AdminErrorCodes.WrongKind, AppAccounts.FixedMessage, "the app accounts OU and group keep their names");
         }
 
         if (newSam is not null && kind == AdminObjectKind.User && AdminSelfChanges.IsSelf(admin, state.Id, state.Details.Sid) &&

@@ -24,9 +24,8 @@ public sealed record DirectoryAccount(
     public bool StatusUnreadable { get; init; }
 
     /// <summary>
-    /// Whether the directory reported the account as a member of the "SHIP App Readers" group (<see cref="AppAccounts"/>): a bind
-    /// account for an LDAP app, which SHIP never signs in. False when the lookup didn't read its groups; where the account sits
-    /// in the directory is checked as well.
+    /// Whether the account is in the recorded app accounts OU or group (<see cref="AppAccountRecords"/>): a bind account for an
+    /// LDAP app, which SHIP never signs in.
     /// </summary>
     public bool IsAppAccount { get; init; }
 

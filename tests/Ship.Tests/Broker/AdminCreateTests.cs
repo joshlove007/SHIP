@@ -39,19 +39,18 @@ public class AdminCreateTests
         new("New", null, "Person", "New Person", upn, suffix, sam, mail, password, mustChange, neverExpires, disabled);
 
     [Fact]
-    public async Task A_new_person_isnt_put_in_the_app_readers_group_and_a_new_one_cant_start_with_people()
+    public async Task A_new_person_isnt_put_in_the_app_readers_group()
     {
         var (ou, readers, _) = _directory.AddAppReaders();
+        _policy["AppAccounts:Ou"] = Id(ou);
+        _policy["AppAccounts:Group"] = Id(readers);
         var session = await SignInAsync();
 
         var user = await CreateAsync(User(session, memberOf: [Id(readers)]));
-        var group = await SendAsync(AdminCreateOperations.Create, new AdminCreateRequest(session, AdminNewObjectKind.Group, Id(ou), "Ship App Readers 2",
-            Group: new AdminNewGroup("readers2", AdminNewGroupScope.Global, true), Members: [Id(FakeDirectory.Ann.Summary.Id)]));
 
         var outcome = Assert.Single(user.Groups);
         Assert.Equal((false, AppAccounts.OutsideJoinMessage), (outcome.Done, outcome.ErrorMessage));
         Assert.Empty(_directory.Object(readers).Values.GetValueOrDefault("member") ?? []);
-        Assert.True(group.Success, group.ErrorMessage);
     }
 
     private static AdminCreateRequest User(SessionRequest session, AdminNewUser? user = null, Guid? parent = null, string name = "New Person", string? template = null, IReadOnlyList<string>? memberOf = null) =>

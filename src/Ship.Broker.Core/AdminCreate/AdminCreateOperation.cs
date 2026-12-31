@@ -162,12 +162,6 @@ public sealed partial class AdminCreateOperation(
         }
 
         var dn = AdminNewObjects.ChildDistinguishedName(input.Kind, input.Name, parent.DistinguishedName);
-        // A new readers group (the Members box) may only start with what's in the SHIP Apps OU, like joining it later.
-        if (members.Any(member => AppAccounts.JoinProblem(dn, member) is not null))
-        {
-            return Refuse(AdminErrorCodes.WrongKind, AppAccounts.OutsideJoinMessage, "only the app accounts may be members of the app readers group");
-        }
-
         var entry = AdminNewObjects.Entry(input, dn, template?.Values ?? [], managedBy, members);
         var container = AdminDirectoryText.ContainerPath(dn);
 

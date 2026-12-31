@@ -248,7 +248,9 @@ public class SetupHomeNetworkTests
         Assert.Contains("You chose the directory for apps", builtIn, StringComparison.Ordinal);
         Assert.Contains("Also let Windows PCs join", builtIn, StringComparison.Ordinal);
         Assert.DoesNotContain("Your domain controller", builtIn, StringComparison.Ordinal);
-        Assert.DoesNotContain("docker exec", builtIn, StringComparison.Ordinal);
+        // No pairing command until asked for; how to read the first account's password is there from the start.
+        Assert.DoesNotContain("ship-broker enroll", builtIn, StringComparison.Ordinal);
+        Assert.Contains("/data/secrets/users/", builtIn, StringComparison.Ordinal);
         Assert.Contains("You chose the full domain controller", fullDc, StringComparison.Ordinal);
         Assert.DoesNotContain("Connect SHIP to the directory", existing, StringComparison.Ordinal);
         Assert.Contains("Your domain controller", existing, StringComparison.Ordinal);

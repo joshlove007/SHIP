@@ -9,7 +9,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// the wrong kind or place, something inside an OU, the DN <c>Admin:Group</c> uses, protection from accidental deletion) and
 /// one modify DN as the admin. Callers read the objects as the admin and decide about the admin's own account.
 /// </summary>
-public sealed class AdminMoves(AdminLifecycleActions actions)
+public sealed class AdminMoves(AdminLifecycleActions actions, AppAccountGuard appAccounts)
 {
     private const string Action = "move";
 
@@ -65,16 +65,14 @@ public sealed class AdminMoves(AdminLifecycleActions actions)
                 "it would change the DN Admin:Group uses"), false);
         }
 
-        if (AppAccounts.IsAppOu(dn))
+        if (appAccounts.IsRecorded(state.Id))
         {
-            return ((AdminErrorCodes.WrongKind, AppAccounts.AppOuFixedMessage, "the app accounts OU stays where it is"), false);
+            return ((AdminErrorCodes.WrongKind, AppAccounts.FixedMessage, "the app accounts OU and group stay where they are"), false);
         }
 
-        // Also catches an OU named SHIP Apps, with the admin inside, moved up to the domain root.
-        if (PutsAdminInAppOu(state, admin, $"{AdminDirectoryText.SplitRdns(dn)[0]},{destinationDn}"))
+        if (IsOrHoldsAdmin(state, admin) && await appAccounts.OuDnAsync(cancellationToken) is { } appOu && AdminLifecycleText.IsAtOrUnder(destinationDn, appOu))
         {
-            return ((AdminErrorCodes.SelfAction, "Accounts in the SHIP Apps OU can't sign in to SHIP, so you can't move yourself into it.",
-                "admin tried to move themselves into the app accounts OU"), false);
+            return ((AdminErrorCodes.SelfAction, AppAccounts.SelfMoveMessage, "admin tried to move themselves into the app accounts OU"), false);
         }
 
         if (AdminLifecycleText.IsAtOrUnder(destinationDn, dn))
@@ -117,31 +115,6 @@ public sealed class AdminMoves(AdminLifecycleActions actions)
         }
 
         return outcome;
-    }
-
-    /// <summary>
-    /// Whether giving <paramref name="state"/> the DN <paramref name="newDn"/> (a move or a rename) would leave the admin's own
-    /// account in the <c>SHIP Apps</c> OU, which is refused at sign-in: it is the admin, or an OU or container the admin is in.
-    /// </summary>
-    public static bool PutsAdminInAppOu(AdminObjectState state, AdminSession admin, string newDn)
-    {
-        ArgumentNullException.ThrowIfNull(state);
-        ArgumentNullException.ThrowIfNull(admin);
-        ArgumentNullException.ThrowIfNull(newDn);
-        if (!IsOrHoldsAdmin(state, admin))
-        {
-            return false;
-        }
-
-        if (AdminSelfChanges.IsSelf(admin, state.Details.Summary.Kind, state.Id, state.Details.Sid))
-        {
-            return AppAccounts.IsInAppOu(newDn);
-        }
-
-        // The admin keeps the part of its DN below the OU, on top of the OU's new DN.
-        var mine = AdminDirectoryText.SplitRdns(admin.Account.DistinguishedName);
-        var below = mine.Take(mine.Count - AdminDirectoryText.SplitRdns(state.Entry.DistinguishedName).Count);
-        return AppAccounts.IsInAppOu(string.Join(',', below.Append(newDn)));
     }
 
     /// <summary>The admin's own account, or an OU or container it's in.</summary>

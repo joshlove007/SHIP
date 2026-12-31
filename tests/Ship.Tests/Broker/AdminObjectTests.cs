@@ -51,7 +51,10 @@ public class AdminObjectTests
     [Fact]
     public async Task Only_the_app_accounts_can_be_added_to_the_app_readers_group_and_never_yourself()
     {
-        var (_, readers, app) = _directory.AddAppReaders();
+        var (ou, readers, app) = _directory.AddAppReaders();
+        _policy["AppAccounts:Ou"] = Id(ou);
+        _policy["AppAccounts:Group"] = Id(readers);
+        var lookAlike = _directory.AddGroup(970, "SHIP App Readers");
         var session = await SignInAsync();
 
         var self = await MembershipAsync(session, readers, FakeDirectory.JoshAsTarget.Summary.Id, add: true);
@@ -62,6 +65,8 @@ public class AdminObjectTests
         Assert.Equal((AdminErrorCodes.WrongKind, AppAccounts.OutsideJoinMessage), (person.ErrorCode, person.ErrorMessage));
         Assert.True(account.Success, account.ErrorMessage);
         Assert.Equal([_directory.Object(app).DistinguishedName], Values(_directory.Object(readers), "member"));
+        // A group of the same name elsewhere is an ordinary group.
+        Assert.True((await MembershipAsync(session, lookAlike, FakeDirectory.Ann.Summary.Id, add: true)).Success);
     }
 
     [Fact]

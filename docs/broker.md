@@ -182,11 +182,14 @@ Administrator is what password spraying goes after, because it never locks out. 
 
 The read-only bind accounts that **Connect an app** makes for LDAP apps are refused the same way, by every route: password
 sign-in, Microsoft sign-in, "Sign in with SHIP" (OpenID Connect), changing a password, authenticator codes and password
-recovery. An account counts when it is in the `SHIP Apps` OU at the top of the domain (or any OU below it), or the directory
-reports it as a member of the `SHIP App Readers` group in that OU. Both are checked, because an account may have been moved,
-or another one added to the group by hand. There is no setting for this. The account's password still works for what it is
-for: an app's LDAP bind, which SHIP isn't part of. SHIP doesn't set `userWorkstations` or `logonHours` on these accounts,
-because the directory can apply both to an LDAP bind too.
+recovery. An account counts when it is inside the OU, or a direct member of the group, that the broker recorded by
+objectGUID in the [`AppAccounts`](#appaccounts-the-app-accounts-ou-and-group) section of `policy.json`. Names don't
+matter: renaming them changes nothing, and another OU or group called `SHIP Apps` or `SHIP App Readers` has no effect.
+Both are checked, because an account may have been moved, or another one added to the group by hand. SHIP won't rename or
+move the recorded OU or group, only lets what is inside the OU join the group (never your own account), and won't move your
+own account into the OU. The account's password still works for what it is for: an app's LDAP bind, which SHIP isn't part
+of. SHIP doesn't set `userWorkstations` or `logonHours` on these accounts, because the directory can apply both to an LDAP
+bind too.
 
 A password sign-in for these accounts gets exactly the answer a wrong password gets ("That username and password didn't
 work"), so the public page can't be used to find out which accounts exist or may sign in. The broker records the real
@@ -420,6 +423,7 @@ Here is a complete example with every section. Copy the parts you need:
 
 ```json
 {
+  "AppAccounts": { "Ou": "3f0f6c2e-6a55-4a41-9f0e-3c1c6c6f2b11", "Group": "8b2a1d7c-0c0e-4a1a-9d55-6f3f2a9e4c20" },
   "Registration": {
     "Enabled": true,
     "CreateIn": "OU=Registered,DC=example,DC=com",
@@ -2987,6 +2991,27 @@ forwarding is turned off, aren't sent; the event log still has them.
 **Send test event** (in Settings) sends one message with the saved settings, on a connection of its own, with event ID
 8306 and `outcome="test"`, and shows the result. It changes nothing and doesn't use the queue; events 8304 and 8305 record
 that an admin sent one and whether it failed. It works before `Enabled` is turned on, so the server can be checked first.
+### AppAccounts: the app accounts OU and group
+
+The broker writes this section itself; there is no Settings page for it, and there is no need to edit it.
+
+```json
+"AppAccounts": { "Ou": "3f0f6c2e-6a55-4a41-9f0e-3c1c6c6f2b11", "Group": "8b2a1d7c-0c0e-4a1a-9d55-6f3f2a9e4c20" }
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Ou` | none | objectGUID of the `SHIP Apps` OU. Every account inside it is refused at sign-in (see [Accounts that can't sign in](#accounts-that-cant-sign-in)) |
+| `Group` | none | objectGUID of the `SHIP App Readers` group. Its direct members are refused too |
+
+**Connect an app** records both when it makes them, before it makes the first account (event 8060). When the broker starts
+and nothing is recorded, it takes an OU called `SHIP Apps` at the top of the domain and the `SHIP App Readers` group
+directly inside it, never one anywhere else (event 8061 if it couldn't). A recorded object that still exists is never
+replaced. A value here that isn't an objectGUID refuses **every** account, so that a typo can't let an app account in. A
+broker older than this section refuses everything while it is in the file, so remove it before going back to one. In direct
+LDAP mode there is no broker to record anything, so app accounts made earlier are **not** refused there: disable them, or
+their passwords can sign in to SHIP.
+
 ### DirectLdap: direct LDAP mode only
 
 Only in [direct LDAP mode](ldap.md), where the portal reaches the directory itself with a service account and its policy is
@@ -3564,6 +3589,8 @@ an object's history or activity doesn't name it as a target.
 | 8040 | Warning | A Dock status read couldn't read something for an account (its recovery and authenticator status); that part is left out of the answer |
 | 8050 | Information | (Portal) SHIP's mode changed (Home and homelab or Company AD, and for Home whether the directory is an existing one or the built-in one, and whether that one is a full domain controller): who changed it, from setup or Settings, and the choice before and after |
 | **8100s** | | **Importing settings from PWM** |
+| 8060 | Information | The broker recorded which OU and group hold the app accounts in `policy.json` |
+| 8061 | Warning | The app accounts OU and group couldn't be recorded at start |
 | 8101 | Information | An admin uploaded a PWM configuration in Settings (Import from PWM): how many SHIP settings it can set and how many PWM settings it can't import. Nothing is saved until the admin imports (event 8001) |
 | 8102 | Warning | A PWM import was refused, with the reason (not a PWM configuration, a DTD, sign-in too old) |
 | **8200s** | | **App tiles** (8200 to 8219; 8210 to 8219 are written by the portal to its own log, `docker logs ship`) |
