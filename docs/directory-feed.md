@@ -1,8 +1,9 @@
 # Directory feed (suite contract C24)
 
-**Status: being built** in the small steps under "Building it". Until the last of them ships every path below answers `404`,
-like the sign-in provider does while it's off. The Suite chat signed off on this contract, and it joins the integration contract
-(version 4) with its first endpoint.
+**Status: built** in SHIP's directory feed PRs (the broker's reads, the per-app switch and the client credentials grant, then the two
+endpoints, which pin the paths in the [integration contract](integration-contract.md), version 4). The Suite chat signed off on this
+contract. Still to come: `lockedUntil` in the people items (it needs the lockout duration work from Dock status), the Logbook event when an
+app gains or loses the scope (Logbook sending isn't built), and HomePort's side.
 
 A read-only copy of the directory's people and groups, for an app that keeps its own user and group tables (HomePort first),
 so it can show who's who and end sessions when someone is disabled or locked. It sits next to
