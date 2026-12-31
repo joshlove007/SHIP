@@ -11,6 +11,14 @@ minutes by default). If **Admin access** limits the console to your networks, it
 
 The menu on the left has four groups: **Directory**, **Investigate**, **Manage** and **More**.
 
+## Overview
+
+**Admin** opens on **Overview**: who is locked out, whose password is about to expire, who has no authenticator app, which
+accounts look unused, whether the broker is connected, and the latest changes. Each figure opens the list behind it. Every
+tile loads by itself, as you, so the event log records the reads. The stale and authenticator figures are kept for five
+minutes; choose **As of** to read them again. In Home mode there is also a **Kids** tile, and once HomePort is paired a
+**HomePort groups** tile.
+
 ## Find anything: Ctrl+K
 
 Press **Ctrl+K** (Cmd+K on a Mac), or the search button in the top bar, anywhere in SHIP. Type a name to jump to a user,
