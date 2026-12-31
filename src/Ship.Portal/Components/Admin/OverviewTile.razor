@@ -1,0 +1,104 @@
+@* One tile on the console's Overview. It reads by itself once the page is live, so a slow or failing one never holds up
+   the others. *@
+
+<MudPaper Outlined="true" Class="pa-4 ship-overview-tile" aria-busy="@(_value is null ? "true" : null)">
+    <h2 class="ship-overview-title">
+        <MudIcon Icon="@Icon" Size="Size.Small" aria-hidden="true" />
+        <a href="@Href">@Title</a>
+    </h2>
+    @if (_value is not { } value)
+    {
+        <MudSkeleton SkeletonType="SkeletonType.Text" Width="80px" Height="48px" />
+        <MudSkeleton SkeletonType="SkeletonType.Text" Width="90%" />
+        <span class="ship-sr-only">Loading @Title</span>
+    }
+    else if (value.Error is { } error)
+    {
+        <p class="ship-overview-error" role="alert">
+            <MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" Size="Size.Small" aria-hidden="true" /> @error
+        </p>
+        <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="() => LoadAsync(fresh: true)">
+            Try again<span class="ship-sr-only">: @Title</span>
+        </MudButton>
+    }
+    else
+    {
+        @if (value.Figure.Length > 0)
+        {
+            <a href="@Href" class="ship-overview-figure">@value.Figure<span class="ship-sr-only"> @Title</span></a>
+        }
+        <p class="ship-overview-note">@value.Note</p>
+        @if (value.Lines is { Count: > 0 } lines)
+        {
+            <ul class="ship-overview-lines">
+                @foreach (var line in lines)
+                {
+                    <li>
+                        @if (line.Href is { } href)
+                        {
+                            <a href="@href">@line.Text</a>
+                        }
+                        else
+                        {
+                            @line.Text
+                        }
+                    </li>
+                }
+            </ul>
+        }
+        @if (value.AsOf is { } asOf)
+        {
+            <MudButton Variant="Variant.Text" Color="Color.Default" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="() => LoadAsync(fresh: true)">
+                As of @ShipText.Time(asOf)<span class="ship-sr-only">, read @Title again</span>
+            </MudButton>
+        }
+    }
+</MudPaper>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Title { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public string Icon { get; set; } = default!;
+
+    /// <summary>The list behind the figure.</summary>
+    [Parameter, EditorRequired]
+    public string Href { get; set; } = default!;
+
+    /// <summary>Reads the tile; true asks again rather than using a remembered answer.</summary>
+    [Parameter, EditorRequired]
+    public Func<bool, Task<OverviewValue>> Load { get; set; } = default!;
+
+    private OverviewValue? _value;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Only on the live page: a read while the page is first sent would hold all of it back.
+        if (firstRender)
+        {
+            await LoadAsync(fresh: false);
+        }
+    }
+
+    private async Task LoadAsync(bool fresh)
+    {
+        _value = null;
+        StateHasChanged();
+        try
+        {
+            _value = await Load(fresh);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // One tile failing never takes the page down.
+            _value = OverviewValue.Failed("This couldn't be read.");
+            Logger.LogError(e, "The Overview tile {Tile} couldn't be read.", Title);
+        }
+
+        StateHasChanged();
+    }
+
+    [Inject]
+    private ILogger<OverviewTile> Logger { get; set; } = default!;
+}
