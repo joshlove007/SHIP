@@ -73,7 +73,9 @@ public sealed partial class SecurityNoticeSender(
         if (pushOn)
         {
             var (subject, what) = NotificationMail.Describe(notice, contact.Account.SamAccountName);
-            var advice = notice.Admin is null ? "If it wasn't you, change your password and contact your administrator." : "If you didn't expect this, contact your administrator.";
+            var advice = notice.Kind == SecurityEvent.AccountLocked
+                ? NotificationMail.LockedAdvice(current.Portal is { } portal ? new Uri(portal, "forgot").ToString() : null)
+                : notice.Admin is null ? "If it wasn't you, change your password and contact your administrator." : "If you didn't expect this, contact your administrator.";
             await push.SendAsync(contact.Account, new PushMessage(subject, what + " " + advice), notice.Kind.ToString(), cancellationToken);
         }
 

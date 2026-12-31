@@ -20,6 +20,13 @@ public sealed partial class SecurityNotices(
         Queue(kind, account.Sid, account.SamAccountName, request.ClientAddress, admin: null, browser);
     }
 
+    /// <summary>Tells the owner of an account the directory locked it.</summary>
+    public void Locked(LockedAccount account)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        Queue(SecurityEvent.AccountLocked, account.Sid, account.SamAccountName, clientAddress: null, admin: null, browser: null);
+    }
+
     /// <summary>Tells the owner of an account an admin changed (the admin's own address isn't passed on).</summary>
     public void ByAdmin(SecurityEvent kind, string sid, string samAccountName, DirectoryAccount admin)
     {

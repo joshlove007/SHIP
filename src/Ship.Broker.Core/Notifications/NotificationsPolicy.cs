@@ -84,12 +84,16 @@ public sealed class NotificationsPolicy : IValidatableObject
     [Display(Name = "Account unlocked by an admin or the helpdesk", GroupName = "Security notices", Order = 14)]
     public bool AccountUnlocked { get; set; } = true;
 
+    /// <summary>Tells people when the directory locked their account, however the wrong passwords were typed. Default: on.</summary>
+    [Display(Name = "Account locked out", Description = "After too many wrong passwords, from anywhere. The message says how to unlock it. At most one an hour for each account.", GroupName = "Security notices", Order = 9)]
+    public bool AccountLocked { get; set; } = true;
+
     /// <summary>
     /// Tells people when they signed in from a browser the portal hasn't seen them use before (it remembers browsers with a
-    /// cookie). Default: off.
+    /// cookie). Default: on.
     /// </summary>
     [Display(Name = "Sign-in from a new browser", Description = "The portal remembers the browsers each person signed in with, in a cookie. Clearing cookies makes a browser new again.", GroupName = "Security notices", Order = 15)]
-    public bool NewSignIn { get; set; }
+    public bool NewSignIn { get; set; } = true;
 
     /// <summary>
     /// Tells people when the helpdesk reset their password, or they set one with a set-password link the helpdesk sent, naming
@@ -188,6 +192,7 @@ public sealed class NotificationsPolicy : IValidatableObject
         SecurityEvent.SecurityQuestionsSaved or SecurityEvent.SecurityQuestionsCleared => SecurityQuestionsChanged,
         SecurityEvent.AccountUnlocked => AccountUnlocked,
         SecurityEvent.NewSignIn => NewSignIn,
+        SecurityEvent.AccountLocked => AccountLocked,
         SecurityEvent.PasswordReset or SecurityEvent.PasswordSetWithLink => PasswordReset,
         _ => false,
     };

@@ -604,6 +604,32 @@ public class DirectLdapTests
     [Theory]
     [InlineData(DirectoryFlavor.ActiveDirectory)]
     [InlineData(DirectoryFlavor.OpenLdap)]
+    public async Task Lockout_notices_find_only_lockouts_since_the_time_asked_for(DirectoryFlavor flavor)
+    {
+        var server = LdapBroker.Sample(flavor);
+        var now = TestBroker.Clock().GetUtcNow();
+        string At(DateTimeOffset time) => server.IsAd
+            ? time.UtcDateTime.ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : time.UtcDateTime.ToString("yyyyMMddHHmmss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        var attribute = server.IsAd ? "lockoutTime" : "pwdAccountLockedTime";
+        server[LdapBroker.Jane(server)].Set(attribute, At(now.AddMinutes(-1)));
+        // Long ago: an old lockout (AD), or OpenLDAP's permanent lock, which is how SHIP disables an account.
+        server[LdapBroker.Ann(server)].Set(attribute, server.IsAd ? At(now.AddDays(-2)) : "000001010000Z");
+        if (server.IsAd)
+        {
+            server[LdapBroker.Jordan(server)].Set(attribute, "0");
+        }
+
+        var locked = await LdapBroker.Create(server).Directory.FindLockedOutAsync(now.AddMinutes(-10), 100, TestContext.Current.CancellationToken);
+
+        var found = Assert.Single(locked);
+        Assert.Equal("jane.doe", found.SamAccountName);
+        Assert.Equal(now.AddMinutes(-1).ToUnixTimeSeconds(), found.LockedAt.ToUnixTimeSeconds());
+    }
+
+    [Theory]
+    [InlineData(DirectoryFlavor.ActiveDirectory)]
+    [InlineData(DirectoryFlavor.OpenLdap)]
     public async Task Password_expiry_reminders_find_passwords_expiring_in_the_OUs_with_their_addresses(DirectoryFlavor flavor)
     {
         var server = LdapBroker.Sample(flavor);

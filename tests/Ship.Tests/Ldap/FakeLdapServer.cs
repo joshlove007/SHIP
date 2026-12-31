@@ -442,6 +442,8 @@ internal sealed class FakeLdapServer : ILdapConnector
         OrFilter or => or.Children.Any(child => Matches(entry, child)),
         NotFilter not => !Matches(entry, not.Child),
         PresentFilter present => Computed(entry, present.Attribute).Count > 0,
+        CompareFilter { Operator: FilterOperator.GreaterOrEqual } atLeast =>
+            Computed(entry, atLeast.Attribute).Any(value => AtLeast(Encoding.UTF8.GetString(value), Encoding.UTF8.GetString(atLeast.Value))),
         CompareFilter compare => Computed(entry, compare.Attribute).Any(value => Equal(compare.Attribute, value, compare.Value)),
         SubstringFilter substring => Computed(entry, substring.Attribute).Any(value => MatchesSubstring(Encoding.UTF8.GetString(value), substring)),
         ExtensibleFilter { MatchingRule: OpenLdapFilter.BitAndRule } bits when IsAd =>
@@ -453,6 +455,12 @@ internal sealed class FakeLdapServer : ILdapConnector
                 : GroupsOf(chain.Text).Any(group => LdapDn.AreEqual(group.Dn, entry.Dn)),
         _ => throw new LdapResultException(LdapResultCodes.ProtocolError, $"The fake server doesn't understand {filter}."),
     };
+
+    // Numbers (lockoutTime) by value; times in LDAP's generalized form sort as text.
+    private static bool AtLeast(string stored, string asserted) =>
+        long.TryParse(stored, CultureInfo.InvariantCulture, out var left) && long.TryParse(asserted, CultureInfo.InvariantCulture, out var right)
+            ? left >= right
+            : string.CompareOrdinal(stored, asserted) >= 0;
 
     private static bool Equal(string attribute, byte[] stored, byte[] asserted)
     {
