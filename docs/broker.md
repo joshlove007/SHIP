@@ -2825,8 +2825,10 @@ has `AllowConsole` (within `Ship__Hosting__FrameScope`) and the person is an adm
 the helpdesk (accounts in its scope it may act on, never protected ones). Those are read as the person (S4U) in one LDAP
 search, an OR of `objectGUID` matches. Whether each is protected (adminCount, or a protected group), ready for recovery
 (it has everything its recovery profile needs, as Forgotten passwords' **Check a user** decides) and has an authenticator
-app is read with the broker's rights, as the admin and helpdesk pages do. `lockedUntil` isn't given yet: a fine-grained
-password policy can set its own lockout duration, and whether one applies can't be told reliably with the person's rights. Anything else is left out without an error, and what couldn't be read is left out of that
+app is read with the broker's rights, as the admin and helpdesk pages do. `lockedUntil` (when a lockout began plus how long it lasts) uses the fine-grained
+password policy that applies (msDS-ResultantPSO, read with the broker's rights) or else the domain's lockout duration. It's left out when the
+duration can't be read, when a policy applies but can't be read (never the domain's duration instead), when a lockout lasts until an admin
+unlocks it, and in direct LDAP mode with OpenLDAP. Anything else is left out without an error, and what couldn't be read is left out of that
 account's answer (event 8040).
 ### EntraSignIn: sign in with Microsoft
 
