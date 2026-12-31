@@ -18,7 +18,7 @@
 
 <MudTable T="AdminObjectSummary" Items="@(_list?.Items ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_loading && _list is { Items.Count: > 0 })"
           Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" Class="ship-card-table" RowsPerPage="PageSize" LoadingProgressColor="Color.Primary"
-          MultiSelection="true" SelectOnRowClick="false" @bind-SelectedItems="_selection.Selected"
+          MultiSelection="@CanMove" SelectOnRowClick="false" @bind-SelectedItems="_selection.Selected"
           ToolBarContent="@(_selection.Selected.Count > 0 && _selection.CanAct ? SelectionBar : null)">
     <HeaderContent>
         <MudTh>Name</MudTh>
@@ -69,6 +69,9 @@
 
 @code {
     private const int PageSize = 50;
+
+    // Selecting is only for moving, which a limited connection (the Linux broker) refuses.
+    private bool CanMove => Capabilities?.DirectoryObjects != false;
 
     private bool Descriptions => _list?.Items.Any(item => !string.IsNullOrWhiteSpace(item.Description)) == true;
 

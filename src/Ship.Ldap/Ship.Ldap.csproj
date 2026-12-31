@@ -17,6 +17,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Ship.Tests" />
     <InternalsVisibleTo Include="Ship.Portal" />
+    <InternalsVisibleTo Include="Ship.Broker.Linux" />
   </ItemGroup>
 
 </Project>

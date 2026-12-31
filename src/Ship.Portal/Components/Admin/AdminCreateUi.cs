@@ -8,6 +8,10 @@ internal static class AdminCreateUi
     public static IReadOnlyList<AdminNewObjectKind> Kinds { get; } =
         [AdminNewObjectKind.User, AdminNewObjectKind.Group, AdminNewObjectKind.OrganizationalUnit, AdminNewObjectKind.Contact, AdminNewObjectKind.Computer];
 
+    /// <summary><paramref name="kinds"/> without what the connection can't create: no computer accounts on a limited one.</summary>
+    public static IEnumerable<AdminNewObjectKind> Offered(IEnumerable<AdminNewObjectKind> kinds, AdminCapabilities? capabilities) =>
+        capabilities?.ObjectsLimited == true ? kinds.Where(kind => kind != AdminNewObjectKind.Computer) : kinds;
+
     /// <summary>The wizard's address: <c>/admin/new/user</c>, with the container to create it in when there is one.</summary>
     public static string Href(AdminNewObjectKind kind, Guid? container = null) =>
         $"/admin/new/{Slug(kind)}{(container is { } id ? $"?in={id:D}" : string.Empty)}";
