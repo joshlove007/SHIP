@@ -75,7 +75,7 @@ public sealed partial class AdminActions(
                     "protected account (adminCount=1) and the policy doesn't allow it");
             }
 
-            if ((alwaysNeedsRecentSignIn || current.Summary.IsProtected) && !gate.HasRecentSignIn(admin))
+            if ((current.Summary.IsProtected ? !gate.HasStrictRecentSignIn(admin) : alwaysNeedsRecentSignIn && !gate.HasRecentSignIn(admin)))
             {
                 return Refuse(AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.",
                     admin.Ticket.SignedInAt is { } signedIn

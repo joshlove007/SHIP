@@ -22,7 +22,12 @@ public sealed class SettingsGetOperation(AdminGate gate, SettingsService setting
             return refusal!;
         }
 
-        return settings.Describe(input.Section, gate.RecentSignInUntil(admin.Ticket)) is { } overview
+        // The Directory admin settings (who is an admin, and this very switch) always need a fresh sign-in, so that section's editors
+        // unlock by the strict time; the others by the one the policy asks for.
+        var until = string.Equals(input.Section, AdminPolicy.SectionName, StringComparison.OrdinalIgnoreCase)
+            ? gate.StrictRecentSignInUntil(admin.Ticket)
+            : gate.RecentSignInUntil(admin.Ticket);
+        return settings.Describe(input.Section, until) is { } overview
             ? BrokerResponse.Ok(request.Id, overview)
             : BrokerResponse.Fail(request.Id, SettingsErrorCodes.UnknownSection, "This broker doesn't have that settings section. Reload the page.");
     }

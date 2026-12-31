@@ -132,17 +132,48 @@ public sealed partial class AdminGate(
         return null;
     }
 
-    /// <summary>Until when the session counts as a recent sign-in; null when it never does (an Entra sign-in without auth_time).</summary>
-    public DateTimeOffset? RecentSignInUntil(SessionTicket ticket)
+    // Every "recent sign-in" rule goes through here, so Admin:RequireFreshSignIn is the one switch. Off, a session that
+    // passed the gate (valid ticket, the right role) is proof enough. The few actions that always ask use the Strict ones.
+
+    /// <summary>Until when the session counts as a recent sign-in; the end of the session when fresh sign-ins aren't asked for; null when it never does (an Entra sign-in without auth_time).</summary>
+    public DateTimeOffset? RecentSignInUntil(SessionTicket ticket) => RecentSignInUntil(ticket, Policy.ProtectedActionMaxSignInAge);
+
+    /// <summary>The same, for an action with its own limit.</summary>
+    public DateTimeOffset? RecentSignInUntil(SessionTicket ticket, TimeSpan maxAge)
     {
         ArgumentNullException.ThrowIfNull(ticket);
-        return ticket.RecentSignInUntil(Policy.ProtectedActionMaxSignInAge);
+        return Policy.RequireFreshSignIn ? ticket.RecentSignInUntil(maxAge) : ticket.ExpiresAt;
+    }
+
+    /// <summary>Whether the session counts as a recent sign-in for an action with its own limit (always, when fresh sign-ins aren't asked for).</summary>
+    public bool IsRecentSignIn(SessionTicket ticket, TimeSpan maxAge)
+    {
+        ArgumentNullException.ThrowIfNull(ticket);
+        return !Policy.RequireFreshSignIn || ticket.IsRecentSignIn(maxAge, timeProvider.GetUtcNow());
     }
 
     public bool HasRecentSignIn(AdminSession admin)
     {
         ArgumentNullException.ThrowIfNull(admin);
+        return IsRecentSignIn(admin.Ticket, Policy.ProtectedActionMaxSignInAge);
+    }
+
+    /// <summary>
+    /// The same check, whatever <see cref="AdminPolicy.RequireFreshSignIn"/> says, for the tier-0 actions that always ask: changes
+    /// to protected accounts and groups (adminCount=1) and to the admin's own account, changes to the Directory admin settings,
+    /// showing LAPS passwords and BitLocker keys (AdminSecretGate), OIDC client secrets and signing keys, and claiming the admin group at setup.
+    /// </summary>
+    public bool HasStrictRecentSignIn(AdminSession admin)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
         return admin.Ticket.IsRecentSignIn(Policy.ProtectedActionMaxSignInAge, timeProvider.GetUtcNow());
+    }
+
+    /// <summary>Until when the session counts as a recent sign-in for the tier-0 actions (see <see cref="HasStrictRecentSignIn"/>).</summary>
+    public DateTimeOffset? StrictRecentSignInUntil(SessionTicket ticket)
+    {
+        ArgumentNullException.ThrowIfNull(ticket);
+        return ticket.RecentSignInUntil(Policy.ProtectedActionMaxSignInAge);
     }
 
     [LoggerMessage(EventId = 7003, Level = LogLevel.Warning, Message = "Directory admin console refused {Account} ({Operation}): {Reason}.")]

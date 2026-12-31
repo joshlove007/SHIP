@@ -269,6 +269,21 @@ public class AdminCreateTests
     }
 
     [Fact]
+    public async Task With_fresh_sign_ins_off_users_are_created_from_an_old_session_but_protected_groups_still_ask()
+    {
+        _policy["Admin:RequireFreshSignIn"] = "false";
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromHours(3));
+
+        var created = await SendAsync(AdminCreateOperations.Create, User(session));
+        var join = await SendAsync(AdminCreateOperations.Create, new AdminCreateRequest(session, AdminNewObjectKind.Contact, Id(FakeDirectory.StaffOuId), "Someone",
+            Contact: new AdminNewContact(null, null, null, null, null), MemberOf: [Id(FakeDirectory.DomainAdminsGroupId)]));
+
+        Assert.True(created.Success, created.ErrorMessage);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, join.ErrorCode);
+    }
+
+    [Fact]
     public async Task Objects_only_go_in_OUs_and_ordinary_containers()
     {
         var session = await SignInAsync();

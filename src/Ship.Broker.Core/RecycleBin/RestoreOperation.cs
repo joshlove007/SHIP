@@ -126,7 +126,7 @@ public sealed class RestoreOperation(RecycleBinActions actions, RestorePlans pla
             (parent, deletedParents) = (plan.Parent!, plan.DeletedParents);
         }
 
-        if (plan.NeedsRecentSignIn && !actions.Gate.HasRecentSignIn(admin))
+        if (plan.NeedsRecentSignIn && !actions.Gate.HasStrictRecentSignIn(admin))
         {
             var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
             return actions.Refuse(request, admin, Action, target.Label, code, message, reason);

@@ -884,6 +884,19 @@ public partial class HelpdeskTests
     }
 
     [Fact]
+    public async Task With_fresh_sign_ins_off_an_old_helpdesk_session_can_reset_passwords()
+    {
+        _policy["Helpdesk:VerificationLifetime"] = "01:00:00";
+        _policy["Admin:RequireFreshSignIn"] = "false";
+        var kim = await SignInAsync();
+        await VerifyByCodeAsync(kim, FakeDirectory.LockedBob);
+
+        _time.Advance(TimeSpan.FromMinutes(40));
+
+        Assert.True((await ResetAsync(kim, FakeDirectory.LockedBob, HelpdeskResetMode.Generated)).Success);
+    }
+
+    [Fact]
     public async Task One_helpdesk_users_code_and_wrong_tries_never_touch_anothers()
     {
         var kim = await SignInAsync();

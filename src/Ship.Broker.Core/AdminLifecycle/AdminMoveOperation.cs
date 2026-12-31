@@ -75,7 +75,7 @@ public sealed class AdminMoveOperation(AdminLifecycleActions actions, AdminMoves
             inside[state.Id] = await moves.InsideAsync(admin, state, cancellationToken);
         }
 
-        if (found.Any(state => state.Details.Summary.IsProtected || inside[state.Id].NeedsRecentSignIn) && !actions.Gate.HasRecentSignIn(admin))
+        if (found.Any(state => state.Details.Summary.IsProtected || inside[state.Id].NeedsRecentSignIn) && !actions.Gate.HasStrictRecentSignIn(admin))
         {
             var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
             return actions.Refuse(request, admin, Action, where, code, message, reason + " (protected objects among them or inside them)");

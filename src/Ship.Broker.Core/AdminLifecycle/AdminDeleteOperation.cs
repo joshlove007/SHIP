@@ -64,7 +64,7 @@ public sealed class AdminDeleteOperation(AdminLifecycleActions actions, AdminDel
                 $"confirmed {input.ConfirmChildCount?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "no"} objects inside, but there are {children}");
         }
 
-        if (preview.NeedsRecentSignIn && !actions.Gate.HasRecentSignIn(admin))
+        if (preview.NeedsRecentSignIn && !actions.Gate.HasStrictRecentSignIn(admin))
         {
             var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
             return actions.Refuse(request, admin, Action, state, code, message, reason);

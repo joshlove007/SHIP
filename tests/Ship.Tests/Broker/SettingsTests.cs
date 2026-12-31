@@ -185,6 +185,52 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task Turning_fresh_sign_ins_off_needs_a_fresh_sign_in_and_is_recorded()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var off = new Dictionary<string, object?> { ["Group"] = "SHIP Admins", ["RequireFreshSignIn"] = false };
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        var stale = await UpdateAsync(session, "Admin", off);
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
+        Assert.DoesNotContain("RequireFreshSignIn", _file.Read(), StringComparison.Ordinal);
+
+        var fresh = await Broker.SignInAsync(_time);
+        var saved = await UpdateAsync(fresh, "Admin", off);
+
+        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.False(File(_file)["Admin"]!["RequireFreshSignIn"]!.GetValue<bool>());
+        var audit = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 8001);
+        Assert.Contains("RequireFreshSignIn = false", audit.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task With_fresh_sign_ins_off_settings_need_no_new_sign_in_except_the_admin_section_and_turning_it_on_needs_none()
+    {
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins", "RequireFreshSignIn": false } }""");
+        var session = await Broker.SignInAsync(_time);
+        _time.Advance(TimeSpan.FromHours(2));
+
+        var other = await UpdateAsync(session, "Recovery", new Dictionary<string, object?> { ["Enabled"] = true });
+        var overview = await GetAsync(session);
+        var admin = await GetAsync(session, "Admin");
+        var networks = await UpdateAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = "SHIP Admins", ["RequireFreshSignIn"] = false, ["AllowedNetworks"] = new List<string> { "0.0.0.0/0" } });
+        var group = await UpdateAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = "Other Admins", ["RequireFreshSignIn"] = false });
+        var reset = await SendAsync(SettingsOperations.Reset, new SettingsResetRequest(session, "Admin", (await SectionAsync(session, "Admin")).Version));
+        var on = await UpdateAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = "SHIP Admins", ["RequireFreshSignIn"] = true });
+
+        Assert.True(other.Success, other.ErrorMessage);
+        Assert.True(overview.RecentSignInUntil > _time.GetUtcNow());
+        Assert.True(admin.RecentSignInUntil < _time.GetUtcNow());
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, networks.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, group.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, reset.ErrorCode);
+        Assert.True(on.Success, on.ErrorMessage);
+        Assert.True(File(_file)["Admin"]!["RequireFreshSignIn"]!.GetValue<bool>());
+    }
+
+    [Fact]
     public async Task Values_that_break_the_rules_come_back_per_setting_and_nothing_is_saved()
     {
         var session = await Broker.SignInAsync(_time);

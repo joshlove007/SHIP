@@ -532,6 +532,7 @@ Here is a complete example with every section. Copy the parts you need:
   "Admin": {
     "Group": "SHIP Admins",
     "AllowedNetworks": [],
+    "RequireFreshSignIn": true,
     "ProtectedActionMaxSignInAge": "00:15:00",
     "AllowProtectedAccounts": true,
     "AllowSelfChanges": false,
@@ -1509,6 +1510,7 @@ has a named member.
 |---|---|---|
 | `Group` | none (console off) | sAMAccountName or distinguished name of the group. Nested membership counts |
 | `AllowedNetworks` | `[]` (anywhere) | Address ranges (CIDR such as `192.168.1.0/24` or `fd00::/8`, starting at the range's first address; a single address counts too) the directory admin console, the helpdesk and Settings may be used from. Needs the portal's `Ship__Hosting__TrustedProxyNetworks` set to your reverse proxy's exact address. See "Only from your network" below |
+| `RequireFreshSignIn` | `true` | "Ask for a fresh sign-in before admin changes" (a switch in Settings, Directory admin). On, every action that needs a recent sign-in (the `...MaxSignInAge` settings here and in `Helpdesk`, `Family`) sends older sessions through sign-in first, as before. Off, a valid session with the right role is enough: no re-sign-in for admin, helpdesk, family, delegation, creating or copying users, importing, bulk changes or Settings. The second factor at sign-in is not affected, and neither are the self-service pages (a person's own authenticator app, security questions and push channels). These always ask, whatever it says: changes to protected accounts, groups and OUs holding them (`adminCount=1`) and to the admin's own account; changes to the Directory admin settings (the admin group, allowed networks and this switch); showing LAPS passwords and BitLocker recovery keys; OIDC client secrets and signing keys; and claiming the admin group at setup. Turning it off needs a sign-in at most `ProtectedActionMaxSignInAge` old; turning it on does not. Every change is recorded as a settings change (event 8001, `RequireFreshSignIn = false`) |
 | `ProtectedActionMaxSignInAge` | `00:15:00` | Password resets, and any change to a protected account (`adminCount=1`), need a sign-in at most this old. Older sessions are sent back through sign-in first |
 | `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts and groups (such as Domain Admins and its members) from the console |
 | `AllowSelfChanges` | `false` | Lets an admin change their own account in a user's Account, Organization and All attributes tabs, even though it's protected and `AllowProtectedAccounts` is `false` (other protected accounts still follow `AllowProtectedAccounts`). Every such change needs a sign-in at most `ProtectedActionMaxSignInAge` old and is recorded (event 7602). The lockout guards below apply either way |

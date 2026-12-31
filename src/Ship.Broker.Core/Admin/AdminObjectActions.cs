@@ -82,7 +82,7 @@ public sealed partial class AdminObjectActions(AdminGate gate, AdminObjects obje
                 "protected object (adminCount=1) and the policy doesn't allow it");
         }
 
-        return (needsRecentSignIn || isProtected || self) && !gate.HasRecentSignIn(admin)
+        return (isProtected || self ? !gate.HasStrictRecentSignIn(admin) : needsRecentSignIn && !gate.HasRecentSignIn(admin))
             ? Refuse(request, admin, action, state, AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.",
                 admin.Ticket.SignedInAt is { } signedIn
                     ? $"signed in {signedIn:u}, longer ago than the policy allows for this action"

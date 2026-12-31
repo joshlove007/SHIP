@@ -238,6 +238,23 @@ public class AdminTests
     }
 
     [Fact]
+    public async Task With_fresh_sign_ins_off_an_old_session_is_enough_except_for_protected_accounts()
+    {
+        _policy["Admin:RequireFreshSignIn"] = "false";
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromHours(2));
+
+        var capabilities = (await SendAsync(AdminOperations.Capabilities, session)).PayloadAs<AdminCapabilities>()!;
+        var reset = await ResetAsync(session, FakeDirectory.LockedBob);
+        var protectedChange = await SetEnabledAsync(session, FakeDirectory.ProtectedDana, false);
+
+        Assert.True(capabilities.RecentSignInUntil > _time.GetUtcNow());
+        Assert.True(reset.Success, reset.ErrorMessage);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, protectedChange.ErrorCode);
+        Assert.True((await SetEnabledAsync(await SignInAsync(), FakeDirectory.ProtectedDana, false)).Success);
+    }
+
+    [Fact]
     public async Task Must_change_at_next_sign_in_is_refused_for_a_password_that_never_expires_and_nothing_changes()
     {
         _directory.UpdateAdminUser(FakeDirectory.LockedBob.Summary.Id, user => user with { PasswordNeverExpires = true });
