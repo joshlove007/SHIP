@@ -1,4 +1,5 @@
 @inherits AdminPageBase
+@using System.Text.Json.Nodes
 @using Ship.Core.Directory
 @inject IJSRuntime Browser
 
@@ -176,7 +177,7 @@ else
         }
     </form>
 
-    <UnsavedChangesGuard Dirty="@(Changes.Count > 0)" Saving="_busy" OnDiscard="DiscardAsync" />
+    <UnsavedChangesGuard Dirty="@(Changes.Count > 0)" Saving="_busy" OnDiscard="DiscardAsync" KeepDraft="KeepDraftAsync" />
 }
 
 @code {
@@ -255,7 +256,48 @@ else
                 await ResetDraftAsync();
                 StateHasChanged();
             }
+
+            await RestoreKeptAsync();
         }
+    }
+
+    /// <summary>Keeps only what the admin changed, so restoring it doesn't undo anyone else's changes made meanwhile.</summary>
+    private async Task KeepDraftAsync()
+    {
+        if (Tab is not { } tab || _draft is not { } draft)
+        {
+            return;
+        }
+
+        var was = JsonSerializer.SerializeToNode(AccountDraft.From(tab, draft.ReadExpiresAfter))!.AsObject();
+        var changed = new JsonObject();
+        foreach (var (name, value) in JsonSerializer.SerializeToNode(draft)!.AsObject())
+        {
+            if (!JsonNode.DeepEquals(value, was[name]))
+            {
+                changed[name] = value?.DeepClone();
+            }
+        }
+
+        SavedDrafts.Save(await GetUserAsync(), DraftPage, changed);
+    }
+
+    /// <summary>What was typed before signing in again, over the tab as it is now.</summary>
+    private async Task RestoreKeptAsync()
+    {
+        if (_draft is null || SavedDrafts.Take<JsonObject>(await GetUserAsync(), DraftPage) is not { } changed || _draft is not { } draft)
+        {
+            return;
+        }
+
+        var restored = JsonSerializer.SerializeToNode(draft)!.AsObject();
+        foreach (var (name, value) in changed)
+        {
+            restored[name] = value?.DeepClone();
+        }
+
+        _draft = restored.Deserialize<AccountDraft>();
+        StateHasChanged();
     }
 
     private async Task LoadAsync()
@@ -279,6 +321,10 @@ else
         {
             Tab = tab;
             await ResetDraftAsync();
+            if (_interactive)
+            {
+                await RestoreKeptAsync();
+            }
         }
         else if (!TryHandleSessionError(user, result.ErrorCode))
         {

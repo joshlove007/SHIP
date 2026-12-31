@@ -2,12 +2,14 @@
 @inject NavigationManager Navigation
 @inject IDialogService Dialogs
 @inject ISnackbar Snackbar
+@inject IJSRuntime JS
 
 @* Keeps typed work from being lost: asks "Discard your changes?" before a form with unsaved changes is left, by a link,
    another section or tab, Back, or closing the page (the browser's own prompt for that one). Put it next to every form
-   with a save bar. *@
+   with a save bar. A redirect to sign in again is the exception: a form that can keep what was typed (KeepDraft) keeps it
+   and isn't asked about, and one that can't has said so before redirecting. *@
 
-<NavigationLock ConfirmExternalNavigation="Dirty" OnBeforeInternalNavigation="ConfirmLeavingAsync" />
+<NavigationLock ConfirmExternalNavigation="@(Dirty && !_leaving)" OnBeforeInternalNavigation="ConfirmLeavingAsync" />
 
 @code {
     // Every guard on the page hears the same navigation, so two forms with changes share one question.
@@ -25,6 +27,15 @@
     [Parameter]
     public EventCallback OnDiscard { get; set; }
 
+    /// <summary>Keeps what was typed for after a new sign-in; the form restores it when it loads again.</summary>
+    [Parameter]
+    public EventCallback KeepDraft { get; set; }
+
+    // Nothing is left to lose, so the browser's own "Leave site?" mustn't ask either.
+    private bool _leaving;
+
+    protected override void OnParametersSet() => _leaving = false;
+
     private async Task ConfirmLeavingAsync(LocationChangingContext context)
     {
         // An ended session goes to sign-in whatever is on screen: nothing here could be saved any more. A link that
@@ -34,14 +45,20 @@
             return;
         }
 
-        if (Saving)
+        // A clicked "Sign in again" link said nothing about the changes, so it still asks where they can't be kept.
+        if (SignsInAgain(context.TargetLocation) && (KeepDraft.HasDelegate || !context.IsNavigationIntercepted))
         {
-            // A save that finds the sign-in too old sends the admin to sign in again, and must get there.
-            if (Navigation.ToAbsoluteUri(context.TargetLocation).AbsolutePath.EndsWith(ShipAuthentication.SignInPath, StringComparison.OrdinalIgnoreCase))
+            if (Dirty)
             {
-                return;
+                await KeepDraft.InvokeAsync();
             }
 
+            await StepAsideAsync();
+            return;
+        }
+
+        if (Saving)
+        {
             // Its answer would otherwise land on the next page.
             context.PreventNavigation();
             Snackbar.Add("Wait until the change is saved, then try again.", Severity.Info);
@@ -57,7 +74,30 @@
         else
         {
             await OnDiscard.InvokeAsync();
+            await StepAsideAsync();
         }
+    }
+
+    // The lock only drops the browser's prompt once the page has heard of the render, so wait for one round trip.
+    private async Task StepAsideAsync()
+    {
+        _leaving = true;
+        StateHasChanged();
+        try
+        {
+            await JS.InvokeVoidAsync("ship.settle");
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException)
+        {
+            // Leaving goes ahead either way.
+        }
+    }
+
+    private bool SignsInAgain(string target)
+    {
+        var to = Navigation.ToAbsoluteUri(target);
+        return to.AbsolutePath.EndsWith(ShipAuthentication.SignInPath, StringComparison.OrdinalIgnoreCase) &&
+               to.Query.Contains($"error={AdminErrorCodes.ReauthenticationRequired}", StringComparison.Ordinal);
     }
 
     private bool EndsSession(string target) =>

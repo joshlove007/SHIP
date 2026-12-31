@@ -50,15 +50,25 @@ public class UnsavedChangesGuardTests
         Assert.Equal(0, page.Questions);
     }
 
-    [Fact]
-    public async Task A_save_that_needs_a_fresh_sign_in_still_gets_there()
+    private const string SignInAgain = "/signin?error=" + AdminErrorCodes.ReauthenticationRequired + "&returnUrl=%2Fsettings";
+
+    // The redirect SHIP makes after "Confirm it's you" never asks; a clicked link asks only where nothing can be kept.
+    [Theory]
+    [InlineData(false, false, false, true, 0, 0)]
+    [InlineData(false, true, false, true, 0, 0)]
+    [InlineData(true, false, false, true, 0, 1)]
+    [InlineData(true, false, true, true, 0, 1)]
+    [InlineData(false, false, true, false, 1, 0)]
+    [InlineData(true, true, false, true, 0, 1)]
+    public async Task Signing_in_again_keeps_the_draft_where_it_can(bool keeps, bool saving, bool clicked, bool leaves, int questions, int kept)
     {
-        await using var page = await Page.RenderAsync(false, new Form(Dirty: true, Saving: true));
+        await using var page = await Page.RenderAsync(false, new Form(Dirty: true, saving, keeps));
 
-        await page.GoAsync("/signin?error=reauth&returnUrl=%2Fsettings");
+        await page.GoAsync(SignInAgain, clicked);
 
-        Assert.EndsWith("/signin?error=reauth&returnUrl=%2Fsettings", page.Navigation.Uri, StringComparison.Ordinal);
-        Assert.Equal(0, page.Questions);
+        Assert.Equal(leaves ? "http://localhost" + SignInAgain : Here, page.Navigation.Uri);
+        Assert.Equal(questions, page.Questions);
+        Assert.Equal(kept, page.Kept);
     }
 
     [Theory]
@@ -74,7 +84,7 @@ public class UnsavedChangesGuardTests
         Assert.Equal(discarded, page.Discarded);
     }
 
-    private sealed record Form(bool Dirty, bool Saving = false);
+    private sealed record Form(bool Dirty, bool Saving = false, bool Keeps = false);
 
     private sealed class Page : IAsyncDisposable
     {
@@ -88,6 +98,8 @@ public class UnsavedChangesGuardTests
         public int Questions { get; private set; }
 
         public int Discarded { get; private set; }
+
+        public int Kept { get; private set; }
 
         public static async Task<Page> RenderAsync(bool? answer, params Form[] forms)
         {
@@ -115,13 +127,22 @@ public class UnsavedChangesGuardTests
                     builder.AddComponentParameter(1, nameof(UnsavedChangesGuard.Dirty), form.Dirty);
                     builder.AddComponentParameter(2, nameof(UnsavedChangesGuard.Saving), form.Saving);
                     builder.AddComponentParameter(3, nameof(UnsavedChangesGuard.OnDiscard), EventCallback.Factory.Create(page, () => { page.Discarded++; }));
+                    if (form.Keeps)
+                    {
+                        builder.AddComponentParameter(4, nameof(UnsavedChangesGuard.KeepDraft), EventCallback.Factory.Create(page, () => { page.Kept++; }));
+                    }
+
                     builder.CloseComponent();
                 }
             }));
             return page;
         }
 
-        public Task GoAsync(string target) => _renderer.Dispatcher.InvokeAsync(() => Navigation.NavigateTo(target));
+        public Task GoAsync(string target, bool clicked = false) => _renderer.Dispatcher.InvokeAsync(() =>
+        {
+            Navigation.Clicked = clicked;
+            Navigation.NavigateTo(target);
+        });
 
         public async ValueTask DisposeAsync()
         {
@@ -134,6 +155,8 @@ public class UnsavedChangesGuardTests
     {
         public TestNavigation() => Initialize("http://localhost/", Here);
 
+        public bool Clicked { get; set; }
+
         protected override void SetNavigationLockState(bool value)
         {
         }
@@ -142,7 +165,7 @@ public class UnsavedChangesGuardTests
 
         private async Task LeaveAsync(string target)
         {
-            if (await NotifyLocationChangingAsync(target, null, isNavigationIntercepted: false))
+            if (await NotifyLocationChangingAsync(target, null, isNavigationIntercepted: Clicked))
             {
                 Uri = target;
             }

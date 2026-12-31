@@ -1017,8 +1017,6 @@
         {
             _state.Secrets.Clear();
             _original = _draft;
-            // The guard must hear there's nothing left to ask about before the page is left.
-            StateHasChanged();
             Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
         }
     }

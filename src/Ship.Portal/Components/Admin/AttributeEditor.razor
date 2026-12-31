@@ -148,7 +148,7 @@ else
         </Virtualize>
     </div>
 
-    <UnsavedChangesGuard Dirty="_drafts.Count > 0" Saving="_busy" OnDiscard="Discard" />
+    <UnsavedChangesGuard Dirty="_drafts.Count > 0" Saving="_busy" OnDiscard="Discard" KeepDraft="KeepDraftAsync" />
 }
 
 @code {
@@ -179,8 +179,31 @@ else
             _loaded = TargetId;
             _drafts.Clear();
             await LoadAsync();
+            await RestoreKeptAsync();
             StateHasChanged();
         }
+    }
+
+    private async Task KeepDraftAsync() =>
+        SavedDrafts.Save(await GetUserAsync(), DraftPage, _drafts.ToDictionary(draft => draft.Key, draft => draft.Value.Values.ToList()));
+
+    /// <summary>What was changed before signing in again, over the attributes as they are now.</summary>
+    private async Task RestoreKeptAsync()
+    {
+        if (_sheet is null || SavedDrafts.Take<Dictionary<string, List<DraftValue>>>(await GetUserAsync(), DraftPage) is not { } kept)
+        {
+            return;
+        }
+
+        foreach (var row in _sheet.Attributes.Where(row => row.IsWritable))
+        {
+            if (kept.TryGetValue(row.Name, out var values) && new AttributeDraft(row, values) is { Changes: true } draft)
+            {
+                _drafts[row.Name] = draft;
+            }
+        }
+
+        Filter();
     }
 
     private async Task LoadAsync()

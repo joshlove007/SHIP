@@ -24,6 +24,9 @@ const downloadName = (header) => {
 };
 
 window.ship = {
+  // Nothing to do: the server calls it to know the page has handled what was sent before it.
+  settle() {},
+
   copyText: (text) => navigator.clipboard.writeText(text),
 
   // Remembers light or dark chosen with the theme menu, and marks the page so its background matches at once. System

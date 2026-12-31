@@ -272,7 +272,8 @@
     private async Task AskToSignInAgainAsync()
     {
         if (await Dialogs.ShowMessageBoxAsync("Confirm it's you",
-                "For your security, changing settings needs a recent sign-in. Sign in again and you'll come straight back here.",
+                "For your security, changing settings needs a recent sign-in. Sign in again and you'll come straight back here." +
+                (IsDirty ? " Your changes here will be lost, so you can make them again after signing in." : string.Empty),
                 yesText: "Sign in again", cancelText: "Cancel") == true)
         {
             Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
