@@ -1688,6 +1688,35 @@ img.ship-avatar {
   color: var(--mud-palette-text-secondary);
 }
 
+/* Home mode's Advanced group: a plain heading that opens and closes. */
+.ship-admin-nav-advanced > summary,
+.ship-settings-nav-advanced > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.ship-admin-nav-advanced > summary::-webkit-details-marker,
+.ship-settings-nav-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ship-admin-nav-advanced > summary::after,
+.ship-settings-nav-advanced > summary::after {
+  content: " \25B8";
+}
+
+.ship-admin-nav-advanced[open] > summary::after,
+.ship-settings-nav-advanced[open] > summary::after {
+  content: " \25BE";
+}
+
+.ship-admin-nav-advanced > summary:focus-visible,
+.ship-settings-nav-advanced > summary:focus-visible {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
 .ship-admin-nav-link {
   display: flex;
   align-items: center;

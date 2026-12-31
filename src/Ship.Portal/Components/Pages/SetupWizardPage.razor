@@ -16,6 +16,7 @@
 @inject IDialogService Dialogs
 @inject FramedStepUp StepUp
 @inject FramedAuditor FramedAudit
+@inject ShipModeStore Modes
 
 <ShipPageTitle Text="@(Current is { } titled ? $"{titled.Title} · Set up SHIP" : "Set up SHIP")" />
 
@@ -609,7 +610,7 @@
     </div>;
 
     private RenderFragment SectionStep(SetupStep step, SettingsSection details) => @<WizardSectionStep @key="@($"{step.Key}:{details.Version}")" User="_user" Details="details"
-        Shown="ShownFor(step)" KeepWritten="KeepWrittenFor(step)" Check="CheckFor(step)" RecentSignInUntil="View?.RecentSignInUntil"
+        Preset="SetupWizard.HomeDefaults(step, Modes.Current.Mode)" Shown="ShownFor(step)" KeepWritten="KeepWrittenFor(step)" Check="CheckFor(step)" RecentSignInUntil="View?.RecentSignInUntil"
         Back="@BackOf(step)" Next="@NextOf(step)" ShowActions="@(step == SetupWizard.Mail)" Intro="IntroOf(step)" OnSaved="@(_ => OnSectionSaved(step))" OnReload="ReloadAsync">
         @SectionBody(step, context)
     </WizardSectionStep>;
