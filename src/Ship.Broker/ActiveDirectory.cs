@@ -26,7 +26,7 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
     private const string UsersFilter = "(&(objectCategory=person)(objectClass=user))";
 
     private static readonly string[] AccountAttributes =
-        ["objectSid", "objectGUID", "sAMAccountName", "userPrincipalName", "displayName", "userAccountControl"];
+        ["objectSid", "objectGUID", "sAMAccountName", "userPrincipalName", "displayName", "userAccountControl", "memberOf"];
 
     private static readonly TimeSpan UpnSuffixRefresh = TimeSpan.FromHours(1);
     private static readonly TimeSpan UpnSuffixRetry = TimeSpan.FromMinutes(5);
@@ -259,6 +259,7 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
             Bytes(entry, "objectGUID") is { Length: 16 } guid ? new Guid(guid) : null)
         {
             StatusUnreadable = flags is null,
+            IsAppAccount = AppAccounts.IsMemberOfReaders(Texts(entry, "memberOf")),
         };
     }
 

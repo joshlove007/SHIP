@@ -84,7 +84,7 @@ internal sealed partial class LdapDirectory : IAccountDirectory
     private string[] IdentityAttributes => _ad ? ["objectGUID", "objectSid", "userAccountControl"] : ["entryUUID", "pwdAccountLockedTime"];
 
     private string[] AccountAttributes => _ad
-        ? ["objectGUID", "objectSid", "sAMAccountName", "userPrincipalName", "displayName", "userAccountControl"]
+        ? ["objectGUID", "objectSid", "sAMAccountName", "userPrincipalName", "displayName", "userAccountControl", "memberOf"]
         : ["entryUUID", "uid", "mail", "displayName", "cn", "pwdAccountLockedTime"];
 
     public Task<DirectoryAccount?> FindByLoginAsync(string login, CancellationToken cancellationToken) =>
@@ -292,7 +292,10 @@ internal sealed partial class LdapDirectory : IAccountDirectory
         var login = entry.Text(LoginAttribute) ?? throw new InvalidOperationException($"The account has no {LoginAttribute}.");
         var principal = entry.Text(PrincipalAttribute) ?? $"{login}@{_dnsDomain}";
         var display = entry.Text("displayName") ?? (_ad ? null : entry.Text("cn")) ?? login;
-        return new DirectoryAccount(ReadSid(entry), login, principal, display, entry.DistinguishedName, IsEnabled(entry), TryReadId(entry));
+        return new DirectoryAccount(ReadSid(entry), login, principal, display, entry.DistinguishedName, IsEnabled(entry), TryReadId(entry))
+        {
+            IsAppAccount = AppAccounts.IsMemberOfReaders(entry.Texts("memberOf")),
+        };
     }
 
     /// <summary>
