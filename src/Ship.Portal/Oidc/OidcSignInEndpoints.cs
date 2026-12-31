@@ -321,8 +321,9 @@ internal static partial class OidcSignInEndpoints
             return InvalidClient(context, basic is not null);
         }
 
-        // Bounded per app (and in all), so the endpoint can't be used to make the broker hash secrets without end.
-        if (!limiter.TryTake(client.ClientId))
+        // Bounded per caller address (and in all), so the endpoint can't be used to make the broker hash secrets without end; a
+        // caller without the secret never uses up the app's own budget.
+        if (limiter.TryTake(context.Connection.RemoteIpAddress, client.ClientId, client.Secret) is not { } attempt)
         {
             context.Response.Headers.RetryAfter = "60";
             return Error("temporarily_unavailable", StatusCodes.Status429TooManyRequests);
@@ -332,6 +333,16 @@ internal static partial class OidcSignInEndpoints
             new OidcFeedAuthorizeRequest(client.ClientId, client.Secret), context.RequestAborted);
         if (authorized.Value is not { } proof)
         {
+            // Only an answer about the client or its secret counts as a failed try.
+            if (authorized.ErrorCode is OidcErrorCodes.InvalidClient or BrokerErrorCodes.InvalidRequest)
+            {
+                limiter.Refused(attempt);
+            }
+            else if (authorized.ErrorCode != OidcErrorCodes.FeedNotAllowed)
+            {
+                limiter.NotJudged(attempt);
+            }
+
             return authorized.ErrorCode switch
             {
                 OidcErrorCodes.InvalidClient or BrokerErrorCodes.InvalidRequest => InvalidClient(context, basic is not null),
@@ -341,6 +352,7 @@ internal static partial class OidcSignInEndpoints
             };
         }
 
+        limiter.Succeeded(attempt);
         if (One("scope") != OidcAccessGrant.FeedScope)
         {
             return Error("invalid_scope");
