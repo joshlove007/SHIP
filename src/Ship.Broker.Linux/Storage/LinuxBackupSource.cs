@@ -3,79 +3,31 @@ using Ship.Broker.Core.Backup;
 namespace Ship.Broker.Linux.Storage;
 
 /// <summary>
-/// What a Linux broker backs up: the policy and LDAP settings, the keys users' data depends on, and the state files. Named
-/// one by one on purpose, so nothing new goes in by accident. Left out: the OpenID Connect signing keys (apps pin a new one
-/// after a rebuild), the pairing with the portal (pair again), session and "Wasn't me" keys and used-link lists (made
-/// again), and the activity log.
+/// What a Linux broker backs up: besides the common files, the LDAP settings and <c>master.key</c>, which seals the others as
+/// they are on disk. Left out: the OpenID Connect signing keys (apps pin a new one after a rebuild), the pairing with the
+/// portal (pair again), session and "Wasn't me" keys and used-link lists (made again), and the activity log.
 /// </summary>
-internal sealed class LinuxBackupSource(BrokerFolder folder) : IBackupSource
+internal sealed class LinuxBackupSource(BrokerFolder folder) : BackupFolder(folder.Path)
 {
-    private static readonly string[] Files =
-    [
-        "master.key", "answer-pepper.bin", "authenticator-key.bin", "mail-password.bin", "queries.json", "reminders.json", "cleanup.json", "family.json",
-    ];
+    private const string MasterKey = "master.key";
 
-    private static readonly string[] Folders = ["authenticators", "responses", "push"];
+    public override string Platform => "linux";
 
-    private const string PolicyName = "policy.json";
-    private const string LdapName = "ldap.json";
+    public override string DefaultFolder => folder.In("backups");
 
-    public string DefaultFolder => folder.In("backups");
+    protected override IReadOnlyList<string> OwnFiles => [MasterKey, "ldap.json"];
 
-    /// <summary>Whether a restore may write this name, and where. Anything else in a backup is refused.</summary>
-    public string? PathOf(string name)
+    protected override string PolicyPath => folder.PolicyPath;
+
+    public override void Write(string path, byte[] stored)
     {
-        if (name == PolicyName)
-        {
-            return folder.PolicyPath;
-        }
-
-        if (name == LdapName || Files.Contains(name, StringComparer.Ordinal) || IsPushToken(name))
-        {
-            return folder.In(name);
-        }
-
-        var parts = name.Split('/');
-        return parts.Length == 2 && Folders.Contains(parts[0], StringComparer.Ordinal) && IsPlainName(parts[1])
-            ? Path.Combine(folder.In(parts[0]), parts[1])
-            : null;
+        CreateParent(path);
+        PrivateFiles.Replace(path, stored);
     }
 
-    public IReadOnlyList<BackupEntry> Collect()
+    public override void WriteNew(string path, byte[] content)
     {
-        var entries = new List<BackupEntry>();
-        Add(entries, PolicyName, folder.PolicyPath);
-        foreach (var file in Directory.EnumerateFiles(folder.Path))
-        {
-            var name = Path.GetFileName(file);
-            if (name == LdapName || Files.Contains(name, StringComparer.Ordinal) || IsPushToken(name))
-            {
-                Add(entries, name, file);
-            }
-        }
-
-        foreach (var sub in Folders.Where(sub => Directory.Exists(folder.In(sub))))
-        {
-            foreach (var file in Directory.EnumerateFiles(folder.In(sub), "*", new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint }))
-            {
-                var name = $"{sub}/{Path.GetFileName(file)}";
-                if (PathOf(name) is not null)
-                {
-                    Add(entries, name, file);
-                }
-            }
-        }
-
-        return entries;
-    }
-
-    public void WriteNew(string path, byte[] content)
-    {
-        var parent = Path.GetDirectoryName(path)!;
-        if (!Directory.Exists(parent))
-        {
-            PrivateFiles.CreateFolder(parent);
-        }
+        CreateParent(path);
 
         // Written next to it first, so a full disk never leaves half a backup with a backup's name.
         var partial = path + ".part";
@@ -96,23 +48,42 @@ internal sealed class LinuxBackupSource(BrokerFolder folder) : IBackupSource
         }
     }
 
-    private static bool IsPushToken(string name) =>
-        name.StartsWith("push-", StringComparison.Ordinal) && name.EndsWith("-token.bin", StringComparison.Ordinal) && IsPlainName(name);
-
-    // The names SHIP gives per-user files (a SID and .bin, or the authenticator store's): no folders, nothing hidden, no temporaries.
-    private static bool IsPlainName(string name) =>
-        name.Length is > 0 and <= 200 && name[0] != '.' && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.') &&
-        !name.EndsWith(".tmp", StringComparison.Ordinal);
-
-    // A file that goes away while being read (a user removed their authenticator) is simply not in the backup.
-    private static void Add(List<BackupEntry> entries, string name, string path)
+    // The signing keys aren't in a backup and are sealed with the master key here. Under another master key they can't be
+    // read, so they're moved aside and the broker makes new ones.
+    public override void BeforeRestore(IReadOnlyDictionary<string, byte[]> restored, string aside, TextWriter output)
     {
-        try
+        var current = folder.In(MasterKey);
+        if (!restored.TryGetValue(MasterKey, out var master) || !File.Exists(current) || File.ReadAllBytes(current).AsSpan().SequenceEqual(master))
         {
-            entries.Add(new BackupEntry(name, File.ReadAllBytes(path)));
+            return;
         }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+
+        var moved = false;
+        PrivateFiles.CreateFolder(aside);
+        if (Directory.Exists(folder.In("oidc")))
         {
+            Directory.Move(folder.In("oidc"), Path.Combine(aside, "oidc"));
+            moved = true;
+        }
+
+        if (File.Exists(folder.In("oidc-keys.json")))
+        {
+            File.Move(folder.In("oidc-keys.json"), Path.Combine(aside, "oidc-keys.json"));
+            moved = true;
+        }
+
+        if (moved)
+        {
+            output.WriteLine("The \"Sign in with SHIP\" signing keys here don't go with the backup's master key, so they were moved aside. New ones are made; apps that pin the key need the new one.");
+        }
+    }
+
+    private static void CreateParent(string path)
+    {
+        var parent = Path.GetDirectoryName(path)!;
+        if (!Directory.Exists(parent))
+        {
+            PrivateFiles.CreateFolder(parent);
         }
     }
 }

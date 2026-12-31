@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.EventLog;
 using Ship.Broker;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Backup;
 using Ship.Broker.Core.Observability;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
@@ -21,7 +22,11 @@ switch (args)
         return await ImportPwmCommand.RunAsync(file, dryRun: false);
     case ["sessions", "rotate-key"]:
         return await SessionsCommand.RotateKeyAsync();
-    case ["enroll" or "mail" or "import-pwm" or "sessions", ..] or ["help" or "--help" or "-h" or "/?", ..]:
+    case ["restore", var backup, var key]:
+        return RestoreCommand.Run(backup, key, confirmed: false);
+    case ["restore", var backup, var key, "--yes"]:
+        return RestoreCommand.Run(backup, key, confirmed: true);
+    case ["enroll" or "mail" or "import-pwm" or "sessions" or "restore", ..] or ["help" or "--help" or "-h" or "/?", ..]:
         Console.WriteLine("Usage:");
         Console.WriteLine("  ship-broker enroll <token>        Pair with a SHIP portal (copy the command from its setup page)");
         Console.WriteLine("  ship-broker mail set-password     Store the SMTP password (encrypted, readable only by SYSTEM and Administrators)");
@@ -30,8 +35,10 @@ switch (args)
         Console.WriteLine("                                    Show what a PwmConfiguration.xml would change (import it in Settings)");
         Console.WriteLine("  ship-broker sessions rotate-key   Make a new session key; sessions signed before keep working until they expire");
         Console.WriteLine("                                    (running it twice signs everyone out)");
+        Console.WriteLine("  ship-broker restore <backup> <private key> [--yes]");
+        Console.WriteLine("                                    Put an encrypted backup back (stop the service first)");
         Console.WriteLine("  ship-broker                       Run the broker (normally started as the 'SHIP Broker' Windows service)");
-        return args is ["enroll" or "mail" or "import-pwm" or "sessions", ..] ? 1 : 0;
+        return args is ["enroll" or "mail" or "import-pwm" or "sessions" or "restore", ..] ? 1 : 0;
 }
 
 EventLogSource.EnsureRegistered();
@@ -49,6 +56,8 @@ builder.Logging.AddFilter<AuditForwardingLoggerProvider>("Ship", LogLevel.Inform
 // every feature refuse (never the defaults) rather than stopping the service; BrokerService reports both. Settings saves changes to the file,
 // and edits made by hand apply as soon as the file is saved (a bad edit keeps the last good settings).
 var discardedUntrusted = BrokerDataDirectory.Ensure();
+// Tells ship-broker restore that the folder is in use. The broker runs without it too.
+using var running = TryHoldRunningLock();
 using var policyFile = new PolicyFile();
 var policy = new BrokerPolicyDocument(policyFile);
 builder.Services.AddSingleton(new BrokerStartup(discardedUntrusted, policy.Problem));
@@ -63,12 +72,29 @@ builder.Services.AddCleanupStateFile();
 builder.Services.AddFamilyStateFile();
 builder.Services.AddSmtpMail();
 builder.Services.AddShipBrokerCore(policy);
+builder.Services.AddSingleton<IBackupSource, WindowsBackupFolder>();
+builder.Services.AddBackups(policy.Configuration);
 builder.Services.AddSingleton<BrokerChannelClient>();
 builder.Services.AddHostedService<BrokerService>();
 builder.Services.AddHostedService<NotificationService>();
 builder.Services.AddHostedService<CleanupService>();
 builder.Services.AddHostedService<FamilyService>();
 builder.Services.AddHostedService<AuditForwardingService>();
+builder.Services.AddHostedService<BackupService>();
 
 await builder.Build().RunAsync();
 return 0;
+
+static FileStream? TryHoldRunningLock()
+{
+    try
+    {
+        var held = BackupRestore.Lock(BrokerDataDirectory.Path);
+        BrokerDataDirectory.Protect(Path.Combine(BrokerDataDirectory.Path, BackupRestore.RunningLockName));
+        return held;
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        return null;
+    }
+}

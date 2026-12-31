@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Console;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Backup;
 using Ship.Broker.Core.Observability;
 using Ship.Broker.Core.Settings;
 using Ship.Broker.Linux.Pairing;
@@ -90,7 +91,7 @@ internal static partial class BrokerHost
     {
         try
         {
-            return RestoreCommand.Lock(folder);
+            return BackupRestore.Lock(folder.Path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
