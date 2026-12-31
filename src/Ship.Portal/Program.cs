@@ -142,6 +142,7 @@ app.MapShipBranding();
 app.MapShipDock();
 app.MapShipOidc();
 app.MapShipPwmImport();
+app.MapShipSettingsExport();
 app.MapShipPeople();
 app.MapShipAppTiles();
 app.MapShipQueries();

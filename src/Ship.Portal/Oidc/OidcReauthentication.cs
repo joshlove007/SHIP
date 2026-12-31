@@ -45,9 +45,12 @@ internal sealed class OidcReauthentication(IDataProtectionProvider protection, T
     /// <summary>Whether a request's parameter is <see cref="Parameter"/>: in any case, as query keys are read that way.</summary>
     public static bool IsParameter(string key) => string.Equals(key, Parameter, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Parameters SHIP adds to a request on its way back, which aren't part of what the app asked.</summary>
+    public static bool IsOwnParameter(string key) => IsParameter(key) || string.Equals(key, OidcContinue.Parameter, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>What names an authorization request: every parameter but SHIP's own, in a fixed order.</summary>
     public static string Fingerprint(IReadOnlyDictionary<string, StringValues> parameters) =>
-        Hash(QueryString.Create(parameters.Where(pair => !IsParameter(pair.Key))
+        Hash(QueryString.Create(parameters.Where(pair => !IsOwnParameter(pair.Key))
             .OrderBy(pair => pair.Key, StringComparer.Ordinal)
             .SelectMany(pair => pair.Value.Select(value => KeyValuePair.Create(pair.Key, value)))).Value ?? string.Empty);
 
