@@ -11,7 +11,8 @@ namespace Ship.Broker.Core.Admin;
 /// (nested groups count). Nothing the portal says about the user's role is trusted.
 /// </summary>
 public sealed partial class AdminGate(
-    SessionResolver sessions, IAdminDirectory directory, IOptionsMonitor<AdminPolicy> policy, TimeProvider timeProvider, ILogger<AdminGate> logger)
+    SessionResolver sessions, IAdminDirectory directory, IAccountDirectory accounts, IOptionsMonitor<AdminPolicy> policy, TimeProvider timeProvider,
+    ILogger<AdminGate> logger)
 {
     /// <summary>The admin policy as it is now; changes saved in Settings apply on the next request.</summary>
     public AdminPolicy Policy => policy.CurrentValue;
@@ -162,10 +163,10 @@ public sealed partial class AdminGate(
     /// The same check, whatever <see cref="AdminPolicy.RequireFreshSignIn"/> says, for the tier-0 actions that always ask: changes
     /// to protected accounts and groups (adminCount=1) to the admin's own account and to accounts in the admin group
     /// (except signing out everywhere, which never asks for the admin's own and doesn't count group membership), adding anyone to the admin group or a group inside it (also by making a group inside it a
-    /// security group), every Recycle Bin restore, changes to who SHIP trusts (the Directory
+    /// security group), every Recycle Bin restore, app accounts ("Connect an app" and changes to them), changes to who SHIP trusts (the Directory
     /// admin, Sign in with Microsoft, Dock, OidcClients, DirectLdap and AuditForwarding settings), the settings that could be used to
     /// take over an account (Mail, MailTemplates, Notifications, PushChannels, Recovery, SecurityQuestions, Authenticator,
-    /// Helpdesk, Family and Registration; see SettingsService.AlwaysAsksFreshSignIn); the portal's directory connection, broker pairing and portal pairing), showing LAPS passwords and BitLocker keys (AdminSecretGate), OIDC client secrets and signing keys, and claiming the admin group at setup.
+    /// Helpdesk, Family, Registration and Profile; see SettingsService.AlwaysAsksFreshSignIn); the portal's directory connection, broker pairing and portal pairing), showing LAPS passwords and BitLocker keys (AdminSecretGate), OIDC client secrets and signing keys, and claiming the admin group at setup.
     /// </summary>
     public bool HasStrictRecentSignIn(AdminSession admin)
     {
@@ -175,8 +176,9 @@ public sealed partial class AdminGate(
 
     /// <summary>
     /// Whether a change to this account has to wait for a fresh sign-in because it's in the admin group, directly or through
-    /// other groups: whoever can reset or re-enrol such an account can sign in as an admin. False with a fresh sign-in, and for
-    /// anything that isn't an account; true when the membership can't be read.
+    /// other groups: whoever can reset or re-enrol such an account can sign in as an admin. Also for an app account ("Connect an
+    /// app"), whose password reads the directory. False with a fresh sign-in, and for anything that isn't an account; true when
+    /// the membership can't be read.
     /// </summary>
     public async Task<bool> StaleForAdminAccountAsync(AdminSession admin, AdminObjectKind kind, string? sid, CancellationToken cancellationToken)
     {
@@ -193,7 +195,8 @@ public sealed partial class AdminGate(
 
         try
         {
-            return await directory.IsSidInGroupAsync(sid, group, cancellationToken) != false;
+            return await accounts.FindBySidAsync(sid, cancellationToken) is { IsAppAccount: true } ||
+                await directory.IsSidInGroupAsync(sid, group, cancellationToken) != false;
         }
 #pragma warning disable CA1031 // Whatever stops the read, the membership isn't known, so the change waits.
         catch (Exception ex) when (ex is not OperationCanceledException)

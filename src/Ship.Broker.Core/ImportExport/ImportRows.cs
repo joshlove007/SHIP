@@ -20,7 +20,7 @@ namespace Ship.Broker.Core.ImportExport;
 /// </summary>
 internal sealed class ImportRows(
     AdminGate gate, AdminObjects objects, AdminAttributeSheets sheets, AdminSchemaCache schemaCache, AdminTemplates templates,
-    IAdminCreateDirectory createDirectory, IQueryDirectory directory, AdminPasswordScreen passwords, AdminGroupRoutes routes)
+    IAdminCreateDirectory createDirectory, IQueryDirectory directory, AdminPasswordScreen passwords, AdminGroupRoutes routes, AppAccountGuard appAccounts)
 {
     private const int ShownValueLength = 80;
     private const int MaxKeyLength = 1024;
@@ -297,6 +297,12 @@ internal sealed class ImportRows(
         if (join.Concat(templateGroups).Any(group => group.IsProtected || group.MakesAdmin) && !gate.HasStrictRecentSignIn(admin))
         {
             return ImportWork.Skip(row.Line, display, null, ProtectedSignInProblem, AdminErrorCodes.ReauthenticationRequired);
+        }
+
+        if (!gate.HasStrictRecentSignIn(admin) && await appAccounts.MakesAppAccountAsync(
+                AdminNewObjectKind.User, name, setup.Parent!.DistinguishedName, join.Concat(templateGroups).Select(group => group.Id), cancellationToken))
+        {
+            return ImportWork.Skip(row.Line, display, null, "This would make an app account, which needs a recent sign-in. Sign in again to continue.", AdminErrorCodes.ReauthenticationRequired);
         }
 
         var user = new AdminNewUser(given, initials, surname, display, prefix, suffix!, sam, Value("mail"), string.Empty,

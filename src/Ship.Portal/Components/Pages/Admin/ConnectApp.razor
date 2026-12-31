@@ -210,7 +210,9 @@ else
         try
         {
             // Setting a password for someone else needs a recent sign-in, like creating any user (and in a frame, the host's say-so).
-            if (!await EnsureRecentSignInAsync(true) || !await StillSetsPasswordsHereAsync() || !await ConfirmAgainAsync(stepUp: false))
+            // The account reads the directory, so the broker asks for a fresh sign-in even where admin changes don't.
+            var until = Capabilities is { FreshSignInNotAsked: true } ? Capabilities.StrictRecentSignInUntil : Capabilities?.RecentSignInUntil;
+            if (!await EnsureRecentSignInAsync(until ?? DateTimeOffset.MinValue) || !await EnsureRecentSignInAsync(true) || !await StillSetsPasswordsHereAsync() || !await ConfirmAgainAsync(stepUp: false))
             {
                 return;
             }

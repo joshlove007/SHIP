@@ -105,6 +105,41 @@ public class AppAccountTests
     }
 
     [Fact]
+    public async Task With_fresh_sign_ins_off_making_or_resetting_an_app_account_still_needs_one()
+    {
+        _broker = TestBroker.Create(_directory, _time, policy: new Dictionary<string, string?> { ["Admin:Group"] = FakeDirectory.AdminGroup, ["Admin:RequireFreshSignIn"] = "false" });
+        var session = await Broker.SignInAsync(_time);
+        var ou = await CreateAsync(session, AdminNewObjectKind.OrganizationalUnit, FakeDirectory.DomainId, AppAccounts.OuName);
+        var group = await CreateAsync(session, AdminNewObjectKind.Group, ou, AppAccounts.GroupName);
+        var ann = FakeDirectory.Ann.Summary;
+        _directory.Replace(new DirectoryAccount(ann.Sid, ann.SamAccountName, ann.UserPrincipalName, ann.DisplayName, "CN=Ann Example,OU=SHIP Apps,DC=example,DC=test", true) { IsAppAccount = true });
+        _time.Advance(TimeSpan.FromHours(2));
+
+        Task<BrokerResponse> Create(Guid parent, string name, AdminNewObjectKind kind, params Guid[] memberOf) =>
+            Broker.SendAsync(_time, AdminCreateOperations.Create, new AdminCreateRequest(session, kind, parent.ToString("D"), name,
+                Group: kind == AdminNewObjectKind.Group ? new AdminNewGroup($"g{_groups++}", AdminNewGroupScope.Global, true) : null,
+                Ou: kind == AdminNewObjectKind.OrganizationalUnit ? new AdminNewOu() : null,
+                User: kind == AdminNewObjectKind.User ? new AdminNewUser("App", null, "Gitea", name, "app-gitea", "example.test", "app-gitea", null, "Sup3r-Secret-Pass!", false, true, false) : null,
+                MemberOf: [.. memberOf.Select(id => id.ToString("D"))]));
+
+        var inTheOu = await Create(ou, "Another", AdminNewObjectKind.Group);
+        var account = await Create(FakeDirectory.StaffOuId, "App: Gitea", AdminNewObjectKind.User, group);
+        var reset = await Broker.SendAsync(_time, AdminOperations.ResetPassword, new AdminPasswordResetRequest(session, ann.Id.ToString("D"), "Sup3r-Secret-Pass!", false, Unlock: false));
+        var elsewhere = await Create(FakeDirectory.GroupsOuId, "Ordinary", AdminNewObjectKind.Group);
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, inTheOu.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, account.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, reset.ErrorCode);
+        Assert.True(elsewhere.Success, elsewhere.ErrorMessage);
+
+        // The first step of Connect an app, where there's no OU yet.
+        _directory.Delete(group);
+        _directory.Delete(ou);
+        var first = await Create(FakeDirectory.DomainId, AppAccounts.OuName, AdminNewObjectKind.OrganizationalUnit);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, first.ErrorCode);
+    }
+
+    [Fact]
     public async Task A_group_created_with_members_is_not_recorded()
     {
         var session = await Broker.SignInAsync(_time);

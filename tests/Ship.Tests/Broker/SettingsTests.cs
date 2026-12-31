@@ -245,6 +245,7 @@ public class SettingsTests
     [InlineData("Helpdesk")]
     [InlineData("Family")]
     [InlineData("Registration")]
+    [InlineData("Profile")]
     public async Task With_fresh_sign_ins_off_settings_that_could_take_over_an_account_or_change_trust_still_need_one(string section)
     {
         _file.Write("""{ "Admin": { "Group": "SHIP Admins", "RequireFreshSignIn": false } }""");

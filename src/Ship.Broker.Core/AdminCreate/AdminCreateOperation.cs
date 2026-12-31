@@ -16,7 +16,7 @@ namespace Ship.Broker.Core.AdminCreate;
 /// </summary>
 public sealed partial class AdminCreateOperation(
     AdminObjectActions actions, AdminObjects objects, AdminTemplates templates, IAdminCreateDirectory directory, AdminObjectCreation creation,
-    AdminGroupRoutes routes, AppAccountRegistrar appAccounts, ILogger<AdminCreateOperation> logger)
+    AdminGroupRoutes routes, AppAccountRegistrar appAccounts, AppAccountGuard appGuard, ILogger<AdminCreateOperation> logger)
     : IDirectoryWriteOperation
 {
     public string Name => AdminCreateOperations.Create;
@@ -160,6 +160,13 @@ public sealed partial class AdminCreateOperation(
             }
 
             groups.Add(group);
+        }
+
+        // "Connect an app" ends in a password that reads the directory, so each of its steps asks whatever the switch says.
+        if (!actions.Gate.HasStrictRecentSignIn(admin) && await appGuard.MakesAppAccountAsync(
+                input.Kind, input.Name, parent.DistinguishedName, groups.Select(group => group.Details.Summary.Id), cancellationToken))
+        {
+            return Refuse(AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.", "it makes an app account and the sign-in isn't recent");
         }
 
         if (input.User is { } newPassword && await creation.CheckPasswordAsync(request, admin, what,

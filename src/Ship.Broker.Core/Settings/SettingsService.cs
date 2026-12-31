@@ -15,6 +15,7 @@ using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Observability;
 using Ship.Broker.Core.Oidc;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Profile;
 using Ship.Broker.Core.PushChannels;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Recovery;
@@ -1151,6 +1152,8 @@ public sealed partial class SettingsService : IDisposable
         AuditForwardingPolicy.SectionName, MailPolicy.SectionName, MailTemplatesPolicy.SectionName, PushChannelsPolicy.SectionName,
         NotificationsPolicy.SectionName, RecoveryPolicy.SectionName, SecurityQuestionsPolicy.SectionName,
         AuthenticatorPolicy.SectionName, HelpdeskPolicy.SectionName, FamilyPolicy.SectionName, RegistrationPolicy.SectionName,
+        // Which recovery details people may change, and how recent their sign-in must be to do it.
+        ProfilePolicy.SectionName,
     ];
 
     internal static bool AlwaysAsksFreshSignIn(string? section) => AlwaysFreshSections.Contains(section, StringComparer.OrdinalIgnoreCase);

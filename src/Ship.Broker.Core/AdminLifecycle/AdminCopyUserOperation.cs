@@ -16,7 +16,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// broker's rights) and the user added disabled, then its password, then its final flags, removed again if a step fails,
 /// and the groups last. Object templates don't apply: the user being copied is the template.
 /// </summary>
-public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminUserCopies copies, AdminObjectCreation creation, AdminGroupRoutes routes) : IDirectoryWriteOperation
+public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminUserCopies copies, AdminObjectCreation creation, AdminGroupRoutes routes, AppAccountGuard appAccounts) : IDirectoryWriteOperation
 {
     private const string Action = "copy user";
 
@@ -115,6 +115,13 @@ public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminU
         {
             var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
             return actions.Refuse(request, admin, Action, source, code, message, reason + " (a copy sets a password)");
+        }
+
+        if (!actions.Gate.HasStrictRecentSignIn(admin) && await appAccounts.MakesAppAccountAsync(
+                AdminNewObjectKind.User, names.Name, container.Entry.DistinguishedName, groups.Select(group => group.Details.Summary.Id), cancellationToken))
+        {
+            var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
+            return actions.Refuse(request, admin, Action, source, code, message, reason + " (the copy would be an app account)");
         }
 
         var what = $"user {names.Name}";
