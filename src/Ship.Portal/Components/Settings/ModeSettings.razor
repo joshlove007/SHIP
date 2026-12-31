@@ -3,6 +3,7 @@
    either way: the other tools are only moved under Advanced. Kept on the portal, like the General settings. *@
 @implements IDisposable
 @inject ShipModeStore Modes
+@inject Ship.Portal.DirectLdap.LdapModeStore LdapMode
 @inject AdminClient Admin
 @inject NavigationManager Navigation
 @inject SessionActivity Activity
@@ -37,7 +38,8 @@
 
     @if (_mode == ShipMode.Home)
     {
-        <HomeDirectoryChoice @bind-Source="_source" @bind-FullDomainController="_full" Disabled="_saving" InSettings="true" Class="mt-4" />
+        <HomeDirectoryChoice @bind-Source="_source" @bind-FullDomainController="_full" Disabled="_saving" InSettings="true" DirectLdap="LdapMode.IsConfigured"
+                             DirectLdapFromEnvironment="LdapMode.FromEnvironment" Class="mt-4" />
     }
 
     @if (_error is not null)
