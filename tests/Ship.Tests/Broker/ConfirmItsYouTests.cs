@@ -149,6 +149,83 @@ public class ConfirmItsYouTests
     }
 
     [Fact]
+    public void Every_settings_section_has_been_given_a_group_on_purpose()
+    {
+        var sections = new[] { typeof(AdminPolicy).Assembly, typeof(Ship.Ldap.DirectLdapPolicy).Assembly }
+            .SelectMany(assembly => assembly.GetTypes())
+            .Where(type => type.GetCustomAttributes(typeof(SettingsSectionAttribute), false).Length > 0)
+            .Select(type => (string?)type.GetField("SectionName")?.GetRawConstantValue())
+            .Concat([Ship.Core.Mail.MailTemplates.SectionName])
+            .OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var lists = ConfirmGroups.TrustSections.Concat(ConfirmGroups.TakeoverSections).Concat(ConfirmGroups.OrdinarySections).ToList();
+
+        Assert.True(sections.Count > 25, string.Join(", ", sections));
+        Assert.All(sections, key => Assert.True(lists.Count(listed => string.Equals(listed, key, StringComparison.OrdinalIgnoreCase)) == 1, key));
+    }
+
+    [Fact]
+    public async Task Importing_a_file_that_asks_less_keeps_what_is_here_and_says_so()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var read = (await Broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, "Admin"))).PayloadAs<SettingsOverview>();
+        var file = System.Text.Encoding.UTF8.GetBytes(
+            """{ "format": "ship-settings", "version": 1, "sections": { "Admin": { "ConfirmItsYou": false, "ConfirmTrustSettings": "DontAsk" } } }""");
+        var (preview, problem) = Ship.Portal.Settings.SettingsTransfer.Compare(file, read!);
+        Assert.Null(problem);
+        Assert.Equal(2, preview!.Changes.Count);
+
+        var done = await Ship.Portal.Settings.SettingsTransfer.ApplyAsync(
+            preview.Changes,
+            async section => new((await Broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, section))).PayloadAs<SettingsOverview>()!, null, null),
+            async (section, version, values, imported) =>
+            {
+                var response = await Broker.SendAsync(_time, SettingsOperations.Update, new SettingsUpdateRequest(session, section, version, values) { Imported = imported });
+                return new(response.PayloadAs<SettingsUpdateResult>()!, response.ErrorCode, response.ErrorMessage);
+            },
+            _time,
+            () => true);
+
+        Assert.Null(done.Stop);
+        var (_, saved, note) = Assert.Single(done.Sections);
+        Assert.True(saved);
+        Assert.Equal(Ship.Portal.Settings.SettingsTransfer.KeptStrongerNote, note);
+        var after = (await Broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, "Admin"))).PayloadAs<SettingsOverview>()!.Details.Single();
+        Assert.True(after.Fields.Single(field => field.Key == "ConfirmItsYou").Value!.Value.GetBoolean());
+        Assert.Equal("EveryTime", after.Fields.Single(field => field.Key == "ConfirmTrustSettings").Value!.Value.GetString());
+    }
+
+    [Theory]
+    [InlineData("Helpdesk", "MaxSignInAge")]
+    [InlineData("Family", "MaxSignInAge")]
+    [InlineData("Profile", "SaveMaxSignInAge")]
+    [InlineData("Authenticator", "SaveMaxSignInAge")]
+    [InlineData("SecurityQuestions", "SaveMaxSignInAge")]
+    [InlineData("PushChannels", "SaveMaxSignInAge")]
+    public async Task Letting_an_older_sign_in_count_needs_a_sign_in_just_now(string section, string setting)
+    {
+        // The section's own group only needs the 8 hour window, so it's the age limit itself that refuses.
+        _file.Edit("""{ "Admin": { "Group": "SHIP Admins", "ConfirmTakeoverSettings": "Follow" } }""");
+        var session = await Broker.SignInAsync(_time);
+        _time.Advance(TimeSpan.FromMinutes(20));
+        var values = System.Text.Json.JsonSerializer.SerializeToElement(new Dictionary<string, object?> { [setting] = "08:00:00" });
+        async Task<string> VersionAsync(SessionRequest who) =>
+            (await Broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(who, section))).PayloadAs<SettingsOverview>()!.Details.Single().Version;
+
+        var refused = await Broker.SendAsync(_time, SettingsOperations.Update, new SettingsUpdateRequest(session, section, await VersionAsync(session), values));
+        var imported = await Broker.SendAsync(_time, SettingsOperations.Update,
+            new SettingsUpdateRequest(session, section, await VersionAsync(session), values) { Imported = true });
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, refused.ErrorCode);
+        // An import keeps the shorter age instead, and says so.
+        Assert.True(imported.PayloadAs<SettingsUpdateResult>()!.KeptStronger, imported.ErrorMessage);
+        var fresh = await Broker.SignInAsync(_time);
+        var allowed = await Broker.SendAsync(_time, SettingsOperations.Update, new SettingsUpdateRequest(fresh, section, await VersionAsync(fresh), values));
+        Assert.True(allowed.PayloadAs<SettingsUpdateResult>()!.Saved, allowed.ErrorMessage);
+    }
+
+    [Fact]
     public async Task An_import_keeps_the_stronger_choice_for_the_switch_and_each_group()
     {
         Admin("\"ConfirmEveryHours\": 2, \"ConfirmAccountChanges\": \"EveryTime\"");

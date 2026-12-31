@@ -18,13 +18,14 @@ internal sealed class SettingsClient(BrokerClient broker, ClientAddress address)
     public Task<BrokerResult<SettingsOverview>> ExportAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
         broker.CallAsync<SettingsOverview>(SettingsOperations.Get, new SettingsGetRequest(ShipClaims.ToSessionRequest(user, address), null, Export: true), cancellationToken);
 
+    /// <param name="imported">From a file: the broker keeps any stronger "Confirm it's you" choice already here.</param>
     /// <param name="keepWritten">Settings to write even at their default; given at all, it keeps the section in policy.json (the setup wizard's choices).</param>
     public Task<BrokerResult<SettingsUpdateResult>> UpdateAsync(
         ClaimsPrincipal user, string section, string version, JsonElement values, IReadOnlyList<SettingSecretChange> secrets, CancellationToken cancellationToken,
-        IReadOnlyList<string>? keepWritten = null) =>
+        IReadOnlyList<string>? keepWritten = null, bool imported = false) =>
         broker.CallAsync<SettingsUpdateResult>(
             SettingsOperations.Update,
-            new SettingsUpdateRequest(ShipClaims.ToSessionRequest(user, address), section, version, values, secrets.Count == 0 ? null : secrets, keepWritten),
+            new SettingsUpdateRequest(ShipClaims.ToSessionRequest(user, address), section, version, values, secrets.Count == 0 ? null : secrets, keepWritten) { Imported = imported },
             cancellationToken);
 
     public Task<BrokerResult<SettingsUpdateResult>> ResetAsync(ClaimsPrincipal user, string section, string version, CancellationToken cancellationToken) =>

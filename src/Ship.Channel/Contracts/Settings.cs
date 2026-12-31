@@ -292,6 +292,9 @@ public sealed record SettingSecretChange(string Field, string? Value)
 public sealed record SettingsUpdateResult(SettingsSection? Section, IReadOnlyList<SettingFieldError> Errors)
 {
     public bool Saved => Section is not null && Errors.Count == 0;
+
+    /// <summary>For an import: stronger "Confirm it's you" choices already here were kept instead of the file's.</summary>
+    public bool KeptStronger { get; init; }
 }
 
 /// <summary>A problem with one setting.</summary>

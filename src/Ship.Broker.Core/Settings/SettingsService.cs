@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
+using Ship.Broker.Core.Sessions;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Dock;
@@ -343,21 +344,20 @@ public sealed partial class SettingsService : IDisposable
             var errors = new List<SettingFieldError>();
             SettingValues.Apply(section.Settings, policy, input.Values, string.Empty, errors);
             var secrets = ReadSecrets(section, input.Secrets, errors);
-            if (before is AdminPolicy was && policy is AdminPolicy now)
+            // An import never asks less often than what's here now; a person can, with a sign-in just now.
+            var keptStronger = false;
+            if (input.Imported)
             {
-                // An import never asks less often than what's here now; a person can, with a sign-in just now.
-                if (input.Imported)
+                keptStronger = KeepStronger(before, policy);
+                if (keptStronger)
                 {
-                    if (now.KeepStronger(was))
-                    {
-                        LogKeptStronger(_logger, admin.Account.SamAccountName);
-                    }
+                    LogKeptStronger(_logger, admin.Account.SamAccountName);
                 }
-                else if (!proofNow && AdminPolicy.IsWeaker(was, now))
-                {
-                    RecordRefusal(admin, section.Name, "asking less often to confirm it's you needs a sign-in just now");
-                    return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Asking less often to confirm it's you needs a recent sign-in. Sign in again to continue.");
-                }
+            }
+            else if (!proofNow && AsksLessOften(before, policy))
+            {
+                RecordRefusal(admin, section.Name, "asking less often to confirm it's you needs a sign-in just now");
+                return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Asking less often to confirm it's you needs a recent sign-in. Sign in again to continue.");
             }
 
             if (!freshSignIn && NeedsFreshSignIn(section, before, policy, secrets.Count))
@@ -455,7 +455,7 @@ public sealed partial class SettingsService : IDisposable
                 Report(new SettingsChange(section.Name, policy, admin) { Previous = before });
             }
 
-            return BrokerResponse.Ok(request.Id, new SettingsUpdateResult(DescribeSection(section, _document.Snapshot()), []));
+            return BrokerResponse.Ok(request.Id, new SettingsUpdateResult(DescribeSection(section, _document.Snapshot()), []) { KeptStronger = keptStronger });
         }
         finally
         {
@@ -515,7 +515,7 @@ public sealed partial class SettingsService : IDisposable
 
             var before = BindOrDefault(section, out _);
             var defaults = Activator.CreateInstance(section.PolicyType)!;
-            if (!proofNow && before is AdminPolicy was && defaults is AdminPolicy standard && AdminPolicy.IsWeaker(was, standard))
+            if (!proofNow && AsksLessOften(before, defaults))
             {
                 RecordRefusal(admin, section.Name, "the defaults ask less often to confirm it's you, which needs a sign-in just now");
                 return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Asking less often to confirm it's you needs a recent sign-in. Sign in again to continue.");
@@ -1157,6 +1157,30 @@ public sealed partial class SettingsService : IDisposable
     }
 
     /// <summary>The sections in a sensitive group (<see cref="ConfirmGroups.ForSection"/>): who SHIP trusts, and takeover risks.</summary>
+    private static bool AsksLessOften(object before, object after) => (before, after) switch
+    {
+        (AdminPolicy was, AdminPolicy now) => AdminPolicy.IsWeaker(was, now),
+        (IEveryTimeAge was, IEveryTimeAge now) => now.EveryTimeAge > was.EveryTimeAge,
+        _ => false,
+    };
+
+    // Puts back into what an import would save whatever is stronger now. True when anything was.
+    private static bool KeepStronger(object before, object after)
+    {
+        if (before is AdminPolicy was && after is AdminPolicy now)
+        {
+            return now.KeepStronger(was);
+        }
+
+        if (!AsksLessOften(before, after))
+        {
+            return false;
+        }
+
+        ((IEveryTimeAge)after).EveryTimeAge = ((IEveryTimeAge)before).EveryTimeAge;
+        return true;
+    }
+
     internal static bool AlwaysAsksFreshSignIn(string? section) => ConfirmGroups.ForSection(section) != ConfirmGroup.Accounts;
 
     /// <summary>
@@ -1223,7 +1247,7 @@ public sealed partial class SettingsService : IDisposable
     [LoggerMessage(EventId = 8009, Level = LogLevel.Error, Message = "Settings in {Section} were saved, but the section's own audit event couldn't be written.")]
     private static partial void LogReportFailed(ILogger logger, Exception exception, string section);
 
-    [LoggerMessage(EventId = 8012, Level = LogLevel.Information, Message = "An import by {Admin} kept the stronger \"Confirm it's you\" choices that were already set.")]
+    [LoggerMessage(EventId = 8013, Level = LogLevel.Information, Message = "An import by {Admin} kept the stronger \"Confirm it's you\" choices that were already set.")]
     private static partial void LogKeptStronger(ILogger logger, string admin);
 
     [LoggerMessage(EventId = 8011, Level = LogLevel.Warning, Message = "{File} couldn't be written to upgrade {Section}, so it stays as it is until the broker starts again.")]

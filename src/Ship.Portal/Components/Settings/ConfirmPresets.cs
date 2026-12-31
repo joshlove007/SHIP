@@ -38,6 +38,8 @@ internal static class ConfirmPresets
     {
         draft[Switch] = true;
         draft["ConfirmEveryHours"] = 8;
+        draft["ProtectedActionMaxSignInAge"] = "00:15:00";
+        draft["RevealMaxSignInAge"] = "00:15:00";
         foreach (var (key, recommended) in Groups)
         {
             draft[key] = recommended.ToString();

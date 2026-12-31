@@ -32,6 +32,9 @@ public class ConfirmPresetsTests
         var draft = new JsonObject();
         ConfirmPresets.TurnOffEverything(draft);
 
+        draft["ProtectedActionMaxSignInAge"] = "08:00:00";
+        draft["RevealMaxSignInAge"] = "08:00:00";
+
         ConfirmPresets.Recommended(draft);
         var policy = Bind(draft);
         var standard = new AdminPolicy();
@@ -39,6 +42,8 @@ public class ConfirmPresetsTests
         Assert.True(policy.ConfirmItsYou);
         Assert.Equal(standard.ConfirmEveryHours, policy.ConfirmEveryHours);
         Assert.Equal(Choices(standard), Choices(policy));
+        Assert.Equal(standard.ProtectedActionMaxSignInAge, policy.ProtectedActionMaxSignInAge);
+        Assert.Equal(standard.RevealMaxSignInAge, policy.RevealMaxSignInAge);
         Assert.Equal(6, ConfirmPresets.AskingEveryTime(draft));
     }
 }

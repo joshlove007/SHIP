@@ -37,15 +37,28 @@ public static class ConfirmGroups
     /// <summary>The group saving a Settings section belongs to: who SHIP trusts, takeover risks, or an ordinary change.</summary>
     public static ConfirmGroup ForSection(string? section) =>
         section is null ? ConfirmGroup.Accounts
-        : Trust.Contains(section, StringComparer.OrdinalIgnoreCase) ? ConfirmGroup.TrustSettings
-        : Takeover.Contains(section, StringComparer.OrdinalIgnoreCase) ? ConfirmGroup.TakeoverSettings
+        : TrustSections.Contains(section, StringComparer.OrdinalIgnoreCase) ? ConfirmGroup.TrustSettings
+        : TakeoverSections.Contains(section, StringComparer.OrdinalIgnoreCase) ? ConfirmGroup.TakeoverSettings
         : ConfirmGroup.Accounts;
 
-    private static readonly string[] Trust = ["Admin", "EntraSignIn", "Dock", "OidcClients", "DirectLdap", "AuditForwarding"];
+    // Every Settings section is in exactly one of these three lists; a test fails for one that's in none.
 
-    private static readonly string[] Takeover =
+    /// <summary>Sections that decide who SHIP trusts.</summary>
+    public static IReadOnlyList<string> TrustSections { get; } =
+        ["Admin", "EntraSignIn", "Dock", "OidcClients", "DirectLdap", "AuditForwarding", "Backup"];
+
+    /// <summary>Sections that could be used to take over an account.</summary>
+    public static IReadOnlyList<string> TakeoverSections { get; } =
     [
-        "Mail", "MailTemplates", "PushChannels", "Notifications", "Recovery", "SecurityQuestions", "Authenticator", "Helpdesk", "Family",
-        "Registration", "Profile",
+        "Mail", "MailTemplates", "PushChannels", "Notifications", "AdminAlerts", "Recovery", "SecurityQuestions", "Authenticator",
+        "Helpdesk", "Family", "Registration", "Profile",
+    ];
+
+    /// <summary>Sections whose changes are ordinary ones.</summary>
+    public static IReadOnlyList<string> OrdinarySections { get; } =
+    [
+        "AdminTemplates", "AdminDelegation", "AdminLifecycle", "AdminLockout", "AppAccounts", "AppTiles", "History", "Cleanup",
+        "ImportExport", "PasswordPolicies", "PasswordRules", "People", "ProofOfWork", "Queries", "RecycleBin", "Reports",
+        "SecureAccount", "Sessions",
     ];
 }

@@ -109,7 +109,7 @@
                     <MudAlert Severity="@(result.Saved ? Severity.Success : Severity.Warning)" Variant="Variant.Outlined" Dense="true" Class="mt-3">
                         @if (result.Saved)
                         {
-                            <span>@result.Title: saved. The changes apply right away.</span>
+                            <span>@result.Title: saved. The changes apply right away. @string.Join(" ", result.Problems)</span>
                         }
                         else
                         {

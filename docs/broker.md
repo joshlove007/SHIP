@@ -1624,8 +1624,10 @@ Those `...MaxSignInAge` settings only matter for a group set to Every time.
   (the old `RequireFreshSignIn` setting is no longer read). Groups that follow the switch now go 8 hours instead of 15
   minutes. The groups that always asked still do. To turn asking off, use **Turn off for everything**.
 - **Weakening** the switch, the hours, a group or an age limit needs a real sign-in at most `ProtectedActionMaxSignInAge` old,
-  whatever the choices say, and is recorded as a settings change (event 8001). Resetting the section to defaults counts too. A
-  settings import keeps the stronger choice for the switch and each group (event 8012).
+  whatever the choices say, and is recorded as a settings change (event 8001). Resetting the section to defaults counts too.
+  The age limits are those of the Directory admin section and of Helpdesk, Family, Profile editing, Authenticator app, Security
+  questions and Push channels. A settings or PWM import keeps what's stronger here (switch, hours, each group, each age limit),
+  says so in the result, and records event 8013.
 - **What asks whatever you choose:** choosing the admin group during setup, weakening the choices, and changing your password
   (which needs your current one).
 - **What it doesn't change:** the second factor at sign-in, the audit log, and what apps that sign in with SHIP ask for with
@@ -3752,6 +3754,7 @@ an object's history or activity doesn't name it as a target.
 | 8010 | Information | At startup after an update, "Everything works inside the portal" was turned on for a Dock host an admin had paired with the console and the account and password pages: the host, the admin who paired it, and how to turn it off (once per host) |
 | 8011 | Warning | `policy.json` couldn't be written for that upgrade, so nothing changed; the next start tries again |
 | 8012 | Information | An admin downloaded SHIP's settings as a file (Settings > Export and import) |
+| 8013 | Information | An import kept stronger "Confirm it's you" choices that were already set, instead of the file's |
 | 8020 | Information | (Portal) An admin changed the site's look in Settings › General: which of the site name, tagline, accent color and home portal link changed, and the home portal link's origin now (never its path or query, which can hold a share token) |
 | 8021 | Information | (Portal) An admin paired a Dock host on SHIP's pairing page: its origin and name, the approved capabilities and surfaces, what its search covers, whether the console is allowed, whether the account and password pages are, and whether everything works inside it |
 | 8022 | Information | (Portal) An admin unpaired a Dock host in Settings, Docking |

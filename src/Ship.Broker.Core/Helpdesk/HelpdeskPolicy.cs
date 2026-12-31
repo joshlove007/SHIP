@@ -2,6 +2,8 @@ using System.ComponentModel.DataAnnotations;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
 
+using Ship.Broker.Core.Sessions;
+
 namespace Ship.Broker.Core.Helpdesk;
 
 /// <summary>
@@ -24,7 +26,7 @@ namespace Ship.Broker.Core.Helpdesk;
 /// </code>
 /// </example>
 [SettingsSection("Helpdesk", Description = "Let a helpdesk group reset passwords, unlock accounts and more for people in the OUs you choose, after checking the caller is who they say. Active Directory's own permissions still apply.", Order = 18)]
-public sealed class HelpdeskPolicy : IValidatableObject
+public sealed class HelpdeskPolicy : IValidatableObject, IEveryTimeAge
 {
     public const string SectionName = "Helpdesk";
 
@@ -77,6 +79,8 @@ public sealed class HelpdeskPolicy : IValidatableObject
     [Display(Name = "Recent sign-in for sensitive actions", Description = "Password resets, clearing security questions and resetting authenticator apps need a sign-in at most this old. Unlocking doesn't.", GroupName = "General", Order = 50)]
     [Range(typeof(TimeSpan), "00:01:00", "08:00:00", ErrorMessage = "Choose between 1 minute and 8 hours.")]
     public TimeSpan MaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
+
+    TimeSpan IEveryTimeAge.EveryTimeAge { get => MaxSignInAge; set => MaxSignInAge = value; }
 
     /// <summary>
     /// In direct LDAP mode the helpdesk can't act as the helpdesk user, so changes use the service account's rights, limited
