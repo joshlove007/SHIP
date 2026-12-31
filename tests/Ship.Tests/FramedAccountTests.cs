@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -756,6 +757,61 @@ public class FramedAccountTests
     [InlineData("/settingsx", null)]
     public void The_offer_links_only_to_a_plain_admin_address(string asked, string? offered) =>
         Assert.Equal(offered, Ship.Portal.Embedding.FramePaths.AdminOffer(asked));
+
+    // Both kinds of page the launcher opens go through one check, so each bad address is tried as each kind. "{0}" is a page
+    // of that kind.
+    [Theory]
+    [InlineData("//evil.example{0}")]
+    [InlineData("//{0}")]
+    [InlineData("/\\evil.example{0}")]
+    [InlineData("\\evil.example{0}")]
+    [InlineData("{0}\\..\\me")]
+    [InlineData("{0}?returnUrl=\\evil.example")]
+    [InlineData("{0}//evil.example")]
+    [InlineData("{0}%2F..%2Fme")]
+    [InlineData("{0}%2fx")]
+    [InlineData("{0}%252Fx")]
+    [InlineData("{0}%5Cx")]
+    [InlineData("{0}%255cx")]
+    [InlineData("%2F%2Fevil.example{0}")]
+    [InlineData("{0}/.")]
+    [InlineData("{0}/..")]
+    [InlineData("{0}/../me")]
+    [InlineData("{0}/%2e/x")]
+    [InlineData("{0}/%2E%2E/me")]
+    [InlineData("{0}/.%2e/me")]
+    [InlineData("{0}/%252e%252e/me")]
+    [InlineData("/..{0}")]
+    [InlineData("https://evil.example{0}")]
+    [InlineData("https:{0}")]
+    [InlineData("javascript:alert(1)//{0}")]
+    [InlineData("{0}:x")]
+    [InlineData("evil.example{0}")]
+    [InlineData("{0}\t")]
+    [InlineData("{0}\r\nx")]
+    [InlineData("/\t{0}")]
+    [InlineData("{0}?x=\n")]
+    [InlineData("{0}%00")]
+    [InlineData("{0}/%0d%0a")]
+    [InlineData("{0}%20x")]
+    [InlineData("{0}%25")]
+    [InlineData("")]
+    public void A_bad_address_opens_neither_a_password_page_nor_an_admin_page(string bad)
+    {
+        Assert.Null(Ship.Portal.Embedding.FramePaths.PasswordOffer(string.Format(CultureInfo.InvariantCulture, bad, "/password")));
+        Assert.Null(Ship.Portal.Embedding.FramePaths.AdminOffer(string.Format(CultureInfo.InvariantCulture, bad, "/settings")));
+    }
+
+    [Theory]
+    [InlineData("/password", "/password")]
+    [InlineData("/signin?returnUrl=%2Fme%3Ftab%3D1", "/signin?returnUrl=%2Fme%3Ftab%3D1")]
+    [InlineData("/signin?error=admin_reauth_required", "/signin?error=admin_reauth_required")]
+    [InlineData("/set-password#t=abc", "/set-password#t=abc")]
+    [InlineData("/sign%69n", "/signin")]
+    [InlineData("/me", null)]
+    [InlineData("/passwords", null)]
+    public void A_password_page_keeps_its_query(string asked, string? offered) =>
+        Assert.Equal(offered, Ship.Portal.Embedding.FramePaths.PasswordOffer(asked));
 
     [Fact]
     public async Task An_offer_asked_for_by_a_crafted_address_goes_home_and_HEAD_is_redirected_like_GET()

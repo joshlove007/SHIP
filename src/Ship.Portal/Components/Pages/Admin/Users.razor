@@ -34,10 +34,10 @@
 {
     <div class="ship-users-toolbar mb-2">
         <MudText Typo="Typo.body2" Class="mud-text-secondary">
-            @if (Current is { Users.Count: > 0 } shown)
+            @if (Current is { Users.Count: > 0 } shown && Listed(shown) is { Count: var count })
             {
                 @* Phones show cards without column headings, so the sorting note is for wider screens. *@
-                <span>@(shown.Page > 0 || shown.HasMore ? $"Page {shown.Page + 1}: {Count(shown.Users.Count)}." : $"{Count(shown.Users.Count)}.")</span>
+                <span>@(shown.Page > 0 || shown.HasMore ? $"Page {shown.Page + 1}: {Count(count)}." : $"{Count(count)}.")</span>
                 <span class="d-none d-sm-inline">@(shown.Page > 0 || shown.HasMore ? " Sorting a column orders this page only." : " Sort by name or location with the column headings.")</span>
             }
         </MudText>
@@ -64,9 +64,9 @@
 }
 
 @* Screen readers hear how many matched as the results change. *@
-<div class="ship-sr-only" role="status" aria-live="polite">@(_loading ? null : _error ?? (Current is { } found ? ShipText.Found(found.Users.Count, found.HasMore, Modes.IsHome ? "person" : "user") : null))</div>
+<div class="ship-sr-only" role="status" aria-live="polite">@(_loading ? null : _error ?? (Current is { } found ? ShipText.Found(Listed(found).Count, found.HasMore, Modes.IsHome ? "person" : "user") : null))</div>
 
-<MudTable T="AdminUserSummary" Items="@(Results?.Users ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_loading && Results is not null)"
+<MudTable T="AdminUserSummary" Items="@Listed(Results)" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_loading && Results is not null)"
           Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" RowClassFunc="StaleClass" Class="ship-admin-table ship-card-table ship-users-table" RowsPerPage="AdminUserSearchRequest.MaxPageSize"
           LoadingProgressColor="Color.Primary" MultiSelection="@Selectable" SelectionChangeable="@CanActOnRows" SelectOnRowClick="false" @bind-SelectedItems="_selection.Selected"
           ToolBarContent="@(Selectable && _selection.Selected.Count > 0 ? SelectionBar : null)">
@@ -193,13 +193,34 @@
         _catalog is { } catalog ? [.. StateQueries.Where(state => catalog.BuiltIn.Any(query => query.Id == state.Id && query.Unavailable is null))] : [];
 
 
+    // Home mode's list is the household: Windows' own accounts stay off it. A search by name still finds them.
+    private IReadOnlyList<AdminUserSummary> Listed(AdminUserSearchResult? results) =>
+        results is null ? []
+        : Modes.IsHome && string.IsNullOrWhiteSpace(Query) ? [.. results.Users.Where(user => !IsBuiltIn(user, _signedInSid))]
+        : results.Users;
+
+    /// <summary>
+    /// Administrator, Guest, krbtgt, DefaultAccount and WDAGUtilityAccount (by RID, so renamed ones too) and read-only DCs'
+    /// krbtgt accounts; never the account that's signed in.
+    /// </summary>
+    internal static bool IsBuiltIn(AdminUserSummary user, string? signedInSid) =>
+        !string.Equals(user.Sid, signedInSid, StringComparison.OrdinalIgnoreCase) &&
+        ((user.Sid.StartsWith("S-1-5-21-", StringComparison.Ordinal) && user.Sid[(user.Sid.LastIndexOf('-') + 1)..] is "500" or "501" or "502" or "503" or "504") ||
+         user.SamAccountName.StartsWith("krbtgt_", StringComparison.OrdinalIgnoreCase));
+
+    private string? _signedInSid;
+
     private string Count(int count) => $"{count} {(Modes.IsHome ? (count == 1 ? "person" : "people") : (count == 1 ? "user" : "users"))}";
 
     private static string UserHref(AdminUserSummary user) => $"/admin/users/{user.Id:D}";
 
     private bool CanChange(AdminUserSummary user) => !user.IsProtected || Capabilities?.AllowProtectedAccounts != false;
 
-    protected override void OnInitialized() => _query = Query;
+    protected override async Task OnInitializedAsync()
+    {
+        _query = Query;
+        _signedInSid = (await GetUserAsync()).FindFirst(System.Security.Claims.ClaimTypes.PrimarySid)?.Value;
+    }
 
     private bool _revealed;
 

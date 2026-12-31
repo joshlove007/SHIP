@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core.People;
+using Ship.Channel;
 using Ship.Portal.Components.Admin;
 using Ship.Portal.Components.Settings;
 using Ship.Portal.Settings;
@@ -157,6 +158,40 @@ public class HomeModeConsoleTests
             Assert.DoesNotContain("Children", parentTab, StringComparison.Ordinal);
             Assert.Contains("Direct reports", parentTab, StringComparison.Ordinal);
         }
+    }
+
+    [Theory]
+    [InlineData("S-1-5-21-1-2-3-500", "Administrator", true)]
+    [InlineData("S-1-5-21-1-2-3-501", "Guest", true)]
+    [InlineData("S-1-5-21-1-2-3-502", "krbtgt", true)]
+    [InlineData("S-1-5-21-1-2-3-503", "DefaultAccount", true)]
+    [InlineData("S-1-5-21-1-2-3-8123", "krbtgt_8123", true)]
+    [InlineData("S-1-5-21-1-2-3-1104", "jane.doe", false)]
+    [InlineData("S-1-5-21-1-2-3-1500", "guest.house", false)]
+    public void The_home_people_list_leaves_out_windows_own_accounts_but_never_the_one_signed_in(string sid, string sam, bool builtIn)
+    {
+        var user = new AdminUserSummary(Guid.NewGuid(), sid, sam, sam, sam + "@example.test", null, "example.test/Staff", Enabled: true, LockedOut: false, IsProtected: false);
+
+        Assert.Equal(builtIn, Ship.Portal.Components.Pages.Admin.Users.IsBuiltIn(user, "S-1-5-21-1-2-3-9999"));
+        Assert.False(Ship.Portal.Components.Pages.Admin.Users.IsBuiltIn(user, sid));
+    }
+
+    [Fact]
+    public async Task The_people_list_says_Admin_in_home_mode()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
+        var ct = TestContext.Current.CancellationToken;
+        async Task<string> GetAsync() => WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/admin/users", UriKind.Relative), ct));
+
+        var company = await GetAsync();
+        portal.Factory.Services.GetRequiredService<ShipModeStore>().Save(new ModeChoice(ShipMode.Home));
+        var home = await GetAsync();
+
+        Assert.Contains("adminCount=1", company, StringComparison.Ordinal);
+        Assert.DoesNotContain("adminCount", home, StringComparison.Ordinal);
+        Assert.Contains("Has, or used to have, admin rights.", home, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -27,6 +27,11 @@ For a child, turn on family accounts first (Settings, Family accounts). The acco
 their parent and the hours they may sign in, and a template set for new kids is used. Creating a user in a chosen OU (from
 Browse, under Advanced) still opens the full New user wizard.
 
+## The People list
+
+Windows' own accounts (Administrator, Guest, krbtgt and the like) are left off the list; searching for one by name still
+finds it, and the account you're signed in with always shows. Admin accounts are marked **Admin**.
+
 ## First setup
 
 Setup asks **Who is SHIP for?** while it is open. Choose **Home and homelab** and it asks where your people and groups live:
