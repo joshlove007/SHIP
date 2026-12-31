@@ -62,7 +62,7 @@ public sealed partial class AdminObjectActions(AdminGate gate, AdminObjects obje
     /// pass. With <paramref name="ownAccountTab"/> (a change from a user's Account, Organization or All attributes tab), the
     /// admin's own account may be changed when <see cref="AdminSelfChanges.Allowed"/> even if it's protected and the policy
     /// doesn't allow changes to protected accounts. A change to a protected object, to the admin's own account or to an account in the admin group always needs a recent
-    /// sign-in, whatever <see cref="AdminPolicy.RequireFreshSignIn"/> says.
+    /// sign-in, whatever <see cref="AdminPolicy.ConfirmItsYou"/> says.
     /// </summary>
     public async Task<BrokerResponse?> CheckAsync(
         BrokerRequest request, AdminSession admin, AdminObjectState state, string action, bool needsRecentSignIn, bool ownAccountTab, CancellationToken cancellationToken)

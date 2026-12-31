@@ -39,7 +39,7 @@ public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects obje
             access == AdminAccess.OutsideNetwork,
             ObjectsLimited: objects.IsLimited,
             MicrosoftSignInTimeMissing: isAdmin && signInTime.Missing,
-            FreshSignInNotAsked: !gate.Policy.RequireFreshSignIn,
+            FreshSignInNotAsked: !gate.Policy.ConfirmItsYou,
             StrictRecentSignInUntil: isAdmin ? gate.StrictRecentSignInUntil(session!.Ticket) : null,
             FamilyAccountsOn: isAdmin && familyPolicy?.Enabled == true && kids.Directory.FamilyAvailable,
             // With family accounts off there's no parent, so the manager is just the manager.

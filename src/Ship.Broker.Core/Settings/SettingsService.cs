@@ -1175,12 +1175,12 @@ public sealed partial class SettingsService : IDisposable
             return true;
         }
 
-        if (before is not AdminPolicy was || after is not AdminPolicy now || secretsChanged > 0 || (was.RequireFreshSignIn && !now.RequireFreshSignIn))
+        if (before is not AdminPolicy was || after is not AdminPolicy now || secretsChanged > 0 || (was.ConfirmItsYou && !now.ConfirmItsYou))
         {
             return true;
         }
 
-        return section.Settings.Where(setting => setting.IsStored && setting.Key != nameof(AdminPolicy.RequireFreshSignIn))
+        return section.Settings.Where(setting => setting.IsStored && setting.Key != nameof(AdminPolicy.ConfirmItsYou))
             .Any(setting => !JsonNode.DeepEquals(SettingValues.ToJson(setting, setting.Property.GetValue(before)), SettingValues.ToJson(setting, setting.Property.GetValue(after))));
     }
 

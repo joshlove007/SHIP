@@ -287,7 +287,7 @@ public class AdminCreateTests
     [Fact]
     public async Task With_fresh_sign_ins_off_users_are_created_from_an_old_session_but_protected_groups_still_ask()
     {
-        _policy["Admin:RequireFreshSignIn"] = "false";
+        _policy["Admin:ConfirmItsYou"] = "false";
         _policy.Remove("Admin:ConfirmAccountChanges");
         _policy.Remove("Admin:ConfirmPasswordResets");
         var session = await SignInAsync();

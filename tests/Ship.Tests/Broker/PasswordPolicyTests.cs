@@ -184,7 +184,7 @@ public class PasswordPolicyTests
     [Fact]
     public async Task With_fresh_sign_ins_off_policies_reaching_protected_accounts_or_the_admins_own_still_need_one()
     {
-        _policy["Admin:RequireFreshSignIn"] = "false";
+        _policy["Admin:ConfirmItsYou"] = "false";
         _policy.Remove("Admin:ConfirmAccountChanges");
         _policy.Remove("Admin:ConfirmPasswordResets");
         var session = await Broker.SignInAsync(_time);

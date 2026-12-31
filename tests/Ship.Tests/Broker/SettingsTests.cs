@@ -189,37 +189,37 @@ public class SettingsTests
     public async Task Turning_fresh_sign_ins_off_needs_a_fresh_sign_in_and_is_recorded()
     {
         var session = await Broker.SignInAsync(_time);
-        var off = new Dictionary<string, object?> { ["Group"] = "SHIP Admins", ["RequireFreshSignIn"] = false };
+        var off = new Dictionary<string, object?> { ["Group"] = "SHIP Admins", ["ConfirmItsYou"] = false };
         _time.Advance(TimeSpan.FromMinutes(16));
 
         var stale = await UpdateAsync(session, "Admin", off);
 
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
-        Assert.DoesNotContain("RequireFreshSignIn", _file.Read(), StringComparison.Ordinal);
+        Assert.DoesNotContain("ConfirmItsYou", _file.Read(), StringComparison.Ordinal);
 
         var fresh = await Broker.SignInAsync(_time);
         var saved = await UpdateAsync(fresh, "Admin", off);
 
         Assert.True(saved.Success, saved.ErrorMessage);
-        Assert.False(File(_file)["Admin"]!["RequireFreshSignIn"]!.GetValue<bool>());
+        Assert.False(File(_file)["Admin"]!["ConfirmItsYou"]!.GetValue<bool>());
         var audit = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 8001);
-        Assert.Contains("RequireFreshSignIn = false", audit.Message, StringComparison.Ordinal);
+        Assert.Contains("ConfirmItsYou = false", audit.Message, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task With_fresh_sign_ins_off_other_settings_need_no_new_sign_in_and_turning_it_on_needs_none()
     {
-        _file.Write("""{ "Admin": { "Group": "SHIP Admins", "RequireFreshSignIn": false } }""");
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins", "ConfirmItsYou": false } }""");
         var session = await Broker.SignInAsync(_time);
         _time.Advance(TimeSpan.FromHours(2));
 
         var other = await UpdateAsync(session, "History", new Dictionary<string, object?> { ["Activity"] = false });
         var overview = await GetAsync(session);
         var admin = await GetAsync(session, "Admin");
-        var networks = await UpdateAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = "SHIP Admins", ["RequireFreshSignIn"] = false, ["AllowedNetworks"] = new List<string> { "0.0.0.0/0" } });
-        var group = await UpdateAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = "Other Admins", ["RequireFreshSignIn"] = false });
+        var networks = await UpdateAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = "SHIP Admins", ["ConfirmItsYou"] = false, ["AllowedNetworks"] = new List<string> { "0.0.0.0/0" } });
+        var group = await UpdateAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = "Other Admins", ["ConfirmItsYou"] = false });
         var reset = await SendAsync(SettingsOperations.Reset, new SettingsResetRequest(session, "Admin", (await SectionAsync(session, "Admin")).Version));
-        var on = await UpdateAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = "SHIP Admins", ["RequireFreshSignIn"] = true });
+        var on = await UpdateAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = "SHIP Admins", ["ConfirmItsYou"] = true });
 
         Assert.True(other.Success, other.ErrorMessage);
         Assert.True(overview.RecentSignInUntil > _time.GetUtcNow());
@@ -228,7 +228,7 @@ public class SettingsTests
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired, group.ErrorCode);
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired, reset.ErrorCode);
         Assert.True(on.Success, on.ErrorMessage);
-        Assert.True(File(_file)["Admin"]!["RequireFreshSignIn"]!.GetValue<bool>());
+        Assert.True(File(_file)["Admin"]!["ConfirmItsYou"]!.GetValue<bool>());
     }
 
     [Theory]
@@ -249,7 +249,7 @@ public class SettingsTests
     [InlineData("Profile")]
     public async Task With_fresh_sign_ins_off_settings_that_could_take_over_an_account_or_change_trust_still_need_one(string section)
     {
-        _file.Write("""{ "Admin": { "Group": "SHIP Admins", "RequireFreshSignIn": false } }""");
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins", "ConfirmItsYou": false } }""");
         var session = await Broker.SignInAsync(_time);
         _time.Advance(TimeSpan.FromHours(2));
         var shown = await GetAsync(session, section);

@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Configuration;
+using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
 
@@ -60,7 +62,7 @@ public class ConfirmItsYouTests
     [Fact]
     public async Task Off_stops_the_groups_that_follow_it_and_not_those_set_to_every_time()
     {
-        Admin("\"RequireFreshSignIn\": false");
+        Admin("\"ConfirmItsYou\": false");
         var session = await Broker.SignInAsync(_time);
         _time.Advance(TimeSpan.FromHours(3));
 
@@ -71,7 +73,7 @@ public class ConfirmItsYouTests
     }
 
     [Theory]
-    [InlineData("RequireFreshSignIn", false)]
+    [InlineData("ConfirmItsYou", false)]
     [InlineData("ConfirmEveryHours", 24)]
     [InlineData("ConfirmAccountChanges", "DontAsk")]
     [InlineData("ConfirmTrustSettings", "Follow")]
@@ -131,8 +133,19 @@ public class ConfirmItsYouTests
 
         Assert.True(saved.Success, saved.ErrorMessage);
         var audit = Assert.Single(logs.GetSnapshot(), record => record.Id.Id == 8001);
-        Assert.Contains("RequireFreshSignIn = false", audit.Message, StringComparison.Ordinal);
+        Assert.Contains("ConfirmItsYou = false", audit.Message, StringComparison.Ordinal);
         Assert.Contains("ConfirmTrustSettings = \"DontAsk\"", audit.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_upgrade_starts_on_whatever_the_old_switch_said()
+    {
+        var policy = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Admin:RequireFreshSignIn"] = "false" })
+            .Build().GetSection("Admin").Get<AdminPolicy>()!;
+
+        Assert.True(policy.ConfirmItsYou);
+        Assert.Equal(8, policy.ConfirmEveryHours);
     }
 
     [Fact]
@@ -143,7 +156,7 @@ public class ConfirmItsYouTests
 
         var saved = await SaveAsync(session, new()
         {
-            ["RequireFreshSignIn"] = false,
+            ["ConfirmItsYou"] = false,
             ["ConfirmEveryHours"] = 24,
             ["ConfirmAccountChanges"] = "DontAsk",
             ["ConfirmHelpdesk"] = "EveryTime",
@@ -151,7 +164,7 @@ public class ConfirmItsYouTests
         var written = System.Text.Json.Nodes.JsonNode.Parse(_file.Read()!)!["Admin"]!;
 
         Assert.True(saved.Success, saved.ErrorMessage);
-        Assert.True(written["RequireFreshSignIn"]?.GetValue<bool>() ?? true);
+        Assert.True(written["ConfirmItsYou"]?.GetValue<bool>() ?? true);
         Assert.Equal(2, written["ConfirmEveryHours"]!.GetValue<int>());
         Assert.Equal("EveryTime", written["ConfirmAccountChanges"]!.GetValue<string>());
         Assert.Equal("EveryTime", written["ConfirmHelpdesk"]!.GetValue<string>());

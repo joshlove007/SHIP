@@ -7,7 +7,7 @@
         case SettingKind.Toggle:
             <MudSwitch T="bool" Value="@(Node?.GetValue<bool>() == true)" ValueChanged="value => Set(JsonValue.Create(value))"
                        Label="@Field.Label" Color="Color.Primary" Disabled="State.Disabled" Class="ml-n2" />
-            @if (Field.Key == "RequireFreshSignIn" && Node?.GetValue<bool>() == false)
+            @if (Field.Key == "ConfirmItsYou" && Node?.GetValue<bool>() == false)
             {
                 <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-3">
                     Off means groups that follow this switch never ask again. Anyone who gets hold of a signed-in session, from a

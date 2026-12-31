@@ -901,7 +901,7 @@ public partial class HelpdeskTests
     public async Task With_fresh_sign_ins_off_an_old_helpdesk_session_can_reset_passwords()
     {
         _policy["Helpdesk:VerificationLifetime"] = "01:00:00";
-        _policy["Admin:RequireFreshSignIn"] = "false";
+        _policy["Admin:ConfirmItsYou"] = "false";
         _policy.Remove("Admin:ConfirmHelpdesk");
         var kim = await SignInAsync();
         await VerifyByCodeAsync(kim, FakeDirectory.LockedBob);

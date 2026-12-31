@@ -57,7 +57,7 @@ public sealed record SessionTicket(
     public DateTimeOffset? RecentSignInUntil(ConfirmGroup group, TimeSpan maxAge) => (Confirm?.ChoiceFor(group) ?? ConfirmChoice.EveryTime) switch
     {
         ConfirmChoice.DontAsk => ExpiresAt,
-        ConfirmChoice.Follow when !Confirm!.RequireFreshSignIn => ExpiresAt,
+        ConfirmChoice.Follow when !Confirm!.ConfirmItsYou => ExpiresAt,
         ConfirmChoice.Follow => SignedInAt + TimeSpan.FromHours(Confirm!.ConfirmEveryHours) is { } until
             ? until < ExpiresAt ? until : ExpiresAt
             : null,

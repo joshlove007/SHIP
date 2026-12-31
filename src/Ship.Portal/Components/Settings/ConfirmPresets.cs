@@ -6,7 +6,7 @@ namespace Ship.Portal.Components.Settings;
 /// <summary>The one-click choices beside the "Confirm it's you" switch, as changes to the Directory admin section's draft.</summary>
 internal static class ConfirmPresets
 {
-    public const string Switch = "RequireFreshSignIn";
+    public const string Switch = "ConfirmItsYou";
 
     // The groups' settings, with the choice each starts at.
     private static readonly (string Key, ConfirmChoice Recommended)[] Groups =

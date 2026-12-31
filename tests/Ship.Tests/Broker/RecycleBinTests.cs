@@ -383,7 +383,7 @@ public class RecycleBinTests
     [InlineData("protected", false, true)]
     public async Task Every_restore_needs_a_fresh_sign_in_and_the_preview_says_which_may_make_a_SHIP_admin(string what, bool asksForFreshSignIns, bool protectedOrAdmin)
     {
-        _policy["Admin:RequireFreshSignIn"] = asksForFreshSignIns ? "true" : "false";
+        _policy["Admin:ConfirmItsYou"] = asksForFreshSignIns ? "true" : "false";
         var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
         var target = what == "the admin group" ? FakeDirectory.ShipAdminsGroupId : Ann;
         if (what == "in the admin group")

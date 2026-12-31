@@ -14,7 +14,7 @@ namespace Ship.Broker.Core.Admin;
 /// <code>
 /// "Admin": {
 ///   "Group": "SHIP Admins",
-///   "RequireFreshSignIn": true,
+///   "ConfirmItsYou": true,
 ///   "ProtectedActionMaxSignInAge": "00:15:00",
 ///   "AllowProtectedAccounts": true,
 ///   "AllowSelfChanges": false,
@@ -48,7 +48,7 @@ public sealed class AdminPolicy : IValidatableObject
     /// Every time or Don't ask ignore it. The sign-in itself, with its second factor, is untouched. Default: on.
     /// </summary>
     [Display(Name = "Confirm it's you before sensitive changes", Description = "On: asks again once the hours below have passed since the person last proved who they are (the sign-in counts), for every group set to Follow the setting. Off: those groups don't ask. Each group below can instead ask every time or never. The second factor at sign-in always applies, and the audit log records every sensitive change either way. Making anything here ask less often needs a sign-in just now, and is recorded.", Order = 11)]
-    public bool RequireFreshSignIn { get; set; } = true;
+    public bool ConfirmItsYou { get; set; } = true;
 
     /// <summary>How long a proof counts for a group that follows the setting. Default: 8 hours.</summary>
     [Display(Name = "Hours between confirmations", Description = "From 1 to 24. It never outlasts the sign-in session.", Order = 12)]
@@ -134,7 +134,7 @@ public sealed class AdminPolicy : IValidatableObject
     {
         ArgumentNullException.ThrowIfNull(was);
         ArgumentNullException.ThrowIfNull(now);
-        return (was.RequireFreshSignIn && !now.RequireFreshSignIn) || now.ConfirmEveryHours > was.ConfirmEveryHours ||
+        return (was.ConfirmItsYou && !now.ConfirmItsYou) || now.ConfirmEveryHours > was.ConfirmEveryHours ||
             now.ProtectedActionMaxSignInAge > was.ProtectedActionMaxSignInAge || now.RevealMaxSignInAge > was.RevealMaxSignInAge ||
             Enum.GetValues<ConfirmGroup>().Any(group => Strength(now.ChoiceFor(group)) < Strength(was.ChoiceFor(group)));
     }
@@ -147,7 +147,7 @@ public sealed class AdminPolicy : IValidatableObject
     {
         ArgumentNullException.ThrowIfNull(current);
         var kept = IsWeaker(current, this);
-        RequireFreshSignIn |= current.RequireFreshSignIn;
+        ConfirmItsYou |= current.ConfirmItsYou;
         ConfirmEveryHours = Math.Min(ConfirmEveryHours, current.ConfirmEveryHours);
         ProtectedActionMaxSignInAge = TimeSpan.FromTicks(Math.Min(ProtectedActionMaxSignInAge.Ticks, current.ProtectedActionMaxSignInAge.Ticks));
         RevealMaxSignInAge = TimeSpan.FromTicks(Math.Min(RevealMaxSignInAge.Ticks, current.RevealMaxSignInAge.Ticks));

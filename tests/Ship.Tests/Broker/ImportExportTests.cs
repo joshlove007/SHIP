@@ -288,7 +288,7 @@ public class ImportExportTests
     [InlineData("SHIP admin")]
     public async Task With_fresh_sign_ins_off_imports_still_need_one_to_change_protected_objects(string what)
     {
-        _policy["Admin:RequireFreshSignIn"] = "false";
+        _policy["Admin:ConfirmItsYou"] = "false";
         var session = await SignInAsync();
         if (what == "protected group")
         {

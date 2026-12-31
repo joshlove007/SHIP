@@ -545,7 +545,7 @@ Here is a complete example with every section. Copy the parts you need:
   "Admin": {
     "Group": "SHIP Admins",
     "AllowedNetworks": [],
-    "RequireFreshSignIn": true,
+    "ConfirmItsYou": true,
     "ConfirmEveryHours": 8,
     "ProtectedActionMaxSignInAge": "00:15:00",
     "AllowProtectedAccounts": true,
@@ -1581,7 +1581,7 @@ has a named member.
 |---|---|---|
 | `Group` | none (console off) | sAMAccountName or distinguished name of the group. Nested membership counts |
 | `AllowedNetworks` | `[]` (anywhere) | Address ranges (CIDR such as `192.168.1.0/24` or `fd00::/8`, starting at the range's first address; a single address counts too) the directory admin console, the helpdesk and Settings may be used from. Needs the portal's `Ship__Hosting__TrustedProxyNetworks` set to your reverse proxy's exact address. See "Only from your network" below |
-| `RequireFreshSignIn` | `true` | "Confirm it's you before sensitive changes", on or off. See [Confirm it's you](#confirm-its-you) |
+| `ConfirmItsYou` | `true` | "Confirm it's you before sensitive changes", on or off. See [Confirm it's you](#confirm-its-you) |
 | `ConfirmEveryHours` | `8` | With it on, how many hours (1 to 24) a sign-in counts for a group that follows the setting |
 | `ConfirmPasswordResets`, `ConfirmAccountChanges`, `ConfirmHelpdesk`, `ConfirmFamily` | `Follow` | A group's own choice: `Follow`, `EveryTime` or `DontAsk` |
 | `ConfirmProtectedAccounts`, `ConfirmTrustSettings`, `ConfirmTakeoverSettings`, `ConfirmSecrets`, `ConfirmAppSecrets`, `ConfirmAccountSecurity` | `EveryTime` | The same, for the groups that always asked |
@@ -1620,8 +1620,9 @@ Those `...MaxSignInAge` settings only matter for a group set to Every time.
 | Helpdesk actions, Family actions | The helpdesk's and parents' own actions |
 | People's own account security | Their authenticator app, security questions, push channel, recovery email and mobile number |
 
-- **Upgrading.** An install that had "Ask for a fresh sign-in" off starts with the switch off; otherwise it's on. Groups that
-  follow the switch now go 8 hours instead of 15 minutes. The groups that always asked still do.
+- **Upgrading.** Every install starts with the switch on, 8 hours, and each group at its default, whatever it had before
+  (the old `RequireFreshSignIn` setting is no longer read). Groups that follow the switch now go 8 hours instead of 15
+  minutes. The groups that always asked still do. To turn asking off, use **Turn off for everything**.
 - **Weakening** the switch, the hours, a group or an age limit needs a real sign-in at most `ProtectedActionMaxSignInAge` old,
   whatever the choices say, and is recorded as a settings change (event 8001). Resetting the section to defaults counts too. A
   settings import keeps the stronger choice for the switch and each group (event 8012).

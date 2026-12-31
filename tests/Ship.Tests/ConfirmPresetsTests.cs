@@ -21,7 +21,7 @@ public class ConfirmPresetsTests
         ConfirmPresets.TurnOffEverything(draft);
         var policy = Bind(draft);
 
-        Assert.False(policy.RequireFreshSignIn);
+        Assert.False(policy.ConfirmItsYou);
         Assert.All(Enum.GetValues<ConfirmGroup>(), group => Assert.Equal(ConfirmChoice.DontAsk, policy.ChoiceFor(group)));
         Assert.Equal(0, ConfirmPresets.AskingEveryTime(draft));
     }
@@ -36,7 +36,7 @@ public class ConfirmPresetsTests
         var policy = Bind(draft);
         var standard = new AdminPolicy();
 
-        Assert.True(policy.RequireFreshSignIn);
+        Assert.True(policy.ConfirmItsYou);
         Assert.Equal(standard.ConfirmEveryHours, policy.ConfirmEveryHours);
         Assert.Equal(Choices(standard), Choices(policy));
         Assert.Equal(6, ConfirmPresets.AskingEveryTime(draft));

@@ -107,7 +107,7 @@ public class AppAccountTests
     [Fact]
     public async Task With_fresh_sign_ins_off_making_or_resetting_an_app_account_still_needs_one()
     {
-        _broker = TestBroker.Create(_directory, _time, policy: new Dictionary<string, string?> { ["Admin:Group"] = FakeDirectory.AdminGroup, ["Admin:RequireFreshSignIn"] = "false" });
+        _broker = TestBroker.Create(_directory, _time, policy: new Dictionary<string, string?> { ["Admin:Group"] = FakeDirectory.AdminGroup, ["Admin:ConfirmItsYou"] = "false" });
         var session = await Broker.SignInAsync(_time);
         var ou = await CreateAsync(session, AdminNewObjectKind.OrganizationalUnit, FakeDirectory.DomainId, AppAccounts.OuName);
         var group = await CreateAsync(session, AdminNewObjectKind.Group, ou, AppAccounts.GroupName);
@@ -142,7 +142,7 @@ public class AppAccountTests
     [Fact]
     public async Task With_fresh_sign_ins_off_moving_into_or_out_of_the_app_OU_still_needs_one()
     {
-        _broker = TestBroker.Create(_directory, _time, policy: new Dictionary<string, string?> { ["Admin:Group"] = FakeDirectory.AdminGroup, ["Admin:RequireFreshSignIn"] = "false" });
+        _broker = TestBroker.Create(_directory, _time, policy: new Dictionary<string, string?> { ["Admin:Group"] = FakeDirectory.AdminGroup, ["Admin:ConfirmItsYou"] = "false" });
         var session = await Broker.SignInAsync(_time);
         var ou = await CreateAsync(session, AdminNewObjectKind.OrganizationalUnit, FakeDirectory.DomainId, AppAccounts.OuName);
         var sub = await CreateAsync(session, AdminNewObjectKind.OrganizationalUnit, ou, "Media");

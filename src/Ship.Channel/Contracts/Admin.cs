@@ -120,7 +120,7 @@ public static class AdminErrorCodes
 /// Until when this session counts as a recent sign-in for protected actions (password resets, actions on protected accounts).
 /// </param>
 /// <param name="FreshSignInNotAsked">
-/// <c>Admin:RequireFreshSignIn</c> is off, so <see cref="RecentSignInUntil"/> is the end of the session and changes that always
+/// <c>Admin:ConfirmItsYou</c> is off, so <see cref="RecentSignInUntil"/> is the end of the session and changes that always
 /// ask go by <see cref="StrictRecentSignInUntil"/>. A broker without the setting leaves this false.
 /// </param>
 /// <param name="StrictRecentSignInUntil">The same as <see cref="RecentSignInUntil"/> with fresh sign-ins asked for, whatever the setting says.</param>
