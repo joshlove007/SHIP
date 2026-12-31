@@ -10,12 +10,17 @@ namespace Ship.Portal.Embedding;
 /// last good list for at most <see cref="MaxStale"/>, then nothing is paired: framing only ever gets narrower when the broker
 /// can't say. Entries that aren't a canonical origin, and capabilities SHIP doesn't know, are dropped. A read that failed is
 /// tried again after a second, then two, four and so on up to <see cref="Fresh"/>, and at once when a broker connects: with
-/// nothing read yet, no portal can show SHIP at all.
+/// nothing read yet, no portal can show SHIP at all. A good list is read again once it's <see cref="RefreshAhead"/> old, by
+/// the next request or by <see cref="DockHostsKeeper"/> when there is none, so a page about to be framed doesn't wait for the
+/// broker: the <see cref="Fresh"/> bound on a removed pairing still holds, the read just starts before it.
 /// </summary>
 internal sealed partial class DockHosts
 {
     public static readonly TimeSpan Fresh = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan MaxStale = TimeSpan.FromMinutes(5);
+
+    /// <summary>When a good list is read again, early enough that the read is in before it's <see cref="Fresh"/> no more.</summary>
+    public static readonly TimeSpan RefreshAhead = TimeSpan.FromSeconds(20);
 
     private readonly Lock _gate = new();
     private IReadOnlyList<DockHostGrant> _hosts = [];
@@ -39,7 +44,28 @@ internal sealed partial class DockHosts
     }
 
     // How long after the last try the list is asked for again.
-    private TimeSpan RetryAfter => _failures == 0 ? Fresh : TimeSpan.FromSeconds(Math.Min(Fresh.TotalSeconds, 1 << Math.Min(_failures - 1, 5)));
+    private TimeSpan RetryAfter => _failures == 0 ? RefreshAhead : TimeSpan.FromSeconds(Math.Min(Fresh.TotalSeconds, 1 << Math.Min(_failures - 1, 5)));
+
+    /// <summary>
+    /// Starts a read in the background when the list is due one (as <see cref="Current"/> does), for when no request asks:
+    /// with a broker connected only, since a read without one fails at once.
+    /// </summary>
+    public void KeepFresh()
+    {
+        if (!hub.Status.IsConnected)
+        {
+            return;
+        }
+
+        var now = time.GetUtcNow();
+        lock (_gate)
+        {
+            if (now - _tried >= RetryAfter)
+            {
+                StartRefresh();
+            }
+        }
+    }
 
     private void OnBrokerStatus()
     {

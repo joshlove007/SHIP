@@ -80,9 +80,12 @@ internal static class SecurityHeaders
     {
         var ancestors = app.ApplicationServices.GetRequiredService<FrameAncestors>();
         _ = ancestors.Configured;
+        var timing = app.ApplicationServices.GetRequiredService<ILoggerFactory>().CreateLogger(ShipTiming.Category);
         return app.Use(async (context, next) =>
         {
             var path = context.Request.Path.Value ?? "/";
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            long hostsWait = 0;
             // A page a portal frames needs the current list of paired hosts, or the browser refuses it. So does a host's
             // credential-free check of "/" (Dock §10: no Sec-Fetch-Dest), which ends on the sign-in button page. A
             // surface probe may also omit fetch headers and needs its own grants, not a redirect to a different CSP.
@@ -92,6 +95,21 @@ internal static class SecurityHeaders
             if (hostCheck || FramePaths.IsNested(context.Request))
             {
                 await ancestors.EnsureFreshAsync(context.RequestAborted);
+                hostsWait = (long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            }
+
+            if (timing.IsEnabled(LogLevel.Debug) && (hostCheck || FramePaths.IsNested(context.Request)) &&
+                HttpMethods.IsGet(context.Request.Method) && !path.StartsWith("/_", StringComparison.Ordinal))
+            {
+                var page = DockRoutes.SurfaceOf(path) ?? "page";
+                var waited = hostsWait;
+                context.Response.OnStarting(() =>
+                {
+                    var milliseconds = (long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                    var signedIn = context.User.Identity?.IsAuthenticated == true;
+                    ShipTiming.FramedAnswer(timing, page, milliseconds, waited, signedIn);
+                    return Task.CompletedTask;
+                });
             }
 
             var decision = ancestors.DecideFor(context.Request);
