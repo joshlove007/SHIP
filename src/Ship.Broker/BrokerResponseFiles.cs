@@ -11,7 +11,7 @@ namespace Ship.Broker;
 internal sealed class BrokerResponseFiles()
     : ResponseFileStore(DefaultPath, path => ProtectedFile.Load(path, Entropy), (path, bytes) => ProtectedFile.Save(path, bytes, Entropy))
 {
-    private static readonly byte[] Entropy = "SHIP Broker security answers v1"u8.ToArray();
+    private static readonly byte[] Entropy = System.Text.Encoding.UTF8.GetBytes(Ship.Broker.Core.Backup.DpapiBackupFolder.ResponsesEntropy);
 
     public static string DefaultPath { get; } = Path.Combine(BrokerDataDirectory.Path, "responses");
 }

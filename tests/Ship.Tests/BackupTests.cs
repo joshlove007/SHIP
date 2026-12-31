@@ -153,8 +153,6 @@ public sealed partial class BackupTests : IDisposable
         Assert.True(File.Exists(_folder.In("push-ntfy-token.bin")));
     }
 
-    private static readonly string[] BrokerProjects = ["Ship.Broker.Core", "Ship.Broker.Linux"];
-
     // The pairing, the signing keys, session and link keys and what's sealed with them (used lists, recovery set-up reminders), the activity log, and names
     // that aren't state: the manifest inside a backup, the lock, a restore's copies and the backups themselves.
     private static readonly string[] LeftOut =
@@ -165,21 +163,28 @@ public sealed partial class BackupTests : IDisposable
     ];
 
     // Read from the source, so a state file added later can't be left out of backups without anyone deciding to.
-    [Fact]
-    public void Every_file_and_folder_the_broker_keeps_is_backed_up_or_left_out_on_purpose()
+    [Theory]
+    [InlineData("Ship.Broker.Linux")]
+    [InlineData("Ship.Broker")]
+    public void Every_file_and_folder_a_broker_keeps_is_backed_up_or_left_out_on_purpose(string broker)
     {
         var root = RepositoryRoot();
-        var names = BrokerProjects
+        var names = new[] { "Ship.Broker.Core", broker }
             .SelectMany(project => Directory.EnumerateFiles(Path.Combine(root, "src", project), "*.cs", SearchOption.AllDirectories))
             .Where(path => !path.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj"))
             .SelectMany(path => StateName().Matches(File.ReadAllText(path)))
             .Select(match => match.Groups["file"].Success ? match.Groups["file"].Value : match.Groups["folder"].Value)
             .ToHashSet(StringComparer.Ordinal);
-        var source = new LinuxBackupSource(_folder);
+        var linux = broker == "Ship.Broker.Linux";
+        BackupFolder source = linux ? new LinuxBackupSource(_folder) : new WindowsFolder(_folder.Path, 1);
+
+        // Only the Linux broker has these; the core names them for restores.
+        string[] notHere = linux ? [] : ["master.key", "ldap.json"];
 
         Assert.Contains("offboard.json", names);
         Assert.Contains("authenticators", names);
-        Assert.DoesNotContain(names, name => !LeftOut.Contains(name) && source.PathOf(name) is null && source.PathOf(name + "/S-1.bin") is null);
+        Assert.DoesNotContain(names, name => !LeftOut.Contains(name) && !notHere.Contains(name) &&
+            source.PathOf(name) is null && source.PathOf(name + "/S-1.bin") is null);
     }
 
     [GeneratedRegex(@"""(?<file>[A-Za-z0-9_][A-Za-z0-9._-]*\.(json|jsonl|bin|key|pfx|p12|pem|cer|crt|pub|txt|log|db|sqlite|dat|data|state|store|cache|xml|csv|yml|yaml|toml|ini|conf|lock|enc|sig|bak))""|(\bIn\(|\bPath\.Combine\((folder\.Path|BrokerDataDirectory\.Path), )""(?<folder>[A-Za-z0-9_.-]+)""\)")]
@@ -328,7 +333,7 @@ public sealed partial class BackupTests : IDisposable
         foreach (var name in new[] { "../escaped", "authenticators/../../escaped", "oidc-keys.json", "identity.pfx", "/etc/passwd" })
         {
             var forged = Path.Combine(_root, "forged.shipbak");
-            File.WriteAllBytes(forged, BackupArchive.Write(_key.ExportSubjectPublicKeyInfoPem(), "x", _time.Now,
+            File.WriteAllBytes(forged, BackupArchive.Write(_key.ExportSubjectPublicKeyInfoPem(), "linux", "x", _time.Now,
                 [new BackupEntry("authenticator-key.bin", [1]), new BackupEntry(name, [2])]));
             Assert.Equal(1, Restore(forged, _key, out _));
         }
@@ -337,12 +342,91 @@ public sealed partial class BackupTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_root, "escaped")));
     }
 
+    // DPAPI as far as the backup cares: sealed bytes only this "computer" opens, and only with the same entropy.
+    private sealed class WindowsFolder(string folder, byte computer) : DpapiBackupFolder(folder)
+    {
+        public override string DefaultFolder => Path.Combine(Folder, "backups");
+
+        public override void Write(string path, byte[] stored)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, stored);
+        }
+
+        public override void WriteNew(string path, byte[] content) => Write(path, content);
+
+        protected override byte[] Protect(byte[] plain, byte[] entropy) => [computer, (byte)entropy.Length, .. entropy, .. plain];
+
+        protected override byte[] Unprotect(byte[] sealedBytes, byte[] entropy) =>
+            sealedBytes.Length >= 2 + entropy.Length && sealedBytes[0] == computer && sealedBytes.AsSpan(2, sealedBytes[1]).SequenceEqual(entropy)
+                ? sealedBytes[(2 + entropy.Length)..]
+                : throw new CryptographicException("Sealed elsewhere.");
+    }
+
+    [Fact]
+    public void A_windows_backup_is_sealed_again_for_the_computer_that_restores_it()
+    {
+        var first = new WindowsFolder(Path.Combine(_root, "dc1"), 1);
+        string[] sealedNames = ["authenticator-key.bin", "answer-pepper.bin", "mail-password.bin", "push-ntfy-token.bin", "alert-webhook-secret.bin", "authenticators/S-1.bin", "responses/S-1.bin", "push/S-1.bin"];
+        foreach (var name in sealedNames)
+        {
+            first.Write(first.PathOf(name)!, first.Seal(name, Encoding.UTF8.GetBytes(name)));
+        }
+
+        first.Write(first.PathOf("policy.json")!, "{}"u8.ToArray());
+        first.Write(Path.Combine(first.Folder, "oidc-keys.json"), "{}"u8.ToArray());
+        var policy = new BackupPolicy { PublicKey = _key.ExportSubjectPublicKeyInfoPem() };
+        var (file, problem) = new Backups(first, new Monitor(policy), _time, NullLogger<Backups>.Instance).Run("test");
+        Assert.Null(problem);
+
+        var second = new WindowsFolder(Path.Combine(_root, "dc2"), 2);
+        Directory.CreateDirectory(second.Folder);
+        var keyPath = Path.Combine(_root, "private.pem");
+        File.WriteAllText(keyPath, _key.ExportPkcs8PrivateKeyPem());
+        using var output = new StringWriter();
+        Assert.Equal(0, BackupRestore.Run(second, file!.Path, keyPath, output, output, null, () => null));
+
+        foreach (var name in sealedNames)
+        {
+            Assert.Equal(name, Encoding.UTF8.GetString(second.Open(name, File.ReadAllBytes(second.PathOf(name)!))));
+        }
+
+        Assert.Equal("{}", File.ReadAllText(second.PathOf("policy.json")!));
+        Assert.False(File.Exists(Path.Combine(second.Folder, "oidc-keys.json")));
+
+        // A Linux broker keeps secrets differently, so it refuses the file.
+        Assert.Equal(1, Restore(file.Path, _key, out var refusal));
+        Assert.Contains("windows broker", refusal, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_windows_restore_keeps_the_stronger_confirm_settings_and_says_so()
+    {
+        var folder = new WindowsFolder(Path.Combine(_root, "dc"), 1);
+        var policyPath = folder.PathOf("policy.json")!;
+        // As Windows editors save it, with a byte order mark.
+        folder.Write(policyPath, [.. Encoding.UTF8.Preamble, .. """{ "Admin": { "Group": "Admins", "ConfirmItsYou": false, "RequireFreshSignIn": false } }"""u8]);
+        var policy = new BackupPolicy { PublicKey = _key.ExportSubjectPublicKeyInfoPem() };
+        var (file, _) = new Backups(folder, new Monitor(policy), _time, NullLogger<Backups>.Instance).Run("test");
+        folder.Write(policyPath, """{ "Admin": { "Group": "Admins" }, "Helpdesk": { "MaxSignInAge": "00:05:00" } }"""u8.ToArray());
+        var keyPath = Path.Combine(_root, "private.pem");
+        File.WriteAllText(keyPath, _key.ExportPkcs8PrivateKeyPem());
+        using var output = new StringWriter();
+
+        Assert.Equal(0, BackupRestore.Run(folder, file!.Path, keyPath, output, output, null, () => null));
+
+        Assert.Contains("choices were kept (Admin, Helpdesk)", output.ToString(), StringComparison.Ordinal);
+        var restored = BrokerPolicy.Parse(File.ReadAllText(policyPath));
+        Assert.True(BrokerPolicy.Read<AdminPolicy>(restored, "Admin").ConfirmItsYou);
+        Assert.Equal(TimeSpan.FromMinutes(5), BrokerPolicy.Read<HelpdeskPolicy>(restored, "Helpdesk").MaxSignInAge);
+    }
+
     [Fact]
     public void A_running_brokers_folder_is_left_alone()
     {
         Put("authenticator-key.bin", "kept");
         var (file, _) = Create().Backups.Run("test");
-        using var running = RestoreCommand.Lock(_folder);
+        using var running = BackupRestore.Lock(_folder.Path);
 
         Assert.Equal(1, Restore(file!.Path, _key, out var output));
         Assert.Contains("Stop it first", output, StringComparison.Ordinal);

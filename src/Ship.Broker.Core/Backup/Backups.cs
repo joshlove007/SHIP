@@ -9,6 +9,9 @@ namespace Ship.Broker.Core.Backup;
 /// <summary>What this broker keeps that a rebuilt one needs, and where its backups go by default. Each host has its own.</summary>
 public interface IBackupSource
 {
+    /// <summary>Which broker makes the backup: <c>linux</c> or <c>windows</c>.</summary>
+    string Platform { get; }
+
     string DefaultFolder { get; }
 
     /// <summary>The files to back up, as they are now.</summary>
@@ -64,7 +67,7 @@ public sealed partial class Backups(IBackupSource source, IOptionsMonitor<Backup
                 }
 
                 var now = time.GetUtcNow();
-                var content = BackupArchive.Write(current.PublicKey, Environment.MachineName, now, source.Collect());
+                var content = BackupArchive.Write(current.PublicKey, source.Platform, Environment.MachineName, now, source.Collect());
                 var path = Path.Combine(folder, $"ship-backup-{now.UtcDateTime.ToString(NameFormat, CultureInfo.InvariantCulture)}Z.shipbak");
                 source.WriteNew(path, content);
                 var fingerprint = BackupArchive.Fingerprint(current.PublicKey);

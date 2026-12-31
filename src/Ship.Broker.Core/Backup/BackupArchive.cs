@@ -10,7 +10,7 @@ namespace Ship.Broker.Core.Backup;
 public sealed record BackupEntry(string Name, byte[] Content);
 
 /// <summary>What a backup holds, once opened.</summary>
-public sealed record BackupContents(string Host, DateTimeOffset Created, IReadOnlyList<BackupEntry> Entries);
+public sealed record BackupContents(string Platform, string Host, DateTimeOffset Created, IReadOnlyList<BackupEntry> Entries);
 
 /// <summary>
 /// The backup file: a zip of the files, encrypted with a fresh AES-256-GCM key that is wrapped with the admin's RSA public
@@ -32,7 +32,7 @@ public static class BackupArchive
 
     private static ReadOnlySpan<byte> Magic => "SHIPBAK1"u8;
 
-    private sealed record Manifest(string Host, DateTimeOffset Created);
+    private sealed record Manifest(string Platform, string Host, DateTimeOffset Created);
 
     /// <summary>Why <paramref name="pem"/> can't be used as the backup key, or null.</summary>
     public static string? CheckPublicKey(string pem)
@@ -63,7 +63,7 @@ public static class BackupArchive
         return Convert.ToHexString(SHA256.HashData(key.ExportSubjectPublicKeyInfo()))[..16].ToLowerInvariant();
     }
 
-    public static byte[] Write(string publicKeyPem, string host, DateTimeOffset created, IEnumerable<BackupEntry> entries)
+    public static byte[] Write(string publicKeyPem, string platform, string host, DateTimeOffset created, IEnumerable<BackupEntry> entries)
     {
         ArgumentNullException.ThrowIfNull(publicKeyPem);
         ArgumentNullException.ThrowIfNull(entries);
@@ -77,7 +77,7 @@ public static class BackupArchive
         using var plain = new MemoryStream();
         using (var zip = new ZipArchive(plain, ZipArchiveMode.Create, leaveOpen: true))
         {
-            Add(zip, ManifestName, JsonSerializer.SerializeToUtf8Bytes(new Manifest(host, created)));
+            Add(zip, ManifestName, JsonSerializer.SerializeToUtf8Bytes(new Manifest(platform, host, created)));
             foreach (var entry in entries)
             {
                 Add(zip, entry.Name, entry.Content);
@@ -172,7 +172,7 @@ public static class BackupArchive
                 }
             }
 
-            return manifest is null ? throw new CryptographicException(Damaged) : new BackupContents(manifest.Host, manifest.Created, entries);
+            return manifest is null ? throw new CryptographicException(Damaged) : new BackupContents(manifest.Platform, manifest.Host, manifest.Created, entries);
         }
         catch (Exception ex) when (ex is InvalidDataException or JsonException)
         {

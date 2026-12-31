@@ -15,7 +15,7 @@ internal static class BrokerCommandLine
                 return await SessionsCommand.RotateKeyAsync(BrokerFolder.FromEnvironment(), Console.Out, Console.Error);
             case ["restore", var backup, var key, .. var rest] when rest is [] or ["--yes"]:
                 return RestoreCommand.Run(
-                    BrokerFolder.FromEnvironment(), backup, key, Console.Out, Console.Error, rest is [] ? Console.ReadLine : null, RestoreCommand.ReadPassphrase);
+                    BrokerFolder.FromEnvironment(), backup, key, Console.Out, Console.Error, rest is [] ? Console.ReadLine : null, Ship.Broker.Core.Backup.BackupRestore.ReadPassphrase);
             case ["activity", "verify"]:
                 return ActivityCommand.Verify(BrokerFolder.FromEnvironment(), Console.Out, Console.Error);
             case ["version" or "--version"]:
