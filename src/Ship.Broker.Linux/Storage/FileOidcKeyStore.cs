@@ -67,12 +67,23 @@ internal sealed class FileOidcKeyStore(BrokerFolder folder, SecretSealer sealer)
     {
         // A name this class never makes means a damaged list, which must never read as "the key is gone".
         var path = PathOf(name);
-        if (!File.Exists(path))
+        byte[] sealedKey;
+        try
+        {
+            // Not File.Exists, which also says no when the file can't be looked at: a key that can't be read must throw, never
+            // count as gone (it would be dropped and replaced).
+            sealedKey = File.ReadAllBytes(path);
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+        catch (DirectoryNotFoundException)
         {
             return null;
         }
 
-        var pkcs8 = sealer.Open(File.ReadAllBytes(path), Purpose);
+        var pkcs8 = sealer.Open(sealedKey, Purpose);
         try
         {
             var rsa = RSA.Create();

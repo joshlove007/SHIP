@@ -288,7 +288,7 @@ public sealed partial class OidcKeyRing(IOidcKeyStore store, IOptionsMonitor<Oid
                 {
                     key = store.OpenKey(entry.Name);
                 }
-                catch (CryptographicException ex)
+                catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException)
                 {
                     throw Problem($"the signing key {entry.Kid} {store.Location} can't be opened ({ex.Message})");
                 }
