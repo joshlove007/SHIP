@@ -1,6 +1,5 @@
 @page "/admin/family"
 @using Ship.Core.Directory
-@using Ship.Core.Naming
 @inject FamilyClient Family
 @inject BrokerClient Broker
 @inject IJSRuntime Browser
@@ -406,38 +405,9 @@ else
             var user = await GetUserAsync();
             _domainPolicy ??= (await Broker.GetPasswordPolicyAsync(CancellationToken.None)).Value;
             var options = (await Admin.GetCreateOptionsAsync(user, AdminNewObjectKind.User, overview.KidOus.FirstOrDefault()?.Id, CancellationToken.None)).Value;
-            draft.UpnSuffix = options?.UpnSuffixes.FirstOrDefault() ?? string.Empty;
-            if (overview.Template is { } name && options?.Templates.FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) is { } template)
-            {
-                draft.Template = template.Problem is null ? template.Name : null;
-                draft.TemplateProblem = template.Problem;
-                draft.UpnSuffix = template.UpnSuffix ?? draft.UpnSuffix;
-                // Only somewhere inside the kids' OUs: anywhere else, linking parents and setting hours would be refused.
-                if (template.DefaultContainer is { } container && template.Problem is null)
-                {
-                    // Shown like the kids' OUs: the path of the OU itself, not of what it's in.
-                    var place = container with { Location = $"{container.Location}/{container.Name}" };
-                    if (overview.KidOus.Any(ou => LdapDn.IsWithin(place.DistinguishedName, ou.DistinguishedName)))
-                    {
-                        if (!draft.Places.Any(item => item.Id == place.Id))
-                        {
-                            draft.Places.Insert(0, place);
-                        }
-
-                        draft.Ou = place.Id;
-                    }
-                    else
-                    {
-                        draft.PlaceNote = $"The template puts accounts in {place.Location}, which isn't inside the kids' OUs, so choose one of these instead.";
-                    }
-                }
-            }
-            else if (overview.Template is not null)
-            {
-                draft.TemplateProblem = "it isn't one of the user templates in Object templates";
-            }
-
-            draft.Ou ??= draft.Places.FirstOrDefault()?.Id;
+            var place = PersonSetup.PlaceKid(overview, options);
+            (draft.Places, draft.Ou, draft.PlaceNote, draft.Template, draft.TemplateProblem, draft.UpnSuffix) =
+                (place.Places, place.Ou, place.PlaceNote, place.Template, place.TemplateProblem, place.UpnSuffix);
             draft.Password = Passphrase.Generate();
             _newKid = draft;
         }
@@ -454,15 +424,7 @@ else
             return;
         }
 
-        var first = AccountNameGenerator.ToLoginPart(draft.First ?? string.Empty);
-        var last = AccountNameGenerator.ToLoginPart(draft.Last ?? string.Empty);
-        var name = overview.UsernameScheme switch
-        {
-            "First" => first,
-            "FirstLast" => first + last,
-            _ => last.Length == 0 ? first : $"{first}.{last}",
-        };
-        draft.Username = name[..Math.Min(name.Length, AccountNameGenerator.SamAccountNameMaxLength)].TrimEnd('.');
+        draft.Username = PersonSetup.SuggestUsername(overview.UsernameScheme, draft.First, draft.Last);
         draft.Refusal = null;
     }
 
@@ -479,7 +441,7 @@ else
         Refusal = draft.Refusal,
     };
 
-    private static string DisplayName(NewKidDraft draft) => string.Join(' ', new[] { draft.First?.Trim(), draft.Last?.Trim() }.Where(part => !string.IsNullOrEmpty(part)));
+    private static string DisplayName(NewKidDraft draft) => PersonSetup.DisplayName(draft.First, draft.Last);
 
     private static string FormProblems(NewKidDraft draft)
     {
@@ -572,33 +534,7 @@ else
             DirectoryChanges.Notify();
             await RecordFramedAsync($"created the kid's account {created.Created.Name}");
             // The account exists from here on: what follows can only add to it, and says so when it doesn't.
-            var notes = new List<string>();
-            if (draft.Parents.Count > 0)
-            {
-                var linked = await Family.SetParentsAsync(user, created.Created.Id, [.. draft.Parents.Select(parent => parent.Id)], CancellationToken.None);
-                if (linked.Value is null)
-                {
-                    notes.Add($"linking the parent failed ({ShipText.Describe(linked.ErrorCode, linked.ErrorMessage)})");
-                }
-                else
-                {
-                    await RecordFramedAsync($"linked parents to the kid's account {created.Created.Name}");
-                }
-            }
-
-            if (draft.Schedules.Count > 0)
-            {
-                var hours = await Family.SetScheduleAsync(user, created.Created.Id, FamilyHoursMode.Schedule, [.. draft.Schedules], null, false, CancellationToken.None);
-                if (hours.Value is null)
-                {
-                    notes.Add($"applying the schedules failed ({ShipText.Describe(hours.ErrorCode, hours.ErrorMessage)})");
-                }
-                else
-                {
-                    await RecordFramedAsync($"set sign-in hours of the kid's account {created.Created.Name}");
-                }
-            }
-
+            var notes = await PersonSetup.FinishKidAsync(Family, user, created.Created, [.. draft.Parents.Select(parent => parent.Id)], draft.Schedules, RecordFramedAsync);
             notes.AddRange(created.Groups.Where(group => !group.Done).Select(group => $"joining {group.Name} failed"));
             CloseEditors();
             _status = notes.Count == 0

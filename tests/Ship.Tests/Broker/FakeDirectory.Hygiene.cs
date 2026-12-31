@@ -62,9 +62,16 @@ internal sealed partial class FakeDirectory : ICleanupDirectory
         }
     }
 
+    public bool FailCleanupSearches { get; set; }
+
     public Task<AdminEntryPage> SearchAsync(IReadOnlyList<string> baseDns, string ldapFilter, IReadOnlyList<string> attributes, int maxEntries, CancellationToken cancellationToken)
     {
         CleanupSearches.Add((baseDns, ldapFilter));
+        if (FailCleanupSearches)
+        {
+            throw new InvalidOperationException("the directory didn't answer");
+        }
+
         var filter = LdapFilterParser.Parse(ldapFilter);
         // Bases compared the way the directory does, so one written with hex escapes finds the same objects.
         var matches = (SearchesEachBase && baseDns.Count > 0
