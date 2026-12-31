@@ -315,6 +315,11 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
 
 ## Tests
 
+CI runs `Ship.Tests` in four parts on four runners (`.github/scripts/test-shard.sh`), then the `Build` check passes only
+when all of them and the analyzer build did. Classes are dealt out by their times in `.github/scripts/test-timings.txt`
+and new ones by a hash of their name; the script fails if the parts don't list every test exactly once. To refresh the
+times, download a run's `test-timings-*` artifacts and put their lines in that file.
+
 Broker tests follow one pattern (see `TestBroker`): a `FakeDirectory`, a clock from `TestBroker.Clock()`, the feature's
 policy as a `_policy` dictionary that tests adjust before their first request, a broker created on first use, and the
 shared `SendAsync` and `SignInAsync` helpers. `FakeDirectory` is partial: add `FakeDirectory.<Feature>.cs` implementing the
