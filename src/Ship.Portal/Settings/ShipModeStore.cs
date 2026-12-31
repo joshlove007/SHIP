@@ -119,6 +119,12 @@ public sealed partial class ShipModeStore
         return (previous, updated);
     }
 
+    /// <summary>
+    /// Saves the choice made on the setup page, which the setup code (or the home network) vouches for rather than a signed-in
+    /// admin: only the page itself calls this, while setup is open and unlocked. Settings uses <see cref="Save"/> after its checks.
+    /// </summary>
+    public (ModeChoice Before, ModeChoice After) SaveFromSetup(ModeChoice choice) => Save(choice);
+
     /// <summary>What a mode is called, for settings and audit lines.</summary>
     public static string Label(ShipMode mode) => mode == ShipMode.Home ? "Home and homelab" : "Company AD";
 
