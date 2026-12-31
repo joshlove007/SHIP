@@ -1,8 +1,10 @@
 using System.Net;
+using System.Security.Claims;
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core.People;
 using Ship.Portal.Components.Admin;
 using Ship.Portal.Components.Settings;
+using Ship.Portal.Favorites;
 using Ship.Portal.Settings;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
@@ -158,6 +160,50 @@ public class HomeModeConsoleTests
             Assert.Contains("Direct reports", parentTab, StringComparison.Ordinal);
         }
     }
+
+    [Fact]
+    public async Task Home_mode_shows_a_plain_person_page_until_the_admin_turns_on_Advanced()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
+        var ct = TestContext.Current.CancellationToken;
+        var ann = FakeDirectory.Ann;
+        async Task<string> GetAsync(string query = "") =>
+            WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri($"/admin/users/{ann.Summary.Id:D}{query}", UriKind.Relative), ct));
+        portal.Factory.Services.GetRequiredService<ShipModeStore>().Save(new ModeChoice(ShipMode.Home));
+
+        var plain = await GetAsync();
+        // A tab the plain page doesn't have shows the overview.
+        var asked = await GetAsync("?tab=attributes");
+
+        Assert.Contains("Their apps", plain, StringComparison.Ordinal);
+        Assert.Contains(">Devices<", plain, StringComparison.Ordinal);
+        foreach (var page in new[] { plain, asked })
+        {
+            Assert.DoesNotContain(ann.DistinguishedName, page, StringComparison.Ordinal);
+            Assert.DoesNotContain("All attributes", page, StringComparison.Ordinal);
+            Assert.DoesNotContain("<dt>Location</dt>", page, StringComparison.Ordinal);
+            Assert.DoesNotContain("SHIP sessions", page, StringComparison.Ordinal);
+        }
+
+        var advanced = portal.Factory.Services.GetRequiredService<AdvancedView>();
+        var admin = Principal(FakeDirectory.Jordan.Sid);
+        Assert.False(advanced.IsOn(admin));
+        Assert.True(advanced.Set(admin, true));
+
+        var full = await GetAsync();
+        Assert.Contains(ann.DistinguishedName, full, StringComparison.Ordinal);
+        Assert.Contains("All attributes", full, StringComparison.Ordinal);
+        Assert.Contains("<dt>Location</dt>", full, StringComparison.Ordinal);
+        // It's per admin.
+        Assert.False(advanced.IsOn(Principal(FakeDirectory.Ann.Summary.Sid)));
+
+        Assert.True(advanced.Set(admin, false));
+        Assert.DoesNotContain("All attributes", await GetAsync(), StringComparison.Ordinal);
+    }
+
+    private static ClaimsPrincipal Principal(string sid) => new(new ClaimsIdentity([new Claim(ClaimTypes.PrimarySid, sid)], "test"));
 
     [Fact]
     public async Task People_in_home_mode_neither_searches_nor_shows_job_title_or_department()

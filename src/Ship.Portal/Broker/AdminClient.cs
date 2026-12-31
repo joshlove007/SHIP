@@ -332,6 +332,10 @@ internal sealed class AdminClient(
     public Task<BrokerResult<AdminGroupRoute>> LeadsToAdminsAsync(ClaimsPrincipal user, Guid group, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminGroupRoute>(AdminObjectOperations.LeadsToAdmins, new AdminObjectRequest(Session(user), Target(group)), cancellationToken);
 
+    /// <summary>The app tiles the user would see on their own Home page.</summary>
+    public Task<BrokerResult<AppTileList>> GetUserAppsAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AppTileList>(AppTileOperations.OfUser, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
+
     public Task<BrokerResult<AdminSignInActivity>> GetSignInActivityAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminSignInActivity>(AdminLockoutOperations.SignIns, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
 

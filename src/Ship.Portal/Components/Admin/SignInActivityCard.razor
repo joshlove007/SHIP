@@ -28,42 +28,61 @@
             <dd>
                 @if (activity.LastSignIn is { } last)
                 {
-                    <span>@ShipText.Relative(last, Now) <span class="ship-admin-sub">(@ShipText.DateTime(last))</span>, on <strong>@ShortName(activity.LastSignInDomainController)</strong></span>
+                    <span>@ShipText.Relative(last, Now) <span class="ship-admin-sub">(@ShipText.DateTime(last))</span>@if (!Plain) {<text>, on <strong>@ShortName(activity.LastSignInDomainController)</strong></text>}</span>
                 }
                 else
                 {
-                    <span>@NoLastSignIn(activity, Unanswered)</span>
+                    <span>@(Plain ? PlainNoLastSignIn(activity, Unanswered) : NoLastSignIn(activity, Unanswered))</span>
                 }
             </dd>
-            <dt>Replicated value</dt>
-            <dd>
-                @if (activity.LastLogonTimestamp is { } stamp)
-                {
-                    <span>@ShipText.Relative(stamp, Now) <span class="ship-admin-sub">(@ShipText.DateTime(stamp))</span></span>
-                }
-                else
-                {
-                    <span>@(IsHidden(activity, "lastLogonTimestamp") ? HiddenByPolicy : "Never")</span>
-                }
-            </dd>
+            @if (!Plain)
+            {
+                <dt>Replicated value</dt>
+                <dd>
+                    @if (activity.LastLogonTimestamp is { } stamp)
+                    {
+                        <span>@ShipText.Relative(stamp, Now) <span class="ship-admin-sub">(@ShipText.DateTime(stamp))</span></span>
+                    }
+                    else
+                    {
+                        <span>@(IsHidden(activity, "lastLogonTimestamp") ? HiddenByPolicy : "Never")</span>
+                    }
+                </dd>
+            }
+            else
+            {
+                <dt>Last wrong password</dt>
+                <dd>@Newest(activity.DomainControllers.Select(dc => dc.BadPasswordTime), IsHidden(activity, "badPasswordTime"), "None recorded")</dd>
+                <dt>Last lockout</dt>
+                <dd>@Newest(activity.DomainControllers.Select(dc => dc.LockoutTime), IsHidden(activity, "lockoutTime"), "None recorded")</dd>
+            }
         </dl>
-        <MudText Typo="Typo.body2" Class="mud-text-secondary">
-            Each domain controller keeps its own last sign-in and doesn't share it, so SHIP asks them all and shows the newest.
-            The replicated value (lastLogonTimestamp) is only updated every 9 to 14 days, so it can be that far behind.
-        </MudText>
+        @if (!Plain)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                Each domain controller keeps its own last sign-in and doesn't share it, so SHIP asks them all and shows the newest.
+                The replicated value (lastLogonTimestamp) is only updated every 9 to 14 days, so it can be that far behind.
+            </MudText>
+        }
 
-        @if (Unanswered > 0)
+        @if (Unanswered > 0 && Plain)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">Part of the directory didn't answer, so a newer sign-in may be missing here.</MudAlert>
+        }
+        else if (Unanswered > 0)
         {
             <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">
                 @(Unanswered == 1 ? "One domain controller" : $"{Unanswered} domain controllers") of @activity.DomainControllers.Count didn't answer, so the last sign-in may be newer than shown.
             </MudAlert>
         }
 
-        @if (activity.MoreDomainControllers)
+        @if (activity.MoreDomainControllers && !Plain)
         {
             <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">This domain has more domain controllers than SHIP asks (50), so the last sign-in may be on one it didn't.</MudAlert>
         }
 
+        @if (!Plain)
+        {
         <MudTable T="AdminDomainControllerSignIn" Items="activity.DomainControllers" Dense="true" Outlined="true" Elevation="0" Breakpoint="Breakpoint.Sm" Class="mt-3">
             <HeaderContent>
                 <MudTh>Domain controller</MudTh>
@@ -107,13 +126,21 @@
                 }
             </RowTemplate>
         </MudTable>
-        @if (activity.Hidden.Count > 0)
+        }
+        @if (activity.Hidden.Count > 0 && !Plain)
         {
             <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">The broker policy hides @string.Join(", ", activity.Hidden), so it isn't shown.</MudText>
         }
 
         <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mt-6">Where lockouts come from</MudText>
-        @if (RecentTrouble)
+        @if (Plain)
+        {
+            <MudText Typo="Typo.body2" Class="mt-1">
+                @(RecentTrouble ? "Usually a phone, computer or app still using an old password. SHIP can look for which one."
+                    : "Nothing recent. You can still look for a device that was using a wrong password.")
+            </MudText>
+        }
+        else if (RecentTrouble)
         {
             <MudText Typo="Typo.body2" Class="mt-1">
                 The Security log of the PDC emulator records each lockout with the computer it came from, and failed sign-ins with
@@ -142,7 +169,7 @@
         {
             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Class="mt-3" role="status">
                 <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
-                <MudText>Reading the Security log. On a large log this can take up to 40 seconds…</MudText>
+                <MudText>@(Plain ? "Looking. This can take up to 40 seconds…" : "Reading the Security log. On a large log this can take up to 40 seconds…")</MudText>
             </MudStack>
         }
         else if (_searchError is not null)
@@ -153,10 +180,10 @@
         {
             <div class="mt-3" role="status">
                 <MudText Typo="Typo.body2">
-                    @ReportSummary(report)
+                    @(Plain ? PlainSummary(report) : ReportSummary(report))
                 </MudText>
             </div>
-            @if (report.MoreDomainControllers)
+            @if (report.MoreDomainControllers && !Plain)
             {
                 <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
                     This domain has more domain controllers than SHIP reads (50), so failed sign-ins on the others aren't included.
@@ -171,12 +198,12 @@
 
             @foreach (var log in report.Logs.Where(log => log.Problem is not null))
             {
-                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@ShortName(log.Name): @log.Problem</MudAlert>
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@(Plain ? log.Problem : $"{ShortName(log.Name)}: {log.Problem}")</MudAlert>
             }
 
             @if (report.Sources.Count == 0)
             {
-                <MudText Class="mt-3">@NoSources(report)</MudText>
+                <MudText Class="mt-3">@(Plain && report.Logs.Any(log => log.Problem is null) ? "Nothing found." : NoSources(report))</MudText>
             }
             else
             {
@@ -208,14 +235,14 @@
                             </div>
                             <MudText Typo="Typo.body2" Class="mt-1">@source.Hint</MudText>
                             <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">
-                                Last seen @ShipText.Relative(source.LastSeen, Now) (@ShipText.DateTime(source.LastSeen))@(source.FirstSeen != source.LastSeen ? $", first {ShipText.DateTime(source.FirstSeen)}" : string.Empty), on @string.Join(", ", source.DomainControllers.Select(ShortName))
+                                Last seen @ShipText.Relative(source.LastSeen, Now) (@ShipText.DateTime(source.LastSeen))@(source.FirstSeen != source.LastSeen ? $", first {ShipText.DateTime(source.FirstSeen)}" : string.Empty)@(Plain ? string.Empty : $", on {string.Join(", ", source.DomainControllers.Select(ShortName))}")
                             </MudText>
                             <details class="ship-lockout-events mt-1">
                                 <summary>@(source.Recent.Count == 1 ? "Show the event" : $"Show the {source.Recent.Count} newest events")</summary>
                                 <ul>
                                     @foreach (var item in source.Recent)
                                     {
-                                        <li><span class="ship-admin-sub">@ShipText.DateTime(item.Time)</span> @item.Detail <span class="ship-admin-sub">(@ShortName(item.DomainController))</span></li>
+                                        <li><span class="ship-admin-sub">@ShipText.DateTime(item.Time)</span> @item.Detail @if (!Plain) {<span class="ship-admin-sub">(@ShortName(item.DomainController))</span>}</li>
                                     }
                                 </ul>
                             </details>
@@ -243,6 +270,12 @@
     [Parameter]
     public EventCallback AskedAgain { get; set; }
 
+    /// <summary>Home mode's person page: the answers, without the domain controllers and how they replicate.</summary>
+    [Parameter]
+    public bool Plain { get; set; }
+
+    private string Newest(IEnumerable<DateTimeOffset?> times, bool hidden, string none) =>
+        hidden ? HiddenByPolicy : times.Max() is { } time ? ShipText.DateTime(time) : none;
 
     private AdminSignInActivity? _activity;
     private AdminLockoutReport? _report;
@@ -425,6 +458,18 @@
 
     /// <summary>A DC's last lockout is red only while the account is locked now; an old one is just history.</summary>
     internal static StatusTone LockoutTone(bool lockedOut) => lockedOut ? StatusTone.Error : StatusTone.Neutral;
+
+    private static string PlainNoLastSignIn(AdminSignInActivity activity, int unanswered) =>
+        IsHidden(activity, "lastLogon") ? HiddenByPolicy
+        : unanswered > 0 || activity.MoreDomainControllers ? "None found"
+        : "Never";
+
+    private static string PlainSummary(AdminLockoutReport report)
+    {
+        var found = report.Sources.Count + report.MoreSources;
+        return found == 0 ? $"Looked at the last {HoursText(report.Hours)}."
+            : $"Wrong passwords came from {Count(found, "place")} in the last {HoursText(report.Hours)}, those with lockouts first.";
+    }
 
     /// <summary>A DC's name without the domain, which is the same for all of them.</summary>
     private static string ShortName(string? name) => string.IsNullOrEmpty(name) ? "an unknown domain controller" : name.Split('.')[0].ToUpperInvariant();

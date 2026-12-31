@@ -3,6 +3,8 @@
 @inject Ship.Portal.Settings.ShipModeStore Modes
 @inject Ship.Portal.Profile.EnrolledAuthenticators EnrolledAuthenticators
 @inject SessionActivity Activity
+@inject FamilyClient Family
+@inject Ship.Portal.Favorites.AdvancedView Advanced
 @implements IDisposable
 
 <ShipPageTitle Text="@($"{User?.Summary.DisplayName ?? "User"} · Directory admin")" />
@@ -25,17 +27,45 @@ else
         </Avatar>
         <Sub>
             <span>@user.Summary.UserPrincipalName</span>
-            <span class="ship-dot-sep">@user.Summary.OrganizationalUnit</span>
+            @if (Full)
+            {
+                <span class="ship-dot-sep">@user.Summary.OrganizationalUnit</span>
+            }
             @if (JobLine is { Length: > 0 } job)
             {
                 <span class="ship-dot-sep">@job</span>
             }
         </Sub>
-        <Badges><UserStatusChips Summary="user.Summary" Details="user" AuthenticatorLost="@AuthenticatorLost(user)" /></Badges>
+        <Badges>
+            <UserStatusChips Summary="user.Summary" Details="user" AuthenticatorLost="@AuthenticatorLost(user)" />
+            @if (Kid is { Paused: true })
+            {
+                <StatusBadge Text="Paused" Tone="StatusTone.Warning" Icon="@Icons.Material.Outlined.PauseCircle" />
+            }
+            else if (Kid is { AtBedtime: true })
+            {
+                <StatusBadge Text="Bedtime" Tone="StatusTone.Info" Icon="@Icons.Material.Outlined.Bedtime" />
+            }
+        </Badges>
         <Actions>
             <MudButton data-guard="reset" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockReset"
                        Disabled="@(!CanAct || _busy)" OnClick="ResetPasswordAsync">Reset password</MudButton>
-            @if (user.Summary.Enabled)
+            @if (Modes.IsHome && user.Summary.LockedOut)
+            {
+                <MudButton data-guard="account" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockOpen"
+                           Disabled="@(!CanAct || _busy)" OnClick="UnlockAsync">Unlock</MudButton>
+            }
+            @if (Kid is { Problem: null } pausable && (pausable.Paused || pausable.Enabled || pausable.AtBedtime))
+            {
+                <MudButton data-guard="family" Variant="Variant.Outlined" Color="Color.Primary" Disabled="_busy"
+                           StartIcon="@(pausable.Paused ? Icons.Material.Outlined.PlayCircle : Icons.Material.Outlined.PauseCircle)"
+                           OnClick="() => PauseAsync(!pausable.Paused)">@(pausable.Paused ? "Unpause" : "Pause")</MudButton>
+            }
+            @if (Kid is { Paused: true } or { AtBedtime: true })
+            {
+                @* Family accounts turned it off; Unpause, or the hours, turn it back on. *@
+            }
+            else if (user.Summary.Enabled)
             {
                 <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Block"
                            Disabled="@(!CanAct || _busy)" OnClick="() => SetEnabledAsync(false)">Disable</MudButton>
@@ -55,10 +85,26 @@ else
                 <MudButton data-guard="authenticator" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Autorenew"
                            Disabled="@(!CanAct || _busy)" OnClick="ResetAuthenticatorAsync">Reset authenticator app</MudButton>
             }
-            <LifecycleMenu Target="AsObject(user)" User="user" IsCritical="user.IsCritical" Disabled="_busy" OnChanged="ReloadAsync" />
+            @if (Full)
+            {
+                <LifecycleMenu Target="AsObject(user)" User="user" IsCritical="user.IsCritical" Disabled="_busy" OnChanged="ReloadAsync" />
+            }
         </Actions>
         <Notes>
-            @if (user.Summary.LockedOut)
+            @if (user.Summary.LockedOut && !Full)
+            {
+                <MudAlert Severity="Severity.Error" Class="mt-3" Icon="@Icons.Material.Outlined.Lock">
+                    <b>@LockoutHeadline(user)</b>
+                    <div>
+                        @(user.Summary.Enabled ? "Unlock the account to let them sign in again." : "The account is turned off too.")
+                        @if (ObjectsOffered)
+                        {
+                            <MudLink Href="@($"/admin/users/{user.Summary.Id:D}#sign-ins")" Class="ml-1">See what's causing it</MudLink>
+                        }
+                    </div>
+                </MudAlert>
+            }
+            else if (user.Summary.LockedOut)
             {
                 @* What a locked account needs next: the state in words, what SHIP can show against what caused it, and the ways on. *@
                 <section class="ship-lockout-panel mt-3" aria-labelledby="ship-lockout-heading">
@@ -118,6 +164,12 @@ else
             {
                 <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">This is a system account. SHIP never changes it.</MudAlert>
             }
+            else if (user.Summary.IsProtected && !Full)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">
+                    @(Capabilities?.AllowProtectedAccounts == false ? "This is an admin account, and changing admin accounts is turned off." : "This is an admin account. Changing it needs a recent sign-in.")
+                </MudAlert>
+            }
             else if (user.Summary.IsProtected && Capabilities?.AllowProtectedAccounts == false)
             {
                 <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">
@@ -132,6 +184,13 @@ else
             }
         </Notes>
     </ObjectHeader>
+
+    @if (Modes.IsHome)
+    {
+        <div class="d-flex justify-end">
+            <MudSwitch T="bool" Value="_advanced" ValueChanged="SetAdvanced" Color="Color.Primary" Label="Advanced" />
+        </div>
+    }
 
     <ObjectSections Items="Sections" Current="@CurrentTab" Label="@($"{user.Summary.DisplayName}: sections")" />
 
@@ -155,15 +214,22 @@ else
                                 <dd>@user.Summary.SamAccountName</dd>
                                 <dt>Sign-in name</dt>
                                 <dd>@user.Summary.UserPrincipalName</dd>
-                                <dt>Location</dt>
-                                <dd>@user.Summary.OrganizationalUnit</dd>
-                                <dt>Description</dt>
-                                <dd><DetailValue Value="@user.Description" /></dd>
+                                @if (Full)
+                                {
+                                    <dt>Location</dt>
+                                    <dd>@user.Summary.OrganizationalUnit</dd>
+                                    <dt>Description</dt>
+                                    <dd><DetailValue Value="@user.Description" /></dd>
+                                }
                                 <dt>Created</dt>
                                 <dd>@ShipText.DateTime(user.Created, "Unknown")</dd>
                                 <dt>Last sign-in</dt>
                                 <dd>
-                                    @if (user.LastLogon is { } lastLogon)
+                                    @if (user.LastLogon is { } plainLogon && !Full)
+                                    {
+                                        <span>@ShipText.Relative(plainLogon, Now)</span>
+                                    }
+                                    else if (user.LastLogon is { } lastLogon)
                                     {
                                         <MudTooltip Text="Replicated between DCs every week or two, so it can be that far behind.">
                                             <span>@ShipText.Relative(lastLogon, Now) <span class="ship-admin-sub">(@ShipText.DateTime(lastLogon))</span><span class="ship-sr-only">. Replicated between DCs every week or two, so it can be that far behind.</span></span>
@@ -175,11 +241,14 @@ else
                                     }
                                 </dd>
                             </dl>
-                            <div class="ship-admin-dn">
-                                <code>@user.DistinguishedName</code>
-                                <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" aria-label="Copy distinguished name"
-                                               OnClick="() => CopyAsync(user.DistinguishedName)" />
-                            </div>
+                            @if (Full)
+                            {
+                                <div class="ship-admin-dn">
+                                    <code>@user.DistinguishedName</code>
+                                    <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" aria-label="Copy distinguished name"
+                                                   OnClick="() => CopyAsync(user.DistinguishedName)" />
+                                </div>
+                            }
                         </MudPaper>
                     </MudItem>
 
@@ -195,7 +264,7 @@ else
                                 <dd>@(user.Summary.Enabled ? "Enabled" : "Disabled")</dd>
                                 <dt>Lockout</dt>
                                 <dd>@(user.Summary.LockedOut ? $"Locked out since {ShipText.DateTime(user.LockedOutSince, "recently")}" : "Not locked out")</dd>
-                                @if (ObjectsOffered)
+                                @if (ObjectsOffered && Full)
                                 {
                                     <ResultantPasswordPolicy TargetId="user.Summary.Id" />
                                 }
@@ -240,17 +309,54 @@ else
                         </MudItem>
                     }
 
+                    @if (Modes.IsHome && Kid is { } kid && _family is { } family)
+                    {
+                        <MudItem xs="12" md="6">
+                            <MudPaper Class="pa-6 ship-card" Outlined="true">
+                                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Family</MudText>
+                                <dl class="ship-details">
+                                    <dt>Parents</dt>
+                                    <dd>@(kid.Parents.Count == 0 ? "None yet" : string.Join(", ", kid.Parents))</dd>
+                                    <dt>When they can sign in</dt>
+                                    <dd>
+                                        @foreach (var line in HoursLines(kid, family))
+                                        {
+                                            <div>@line</div>
+                                        }
+                                    </dd>
+                                    @if (kid.ExtensionUntilText is { } extra)
+                                    {
+                                        <dt>Extra time</dt>
+                                        <dd>Until @extra</dd>
+                                    }
+                                </dl>
+                                @if (kid.Problem is { } problem)
+                                {
+                                    <MudText Typo="Typo.caption" Color="Color.Warning" Class="d-block mt-1">@problem</MudText>
+                                }
+                                <MudLink Href="/admin/family" Class="mt-2 d-inline-block">Change hours and parents</MudLink>
+                            </MudPaper>
+                        </MudItem>
+                    }
+
+                    @if (Modes.IsHome)
+                    {
+                        <MudItem xs="12" md="6">
+                            <PersonAppsCard @key="user.Summary.Id" TargetId="user.Summary.Id" />
+                        </MudItem>
+                    }
+
                     @if (ObjectsOffered)
                     {
                         <MudItem xs="12">
-                            <SignInActivityCard TargetId="user.Summary.Id" LockedOut="user.Summary.LockedOut" AskedAgain="RefreshAsync" />
+                            <SignInActivityCard TargetId="user.Summary.Id" LockedOut="user.Summary.LockedOut" AskedAgain="RefreshAsync" Plain="!Full" />
                         </MudItem>
                     }
 
                     <MudItem xs="12">
                         <MudPaper Class="pa-6 ship-card" Outlined="true" id="sessions">
                             <div class="ship-card-header ship-session-header">
-                                <MudText Typo="Typo.h6" HtmlTag="h2">SHIP sessions</MudText>
+                                <MudText Typo="Typo.h6" HtmlTag="h2">@(Full ? "SHIP sessions" : "Devices")</MudText>
                                 @if (UserSessions.Count > 0)
                                 {
                                     <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Error" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Logout"
@@ -258,7 +364,7 @@ else
                                 }
                             </div>
                             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
-                                Where @user.Summary.DisplayName is signed in to this portal right now. Signing them out doesn't change their password.
+                                Where @user.Summary.DisplayName is signed in to @(Full ? "this portal" : "SHIP") right now. Signing them out doesn't change their password.
                             </MudText>
                             <SessionList Sessions="UserSessions" CurrentId="@_ownSessionId" EmptyText="Not signed in to SHIP anywhere." />
                         </MudPaper>
@@ -274,7 +380,7 @@ else
             case "groups":
                 @if (ObjectsOffered)
                 {
-                    <MemberOfPanel TargetId="user.Summary.Id" TargetName="@user.Summary.DisplayName" IsProtected="user.Summary.IsProtected" CanChange="CanAct" OnChanged="ReloadAsync" />
+                    <MemberOfPanel Plain="!Full" TargetId="user.Summary.Id" TargetName="@user.Summary.DisplayName" IsProtected="user.Summary.IsProtected" CanChange="CanAct" OnChanged="ReloadAsync" />
                 }
                 else
                 {
@@ -343,10 +449,14 @@ else
     // Permissions sections (they all need to act as the admin).
     private bool ObjectsOffered => Capabilities?.DirectoryObjects != false;
 
+    // Home mode shows a plain person page until the admin turns Advanced on; Company AD always shows everything.
+    private bool Full => !Modes.IsHome || _advanced;
+
     private IReadOnlyList<(string Key, string Label)> Sections =>
         !ObjectsOffered ? AllSections.Where(section => section.Key is "overview" or "groups").ToList()
-        : Modes.IsHome ? [.. AllSections.Select(section => section.Key == "organization" ? (section.Key, "Contact") : section)]
-        : AllSections;
+        : !Modes.IsHome ? AllSections
+        : [.. AllSections.Where(section => _advanced || section.Key is "overview" or "groups" or "organization")
+            .Select(section => section.Key == "organization" ? (section.Key, "Contact") : section)];
 
     private string CurrentTab => Sections.FirstOrDefault(section => string.Equals(section.Key, Tab, StringComparison.OrdinalIgnoreCase)).Key ?? "overview";
     /// <summary>Reads the user again after a change made in the Groups or All attributes tab, or a rename or move.</summary>
@@ -413,11 +523,105 @@ else
     {
         Activity.Ended += OnSessionsEnded;
         var principal = await GetUserAsync();
+        _advanced = Advanced.IsOn(principal);
         _ownSessionId = principal.FindFirst(ShipClaims.PortalSession)?.Value is { Length: > 0 } own ? SessionActivity.IdOf(own) : null;
         _ownSid = principal.FindFirst(System.Security.Claims.ClaimTypes.PrimarySid)?.Value;
     }
 
     public void Dispose() => Activity.Ended -= OnSessionsEnded;
+
+    private bool _advanced;
+
+    private async Task SetAdvanced(bool on)
+    {
+        _advanced = on;
+        if (!Advanced.Set(await GetUserAsync(), on))
+        {
+            Snackbar.Add("SHIP couldn't remember that, so it's only for now.", Severity.Warning);
+        }
+    }
+
+    // The family settings' view of this person, when they're in a kids' OU (read in Home mode only).
+    private FamilyAdminOverview? _family;
+    private Guid _familyFor;
+
+    private FamilyKid? Kid => Modes.IsHome ? _family?.Kids.FirstOrDefault(kid => kid.Id == Id) : null;
+
+    private async Task LoadFamilyAsync()
+    {
+        var id = Id;
+        if (_familyFor == id || !Modes.IsHome || Capabilities?.FamilyAccountsOn != true)
+        {
+            return;
+        }
+
+        _familyFor = id;
+        _family = null;
+        var result = await Family.GetOverviewAsync(await GetUserAsync(), CancellationToken.None);
+        if (id == Id)
+        {
+            _family = result.Value;
+        }
+    }
+
+    private static IEnumerable<string> HoursLines(FamilyKid kid, FamilyAdminOverview family)
+    {
+        var lines = kid.Mode switch
+        {
+            FamilyHoursMode.Schedule => [.. kid.Schedules.Select(name => family.Schedules.FirstOrDefault(schedule => schedule.Name == name) is { } found ? $"{found.Name}: {found.Description}" : name)],
+            FamilyHoursMode.Custom => ["Custom hours"],
+            _ when kid.HoursSetElsewhere => ["Set outside SHIP"],
+            _ => new List<string> { "Any time" },
+        };
+        if (kid.Bedtime)
+        {
+            lines.Add("Bedtime: the account is turned off outside these hours.");
+        }
+
+        return lines;
+    }
+
+    private async Task PauseAsync(bool paused)
+    {
+        if (Kid is not { } kid || _busy)
+        {
+            return;
+        }
+
+        var id = kid.Id;
+        _busy = true;
+        try
+        {
+            var principal = await GetUserAsync();
+            var success = paused ? $"{kid.DisplayName} is paused." : $"{kid.DisplayName} is unpaused.";
+            var result = await Family.PauseAsync(principal, id, paused, asAdmin: true, CancellationToken.None);
+            if (result.Value is not { } updated)
+            {
+                if (!TryHandleSessionError(principal, result.ErrorCode))
+                {
+                    Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+                }
+
+                return;
+            }
+
+            await RecordFramedAsync($"Family accounts: {success}");
+            Snackbar.Add(success, Severity.Success);
+            if (_family is { } family)
+            {
+                _family = family with { Kids = [.. family.Kids.Select(item => item.Id == updated.Id ? updated : item)] };
+            }
+
+            if (id == Id)
+            {
+                await ReloadAsync();
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
 
     private void OnSessionsEnded(IReadOnlySet<string> ended) => _ = InvokeAsync(StateHasChanged);
 
@@ -462,6 +666,7 @@ else
 
     protected override async Task OnParametersSetAsync()
     {
+        await LoadFamilyAsync();
         if (User?.Summary.Id == Id)
         {
             return;

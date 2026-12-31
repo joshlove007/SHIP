@@ -27,6 +27,15 @@ For a child, turn on family accounts first (Settings, Family accounts). The acco
 their parent and the hours they may sign in, and a template set for new kids is used. Creating a user in a chosen OU (from
 Browse, under Advanced) still opens the full New user wizard.
 
+## Someone's page
+
+Opening a person shows their status and the main actions (unlock when locked out, reset password, pause for a child,
+disable), then their details, their apps (the tiles their groups give them), recent sign-ins and lockouts, the devices
+signed in to SHIP, and, for a child, their parents and sign-in hours. Directory details stay out of the way: turn on
+**Advanced** for the OU and distinguished name, the Account, History, Permissions and All attributes tabs, each domain
+controller's sign-in records and the More menu (copy, rename, move, delete). SHIP remembers the switch for each admin.
+It only changes what the page shows, never what you're allowed to do.
+
 ## First setup
 
 Setup asks **Who is SHIP for?** while it is open. Choose **Home and homelab** and it asks where your people and groups live:

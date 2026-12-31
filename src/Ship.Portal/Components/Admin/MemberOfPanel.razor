@@ -42,7 +42,10 @@
           Breakpoint="Breakpoint.Xs" Class="ship-card-table" MultiSelection="CanChange" @bind-SelectedItems="_selected" SelectOnRowClick="false" RowsPerPage="25">
     <HeaderContent>
         <MudTh>Group</MudTh>
-        <MudTh>Location</MudTh>
+        @if (!Plain)
+        {
+            <MudTh>Location</MudTh>
+        }
     </HeaderContent>
     <RowTemplate>
         <MudTd DataLabel="Group" Class="ship-card-main">
@@ -50,15 +53,18 @@
                 <div class="ship-object-icon" aria-hidden="true"><MudIcon Icon="@Icons.Material.Outlined.Groups" Size="Size.Small" /></div>
                 @if (context.Id is { } id)
                 {
-                    <a href="@AdminObjectUi.Href(AdminObjectKind.Group, id)" title="@context.DistinguishedName">@context.Name</a>
+                    <a href="@AdminObjectUi.Href(AdminObjectKind.Group, id)" title="@(Plain ? null : context.DistinguishedName)">@context.Name</a>
                 }
                 else
                 {
-                    <span title="@context.DistinguishedName">@context.Name</span>
+                    <span title="@(Plain ? null : context.DistinguishedName)">@context.Name</span>
                 }
             </div>
         </MudTd>
-        <MudTd DataLabel="Location"><span class="ship-admin-sub">@AdminObjectUi.ContainerPath(context.DistinguishedName)</span></MudTd>
+        @if (!Plain)
+        {
+            <MudTd DataLabel="Location"><span class="ship-admin-sub">@AdminObjectUi.ContainerPath(context.DistinguishedName)</span></MudTd>
+        }
     </RowTemplate>
     <NoRecordsContent>
         @if (_details is not null)
@@ -98,6 +104,10 @@
 
     [Parameter]
     public EventCallback OnChanged { get; set; }
+
+    /// <summary>Home mode's person page: no directory paths.</summary>
+    [Parameter]
+    public bool Plain { get; set; }
 
     private AdminObjectDetails? _details;
     private HashSet<AdminObjectLink> _selected = [];
