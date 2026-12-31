@@ -100,7 +100,7 @@ internal sealed class OidcFeedTokenLimiter(TimeProvider time)
         }
     }
 
-    /// <summary>The broker refused the secret (perhaps one that was changed), so it isn't a proven one any more.</summary>
+    /// <summary>The broker refused the secret (perhaps one that was changed) or the app's feed, so it isn't a proven one any more.</summary>
     public void Refused(Attempt attempt)
     {
         ArgumentNullException.ThrowIfNull(attempt);
