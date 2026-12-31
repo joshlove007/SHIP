@@ -1,4 +1,5 @@
 # SHIP Broker for Linux: install as /etc/systemd/system/ship-broker.service (see docs/linux-broker.md).
+# Needs systemd 247 or later (Debian 11, Ubuntu 22.04), for LoadCredential.
 #
 #   sudo useradd --system --home-dir /var/lib/ship-broker --shell /usr/sbin/nologin ship-broker
 #   sudo install -m 0755 ship-broker-linux-x64 /usr/local/bin/ship-broker
@@ -21,16 +22,18 @@ RestartSec=5
 # The broker keeps everything in one folder, made by systemd with mode 0700.
 StateDirectory=ship-broker
 StateDirectoryMode=0700
-Environment=SHIP_BROKER_DATA=/var/lib/ship-broker
-Environment=SHIP_BROKER_POLICY=/var/lib/ship-broker/policy.json
+Environment="SHIP_BROKER_DATA=/var/lib/ship-broker"
+Environment="SHIP_BROKER_POLICY=/var/lib/ship-broker/policy.json"
+# Keep each line's quotes: systemd splits an unquoted value at spaces, which cuts a DN such as OU=Service Accounts.
 # Where the directory is and who the broker binds as (or put them in ldap.json in the data folder). The password is never set here: it is only read from the credential file below.
-Environment=Ship__Ldap__Server=dc1.example.com
-Environment=Ship__Ldap__Flavor=Samba
-Environment=Ship__Ldap__BaseDn=DC=example,DC=com
-Environment=Ship__Ldap__BindDn=CN=svc-ship,CN=Users,DC=example,DC=com
-Environment=Ship__Ldap__CaCertificateFile=/etc/ship-broker/ca.pem
+Environment="Ship__Ldap__Server=dc1.example.com"
+Environment="Ship__Ldap__Flavor=Samba"
+Environment="Ship__Ldap__BaseDn=DC=example,DC=com"
+Environment="Ship__Ldap__BindDn=CN=svc-ship,CN=Users,DC=example,DC=com"
+Environment="Ship__Ldap__CaCertificateFile=/etc/ship-broker/ca.pem"
+# systemd's copy of the password, which only this service can read. The path has the unit's name in it: change it if you rename the unit.
 LoadCredential=bind-password:/etc/ship-broker/bind-password
-Environment=SHIP_LDAP_BIND_PASSWORD_FILE=%d/bind-password
+Environment="SHIP_LDAP_BIND_PASSWORD_FILE=/run/credentials/ship-broker.service/bind-password"
 
 # It only talks out to the directory and the portal.
 NoNewPrivileges=yes

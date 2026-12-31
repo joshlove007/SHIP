@@ -24,6 +24,8 @@ together on the NAS: it's convenient, and has exactly that limit.)
 
 ## Install (systemd)
 
+Needs systemd 247 or later, for `LoadCredential`: Debian 11, Ubuntu 22.04 and newer. On an older one, use the container below.
+
 1. Download `ship-broker-linux-x64` (or `-arm64`) and `SHA256SUMS` from the
    [release](https://github.com/joshlove007/SHIP/releases) that matches your portal, check the hash, and install it. The portal and
    the broker must be the same version. `gh attestation verify ship-broker-linux-x64 -R joshlove007/SHIP` also checks where it came from.
@@ -44,7 +46,8 @@ together on the NAS: it's convenient, and has exactly that limit.)
    sudo install -m 0640 -o root -g ship-broker /var/lib/samba/private/tls/ca.pem /etc/ship-broker/ca.pem
    ```
 
-3. Install [`ship-broker.service`](../deploy/linux/ship-broker.service), set the `Ship__Ldap__*` lines in it, and start it:
+3. Install [`ship-broker.service`](../deploy/linux/ship-broker.service), set the `Ship__Ldap__*` lines in it
+   (keep their quotes: without them a DN with a space, such as `OU=Service Accounts`, is cut short), and start it:
 
    ```sh
    sudo install -m 0644 ship-broker.service /etc/systemd/system/
