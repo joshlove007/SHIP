@@ -70,10 +70,12 @@ public static class PaletteCatalog
 
     private static readonly Page Helpdesk = new("Helpdesk", "/helpdesk", Icons.Material.Outlined.SupportAgent, Words: "caller verify support");
 
+    private const string NewUserPath = "/admin/new/user";
+
     // Admins: besides the console's own sections, a few places worth a shortcut, and the Settings sections.
     private static readonly Page[] AdminExtras =
     [
-        new("New user", "/admin/new/user", Icons.Material.Outlined.PersonAdd, "Directory admin", "create add account"),
+        new("New user", NewUserPath, Icons.Material.Outlined.PersonAdd, "Directory admin", "create add account"),
         new("Settings", "/settings", Icons.Material.Outlined.Settings, Words: "policy configuration"),
     ];
 
@@ -260,7 +262,8 @@ public static class PaletteCatalog
             yield return new Page(section.Label, section.Href, section.Icon, "Directory admin", section.Group);
         }
 
-        foreach (var page in AdminExtras)
+        // Without the object pages (direct LDAP mode) there's no way to create accounts.
+        foreach (var page in AdminExtras.Where(page => access.DirectoryObjects || access.ObjectsLimited || page.Href != NewUserPath))
         {
             yield return page;
         }

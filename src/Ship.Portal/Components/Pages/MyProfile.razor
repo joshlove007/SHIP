@@ -90,7 +90,7 @@ else
                             <MudIcon Icon="@(way.Ready ? Icons.Material.Filled.CheckCircle : way.Required ? Icons.Material.Outlined.ErrorOutline : Icons.Material.Outlined.Circle)"
                                      Color="@(way.Ready ? Color.Success : way.Required ? Color.Warning : Color.Default)" Size="Size.Small" aria-hidden="true" />
                             <div class="ship-recovery-way-text">
-                                <span class="ship-recovery-way-name">@way.Name<span class="ship-sr-only">: @(way.Ready ? "set up" : way.Required ? "not set up, your organization asks for it" : "not set up")</span></span>
+                                <span class="ship-recovery-way-name">@way.Name<span class="ship-sr-only">: @(way.Ready ? "set up" : way.Required ? (Modes.IsHome ? "not set up, and it's needed" : "not set up, your organization asks for it") : "not set up")</span></span>
                                 <span class="ship-recovery-way-detail">@way.Detail</span>
                             </div>
                             @if (way.Action is { } action)
@@ -432,7 +432,7 @@ else
                 var ready = authenticator.IsSet && !authenticator.Unreadable;
                 ways.Add(new("Authenticator app", ready, authenticator.Required && !ready,
                     ready ? $"A code from your phone. {authenticator.RecoveryCodesLeft} recovery codes left for when it isn't at hand."
-                          : authenticator.Required ? "Your organization requires one for your account." : "A code from an app on your phone.",
+                          : authenticator.Required ? (Modes.IsHome ? "Your account needs one." : "Your organization requires one for your account.") : "A code from an app on your phone.",
                     ready ? null : "Set up", DockRoutes.SecurityReturnTarget(Surface, "authenticator")));
             }
 
@@ -454,12 +454,15 @@ else
         var count => $"You've set up {count} ways to prove it's you",
     };
 
+    // A home has no organization to speak of.
+    private string WhoDecides => Modes.IsHome ? "how SHIP is set up" : "your organization's settings";
+
     private string RecoveryAdvice => RecoveryWays switch
     {
-        var ways when ways.Any(way => way.Required) => "Your organization asks you to finish setting up what's marked below.",
-        var ways when ways.All(way => way.Ready) => "Whether they let you reset a forgotten password depends on your organization's settings.",
-        var ways when ways.Any(way => way.Ready) => "Another one gives you a backup. Whether they let you reset a forgotten password depends on your organization's settings.",
-        _ => "Set one up below. Whether it lets you reset a forgotten password depends on your organization's settings.",
+        var ways when ways.Any(way => way.Required) => Modes.IsHome ? "Finish setting up what's marked below." : "Your organization asks you to finish setting up what's marked below.",
+        var ways when ways.All(way => way.Ready) => $"Whether they let you reset a forgotten password depends on {WhoDecides}.",
+        var ways when ways.Any(way => way.Ready) => $"Another one gives you a backup. Whether they let you reset a forgotten password depends on {WhoDecides}.",
+        _ => $"Set one up below. Whether it lets you reset a forgotten password depends on {WhoDecides}.",
     };
 
     private string Initials =>

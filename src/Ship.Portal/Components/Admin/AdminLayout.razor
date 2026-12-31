@@ -74,7 +74,7 @@
                             @* Direct LDAP mode: users only. Groups, computers, OUs and the attribute editor need the broker (it acts as the admin). *@
                             <MudAlert Severity="Severity.Info">
                                 Groups, computers, OUs, password policies and the attribute editor need the SHIP broker on a domain controller, because it makes
-                                changes as you so Active Directory's own permissions apply. In direct LDAP mode the console manages users only.
+                                changes as you so Active Directory's own permissions apply. In direct LDAP mode the console manages users only, and can't create them.
                             </MudAlert>
                         }
                     }
@@ -89,6 +89,7 @@
         break;
 
     default:
+        <ShipPageTitle Text="@GateTitle" />
         <div class="ship-narrow">
             <MudPaper Outlined="true" Class="pa-8 mt-6 ship-admin-gate">
                 <MudIcon Icon="@GateIcon" Size="Size.Large" Color="Color.Default" />
@@ -118,7 +119,7 @@
 
     // The pages that need the broker; in direct LDAP mode they say why instead.
     private static readonly string[] NeedObjects =
-        ["admin/groups", "admin/computers", "admin/queries", "admin/password-policies", "admin/browse", "admin/objects", "admin/deleted", "admin/import", "admin/apps"];
+        ["admin/new", "admin/groups", "admin/computers", "admin/queries", "admin/password-policies", "admin/browse", "admin/objects", "admin/deleted", "admin/import", "admin/apps"];
 
     // What a limited connection still refuses: the others in NeedObjects are offered there.
     private static readonly string[] NeedFullObjects =

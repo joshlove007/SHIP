@@ -12,7 +12,7 @@ namespace Ship.Tests.Hosting;
 /// Not a test: serves the whole portal against the fake directory on http://127.0.0.1:5400 (or $SHIP_DEV_PORT) for clicking through the UI.
 /// Settings (/settings) can be clicked through too: saved changes stay in memory and apply at once.
 /// Run it with <c>dotnet test --project tests/Ship.Tests -- --filter-method "*Serve_the_portal_for_manual_testing*" --xunit-info --explicit only</c>
-/// and stop it with Ctrl+C. Sign in as jordan.langley (an admin) or jane.doe with <see cref="FakeDirectory.Password"/>;
+/// and stop it with Ctrl+C. Sign in as jordan.langley (an admin) or ann.example with <see cref="FakeDirectory.Password"/>;
 /// one-time codes are written to %TEMP%\ship-dev-mail.txt. Security questions are on: set them up in My profile, then try
 /// Forgot password with a code, the questions, or (for dana.admin, a protected account) both. People search is on, with a small org
 /// chart around jordan.langley. The directory admin console has a small domain tree with groups, computers, OUs and an
@@ -76,7 +76,7 @@ public class DevHarness
             ["SecurityQuestions:Questions:2"] = "What was the name of your first school?",
             ["SecurityQuestions:Questions:3"] = "In what city were you born?",
             ["SecurityQuestions:Questions:4"] = "What was the make of your first car?",
-            // Authenticator apps: admins (jordan.langley, dana.admin) set one up while signing in; jane.doe may in My profile.
+            // Authenticator apps: admins (jordan.langley, dana.admin) set one up while signing in; ann.example may in My profile.
             ["Authenticator:Enabled"] = "true",
             ["Authenticator:SignIn"] = "RequiredForAdmins",
             // Settings: every section has something to look at; mail "sends" to the file below.
@@ -358,7 +358,7 @@ public class DevHarness
     /// <summary>
     /// Not a test: serves a portal whose broker was just paired, with no policy.json yet, on http://127.0.0.1:5400 (or
     /// $SHIP_DEV_PORT), to click through the setup wizard (/setup, then /setup/wizard). Sign in as jordan.langley (a domain
-    /// administrator, in Domain Admins) with <see cref="FakeDirectory.Password"/>; jane.doe isn't one. Saved settings stay in
+    /// administrator, in Domain Admins) with <see cref="FakeDirectory.Password"/>; ann.example isn't one. Saved settings stay in
     /// memory; mail "sends" to %TEMP%\ship-dev-mail.txt, and Import from PWM takes tests/Ship.Tests/Broker/PwmConfiguration.sample.xml.
     /// The portal trusts an explicit (unused) proxy, so Admin access shows the address SHIP sees. Run it with
     /// <c>dotnet test --project tests/Ship.Tests -- --filter-method "*setup_wizard_for_manual_testing*" --xunit-info --explicit only</c>.

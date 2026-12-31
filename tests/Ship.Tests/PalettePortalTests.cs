@@ -67,6 +67,10 @@ public class PalettePortalTests
         Assert.DoesNotContain(PaletteCatalog.Build(limited, "computers", [], null), item => item.Href == "/admin/computers");
         Assert.DoesNotContain(PaletteCatalog.Build(Admin with { DirectoryObjects = false }, "groups", [], null), item => item.Href == "/admin/groups");
 
+        // Users only also means no new accounts; a limited connection creates them.
+        Assert.DoesNotContain(PaletteCatalog.Build(Admin with { DirectoryObjects = false }, "new user", [], null), item => item.Href == "/admin/new/user");
+        Assert.Contains(PaletteCatalog.Build(limited, "new user", [], null), item => item.Href == "/admin/new/user");
+
         items = PaletteCatalog.Build(Admin with { DirectoryObjects = false }, "jan", [], Found("jan"));
         Assert.DoesNotContain(items, item => item.Group == PaletteCatalog.GroupsGroup || item.Href == "/admin/groups");
     }

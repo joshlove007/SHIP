@@ -54,7 +54,7 @@
                 <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@enrollment.Unreadable users' methods couldn't all be read; they count as not set up.</MudAlert>
             }
 
-            <MudTable T="AdminEnrollmentRow" Items="@enrollment.ByOu.Prepend(enrollment.Total)" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Xs" Class="ship-admin-table ship-card-table">
+            <MudTable T="AdminEnrollmentRow" Items="@enrollment.ByOu.Prepend(enrollment.Total)" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Xs" Class="ship-admin-table ship-card-table ship-card-labeled">
                 <HeaderContent>
                     <MudTh>OU</MudTh>
                     <MudTh>Users</MudTh>
@@ -110,7 +110,7 @@
                 <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">There were more events than the report reads, so the oldest days are incomplete.</MudAlert>
             }
 
-            <MudTable T="AdminUsageDay" Items="@usage.Rows" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Xs" Class="ship-admin-table ship-card-table" RowsPerPage="31">
+            <MudTable T="AdminUsageDay" Items="@usage.Rows" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Xs" Class="ship-admin-table ship-card-table ship-card-labeled" RowsPerPage="31">
                 <HeaderContent>
                     <MudTh>Day (UTC)</MudTh>
                     <MudTh>Sign-ins</MudTh>

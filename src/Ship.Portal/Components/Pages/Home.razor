@@ -32,7 +32,7 @@
 {
     <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4" ShowCloseIcon="true" CloseIconClicked="() => _authenticatorPromptDismissed = true"
               Icon="@Icons.Material.Outlined.PhonelinkLock">
-        Your organization requires an authenticator app for your account@(View.AuthenticatorRequiredFrom is { } from ? $". Set one up by {from.AddDays(-1).ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture)}." : ".")
+        @(Modes.IsHome ? "SHIP" : "Your organization") requires an authenticator app for your account@(View.AuthenticatorRequiredFrom is { } from ? $". Set one up by {from.AddDays(-1).ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture)}." : ".")
         <MudLink Href="/me#authenticator" Class="ship-link ml-1">Set it up now</MudLink>
     </MudAlert>
 }
@@ -82,29 +82,15 @@
     @foreach (var feature in Features)
     {
         var descriptionId = $"ship-tile-{feature.Title.Replace(' ', '-').ToLowerInvariant()}";
-        <li class="@($"ship-tile{(feature.Href is null ? " soon" : null)}")">
+        <li class="ship-tile">
             <span class="ship-tile-icon" aria-hidden="true"><MudIcon Icon="@feature.Icon" /></span>
             <span class="ship-tile-text">
                 <MudText Typo="Typo.h6" HtmlTag="h2" Class="ship-tile-title">
-                    @if (feature.Href is { } href)
-                    {
-                        <a class="ship-tile-link" href="@href" aria-describedby="@descriptionId">@feature.Title</a>
-                    }
-                    else
-                    {
-                        @feature.Title
-                    }
+                    <a class="ship-tile-link" href="@feature.Href" aria-describedby="@descriptionId">@feature.Title</a>
                 </MudText>
                 <span class="ship-tile-description" id="@descriptionId">@feature.Description</span>
-                @if (feature.Href is null)
-                {
-                    <StatusBadge Text="Coming soon" Tone="StatusTone.Neutral" />
-                }
             </span>
-            @if (feature.Href is not null)
-            {
-                <MudIcon Icon="@Icons.Material.Outlined.ChevronRight" Class="ship-tile-chevron" aria-hidden="true" />
-            }
+            <MudIcon Icon="@Icons.Material.Outlined.ChevronRight" Class="ship-tile-chevron" aria-hidden="true" />
         </li>
     }
 </ul>
@@ -153,7 +139,7 @@
     // which links to forgot password, change password and registration.
     private static readonly Feature MyProfile = new("My profile", "See your account and password expiry, and keep your contact details and photo up to date.", Icons.Material.Outlined.AccountCircle, "/me");
     private static readonly Feature ChangePassword = new("Change password", "Pick a new password. We'll show the rules as you type.", Icons.Material.Outlined.Key, "/password");
-    private Feature People => new("People", Modes.IsHome ? "Look up people: phone, email, photo." : "Look up family and colleagues: phone, email, photo.", Icons.Material.Outlined.Groups);
+    private Feature People => new("People", Modes.IsHome ? "Look up family: phone, email, photo." : "Look up colleagues: phone, email, photo.", Icons.Material.Outlined.Groups);
     private static readonly Feature Settings = new("Settings", "Choose who may do what in SHIP, set up mail, and change how the site looks.", Icons.Material.Outlined.Settings, "/settings");
     private static readonly Feature FamilyTile = new("My family", "See when your kids last signed in, set their password, pause their account or give them more time.", Icons.Material.Outlined.FamilyRestroom, "/family");
     private static readonly Feature HelpdeskTile = new("Helpdesk", "Help someone who called: check it's them, then reset their password or unlock their account.", Icons.Material.Outlined.SupportAgent, "/helpdesk");
@@ -181,7 +167,11 @@
         {
             yield return MyProfile;
             yield return ChangePassword;
-            yield return View?.PeopleEnabled == true ? People with { Href = "/people" } : People;
+            if (View?.PeopleEnabled == true)
+            {
+                yield return People with { Href = "/people" };
+            }
+
             if (View?.IsParent == true)
             {
                 yield return FamilyTile;

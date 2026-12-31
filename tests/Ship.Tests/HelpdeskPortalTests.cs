@@ -58,6 +58,7 @@ public class HelpdeskPortalTests
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Contains("Helpdesk only", page, StringComparison.Ordinal);
+        Assert.Contains("<title>Helpdesk ", page, StringComparison.Ordinal);
         Assert.DoesNotContain("Ann Example", page, StringComparison.Ordinal);
         Assert.DoesNotContain("href=\"/helpdesk\"", home, StringComparison.Ordinal);
         Assert.Empty(portal.Directory.HelpdeskSearches);
