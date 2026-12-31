@@ -1,0 +1,211 @@
+@inject AdminClient Admin
+@inject IDialogService Dialogs
+
+@* Offboard and Lock down: what will happen, then what happened. Everything else is the broker's (AdminOffboard). *@
+
+<MudDialog>
+    <DialogContent>
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">@_error</MudAlert>
+        }
+
+        @if (_steps is { } steps)
+        {
+            <ul class="ship-recovery-ways" aria-label="What was done" role="status">
+                @foreach (var step in steps)
+                {
+                    <li>
+                        <MudIcon Icon="@(step.Done ? Icons.Material.Filled.CheckCircle : Icons.Material.Outlined.ErrorOutline)"
+                                 Color="@(step.Done ? Color.Success : Color.Warning)" Size="Size.Small" aria-hidden="true" />
+                        <span><span class="ship-sr-only">@(step.Done ? "Done: " : "Not done: ")</span>@step.Message</span>
+                    </li>
+                }
+            </ul>
+        }
+        else if (_preview is null)
+        {
+            @if (_error is null)
+            {
+                <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+            }
+        }
+        else if (_preview.Blocker is { } blocker)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true">@blocker</MudAlert>
+        }
+        else
+        {
+            var preview = _preview;
+            <MudText Class="mb-2">
+                @(LockDown ? "For a compromised account" : "For someone who is leaving"): <b>@preview.User.Summary.DisplayName</b>
+                (@preview.User.Summary.SamAccountName). Nothing is deleted.
+            </MudText>
+            <ul>
+                <li>Disable the account.</li>
+                <li>Set a random password that nobody knows.</li>
+                <li>Sign them out of SHIP everywhere.</li>
+                @if (preview.RemovesAuthenticator)
+                {
+                    <li>Remove their authenticator app and recovery codes.</li>
+                }
+                @if (preview.RemovesQuestions)
+                {
+                    <li>Clear their security questions.</li>
+                }
+                @if (preview.RemovesPush)
+                {
+                    <li>Remove their push channel.</li>
+                }
+            </ul>
+
+            @if (preview.GroupsProblem is { } problem)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">@problem</MudAlert>
+            }
+            else if (preview.Groups.Count > 0)
+            {
+                <MudCheckBox T="bool" @bind-Value="_removeGroups" Color="Color.Primary" Disabled="_busy"
+                             Label="@($"Remove them from {preview.Groups.Count} group{(preview.Groups.Count == 1 ? "" : "s")} (SHIP records them, so they can be added back)")" />
+                <MudText Typo="Typo.body2" Class="mud-text-secondary ml-8">@string.Join(", ", preview.Groups.Select(group => group.Name))</MudText>
+            }
+
+            @if (preview.CanMove)
+            {
+                <div class="mt-3">
+                    <MudText Typo="Typo.body2">@(_moveTo is { } to ? $"Move to {to.Name}" : $"Stays in {preview.User.Summary.OrganizationalUnit}")</MudText>
+                    <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Disabled="_busy" OnClick="PickAsync">Move to another OU…</MudButton>
+                    @if (_moveTo is not null)
+                    {
+                        <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="_busy" OnClick="() => _moveTo = null">Don't move</MudButton>
+                    }
+                </div>
+            }
+
+            @if (preview.Recorded.Count > 0)
+            {
+                <MudAlert Severity="Severity.Info" Class="mt-3">
+                    <MudText Typo="Typo.body2">Recorded from an earlier offboarding: @string.Join(", ", preview.Recorded.Select(group => group.Name)).</MudText>
+                    <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Disabled="_busy" OnClick="RestoreAsync">Add them back</MudButton>
+                </MudAlert>
+            }
+        }
+    </DialogContent>
+    <DialogActions>
+        @if (_steps is null)
+        {
+            <MudButton OnClick="() => Dialog.Cancel()" Disabled="_busy">Cancel</MudButton>
+            <MudButton data-guard="account" Variant="Variant.Filled" Color="Color.Error" OnClick="ApplyAsync"
+                       Disabled="@(_busy || _preview is null || _preview.Blocker is not null)">@(_busy ? "Working…" : LockDown ? "Lock down" : "Offboard")</MudButton>
+        }
+        else
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => Dialog.Close(DialogResult.Ok(true))">Close</MudButton>
+        }
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public System.Security.Claims.ClaimsPrincipal Principal { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public Guid UserId { get; set; }
+
+    [Parameter]
+    public bool LockDown { get; set; }
+
+    /// <summary>
+    /// Asked right before anything is sent: whether it sets a password and whether it moves the account, since a frame may
+    /// not allow those. False stops.
+    /// </summary>
+    [Parameter]
+    public Func<bool, bool, Task<bool>>? Confirm { get; set; }
+
+    /// <summary>The page's handling of an ended or stale sign-in; true when it took over.</summary>
+    [Parameter]
+    public Func<string?, Task<bool>>? SessionError { get; set; }
+
+    private AdminOffboardPreview? _preview;
+    private IReadOnlyList<AdminOffboardStep>? _steps;
+    private AdminObjectSummary? _moveTo;
+    private bool _removeGroups;
+    private bool _busy;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var result = await Admin.PreviewOffboardAsync(Principal, UserId, CancellationToken.None);
+        _preview = result.Value;
+        _removeGroups = !LockDown && _preview is { GroupsProblem: null, Groups.Count: > 0 };
+        if (_preview is null)
+        {
+            await FailAsync(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private async Task PickAsync()
+    {
+        var dialog = await Dialogs.ShowAsync<ContainerPickerDialog>("Move to", new DialogParameters<ContainerPickerDialog>
+        {
+            { x => x.Principal, Principal },
+            { x => x.Title, "Move to" },
+        });
+        if (await dialog.Result is { Canceled: false, Data: AdminObjectSummary chosen })
+        {
+            _moveTo = chosen;
+        }
+    }
+
+    private Task ApplyAsync() => RunAsync(password: true, move: _moveTo is not null, () => Admin.OffboardAsync(
+        Principal, _preview!.User.Summary, _removeGroups, _moveTo?.Id, [.. _preview.Groups.Select(group => group.Id)], CancellationToken.None));
+
+    private Task RestoreAsync() => RunAsync(password: false, move: false, () => Admin.RestoreGroupsAsync(
+        Principal, UserId, [.. _preview!.Recorded.Select(group => group.Id)], CancellationToken.None));
+
+    private async Task RunAsync(bool password, bool move, Func<Task<BrokerResult<AdminOffboardResult>>> action)
+    {
+        if (_busy || _preview is null)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            if (Confirm is { } confirm && !await confirm(password, move))
+            {
+                return;
+            }
+
+            var result = await action();
+            if (result.Value is { } done)
+            {
+                _steps = done.Steps;
+            }
+            else
+            {
+                await FailAsync(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task FailAsync(string? code, string? message)
+    {
+        if (SessionError is { } handle && await handle(code))
+        {
+            Dialog.Cancel();
+            return;
+        }
+
+        _error = ShipText.Describe(code, message);
+    }
+}
