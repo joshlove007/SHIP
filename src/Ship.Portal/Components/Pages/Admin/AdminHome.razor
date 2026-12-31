@@ -1,14 +1,8 @@
 @page "/admin"
-@using Ship.Portal.Favorites
 @using Ship.Portal.History
-@inject QueriesClient QueryCalls
-@inject ReportsClient ReportCalls
-@inject HygieneClient Hygiene
-@inject HistoryClient History
-@inject FamilyClient Family
+@inject OverviewReader Reader
 @inject BrokerHub Hub
 @inject ShipModeStore Modes
-@inject OverviewCache Cache
 @inject DockHosts DockHosts
 @inject BrandingStore Branding
 
@@ -17,34 +11,34 @@
 <ShipPageHeader Title="Overview">
     @if (Home)
     {
-        <text>What needs a look today. Choose a number to see who it is.</text>
+        <text>What needs a look today. Choose a figure to see more.</text>
     }
     else
     {
-        <text>What needs attention in the directory. Choose a figure to open the list behind it.</text>
+        <text>What needs attention in the directory. Choose a figure to see more.</text>
     }
 </ShipPageHeader>
 
 <div class="ship-overview">
     @if (Offered)
     {
-        <OverviewTile Title="Locked out" Icon="@Icons.Material.Outlined.Lock" Href="/admin/queries/run/locked-out-users" Load="LockedOutAsync" />
+        <OverviewTile Title="Locked out" Icon="@Icons.Material.Outlined.Lock" Href="/admin/queries/run/locked-out-users" Load="fresh => ReadAsync(Reader.LockedOutAsync, fresh)" />
         <OverviewTile Title="@(Home ? "Passwords ending soon" : "Passwords expiring")" Icon="@Icons.Material.Outlined.Schedule"
-                      Href="@($"/admin/queries/run/password-expiring?days={ExpiryDays}")" Load="ExpiringAsync" />
+                      Href="@($"/admin/queries/run/password-expiring?days={OverviewReader.ExpiryDays}")" Load="fresh => ReadAsync(Reader.ExpiringAsync, fresh)" />
         <OverviewTile Title="@(Home ? "Without an authenticator app" : "No authenticator app")" Icon="@Icons.Material.Outlined.PhonelinkLock"
-                      Href="/admin/reports" Load="NoAuthenticatorAsync" />
-        <OverviewTile Title="@(Home ? "Not used in a while" : "Stale accounts")" Icon="@Icons.Material.Outlined.PersonOff" Href="/admin/stale" Load="StaleAsync" />
+                      Href="/admin/reports" Load="fresh => ReadAsync(Reader.NoAuthenticatorAsync, fresh)" />
+        <OverviewTile Title="@(Home ? "Not used in a while" : "Stale accounts")" Icon="@Icons.Material.Outlined.PersonOff" Href="/admin/stale" Load="fresh => ReadAsync(Reader.StaleAsync, fresh)" />
     }
     @if (Home && Capabilities?.FamilyAccountsOn == true)
     {
-        <OverviewTile Title="Kids" Icon="@Icons.Material.Outlined.FamilyRestroom" Href="/admin/family" Load="KidsAsync" />
+        <OverviewTile Title="Kids" Icon="@Icons.Material.Outlined.FamilyRestroom" Href="/admin/family" Load="fresh => ReadAsync(Reader.KidsAsync, fresh)" />
     }
     @if ((Offered || Capabilities?.ObjectsLimited == true) && (DockHosts.Current.Count > 0 || Branding.Current.HomePortal is not null))
     {
         <HomeGroupsCard Compact="true" />
     }
     <OverviewTile Title="@(Home ? "Connection" : "Broker and domain controller")" Icon="@Icons.Material.Outlined.Lan" Href="/settings/Broker" Load="ConnectionAsync" />
-    <OverviewTile Title="Recent changes" Icon="@Icons.Material.Outlined.History" Href="@ActivityEndpoints.PagePath" Load="RecentAsync" />
+    <OverviewTile Title="Recent changes" Icon="@Icons.Material.Outlined.History" Href="@ActivityEndpoints.PagePath" Load="fresh => ReadAsync(Reader.RecentAsync, fresh)" />
 </div>
 
 @if (!Offered)
@@ -55,99 +49,15 @@
 }
 
 @code {
-    internal const int ExpiryDays = 14;
-    private const int NamesShown = 3;
-    private const int ChangesShown = 6;
-
-    // Reads and searches, which the log records too: not changes anyone made. What SHIP does on a schedule has no actor.
-    private static readonly HashSet<int> ReadEvents = [7306, 7350, 7500, 7502, 7572, 7620, 7623, 7640, 7656, 7657];
-
-    private static readonly HashSet<string> ChangeFeatures =
-        ["admin", "lifecycle", "secrets", "queries", "recycle-bin", "password-policies", "delegation", "helpdesk", "hygiene", "settings"];
-
     private bool Home => Modes.IsHome;
 
     private bool Offered => Capabilities?.DirectoryObjects != false;
 
-    private Task<OverviewValue> LockedOutAsync(bool fresh) =>
-        QueryAsync("locked-out-users", [], total => total == 0 ? "Nobody is locked out." : Home ? "Too many wrong passwords. Unlock them once you know it was them." : "Locked after too many wrong passwords.");
-
-    private Task<OverviewValue> ExpiringAsync(bool fresh) =>
-        QueryAsync("password-expiring", new() { ["days"] = ExpiryDays.ToString(System.Globalization.CultureInfo.InvariantCulture) },
-            total => total == 0 ? $"No password ends in the next {ExpiryDays} days." : $"Ending in the next {ExpiryDays} days.");
-
-    private async Task<OverviewValue> QueryAsync(string query, Dictionary<string, string> parameters, Func<int, string> note)
+    private async Task<OverviewValue> ReadAsync(Func<System.Security.Claims.ClaimsPrincipal, bool, Task<OverviewValue>> read, bool fresh)
     {
         var user = await GetUserAsync();
-        var result = await QueryCalls.RunAsync(user, QuerySpec.BuiltIn(query, parameters), 0, CancellationToken.None);
-        if (result.Value is not { } found)
-        {
-            return await FailedAsync(user, result.ErrorCode, result.ErrorMessage);
-        }
-
-        return new OverviewValue(Figure(found.Total, found.Truncated), note(found.Total),
-            [.. found.Rows.Take(NamesShown).Select(row => new OverviewLine(row.Item.Name, $"/admin/users/{row.Item.Id:D}"))]);
-    }
-
-    private async Task<OverviewValue> NoAuthenticatorAsync(bool fresh)
-    {
-        var user = await GetUserAsync();
-        return await Cache.GetAsync(AdminPins.KeyFor(user), "authenticator", fresh, async () =>
-        {
-            var result = await ReportCalls.EnrollmentAsync(user, null, CancellationToken.None);
-            if (result.Value is not { } report)
-            {
-                return await FailedAsync(user, result.ErrorCode, result.ErrorMessage);
-            }
-
-            if (report.NotInUse.Contains("Authenticator app"))
-            {
-                return new OverviewValue(string.Empty, "Authenticator apps are turned off here.");
-            }
-
-            var missing = report.Total.Users - report.Total.Authenticator;
-            var note = missing == 0 ? "Everyone has one." : $"Of {Figure(report.Total.Users, false)} who can sign in.";
-            return new OverviewValue(Figure(missing, report.Truncated), report.Truncated ? $"{note} Only the first ones were counted." : note);
-        });
-    }
-
-    private async Task<OverviewValue> StaleAsync(bool fresh)
-    {
-        var user = await GetUserAsync();
-        return await Cache.GetAsync(AdminPins.KeyFor(user), "stale", fresh, async () =>
-        {
-            var result = await Hygiene.StaleAsync(user, new StaleFilter(), CancellationToken.None);
-            if (result.Value is not { } stale)
-            {
-                return await FailedAsync(user, result.ErrorCode, result.ErrorMessage);
-            }
-
-            var what = Home ? "people and devices" : "accounts";
-            var note = stale.Accounts.Count == 0
-                ? $"No {what} have gone unused."
-                : $"{char.ToUpperInvariant(what[0])}{what[1..]} not signed in for {stale.InactiveDays} days, or never.";
-            return new OverviewValue(Figure(stale.Accounts.Count, stale.Truncated), note);
-        });
-    }
-
-    private async Task<OverviewValue> KidsAsync(bool fresh)
-    {
-        var user = await GetUserAsync();
-        var result = await Family.GetOverviewAsync(user, CancellationToken.None);
-        if (result.Value is not { } family)
-        {
-            return await FailedAsync(user, result.ErrorCode, result.ErrorMessage);
-        }
-
-        if (family.Kids.Count == 0)
-        {
-            return new OverviewValue("0", "No kids' accounts yet.");
-        }
-
-        var lines = family.Kids.Where(kid => kid.Paused || kid.AtBedtime || kid.LockedOut).Take(NamesShown)
-            .Select(kid => new OverviewLine($"{kid.DisplayName}: {(kid.LockedOut ? "locked out" : kid.Paused ? "paused" : "bedtime")}", $"/admin/users/{kid.Id:D}"))
-            .ToList();
-        return new OverviewValue(Figure(family.Kids.Count, family.Truncated), lines.Count == 0 ? "Nobody is paused or past bedtime." : "Kids' accounts.", lines);
+        var value = await read(user, fresh);
+        return TryHandleSessionError(user, value.ErrorCode) ? OverviewValue.Failed("Sign in again to see this.") : value;
     }
 
     private Task<OverviewValue> ConnectionAsync(bool fresh)
@@ -173,28 +83,4 @@
 
         return Task.FromResult(new OverviewValue("Connected", note, lines));
     }
-
-    private async Task<OverviewValue> RecentAsync(bool fresh)
-    {
-        var user = await GetUserAsync();
-        var result = await History.SearchAsync(user, new ActivityFilter(), 0, AdminActivityRequest.MaxPageSize, CancellationToken.None);
-        if (result.Value is not { } page)
-        {
-            return await FailedAsync(user, result.ErrorCode, result.ErrorMessage);
-        }
-
-        var changes = page.Events.Where(IsChange).Take(ChangesShown)
-            .Select(entry => new OverviewLine($"{ShipText.DateTime(entry.Time)}: {ActivityText.Plain(entry.Message)}"))
-            .ToList();
-        return new OverviewValue(string.Empty, changes.Count == 0 ? "No recent changes. Activity has everything." : "The latest changes made in SHIP.", changes);
-    }
-
-    internal static bool IsChange(AdminActivityEvent entry) =>
-        !string.IsNullOrEmpty(entry.Actor) && entry.Feature is { } feature && ChangeFeatures.Contains(feature) && !ReadEvents.Contains(entry.EventId);
-
-    private static string Figure(int count, bool more) =>
-        count.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + (more ? "+" : string.Empty);
-
-    private async Task<OverviewValue> FailedAsync(System.Security.Claims.ClaimsPrincipal user, string? code, string? message) =>
-        TryHandleSessionError(user, code) ? OverviewValue.Failed("Sign in again to see this.") : await Task.FromResult(OverviewValue.Failed(ShipText.Describe(code, message)));
 }

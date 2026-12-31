@@ -3,20 +3,22 @@ using System.Collections.Concurrent;
 namespace Ship.Portal.Components.Admin;
 
 /// <summary>
-/// Keeps the two Overview figures that read the whole domain (stale accounts, authenticator apps) for a few minutes per
-/// admin, so opening the console again doesn't ask every domain controller again. Only successful answers are kept, and
-/// only for the admin who asked.
+/// Remembers the Overview's answers for a few minutes per admin (by SID), so opening the console again doesn't read, and
+/// log, everything again. Only successful answers are kept, and only for the admin who asked.
 /// </summary>
 internal sealed class OverviewCache(TimeProvider time)
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
 
+    /// <summary>For what changes while you watch: lockouts, and who is paused.</summary>
+    public static readonly TimeSpan ShortLifetime = TimeSpan.FromMinutes(1);
+
     private readonly ConcurrentDictionary<(string Admin, string Tile), (DateTimeOffset At, OverviewValue Value)> _values = new();
 
-    public async Task<OverviewValue> GetAsync(string? admin, string tile, bool fresh, Func<Task<OverviewValue>> read)
+    public async Task<OverviewValue> GetAsync(string? admin, string tile, bool fresh, TimeSpan lifetime, Func<Task<OverviewValue>> read)
     {
         var now = time.GetUtcNow();
-        if (admin is not null && !fresh && _values.TryGetValue((admin, tile), out var kept) && now - kept.At < Lifetime)
+        if (admin is not null && !fresh && _values.TryGetValue((admin, tile), out var kept) && now - kept.At < lifetime)
         {
             return kept.Value with { AsOf = kept.At };
         }

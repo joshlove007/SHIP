@@ -76,6 +76,7 @@ builder.Services.AddSingleton(services => new Ship.Portal.Favorites.AdminPins(
     hosting.GetDataPath(builder.Environment.ContentRootPath), services.GetRequiredService<ILogger<Ship.Portal.Favorites.AdminPins>>()));
 builder.Services.AddScoped<DockChanges>();
 builder.Services.AddSingleton<Ship.Portal.Components.Admin.OverviewCache>();
+builder.Services.AddScoped<Ship.Portal.Components.Admin.OverviewReader>();
 builder.Services.AddScoped<AdminClient>();
 builder.Services.AddSingleton<HelpdeskCapabilitiesCache>();
 builder.Services.AddScoped<HelpdeskClient>();

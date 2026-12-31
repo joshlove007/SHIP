@@ -14,10 +14,10 @@ The menu on the left has four groups: **Directory**, **Investigate**, **Manage**
 ## Overview
 
 **Admin** opens on **Overview**: who is locked out, whose password is about to expire, who has no authenticator app, which
-accounts look unused, whether the broker is connected, and the latest changes. Each figure opens the list behind it. Every
-tile loads by itself, as you, so the event log records the reads. The stale and authenticator figures are kept for five
-minutes; choose **As of** to read them again. In Home mode there is also a **Kids** tile, and once HomePort is paired a
-**HomePort groups** tile.
+accounts look unused, whether the broker is connected, and the latest changes. Each figure opens the list or report behind
+it. Every tile loads by itself, as you. The answers are remembered for a few minutes (one for lockouts), so coming back
+doesn't read and log everything again; choose **As of** to read a tile afresh. In Home mode there is also a **Kids** tile,
+and once HomePort is paired a **HomePort groups** tile.
 
 ## Find anything: Ctrl+K
 
