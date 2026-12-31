@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Claims;
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Channel;
+using Ship.Portal.Components.Admin;
 using Ship.Portal.Apps;
 using Ship.Portal.Auth;
 using Ship.Portal.Broker;
@@ -205,6 +206,30 @@ public class ConnectAppTests
 
         Assert.All(outcomes, outcome => Assert.True(outcome.App is not null, $"{outcome.ErrorCode}: {outcome.ErrorMessage}"));
         Assert.Equal(["SHIP Apps (OU)", "SHIP App Readers (group)"], outcomes.SelectMany(outcome => outcome.Made).Order(StringComparer.Ordinal).Reverse());
+    }
+
+    [Fact]
+    public async Task Where_the_objects_are_limited_the_menu_offers_it_and_it_connects_an_app()
+    {
+        // As with the built-in directory, whose Linux broker offers objects only in part.
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        portal.Directory.ObjectsAvailable = false;
+        portal.Directory.ObjectsLimited = true;
+        portal.Factory.Services.GetRequiredService<ShipModeStore>().Save(new ModeChoice(ShipMode.Home, DirectorySource.BuiltIn));
+        var ct = TestContext.Current.CancellationToken;
+        var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
+        using var scope = portal.Factory.Services.CreateScope();
+        var connector = scope.ServiceProvider.GetRequiredService<AppConnector>();
+        var josh = (await broker.SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, AdminSession, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, josh.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
+
+        var outcome = await connector.CreateAsync(principal, "Jellyfin", ct);
+
+        Assert.True(outcome.App is not null, $"{outcome.ErrorCode}: {outcome.ErrorMessage}");
+        // Only the honest note: this connection writes no permissions.
+        Assert.Equal(["This directory connection can't set permissions, so the OU isn't protected from accidental deletion."], outcome.App.Notes);
+        var limited = AdminShell.SectionsFor(ShipMode.Home).Where(section => AdminShell.OfferedWithLimitedObjects.Contains(section.Href));
+        Assert.Contains(AdminShell.ConnectApp.Href, limited.Select(section => section.Href));
     }
 
     [Fact]
