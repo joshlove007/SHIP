@@ -88,6 +88,10 @@ else
             }
             @if (Full)
             {
+                <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.GppMaybe"
+                           Disabled="@(!CanAct || _busy)" OnClick="() => OffboardAsync(lockDown: true)">Lock down</MudButton>
+                <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.PersonOff"
+                           Disabled="@(!CanAct || _busy)" OnClick="() => OffboardAsync(lockDown: false)">Offboard</MudButton>
                 <LifecycleMenu Target="AsObject(user)" User="user" IsCritical="user.IsCritical" Disabled="_busy" OnChanged="ReloadAsync" />
             }
         </Actions>
@@ -869,6 +873,36 @@ else
         await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.ResetAuthenticatorAsync(principal, user.Summary.Id, CancellationToken.None), $"reset the authenticator app of {user.Summary.SamAccountName}"),
             $"{user.Summary.DisplayName}'s authenticator app was reset.");
     }
+
+    private async Task OffboardAsync(bool lockDown)
+    {
+        if (User is not { } user || !await EnsureRecentSignInAsync(Capabilities?.StrictRecentSignInUntil))
+        {
+            return;
+        }
+
+        var dialog = await Dialogs.ShowAsync<OffboardDialog>(lockDown ? "Lock down account" : "Offboard", new DialogParameters<OffboardDialog>
+        {
+            { x => x.Principal, await GetUserAsync() },
+            { x => x.UserId, user.Summary.Id },
+            { x => x.LockDown, lockDown },
+            { x => x.Confirm, ConfirmOffboardAsync },
+            { x => x.SessionError, TryHandleDialogError },
+        // Stays open until closed, so a run in progress is never left without its report.
+        }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = false, BackdropClick = false });
+        var result = await dialog.Result;
+        if (result is { Canceled: false, Data: true } && user.Summary.Id == Id)
+        {
+            await ReloadAsync();
+        }
+    }
+
+    // In a frame, the same limits as the console's own buttons: a move only where bulk changes work, and a password only
+    // where this host may set one for someone else.
+    private async Task<bool> ConfirmOffboardAsync(bool password, bool move) =>
+        !(move && await RefuseInFrameAsync()) && await ConfirmAgainAsync(stepUp: true) && (!password || await StillSetsPasswordsHereAsync());
+
+    private async Task<bool> TryHandleDialogError(string? errorCode) => TryHandleSessionError(await GetUserAsync(), errorCode);
 
     private async Task InviteAsync()
     {

@@ -1878,6 +1878,23 @@ Active Directory's permissions decide where each admin may create what; direct L
   the new object; the wizard says which one.
 - Events 7250 to 7258 record every creation and refusal, never a password or an attribute value.
 
+#### Lock down and Offboard
+
+Two actions on a user's page. Each step is one of the console's own changes, run as the admin with that change's checks
+and events: disable (first; if it's refused nothing else happens), a random password that's never shown, reset the
+authenticator app, clear security questions, remove the push channel, then for Offboard the groups and an optional move.
+The portal then signs the account out of SHIP everywhere. They always need a recent sign-in, even with fresh sign-ins
+turned off, and can't be used on your own account. Event 7020 sums up what was done; a step that fails is shown and the
+others still run.
+
+Removed groups are first recorded in SHIP's own `offboard.json` (the broker's data folder, or the key folder in direct
+LDAP mode), so nobody who can edit the account in the directory can change the list. If it can't be written, no group is
+removed. Only the groups shown on screen are removed. **Add them back** adds them through the same membership change,
+checked again at that moment: protected groups (`adminCount` or a built-in privileged group), the admin group and help
+desk groups are never added back this way, and what couldn't be added stays recorded. Moving in a portal's frame and
+setting a password there follow the same limits as the console's own buttons. They need the broker on a domain
+controller; direct LDAP mode and the Linux broker offer neither group removal nor the move.
+
 #### Invite links
 
 **Invite link** on a user's page (and after **New user**) shows a one-time link and QR code to hand to them. They choose
@@ -3509,8 +3526,11 @@ an object's history or activity doesn't name it as a target.
 | 7004 | Warning | A password reset only partly applied (must change or unlock failed) |
 | 7005 | Warning | Active Directory refused an admin's change, with its result code |
 | 7006 | Warning | The admin group from `policy.json` wasn't found |
+| 7020 | Warning | An admin offboarded or locked down an account, with how many steps were done |
+| 7021 | Warning | Offboarding, locking down or adding groups back was refused, with the reason |
 | 7022 | Warning | An admin made an invite link, with when it stops working |
 | 7023 | Warning | Making an invite link was refused, with the reason |
+| 7024 | Error | An offboarding step failed, with the exception; the other steps went on |
 | 7025 | Information | An admin cancelled a user's set-password link |
 | 7026 | Information | A user set their password with an admin's invite link |
 | 7027 | Error | `invites.json` couldn't be read or written, with the exception |
@@ -3695,6 +3715,7 @@ an object's history or activity doesn't name it as a target.
 | 8009 | Error | Settings were saved, but a feature's own audit event for the change (such as 8410) couldn't be written |
 | 8010 | Information | At startup after an update, "Everything works inside the portal" was turned on for a Dock host an admin had paired with the console and the account and password pages: the host, the admin who paired it, and how to turn it off (once per host) |
 | 8011 | Warning | `policy.json` couldn't be written for that upgrade, so nothing changed; the next start tries again |
+| 8012 | Information | An admin downloaded SHIP's settings as a file (Settings > Export and import) |
 | 8020 | Information | (Portal) An admin changed the site's look in Settings › General: which of the site name, tagline, accent color and home portal link changed, and the home portal link's origin now (never its path or query, which can hold a share token) |
 | 8021 | Information | (Portal) An admin paired a Dock host on SHIP's pairing page: its origin and name, the approved capabilities and surfaces, what its search covers, whether the console is allowed, whether the account and password pages are, and whether everything works inside it |
 | 8022 | Information | (Portal) An admin unpaired a Dock host in Settings, Docking |

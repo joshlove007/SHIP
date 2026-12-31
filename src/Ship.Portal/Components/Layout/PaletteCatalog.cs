@@ -106,6 +106,7 @@ public static class PaletteCatalog
         ("Notifications", "Notifications"),
         ("Backup", "Backup"),
         (SettingsMenu.Import, "Import from PWM"),
+        (SettingsMenu.Transfer, "Export and import settings"),
         (SettingsMenu.Broker, "Broker"),
     ];
 

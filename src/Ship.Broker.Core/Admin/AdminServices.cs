@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Settings;
 
@@ -23,6 +25,20 @@ internal static class AdminServices
         services.AddSingleton<IBrokerOperation, AdminResetPasswordOperation>();
         services.AddSingleton<IBrokerOperation, AdminUnlockOperation>();
         services.AddSingleton<IBrokerOperation, AdminSetEnabledOperation>();
+
+        // Offboard and Lock down call these operations themselves.
+        services.AddSingleton<AdminSetEnabledOperation>();
+        services.AddSingleton<AdminResetPasswordOperation>();
+        services.AddSingleton<AdminResetAuthenticatorOperation>();
+        services.AddSingleton<AdminClearQuestionsOperation>();
+        services.AddSingleton<AdminMembershipChangeOperation>();
+        services.AddSingleton<AdminLifecycle.AdminMoveOperation>();
+        // The hosts register a file first; without one the record lasts as long as the broker.
+        services.TryAddSingleton(new OffboardStore(new InMemoryReminderStateStore()));
+        services.AddSingleton<AdminOffboard>();
+        services.AddSingleton<IBrokerOperation, AdminOffboardPreviewOperation>();
+        services.AddSingleton<IBrokerOperation, AdminOffboardApplyOperation>();
+        services.AddSingleton<IBrokerOperation, AdminOffboardRestoreOperation>();
         services.AddSingleton<IBrokerOperation, AdminClearQuestionsOperation>();
         services.AddSingleton<AdminReadRules>();
         services.AddSingleton<AdminObjects>();
