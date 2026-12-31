@@ -3004,13 +3004,19 @@ The broker writes this section itself; there is no Settings page for it, and the
 | `Ou` | none | objectGUID of the `SHIP Apps` OU. Every account inside it is refused at sign-in (see [Accounts that can't sign in](#accounts-that-cant-sign-in)) |
 | `Group` | none | objectGUID of the `SHIP App Readers` group. Its direct members are refused too |
 
-**Connect an app** records both when it makes them, before it makes the first account (event 8060). When the broker starts
-and nothing is recorded, it takes an OU called `SHIP Apps` at the top of the domain and the `SHIP App Readers` group
-directly inside it, never one anywhere else (event 8061 if it couldn't). A recorded object that still exists is never
-replaced. A value here that isn't an objectGUID refuses **every** account, so that a typo can't let an app account in. A
-broker older than this section refuses everything while it is in the file, so remove it before going back to one. In direct
-LDAP mode there is no broker to record anything, so app accounts made earlier are **not** refused there: disable them, or
-their passwords can sign in to SHIP.
+SHIP records each one **when it creates it**: the OU when an OU called `SHIP Apps` is created at the top of the domain,
+the group when a group called `SHIP App Readers` is created in that OU without members (event 8060, or 8061 if it
+couldn't). **Connect an app** creates both before it makes the first account. An OU or group that was already there is never
+taken because of its name, since everything inside would stop being able to sign in: Connect an app then says so and makes
+nothing, until you rename or delete it, or write its objectGUID here yourself. When a recorded object has been deleted,
+Connect an app creates and records a new one and says so.
+
+This applies the same way on a Windows broker, on the Linux broker (in its `policy.json`) and in direct LDAP mode (in
+`/config/policy.json`). OpenLDAP uses the entry's `entryUUID`. A directory that sets the OU and group up itself, as SHIP
+Directory does, has to write this section too, or its app accounts are not refused.
+
+A value here that isn't an objectGUID refuses **every** account, so that a typo can't let an app account in. A broker older
+than this section refuses everything while it is in the file, so remove it before going back to one.
 
 ### DirectLdap: direct LDAP mode only
 
@@ -3589,8 +3595,8 @@ an object's history or activity doesn't name it as a target.
 | 8040 | Warning | A Dock status read couldn't read something for an account (its recovery and authenticator status); that part is left out of the answer |
 | 8050 | Information | (Portal) SHIP's mode changed (Home and homelab or Company AD, and for Home whether the directory is an existing one or the built-in one, and whether that one is a full domain controller): who changed it, from setup or Settings, and the choice before and after |
 | **8100s** | | **Importing settings from PWM** |
-| 8060 | Information | The broker recorded which OU and group hold the app accounts in `policy.json` |
-| 8061 | Warning | The app accounts OU and group couldn't be recorded at start |
+| 8060 | Information | The broker recorded which OU or group holds the app accounts in `policy.json` |
+| 8061 | Warning | The app accounts OU or group was created but couldn't be recorded |
 | 8101 | Information | An admin uploaded a PWM configuration in Settings (Import from PWM): how many SHIP settings it can set and how many PWM settings it can't import. Nothing is saved until the admin imports (event 8001) |
 | 8102 | Warning | A PWM import was refused, with the reason (not a PWM configuration, a DTD, sign-in too old) |
 | **8200s** | | **App tiles** (8200 to 8219; 8210 to 8219 are written by the portal to its own log, `docker logs ship`) |

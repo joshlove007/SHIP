@@ -52,6 +52,7 @@ public static class DirectLdapServices
         services.AddBrokerPolicy<DirectLdapPolicy>(policy, DirectLdapPolicy.SectionName);
         services.AddSingleton<LdapDirectory>();
         services.AddSingleton<IAccountDirectory>(Instance);
+        services.AddSingleton<IAppAccountDirectory>(Instance);
         services.AddSingleton<IEntraDirectory>(Instance);
         services.AddSingleton<IRegistrationDirectory>(Instance);
         services.AddSingleton<IQuestionsDirectory>(Instance);

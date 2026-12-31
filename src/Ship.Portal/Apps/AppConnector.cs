@@ -123,54 +123,64 @@ internal sealed class AppConnector(AdminClient admin)
             return ConnectOutcome.Failed(domain.ErrorCode, domain.ErrorMessage, made);
         }
 
-        // The broker knows the OU and group by objectGUID, so ones it already recorded are used whatever they're called now.
-        var recorded = await admin.RecordAppAccountsAsync(user, cancellationToken);
+        // The broker knows the OU and group by objectGUID, so ones it recorded are used whatever they're called now. It records
+        // them as they're created, and never takes one that was already there.
+        var recorded = await admin.GetAppAccountsAsync(user, cancellationToken);
         if (recorded.Value is not { } known)
         {
             return ConnectOutcome.Failed(recorded.ErrorCode, recorded.ErrorMessage, made);
         }
 
+        var notes = new List<string>();
         var ouId = known.Ou;
         if (ouId is null)
         {
             var ou = await EnsureAsync(
-                () => FindAsync(user, root.Id, true, OuName, AdminObjectKind.OrganizationalUnit, cancellationToken),
+                async () => (await admin.GetAppAccountsAsync(user, cancellationToken)).Value?.Ou,
                 () => admin.CreateAsync(user, new AdminCreateRequest(new SessionRequest(string.Empty, string.Empty), AdminNewObjectKind.OrganizationalUnit, root.Id.ToString("D"), OuName,
                     Description: "Accounts SHIP made for apps that read the directory over LDAP.", Ou: new AdminNewOu()), cancellationToken),
-                $"{OuName} (OU)", made);
-            if (ou.Item is not { } ouItem)
+                $"{OuName} (OU)", made, notes);
+            if (ou.Id is not { } id)
             {
-                return ConnectOutcome.Failed(ou.ErrorCode, ou.ErrorMessage, made);
+                return ConnectOutcome.Failed(ou.ErrorCode, ou.ErrorCode == AdminCreateErrorCodes.NameTaken ? NotOurs("OU", OuName) : ou.ErrorMessage, made);
             }
 
-            ouId = ouItem.Id;
+            ouId = id;
+            if (known.OuGone)
+            {
+                notes.Add($"The {OuName} OU SHIP made before no longer exists, so SHIP made it again.");
+            }
         }
 
         var groupId = known.Group;
         if (groupId is null)
         {
             var group = await EnsureAsync(
-                () => FindAsync(user, ouId.Value, false, GroupName, AdminObjectKind.Group, cancellationToken),
+                async () => (await admin.GetAppAccountsAsync(user, cancellationToken)).Value?.Group,
                 () => admin.CreateAsync(user, new AdminCreateRequest(new SessionRequest(string.Empty, string.Empty), AdminNewObjectKind.Group, ouId.Value.ToString("D"), GroupName,
                     Description: "Every read-only app account SHIP made. Use it in an app's LDAP filter to limit who can bind. Members can't sign in to SHIP, so put no people in it.",
                     Group: new AdminNewGroup(GroupSam, AdminNewGroupScope.Global, true)), cancellationToken),
-                $"{GroupName} (group)", made);
-            if (group.Item is not { } groupItem)
+                $"{GroupName} (group)", made, notes);
+            if (group.Id is not { } id)
             {
-                return ConnectOutcome.Failed(group.ErrorCode, group.ErrorMessage, made);
+                return ConnectOutcome.Failed(group.ErrorCode, group.ErrorCode == AdminCreateErrorCodes.NameTaken ? NotOurs("group", GroupName) : group.ErrorMessage, made);
             }
 
-            groupId = groupItem.Id;
+            groupId = id;
+            if (known.GroupGone)
+            {
+                notes.Add($"The {GroupName} group SHIP made before no longer exists, so SHIP made it again. Accounts that were in it aren't in the new one.");
+            }
         }
 
-        // Before any account exists: one in an OU or group the broker doesn't know could sign in to SHIP.
+        // Before any account exists: one in an OU or group the broker doesn't have on record could sign in to SHIP.
         if (known.Ou != ouId || known.Group != groupId)
         {
-            recorded = await admin.RecordAppAccountsAsync(user, cancellationToken);
+            recorded = await admin.GetAppAccountsAsync(user, cancellationToken);
             if (recorded.Value is not { } now || now.Ou != ouId || now.Group != groupId)
             {
                 return ConnectOutcome.Failed(recorded.ErrorCode,
-                    recorded.ErrorMessage ?? "SHIP Apps and SHIP App Readers must be the OU at the top of the domain and the group in it. Nothing else was made.", made);
+                    recorded.ErrorMessage ?? "SHIP couldn't record the new OU and group, so no account was made. Delete what was just made, check policy.json and the broker's event log, then try again.", made);
             }
         }
 
@@ -196,35 +206,29 @@ internal sealed class AppConnector(AdminClient admin)
             return ConnectOutcome.Failed(created.ErrorCode, created.ErrorMessage, made);
         }
 
-        var notes = new List<string>(result.Notes);
+        notes.AddRange(result.Notes);
         notes.AddRange(result.Groups.Where(outcome => !outcome.Done)
             .Select(outcome => $"The account couldn't be added to {outcome.Name}: {outcome.ErrorMessage ?? "the directory refused it"}. Add it by hand if you want it there."));
         return new ConnectOutcome(new ConnectedApp(appName.Trim(), result.Created, root.DistinguishedName, password, notes), null, null, made);
     }
 
-    private async Task<AdminObjectSummary?> FindAsync(ClaimsPrincipal user, Guid parent, bool containersOnly, string name, AdminObjectKind kind, CancellationToken cancellationToken)
-    {
-        var list = await admin.GetChildrenAsync(user, parent, containersOnly, false, name, 0, AdminChildrenRequest.DefaultPageSize, cancellationToken);
-        return list.Value?.Items.FirstOrDefault(item => item.Kind == kind && string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
-    }
+    // There's one of that name already that SHIP doesn't have on record, so accounts in it could sign in to SHIP.
+    private static string NotOurs(string kind, string name) =>
+        $"There's already {(kind == "OU" ? "an OU" : "a group")} called {name} that SHIP didn't make, so SHIP won't put app accounts in it. Rename or delete it, then try again.";
 
-    private static async Task<(AdminObjectSummary? Item, string? ErrorCode, string? ErrorMessage)> EnsureAsync(
-        Func<Task<AdminObjectSummary?>> find, Func<Task<BrokerResult<AdminCreateResult>>> create, string label, List<string> made)
+    private static async Task<(Guid? Id, string? ErrorCode, string? ErrorMessage)> EnsureAsync(
+        Func<Task<Guid?>> recordedNow, Func<Task<BrokerResult<AdminCreateResult>>> create, string label, List<string> made, List<string> notes)
     {
-        if (await find() is { } existing)
-        {
-            return (existing, null, null);
-        }
-
         var created = await create();
         if (created.Value is { } result)
         {
             made.Add(label);
-            return (result.Created, null, null);
+            notes.AddRange(result.Notes);
+            return (result.Created.Id, null, null);
         }
 
         // Someone else made it a moment ago: use theirs.
-        if (created.ErrorCode == AdminCreateErrorCodes.NameTaken && await find() is { } raced)
+        if (created.ErrorCode == AdminCreateErrorCodes.NameTaken && await recordedNow() is { } raced)
         {
             return (raced, null, null);
         }

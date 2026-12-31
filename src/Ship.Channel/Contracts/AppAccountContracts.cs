@@ -4,11 +4,15 @@ namespace Ship.Channel;
 public static class AppAccountOperations
 {
     /// <summary>
-    /// Records the top-level SHIP Apps OU and the group in it by objectGUID, when not recorded yet, and returns what is
-    /// recorded. Payload: <see cref="SessionRequest"/>.
+    /// What is recorded and still there. Payload: <see cref="SessionRequest"/>. The record itself is written when SHIP creates
+    /// the SHIP Apps OU and the group in it (<see cref="AdminCreateOperations.Create"/>).
     /// </summary>
-    public const string Record = "admin.apps.record";
+    public const string Get = "admin.apps.get";
 }
 
-/// <summary>The objectGUIDs of the recorded OU and group; null for one that isn't there yet.</summary>
-public sealed record AppAccountObjects(Guid? Ou, Guid? Group);
+/// <summary>The objectGUIDs of the recorded OU and group.</summary>
+/// <param name="Ou">Null when none is recorded or the recorded one no longer exists.</param>
+/// <param name="Group">Null when none is recorded or the recorded one no longer exists.</param>
+/// <param name="OuGone">An OU was recorded and no longer exists.</param>
+/// <param name="GroupGone">A group was recorded and no longer exists.</param>
+public sealed record AppAccountObjects(Guid? Ou, Guid? Group, bool OuGone = false, bool GroupGone = false);

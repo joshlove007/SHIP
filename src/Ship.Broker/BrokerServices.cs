@@ -39,7 +39,6 @@ internal static class BrokerServices
         services.AddSingleton<ActiveDirectory>();
         services.AddSingleton<IAccountDirectory>(Instance);
         services.AddSingleton<IAppAccountDirectory>(Instance);
-        services.AddHostedService<AppAccountAdoption>();
         services.AddSingleton<IEntraDirectory>(Instance);
         services.AddSingleton<IRegistrationDirectory>(Instance);
         services.AddSingleton<IQuestionsDirectory>(Instance);

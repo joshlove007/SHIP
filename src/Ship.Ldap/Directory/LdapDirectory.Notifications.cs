@@ -44,7 +44,7 @@ internal sealed partial class LdapDirectory : INotificationDirectory
     public Task<NotificationContact?> FindContactAsync(string sid, CancellationToken cancellationToken) =>
         AsServiceAccount(async session =>
             await FindUserBySidAsync(session, sid, ContactAttributes, cancellationToken) is { } entry && !IsServiceAccount(entry)
-                ? new NotificationContact(ToAccount(entry), RecoveryEmailOf(entry), Text(entry, "mail")?.Trim())
+                ? new NotificationContact(await ToSignInAccountAsync(session, entry, cancellationToken), RecoveryEmailOf(entry), Text(entry, "mail")?.Trim())
                 : null, cancellationToken);
 
     /// <summary>The entry as a candidate, or null when its password doesn't expire before <see cref="ExpirySearch.Until"/> (or that can't be told).</summary>
@@ -60,7 +60,7 @@ internal sealed partial class LdapDirectory : INotificationDirectory
         var smartcard = _ad && (UserAccountControl(entry) is not { } flags || (flags & SmartcardRequired) != 0);
         var groups = search.WithGroups ? await GroupsOfAsync(session, entry, cancellationToken) : null;
         return new ExpiryCandidate(
-            ToAccount(entry),
+            await ToSignInAccountAsync(session, entry, cancellationToken),
             state.LastSet,
             expires,
             state.NeverExpires,

@@ -14,12 +14,6 @@ internal sealed partial class ActiveDirectory : IAppAccountDirectory
 
     public Task<string?> FindDnAsync(Guid id, CancellationToken cancellationToken) => Task.Run(() => DnOf(id), cancellationToken);
 
-    public Task<Guid?> FindOuAsync(CancellationToken cancellationToken) =>
-        Task.Run(() => GuidAt($"OU={AppAccounts.OuName},{_baseDn.Value}", "(objectClass=organizationalUnit)"), cancellationToken);
-
-    public Task<Guid?> FindGroupAsync(Guid ou, CancellationToken cancellationToken) =>
-        Task.Run(() => DnOf(ou) is { } dn ? GuidAt($"CN={AppAccounts.GroupName},{dn}", "(objectClass=group)") : null, cancellationToken);
-
     // By objectGUID, so a rename or move doesn't lose it.
     private string? DnOf(Guid id)
     {
@@ -37,9 +31,6 @@ internal sealed partial class ActiveDirectory : IAppAccountDirectory
 
         return dn;
     }
-
-    private static Guid? GuidAt(string dn, string filter) =>
-        ReadBase(dn, filter) is { } entry && Bytes(entry, "objectGUID") is { Length: 16 } guid ? new Guid(guid) : null;
 
     // The entry at that DN, or null when there's none; any other failure throws, so it never reads as "not there".
     // Always as the broker itself, even when the caller is acting as a user.
