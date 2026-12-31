@@ -200,6 +200,8 @@ else
             }
         </MudGrid>
     </form>
+
+    <UnsavedChangesGuard Dirty="@(_editing && Drafts().Count > 0)" Saving="_busy" OnDiscard="Cancel" KeepDraft="KeepDraftAsync" />
 }
 
 @code {
@@ -263,6 +265,7 @@ else
     private bool _managerCleared;
     private bool _editing;
     private bool _busy;
+    private bool _interactive;
     private string? _error;
     private int _generation;
     private Guid? _loading;
@@ -377,6 +380,10 @@ else
         if (result.Value is { } tab)
         {
             Tab = tab;
+            if (_interactive)
+            {
+                await RestoreKeptAsync();
+            }
         }
         else if (!TryHandleSessionError(user, result.ErrorCode))
         {
@@ -412,6 +419,45 @@ else
         string.Equals(old.Replace("\r\n", "\n", StringComparison.Ordinal), typed.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
 
     private void Cancel() => _editing = false;
+
+    private sealed record Kept(Dictionary<string, string> Text, DraftValue? Manager, bool ManagerCleared);
+
+    private async Task KeepDraftAsync()
+    {
+        var changed = Drafts().Select(draft => draft.Attribute.Name).ToList();
+        SavedDrafts.Save(await GetUserAsync(), DraftPage,
+            new Kept(changed.Where(_text.ContainsKey).Where(name => name != "manager").ToDictionary(name => name, name => _text[name]), _manager, _managerCleared));
+    }
+
+    /// <summary>What was typed before signing in again, over the tab as it is now.</summary>
+    private async Task RestoreKeptAsync()
+    {
+        if (!CanEdit || SavedDrafts.Take<Kept>(await GetUserAsync(), DraftPage) is not { } kept || !CanEdit)
+        {
+            return;
+        }
+
+        StartEditing();
+        foreach (var (name, text) in kept.Text)
+        {
+            if (_text.ContainsKey(name))
+            {
+                _text[name] = text;
+            }
+        }
+
+        (_manager, _managerCleared) = (kept.Manager, kept.ManagerCleared);
+        StateHasChanged();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _interactive = true;
+            await RestoreKeptAsync();
+        }
+    }
 
     private async Task PickManagerAsync()
     {
