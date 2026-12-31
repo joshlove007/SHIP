@@ -177,6 +177,7 @@ public class SetupWizardPortalTests
     [InlineData("::1", null)]
     [InlineData("fe80::1", null)]
     [InlineData("169.254.1.2", null)]
+    [InlineData("172.18.0.1", null)]
     [InlineData(null, null)]
     public void Admin_access_starts_limited_to_the_admins_own_network_only_when_that_is_a_private_one(string? address, string? expected)
     {

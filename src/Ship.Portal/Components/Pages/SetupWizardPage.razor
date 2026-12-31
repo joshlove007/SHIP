@@ -762,6 +762,7 @@
         {
             <div class="mt-4">
                 <WizardField Draft="draft" Setting="AllowedNetworks" />
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">If your network uses both IPv4 and IPv6, add both ranges. A browser can switch between them and shut an admin out.</MudText>
                 @if (Suggestion is { } range && !draft.List("AllowedNetworks").Contains(range, StringComparer.OrdinalIgnoreCase))
                 {
                     <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" Class="mt-2" StartIcon="@Icons.Material.Outlined.Add"

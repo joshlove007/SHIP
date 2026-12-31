@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using Ship.Channel;
 using Ship.Core.Network;
@@ -161,10 +162,12 @@ internal static class SetupWizard
     /// <summary>
     /// The network around an address that's safe to fill in unasked: a home or office one. An internet address changes, and
     /// limiting admins to the range it's in today could shut them out tomorrow; this computer itself would shut out the rest.
+    /// An IPv4 address ending in .1 is a gateway rather than someone's device (Docker's NAT hides the real client behind one).
     /// </summary>
     private static string? HomeNetwork(string? address) =>
         NetworkRanges.ParseAddress(address) is { } parsed && NetworkRanges.IsPrivate(parsed) && !IPAddress.IsLoopback(parsed) &&
-        !parsed.IsIPv6LinkLocal && !parsed.ToString().StartsWith("169.254.", StringComparison.Ordinal)
+        !parsed.IsIPv6LinkLocal && !parsed.ToString().StartsWith("169.254.", StringComparison.Ordinal) &&
+        !(parsed.AddressFamily == AddressFamily.InterNetwork && parsed.GetAddressBytes()[3] == 1)
             ? SuggestNetwork(address)
             : null;
 
