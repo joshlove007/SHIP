@@ -331,6 +331,10 @@ internal sealed class AdminClient(
             new AdminDelegationRemoveRequest(Session(user), Target(ou), entries, version), cancellationToken);
 
     /// <summary>A user's sign-ins, bad passwords and lockout time on every domain controller.</summary>
+    /// <summary>Whether joining the group can make someone a SHIP admin.</summary>
+    public Task<BrokerResult<AdminGroupRoute>> LeadsToAdminsAsync(ClaimsPrincipal user, Guid group, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminGroupRoute>(AdminObjectOperations.LeadsToAdmins, new AdminObjectRequest(Session(user), Target(group)), cancellationToken);
+
     public Task<BrokerResult<AdminSignInActivity>> GetSignInActivityAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminSignInActivity>(AdminLockoutOperations.SignIns, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
 

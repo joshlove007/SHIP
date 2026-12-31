@@ -41,6 +41,7 @@ namespace Ship.Tests.Hosting;
 /// report-only scheduled report (its email is in the mail file); Reports shows enrollment, usage since start, expiring passwords and stale accounts.
 /// Family accounts are on: Jordan is the parent of Emma and Leo in OU=Kids (My family on Home), Mia's parent is Ann, and the
 /// console's Family page creates kids from the Kid template, sets schedules (bedtime is allowed) and offers to create the Kids policy.
+/// With $SHIP_DEV_HOME=1 it starts in Home mode (Add a person, the plain person page).
 /// </summary>
 public class DevHarness
 {
@@ -290,6 +291,14 @@ public class DevHarness
         portal.Directory.PeoplePhotos[FakeDirectory.Alan.Id] = (TestPng.Gradient(96, (14, 165, 233), (16, 185, 129)), null);
         AddStaleSamples(portal.Directory, now);
         AddFamilySamples(portal.Directory, now);
+        // SHIP_DEV_HOME=1 starts in Home mode, with the People OU and the household group a SHIP Directory would have.
+        if (Environment.GetEnvironmentVariable("SHIP_DEV_HOME") == "1")
+        {
+            portal.Factory.Services.GetRequiredService<Ship.Portal.Settings.ShipModeStore>().Save(new Ship.Portal.Settings.ModeChoice(Ship.Portal.Settings.ShipMode.Home));
+            portal.Directory.AddOu("OU=People," + FakeDirectory.DomainDn);
+            portal.Directory.AddGroup(961, "HomePort Users");
+        }
+
         await cleanup!.RunAsync(Ship.Channel.AdminCleanupTrigger.Schedule, TestContext.Current.CancellationToken);
         await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
     }
