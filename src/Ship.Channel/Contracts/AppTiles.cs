@@ -9,6 +9,12 @@ public static class AppTileOperations
 {
     /// <summary><see cref="SessionRequest"/> → <see cref="AppTileList"/>: the tiles the signed-in user may see, in the admin's order.</summary>
     public const string Mine = "apptiles.mine";
+
+    /// <summary>
+    /// <see cref="AdminUserRequest"/> → <see cref="AppTileList"/>: the tiles another person would see, for their page in the
+    /// admin console. Needs the console's gate, and only for a user the admin can read.
+    /// </summary>
+    public const string OfUser = "apptiles.ofUser";
 }
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to app tiles.</summary>

@@ -16,7 +16,8 @@ public sealed record PaletteItem(string Group, string Label, string? Detail, str
 /// get console pages, Settings, the directory search, quick actions and pins.
 /// </summary>
 public sealed record PaletteAccess(
-    bool IsAdmin, bool DirectoryObjects, bool AllowProtectedAccounts, bool IsHelpdesk, bool PeopleEnabled, bool ObjectsLimited = false)
+    bool IsAdmin, bool DirectoryObjects, bool AllowProtectedAccounts, bool IsHelpdesk, bool PeopleEnabled, bool ObjectsLimited = false,
+    bool Home = false)
 {
     public static readonly PaletteAccess None = new(false, false, false, false, false);
 }
@@ -53,6 +54,8 @@ public static class PaletteCatalog
     public const string PinnedGroup = "Pinned";
     public const string ActionsGroup = "Actions";
     public const string UsersGroup = "Users";
+    /// <summary>The users heading in Home mode.</summary>
+    public const string PeopleGroup = "People";
     public const string GroupsGroup = "Groups";
     public const string ComputersGroup = "Computers";
 
@@ -71,6 +74,9 @@ public static class PaletteCatalog
     private static readonly Page Helpdesk = new("Helpdesk", "/helpdesk", Icons.Material.Outlined.SupportAgent, Words: "caller verify support");
 
     private const string NewUserPath = "/admin/new/user";
+
+    // The console's name in Home mode, as its menu has it.
+    private const string HomeAdminDetail = "People and apps";
 
     // Admins: besides the console's own sections, a few places worth a shortcut, and the Settings sections.
     private static readonly Page[] AdminExtras =
@@ -200,7 +206,7 @@ public static class PaletteCatalog
         }
 
         items.AddRange(users.Select(user => new PaletteItem(
-            UsersGroup, user.DisplayName, $"{user.SamAccountName} · {user.OrganizationalUnit}", Icons.Material.Outlined.Person, $"/admin/users/{user.Id:D}")));
+            access.Home ? PeopleGroup : UsersGroup, user.DisplayName, $"{user.SamAccountName} · {user.OrganizationalUnit}", Icons.Material.Outlined.Person, $"/admin/users/{user.Id:D}")));
         if (access.DirectoryObjects)
         {
             items.AddRange(directory.Groups.Take(MaxPerKind).Select(group => ObjectItem(GroupsGroup, group, Icons.Material.Outlined.Groups)));
@@ -257,15 +263,22 @@ public static class PaletteCatalog
         }
 
         var offered = access.ObjectsLimited ? AdminShell.OfferedWithLimitedObjects : AdminShell.OfferedWithoutObjects;
+        var console = access.Home ? HomeAdminDetail : "Directory admin";
         foreach (var section in AdminShell.Sections.Where(section => access.DirectoryObjects || offered.Contains(section.Href)))
         {
-            yield return new Page(section.Label, section.Href, section.Icon, "Directory admin", section.Group);
+            // Home mode calls users people, as its menu does; "users" still finds them.
+            yield return access.Home && section.Href == "/admin/users"
+                ? new Page("People", section.Href, section.Icon, console, $"users {section.Group}")
+                : new Page(section.Label, section.Href, section.Icon, console, section.Group);
         }
 
         // Without the object pages (direct LDAP mode) there's no way to create accounts.
         foreach (var page in AdminExtras.Where(page => access.DirectoryObjects || access.ObjectsLimited || page.Href != NewUserPath))
         {
-            yield return page;
+            yield return !access.Home || page.Detail is null ? page
+                // Home mode adds people on its own one-screen page.
+                : page.Href == NewUserPath ? page with { Label = "Add a person", Href = "/admin/users/new", Detail = console, Words = $"{page.Words} new user person" }
+                : page with { Detail = console };
         }
 
         foreach (var (key, title) in SettingsSections)

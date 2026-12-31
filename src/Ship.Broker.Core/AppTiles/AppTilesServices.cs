@@ -13,6 +13,7 @@ internal static class AppTilesServices
         services.AddSingleton<AppTileVisibility>();
         services.AddSingleton<PasswordApps>();
         services.AddSingleton<IBrokerOperation, AppTilesMineOperation>();
+        services.AddSingleton<IBrokerOperation, AppTilesOfUserOperation>();
         return services;
     }
 }

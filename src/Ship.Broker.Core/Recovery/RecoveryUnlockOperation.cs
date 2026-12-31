@@ -16,7 +16,7 @@ public sealed partial class RecoveryUnlockOperation(
     RecoveryProgress progress,
     RecoveryThrottle throttle,
     SecurityNotices notices,
-    ILogger<RecoveryUnlockOperation> logger) : IBrokerOperation
+    ILogger<RecoveryUnlockOperation> logger) : IDirectoryChangeOperation
 {
     public string Name => RecoveryOperations.Unlock;
 

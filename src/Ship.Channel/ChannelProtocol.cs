@@ -51,7 +51,11 @@ public sealed record ChannelMessage
 }
 
 /// <summary>First message a broker sends after connecting.</summary>
-public sealed record BrokerHello(int ProtocolVersion, string BrokerVersion, string MachineName, string? DomainName);
+/// <param name="NoObjectGuid">
+/// The directory has no objectGUID (OpenLDAP), so the portal never names a saved user or group to a Dock host
+/// (<c>dock:changed</c>, §17). Brokers that leave it out serve Active Directory.
+/// </param>
+public sealed record BrokerHello(int ProtocolVersion, string BrokerVersion, string MachineName, string? DomainName, bool NoObjectGuid = false);
 
 /// <summary>A request from the portal. The broker rejects it outside <see cref="IssuedAt"/>..<see cref="ExpiresAt"/> or when its id was already seen.</summary>
 /// <param name="ClientAddress">

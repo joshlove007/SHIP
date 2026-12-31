@@ -4,7 +4,8 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Operations;
 
 /// <summary>
-/// Sends each request to the operation with its name, inside the request's <see cref="AuditScope"/>; one that changes the
+/// Sends each request to the operation with its name, inside the request's <see cref="AuditScope"/>; after one that changes the
+/// directory (<see cref="IDirectoryChangeOperation"/>), the directory feed's cached read is expired. One that changes the
 /// directory (<see cref="IDirectoryWriteOperation"/>) runs while holding the <see cref="DirectoryWriteLock"/>, or is refused
 /// as busy when another change holds it too long. An operation that throws is logged here (event 2006), while the scope still
 /// names who acted and on what, and the exception goes on to the host, which answers with a generic error.
@@ -15,9 +16,13 @@ public sealed partial class BrokerOperationRouter : IBrokerRequestHandler
     private readonly DirectoryWriteLock _writes;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
+    private readonly DirectoryFeed.DirectoryFeed? _feed;
 
-    public BrokerOperationRouter(IEnumerable<IBrokerOperation> operations, DirectoryWriteLock writes, TimeProvider time, ILogger<BrokerOperationRouter> logger)
+    public BrokerOperationRouter(
+        IEnumerable<IBrokerOperation> operations, DirectoryWriteLock writes, TimeProvider time, ILogger<BrokerOperationRouter> logger,
+        DirectoryFeed.DirectoryFeed? feed = null)
     {
+        _feed = feed;
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(time);
         _writes = writes;
@@ -68,7 +73,7 @@ public sealed partial class BrokerOperationRouter : IBrokerRequestHandler
     {
         if (operation is not IDirectoryWriteOperation)
         {
-            return await operation.HandleAsync(request, cancellationToken);
+            return await ChangeAsync(operation, request, cancellationToken);
         }
 
         // Never longer than the request has left, and checked again once held: a change that got the lock late would
@@ -79,7 +84,23 @@ public sealed partial class BrokerOperationRouter : IBrokerRequestHandler
             return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "SHIP is still making another change to the directory. Try again in a moment.");
         }
 
-        return await operation.HandleAsync(request, cancellationToken);
+        return await ChangeAsync(operation, request, cancellationToken);
+    }
+
+    // Expired whatever came of it: a change that failed or was abandoned part way may still have committed.
+    private async Task<BrokerResponse> ChangeAsync(IBrokerOperation operation, BrokerRequest request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await operation.HandleAsync(request, cancellationToken);
+        }
+        finally
+        {
+            if (operation is IDirectoryChangeOperation)
+            {
+                _feed?.Expire();
+            }
+        }
     }
 
     // The same event the host writes for a request that failed, so the activity log finds it by who acted and on what.

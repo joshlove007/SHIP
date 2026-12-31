@@ -38,15 +38,18 @@
     else
     {
         <MudAppBar Elevation="0">
-            <a href="/" class="ship-brand" aria-label="@($"{_branding.SiteName} home")">
-                <img src="@_branding.LogoUrl" alt="" width="30" height="30" />
-                <span class="ship-brand-name">@_branding.SiteName</span>
-                @if (_branding.Tagline.Length > 0)
-                {
-                    <span class="ship-brand-tag">@_branding.Tagline</span>
-                }
-            </a>
+            @if (ShownOnce)
+            {
+                @* Nothing to click away with: what this page shows can't be seen again. *@
+                <span class="ship-brand">@Brand</span>
+            }
+            else
+            {
+                <a href="/" class="ship-brand" aria-label="@($"{_branding.SiteName} home")">@Brand</a>
+            }
             <MudSpacer />
+            @if (!ShownOnce)
+            {
             <AuthorizeView>
                 <Authorized>
                     <CommandPalette />
@@ -85,6 +88,7 @@
                     <ThemeMenu Choice="@ThemeChoice" OnChoose="ChooseThemeAsync" ReturnUrl="@CurrentPath" />
                 </NotAuthorized>
             </AuthorizeView>
+            }
         </MudAppBar>
     }
     <MudMainContent>
@@ -162,7 +166,9 @@
         }
     }
 
-    private bool KeepsPage => !RendererInfo.IsInteractive && ShownOncePaths.Contains(BarePath, StringComparer.OrdinalIgnoreCase);
+    private bool ShownOnce => ShownOncePaths.Contains(BarePath, StringComparer.OrdinalIgnoreCase);
+
+    private bool KeepsPage => !RendererInfo.IsInteractive && ShownOnce;
 
     /// <summary>The theme the browser remembered when the page was requested (see <see cref="ThemePreference"/>).</summary>
     [CascadingParameter]
@@ -354,6 +360,16 @@
 
     // The path for "you are here" in the app bar (no leading slash, query or fragment).
     private string NavPath => AppNav.PathOf(Navigation);
+
+    private RenderFragment Brand => __builder =>
+    {
+        <img src="@_branding.LogoUrl" alt="" width="30" height="30" />
+        <span class="ship-brand-name">@_branding.SiteName</span>
+        @if (_branding.Tagline.Length > 0)
+        {
+            <span class="ship-brand-tag">@_branding.Tagline</span>
+        }
+    };
 
     // The way back to the home portal an admin set in Settings: a plain link in the same tab. Nothing when there's none.
     private RenderFragment HomePortalButton => __builder =>

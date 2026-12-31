@@ -276,7 +276,7 @@
                 return;
             }
 
-            var result = await Admin.DeleteAsync(Principal, Target.Id, _confirm!.Trim(), HasChildren && _subtree, HasChildren ? preview.ChildCount : null, CancellationToken.None);
+            var result = await Admin.DeleteAsync(Principal, Target, _confirm!.Trim(), HasChildren && _subtree, HasChildren ? preview.ChildCount : null, CancellationToken.None);
             if (result.Value?.Objects.Any(item => item.Done) == true && Deleted is { } deleted)
             {
                 await deleted();

@@ -4,6 +4,14 @@
 
 <ShipPageTitle Text="Activity · Directory admin" />
 
+@if (_noLog)
+{
+    @* Direct LDAP mode, or the log turned off: filters and an empty table would only look like nothing happened. *@
+    <ShipPageHeader Title="Activity" />
+    <MudAlert Severity="Severity.Info">@_error</MudAlert>
+    return;
+}
+
 <ShipPageHeader Title="Activity">
     What SHIP did: sign-ins, password resets, changes made in this console and more, from the broker's event log on the domain
     controller. Each search here is recorded too.
@@ -148,6 +156,7 @@ else
     private bool _invalidAddress;
     private bool _loading;
     private bool _canRetry;
+    private bool _noLog;
     private string? _error;
     private int _version;
     private string? _loadingKey;
@@ -263,6 +272,7 @@ else
                 ResultKey = null;
                 _canRetry = result.ErrorCode is BrokerErrorCodes.Busy or BrokerErrorCodes.Unavailable or AdminHistoryErrorCodes.LogUnreadable or BrokerErrorCodes.BrokerError;
                 _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+                _noLog = result.ErrorCode is AdminHistoryErrorCodes.ActivityUnavailable or AdminHistoryErrorCodes.ActivityDisabled;
             }
         }
         finally
