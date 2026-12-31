@@ -148,6 +148,7 @@ public enum AdminGroupScope
 
 /// <param name="GroupType">The raw groupType, as stored (signed).</param>
 /// <param name="MemberCount">Direct members listed in <c>member</c>; primary group members aren't in it.</param>
+/// <param name="MembersLocked">The directory connection refuses changes to its members (the Linux broker's protected groups).</param>
 public sealed record AdminGroupInfo(
     AdminGroupScope Scope,
     bool IsSecurity,
@@ -155,7 +156,8 @@ public sealed record AdminGroupInfo(
     string? Mail,
     string? Notes,
     int MemberCount,
-    bool MemberCountTruncated);
+    bool MemberCountTruncated,
+    bool MembersLocked = false);
 
 /// <param name="IsDomainController">SHIP never changes domain controller accounts.</param>
 public sealed record AdminComputerInfo(

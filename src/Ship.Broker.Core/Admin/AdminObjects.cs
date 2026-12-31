@@ -130,7 +130,8 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
                     entry.Text("mail"),
                     entry.Text("info"),
                     entry.Raw("member").Count,
-                    entry.IsTruncated("member")),
+                    entry.IsTruncated("member"),
+                    await directory.RefusesMembershipAsync(admin, summary.Id, cancellationToken)),
             },
             AdminObjectKind.Computer or AdminObjectKind.ServiceAccount => details with
             {

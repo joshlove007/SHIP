@@ -30,13 +30,15 @@ public static class AdminAttributeRules
 
     /// <summary>
     /// Attributes that change how an account authenticates or what it may do on others' behalf: delegation, service principal
-    /// names, account flags, SID history and key credentials. Changing them needs a recent sign-in, like a password reset.
+    /// names, account flags, SID history and key credentials, plus the recovery email and mobile number, which say where the
+    /// owner is reached. Changing them needs a recent sign-in, like a password reset.
     /// </summary>
     public static IReadOnlySet<string> NeedRecentSignIn { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "servicePrincipalName", "msDS-AllowedToDelegateTo", "msDS-AllowedToActOnBehalfOfOtherIdentity", "userAccountControl",
         "sIDHistory", "adminCount", "msDS-KeyCredentialLink", "altSecurityIdentities", "primaryGroupID", "msDS-SupportedEncryptionTypes",
         "msDS-AdditionalDnsHostName", "dNSHostName", "scriptPath",
+        ProfileAttributes.RecoveryEmail, ProfileAttributes.Mobile,
     };
 
     /// <summary>The names an account signs in with: changing them in All attributes needs a recent sign-in, as Rename does.</summary>

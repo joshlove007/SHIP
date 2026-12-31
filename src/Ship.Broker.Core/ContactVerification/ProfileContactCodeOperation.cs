@@ -21,6 +21,7 @@ public sealed partial class ProfileContactCodeOperation(
     ContactCodeThrottle throttle,
     IBrokerMailer mailer,
     MailComposer composer,
+    TimeProvider timeProvider,
     ILogger<ProfileContactCodeOperation> logger) : IBrokerOperation
 {
     public string Name => ContactVerificationOperations.SendProfileCode;
@@ -33,9 +34,15 @@ public sealed partial class ProfileContactCodeOperation(
             return BrokerRequests.InvalidRequest(request);
         }
 
-        if (await sessions.ResolveAsync(input.Session, cancellationToken) is not { } account)
+        if (await sessions.ResolveSessionAsync(input.Session, cancellationToken) is not { } session)
         {
             return SessionResolver.InvalidSession(request);
+        }
+
+        var account = session.Account;
+        if (ProfileRecovery.RefuseStale(request, session, policy.CurrentValue, timeProvider, logger) is { } stale)
+        {
+            return stale;
         }
 
         if (ProfileContact.Check(request, policy.CurrentValue, field, input.Value, account) is { } refusal)

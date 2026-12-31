@@ -68,7 +68,11 @@ internal static partial class DockEndpoints
     /// The manifest (§11, OwnWaters-Dock example-dock-app.json): static, public and the same for everyone, describing what SHIP can
     /// offer, never who may use it. Only the name (Settings, General) and the release version depend on the installation.
     /// </summary>
-    public static JsonObject BuildManifest(string siteName)
+    /// <param name="siteName">The site's name (Settings, General).</param>
+    /// <param name="usersOnly">
+    /// The portal's direct LDAP mode, whose console is users only: the group surface and the group and create links are left out.
+    /// </param>
+    public static JsonObject BuildManifest(string siteName, bool usersOnly = false)
     {
         static JsonObject Section(string id, string label, string path, string requires) =>
             new() { ["id"] = id, ["label"] = label, ["path"] = path, ["requires"] = requires };
@@ -129,18 +133,41 @@ internal static partial class DockEndpoints
                 ["minHeight"] = 200,
                 ["subjects"] = Strings([DockProtocol.SubjectKinds.User]),
             },
+            [DockProtocol.SurfaceNames.AdminGroup] = new JsonObject
+            {
+                ["path"] = DockRoutes.SurfacePath(DockProtocol.SurfaceNames.AdminGroup),
+                ["minHeight"] = 200,
+                ["subjects"] = Strings([DockProtocol.SubjectKinds.Group]),
+            },
         };
+        // Dock 1.4 §11.5: links only. Each page authorizes whoever arrives and changes nothing by being opened.
+        manifest["manage"] = new JsonObject
+        {
+            [DockProtocol.ManageNames.User] = $"/admin/users/{DockProtocol.ManageNames.IdPlaceholder}",
+            [DockProtocol.ManageNames.Group] = $"/admin/objects/{DockProtocol.ManageNames.IdPlaceholder}",
+            [DockProtocol.ManageNames.NewUser] = Components.Admin.AdminCreateUi.Href(Channel.AdminNewObjectKind.User),
+            [DockProtocol.ManageNames.NewGroup] = Components.Admin.AdminCreateUi.Href(Channel.AdminNewObjectKind.Group),
+        };
+        if (usersOnly)
+        {
+            manifest["surfaces"]!.AsObject().Remove(DockProtocol.SurfaceNames.AdminGroup);
+            foreach (var link in new[] { DockProtocol.ManageNames.Group, DockProtocol.ManageNames.NewUser, DockProtocol.ManageNames.NewGroup })
+            {
+                manifest["manage"]!.AsObject().Remove(link);
+            }
+        }
+
         manifest["status"] = new JsonObject { ["path"] = DockStatusEndpoints.Path };
         manifest["pairing"] = new JsonObject { ["url"] = DockRoutes.PairingPath };
         manifest["homepage"] = "https://github.com/joshlove007/SHIP";
         return manifest;
     }
-    private static IResult Manifest(HttpContext context, BrandingStore branding)
+    private static IResult Manifest(HttpContext context, BrandingStore branding, BrokerHub broker)
     {
         var headers = context.Response.Headers;
         headers.CacheControl = "max-age=300";
         headers.AccessControlAllowOrigin = "*";
-        return Results.Text(BuildManifest(branding.Current.SiteName).ToJsonString(), "application/json; charset=utf-8");
+        return Results.Text(BuildManifest(branding.Current.SiteName, broker.Status.IsDirectLdap).ToJsonString(), "application/json; charset=utf-8");
     }
 
     private static async Task<IResult> AnswerAsync(
@@ -196,11 +223,11 @@ internal static partial class DockEndpoints
         var ticked = context.Request.Form[DockRoutes.ApproveField].Select(value => value ?? string.Empty).ToHashSet(StringComparer.Ordinal);
         IReadOnlyList<string> approved = [.. request.Capabilities.Where(ticked.Contains)];
         // Surfaces count only with the surfaces capability approved, and only the ones the host asked for and the admin ticked;
-        // admin.user only with the admin console allowed too (SHIP never serves it to a host without the console).
+        // admin.user and admin.group only with the admin console allowed too (SHIP never serves them to a host without the console).
         var tickedSurfaces = context.Request.Form[DockRoutes.SurfaceField].Select(value => value ?? string.Empty).ToHashSet(StringComparer.Ordinal);
         var allowConsole = console == "on";
         IReadOnlyList<string> approvedSurfaces = approved.Contains(DockProtocol.Capabilities.Surfaces)
-            ? [.. request.Surfaces.Where(tickedSurfaces.Contains).Where(surface => allowConsole || surface != DockProtocol.SurfaceNames.AdminUser)]
+            ? [.. request.Surfaces.Where(tickedSurfaces.Contains).Where(surface => allowConsole || !DockProtocol.SurfaceNames.NeedsConsole(surface))]
             : [];
         var directorySearch = directory == "on" && approved.Contains(DockProtocol.Capabilities.Search);
         var accountPages = accountField == "on";

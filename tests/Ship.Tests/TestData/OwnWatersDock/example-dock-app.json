@@ -34,7 +34,15 @@
   "surfaces": {
     "account.profile": { "path": "/dock/surface/account-profile", "minHeight": 160 },
     "account.security": { "path": "/dock/surface/account-security", "minHeight": 160 },
-    "admin.user": { "path": "/dock/surface/admin-user", "minHeight": 200, "subjects": ["user"] }
+    "admin.user": { "path": "/dock/surface/admin-user", "minHeight": 200, "subjects": ["user"] },
+    "admin.group": { "path": "/dock/surface/admin-group", "minHeight": 200, "subjects": ["group"] }
+  },
+  "manage": {
+    "user": "/admin/users/{id}",
+    "group": "/admin/objects/{id}",
+    "users/new": "/admin/new/user",
+    "groups/new": "/admin/new/group",
+    "apps/connect": "/admin/apps/connect"
   },
   "status": { "path": "/api/dock/v1/status" },
   "badges": { "path": "/api/dock/v1/badges" },

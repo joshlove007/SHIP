@@ -40,7 +40,7 @@ public class DockFullAppTests
 
     private static readonly CancellationToken Ct = TestContext.Current.CancellationToken;
 
-    private const string Surfaces = "\"Surfaces\": [ \"account.profile\", \"account.security\", \"admin.user\" ]";
+    private const string Surfaces = "\"Surfaces\": [ \"account.profile\", \"account.security\", \"admin.user\", \"admin.group\" ]";
 
     private const string Policy = $$"""
         { "Admin": { "Group": "SHIP Admins" },

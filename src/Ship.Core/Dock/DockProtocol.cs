@@ -56,15 +56,30 @@ public static class DockProtocol
         public const string AccountProfile = "account.profile";
         public const string AccountSecurity = "account.security";
         public const string AdminUser = "admin.user";
+        public const string AdminGroup = "admin.group";
 
-        /// <summary>All three, in the order the manifest and the approval page list them.</summary>
-        public static readonly IReadOnlyList<string> All = [AccountProfile, AccountSecurity, AdminUser];
+        /// <summary>All of them, in the order the manifest and the approval page list them.</summary>
+        public static readonly IReadOnlyList<string> All = [AccountProfile, AccountSecurity, AdminUser, AdminGroup];
+
+        /// <summary>Whether a host may show it only with the admin console allowed too.</summary>
+        public static bool NeedsConsole(string surface) => surface is AdminUser or AdminGroup;
     }
 
     /// <summary>The <c>subject.kind</c> values (§17).</summary>
     public static class SubjectKinds
     {
         public const string User = "user";
+        public const string Group = "group";
+    }
+
+    /// <summary>The <c>manage</c> link names (§11.5, since 1.4) and the placeholder a template takes.</summary>
+    public static class ManageNames
+    {
+        public const string User = "user";
+        public const string Group = "group";
+        public const string NewUser = "users/new";
+        public const string NewGroup = "groups/new";
+        public const string IdPlaceholder = "{id}";
     }
 
     /// <summary>Result kinds SHIP sends (§15).</summary>

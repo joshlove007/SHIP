@@ -351,6 +351,8 @@
             "Their password and when it expires, authenticator app, security questions, recovery email and recovery codes."),
         DockProtocol.SurfaceNames.AdminUser => ($"User actions, in {host}'s user editor",
             "For SHIP admins, with the admin console allowed below: the user's status, and unlock, enable or disable, password reset, authenticator reset and groups."),
+        DockProtocol.SurfaceNames.AdminGroup => ($"Group actions, in {host}'s group editor",
+            "For SHIP admins, with the admin console allowed below: the group's type and size, with links to its members and its page."),
         _ => (surface, string.Empty),
     };
 

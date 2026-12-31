@@ -44,9 +44,9 @@ public sealed class DockHost : IValidatableObject
 
     /// <summary>
     /// The surfaces this portal may show on its own pages (Dock 1.1 §8.3), with the <c>surfaces</c> capability: account.profile,
-    /// account.security and admin.user (that one only with <see cref="AllowConsole"/> too). Default: none.
+    /// account.security, admin.user and admin.group (those two only with <see cref="AllowConsole"/> too). Default: none.
     /// </summary>
-    [Display(Name = "Surfaces", Description = "Any of account.profile, account.security and admin.user: small SHIP pages the portal shows on its own pages. They need the surfaces capability; admin.user also needs the admin console allowed.", Order = 9)]
+    [Display(Name = "Surfaces", Description = "Any of account.profile, account.security, admin.user and admin.group: small SHIP pages the portal shows on its own pages. They need the surfaces capability; admin.user and admin.group also need the admin console allowed.", Order = 9)]
     [MaxLength(DockProtocol.Limits.MaxSurfaces)]
     public IReadOnlyList<string> Surfaces { get; set; } = [];
 
@@ -150,9 +150,9 @@ public sealed class DockHost : IValidatableObject
                 $"Use each of {string.Join(", ", DockProtocol.SurfaceNames.All)} at most once.", [nameof(Surfaces)]);
         }
 
-        if (Surfaces.Contains(DockProtocol.SurfaceNames.AdminUser) && !AllowConsole)
+        if (!AllowConsole && Surfaces.FirstOrDefault(DockProtocol.SurfaceNames.NeedsConsole) is { } adminSurface)
         {
-            yield return new ValidationResult("admin.user needs Allow the admin console too.", [nameof(Surfaces)]);
+            yield return new ValidationResult($"{adminSurface} needs Allow the admin console too.", [nameof(Surfaces)]);
         }
 
         if (!DockTab.IsValid(Tab))

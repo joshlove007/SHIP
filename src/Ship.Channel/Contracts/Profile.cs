@@ -19,6 +19,9 @@ public static class ProfileOperations
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to profile editing. Generic ones (invalid session, invalid request) come from <see cref="BrokerErrorCodes"/>.</summary>
 public static class ProfileErrorCodes
 {
+    /// <summary>Changing the recovery email or mobile number needs a recent sign-in (<c>Profile:SaveMaxSignInAge</c>).</summary>
+    public const string ReauthenticationRequired = "profile_reauthentication_required";
+
     /// <summary>The request named an attribute the broker's policy doesn't let users edit.</summary>
     public const string NotEditable = "profile_not_editable";
 

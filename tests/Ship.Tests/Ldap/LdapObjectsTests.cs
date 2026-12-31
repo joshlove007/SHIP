@@ -190,6 +190,9 @@ public class LdapObjectsTests
         Assert.False(Assert.Single(added.Groups).Done);
         Assert.Empty(server.Changes);
         Assert.Contains(logs.GetSnapshot(), record => record.Id.Id == 3222);
+        // Reading the group says so too, so a page doesn't offer the change.
+        var read = await OkAsync<AdminObjectDetails>(broker, AdminObjectOperations.Get, new AdminObjectRequest(session, Id(server.IdOf(dn))));
+        Assert.True(read.Group!.MembersLocked);
     }
 
     [Fact]
