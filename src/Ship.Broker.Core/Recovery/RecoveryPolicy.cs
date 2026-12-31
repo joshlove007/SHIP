@@ -83,12 +83,16 @@ public sealed class RecoveryPolicy : IValidatableObject
     [Range(1, 10)]
     public int CorrectAnswersRequired { get; set; } = 2;
 
+    /// <summary>For accounts no profile matches: reset the password, only unlock, or either. Default: either.</summary>
+    [Display(Name = "What they can do", Description = "\"Just unlock\" clears a lockout and keeps the password. With the choice of both, it's offered while \"Unlock the account on reset\" is on.", GroupName = DefaultProfileName, Order = 25)]
+    public RecoveryAllows Allows { get; set; } = RecoveryAllows.PasswordOrUnlock;
+
     /// <summary>For accounts no profile matches: clears a lockout when the password is reset. Default: on.</summary>
     [Display(Name = "Unlock the account on reset", Description = "Clears a lockout when the password is reset.", GroupName = DefaultProfileName, Order = 26)]
     public bool UnlockOnReset { get; set; } = true;
 
     /// <summary>For accounts no profile matches: emails the recovery address after a reset. Default: on.</summary>
-    [Display(Name = "Email the user after a reset", Description = "So they notice a reset they didn't make.", GroupName = DefaultProfileName, Order = 27)]
+    [Display(Name = "Tell the user after a reset or unlock", Description = "So they notice one they didn't make.", GroupName = DefaultProfileName, Order = 27)]
     public bool NotifyOnReset { get; set; } = true;
 
     /// <summary>The profile for accounts no other profile matches. It never applies to protected accounts.</summary>
@@ -101,6 +105,7 @@ public sealed class RecoveryPolicy : IValidatableObject
         Authenticator = Authenticator,
         MinimumOptionalMethods = MinimumOptionalMethods,
         CorrectAnswersRequired = CorrectAnswersRequired,
+        Allows = Allows,
         UnlockOnReset = UnlockOnReset,
         NotifyOnReset = NotifyOnReset,
     };

@@ -76,6 +76,10 @@ internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter
         return result;
     }
 
+    /// <summary>Clears a lockout with the token a finished recovery earned, leaving the password as it is.</summary>
+    public Task<BrokerResult<RecoveryUnlockResult>> UnlockAsync(string? client, string resetToken, string portalSessionId, CancellationToken cancellationToken) =>
+        CallAsync<RecoveryUnlockResult>(client, RecoveryOperations.Unlock, new RecoveryUnlockRequest(resetToken, portalSessionId), cancellationToken);
+
     /// <summary>
     /// "Forgot your username?" (it may mail the address). Shares the recovery calls' budget per client, so it can't be used to
     /// get more tries, and needs a solved bot check like starting a recovery.

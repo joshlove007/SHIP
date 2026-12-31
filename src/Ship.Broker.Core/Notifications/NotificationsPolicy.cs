@@ -81,7 +81,7 @@ public sealed class NotificationsPolicy : IValidatableObject
     public bool SecurityQuestionsChanged { get; set; } = true;
 
     /// <summary>Tells people when an admin or the helpdesk unlocked their account. Default: on.</summary>
-    [Display(Name = "Account unlocked by an admin or the helpdesk", GroupName = "Security notices", Order = 14)]
+    [Display(Name = "Account unlocked (by an admin, the helpdesk or recovery)", GroupName = "Security notices", Order = 14)]
     public bool AccountUnlocked { get; set; } = true;
 
     /// <summary>Tells people when the directory locked their account, however the wrong passwords were typed. Default: on.</summary>

@@ -244,7 +244,8 @@ public sealed partial class RecoveryFlow(
             case RecoveryStep.Done:
                 var (token, expiresAt) = tokens.Issue(account, portalSessionId, state.Email, questionsProven ? state.CorrectAnswers : 0, state.Authenticator, state.Push, state.UsedPwmAnswers);
                 progress.Record(portalSessionId, account.Sid, keepUntil: expiresAt);
-                return BrokerResponse.Ok(request.Id, new RecoveryVerifyResult(token, expiresAt, account.SamAccountName, account.DisplayName));
+                return BrokerResponse.Ok(request.Id, new RecoveryVerifyResult(
+                    token, expiresAt, account.SamAccountName, account.DisplayName, CanReset: profile.CanResetPassword, CanUnlock: profile.CanUnlockOnly));
             case RecoveryStep.Questions:
                 return BrokerResponse.Ok(request.Id, new RecoveryVerifyResult(
                     null, state.ExpiresAt, account.SamAccountName, account.DisplayName, [.. asked!.Value.Asked.Select(response => new RecoveryQuestion(response.Question))]));

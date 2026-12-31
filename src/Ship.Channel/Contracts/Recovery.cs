@@ -16,6 +16,12 @@ public static class RecoveryOperations
     public const string Reset = "recovery.reset";
 
     /// <summary>
+    /// <see cref="RecoveryUnlockRequest"/> → <see cref="RecoveryUnlockResult"/>: with the same token as a reset, clears a
+    /// lockout and leaves the password as it is.
+    /// </summary>
+    public const string Unlock = "recovery.unlock";
+
+    /// <summary>
     /// <see cref="RecoveryQuestionsRequest"/> → <see cref="RecoveryQuestionsResult"/>: the security questions to answer
     /// before any other proof. Always questions, whatever the account, so it can't be used to find accounts.
     /// </summary>
@@ -118,6 +124,8 @@ public sealed record RecoveryVerifyRequest(string Username, string Code, string 
 /// the account's owner should have.
 /// </summary>
 /// <param name="ExpiresAt">When the token, or the progress made so far, expires.</param>
+/// <param name="CanReset">With a token: it may set a new password (<see cref="RecoveryOperations.Reset"/>).</param>
+/// <param name="CanUnlock">With a token: it may clear a lockout without a new password (<see cref="RecoveryOperations.Unlock"/>).</param>
 public sealed record RecoveryVerifyResult(
     string? ResetToken,
     DateTimeOffset ExpiresAt,
@@ -126,7 +134,9 @@ public sealed record RecoveryVerifyResult(
     IReadOnlyList<RecoveryQuestion>? Questions = null,
     bool CodeNeeded = false,
     bool AuthenticatorNeeded = false,
-    bool PushNeeded = false)
+    bool PushNeeded = false,
+    bool CanReset = true,
+    bool CanUnlock = false)
 {
     public override string ToString() =>
         $"{nameof(RecoveryVerifyResult)} {{ SamAccountName = {SamAccountName}, ExpiresAt = {ExpiresAt:O}, Complete = {ResetToken is not null}, CodeNeeded = {CodeNeeded}, AuthenticatorNeeded = {AuthenticatorNeeded}, PushNeeded = {PushNeeded} }}";
@@ -174,6 +184,13 @@ public sealed record RecoveryResetRequest(string ResetToken, string PortalSessio
 /// </param>
 /// <param name="Sid">The account's SID, so the portal can sign out its other sessions (null from older brokers).</param>
 public sealed record RecoveryResetResult(string SamAccountName, bool UpdateQuestions = false, string? Sid = null);
+
+public sealed record RecoveryUnlockRequest(string ResetToken, string PortalSessionId)
+{
+    public override string ToString() => nameof(RecoveryUnlockRequest);
+}
+
+public sealed record RecoveryUnlockResult(string SamAccountName);
 
 /// <summary>Payload of <see cref="RecoveryOperations.Username"/>: the recovery email someone remembers.</summary>
 public sealed record RecoveryUsernameRequest(string Email)

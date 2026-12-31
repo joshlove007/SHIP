@@ -65,6 +65,8 @@ public sealed partial class RecoveryProfileCheckAction(
                 // Done once they've proven everything they're able to: otherwise something the profile needs is missing.
         var possible = profile.Next(canUseEmail, canUseQuestions, canUseEmail, canUseQuestions, canUseAuthenticator, canUseAuthenticator, canUsePush, canUsePush) == RecoveryStep.Done;
         var summary = $"{name} uses the recovery profile '{profile.Name}': {(methods.Length == 0 ? "no methods" : methods)}. {has}" +
+            (!profile.CanResetPassword ? " They can only unlock their account, not reset the password."
+                : profile.CanUnlockOnly ? " They can reset the password or just unlock the account." : " They can reset the password.") +
             (possible ? string.Empty : " As things stand, they can't complete recovery.");
         return new SettingsActionResult(possible, summary);
     }

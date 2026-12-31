@@ -47,7 +47,7 @@ public static class NotificationMail
 
     /// <summary>What to do about a lockout, with where to do it when the portal's address is set.</summary>
     internal static string LockedAdvice(string? forgot) =>
-        (forgot is null ? "You may be able to get back in with Forgot password on the sign-in page" : $"You may be able to get back in yourself at {forgot}") +
+        (forgot is null ? "You may be able to get back in with Forgot password on the sign-in page" : $"You may be able to get back in yourself at {forgot}?for=unlock") +
         " (that depends on what your administrator allows). Some directories also unlock accounts by themselves after a while; otherwise ask your administrator." +
         " If this wasn't you or one of your devices, tell your administrator.";
 
@@ -70,7 +70,7 @@ public static class NotificationMail
             SecurityEvent.RecoveryCodesReplaced => ("New recovery codes were made", $"New recovery codes were made for the authenticator app of your account {name} on {when}{from}. The old ones no longer work."),
             SecurityEvent.SecurityQuestionsSaved => ("Your security questions were changed", $"The security questions of your account {name} were saved on {when}{from}."),
             SecurityEvent.SecurityQuestionsCleared => ("Your security questions were cleared", $"The security questions of your account {name} were cleared on {when}{by}. You can set new ones in My profile."),
-            SecurityEvent.AccountUnlocked => ("Your account was unlocked", $"Your account {name} was unlocked on {when}{by}."),
+            SecurityEvent.AccountUnlocked => ("Your account was unlocked", $"Your account {name} was unlocked on {when}{from}{by}."),
             SecurityEvent.AccountLocked => ("Your account was locked",
                 $"Your account {name} was locked on {when} after too many wrong passwords. A phone or computer with an old password can do this, and so can someone guessing."),
             SecurityEvent.NewSignIn => ("New sign-in to your account",

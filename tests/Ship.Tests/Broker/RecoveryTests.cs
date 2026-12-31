@@ -353,6 +353,72 @@ public class RecoveryTests
         Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
     }
 
+    private Task<BrokerResponse> UnlockAsync(string? token, string portalSession = PortalSession) =>
+        SendAsync(RecoveryOperations.Unlock, new RecoveryUnlockRequest(token!, portalSession));
+
+    [Fact]
+    public async Task A_locked_out_user_can_unlock_and_keep_the_password()
+    {
+        var verified = await VerifiedAsync();
+        Assert.True(verified.CanReset);
+        Assert.True(verified.CanUnlock);
+
+        var unlock = await UnlockAsync(verified.ResetToken);
+
+        Assert.True(unlock.Success, unlock.ErrorMessage);
+        Assert.Equal("jordan.langley", unlock.PayloadAs<RecoveryUnlockResult>()!.SamAccountName);
+        Assert.Contains(FakeDirectory.Jordan.Sid, _directory.Unlocked);
+        Assert.Empty(_directory.ChangedPasswords);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6013);
+        // The token is used up, for a reset as well.
+        Assert.Equal(RecoveryErrorCodes.InvalidToken, (await UnlockAsync(verified.ResetToken)).ErrorCode);
+        Assert.Equal(RecoveryErrorCodes.InvalidToken, (await ResetAsync(verified.ResetToken)).ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("PasswordOnly", "true", true, false)]
+    [InlineData("PasswordOrUnlock", "false", true, false)]
+    [InlineData("UnlockOnly", "false", false, true)]
+    public async Task A_profile_decides_whether_recovery_resets_unlocks_or_either(string allows, string unlockOnReset, bool canReset, bool canUnlock)
+    {
+        _policy["Recovery:Allows"] = allows;
+        _policy["Recovery:UnlockOnReset"] = unlockOnReset;
+        var verified = await VerifiedAsync();
+        Assert.Equal(canReset, verified.CanReset);
+        Assert.Equal(canUnlock, verified.CanUnlock);
+
+        // Asked for anyway, what the profile doesn't allow is refused and nothing changes.
+        if (!canUnlock)
+        {
+            var refused = await UnlockAsync(verified.ResetToken);
+            Assert.Equal(BrokerErrorCodes.Denied, refused.ErrorCode);
+            Assert.Empty(_directory.Unlocked);
+            Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6014);
+            Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Id.Id == 6007);
+            Assert.True((await ResetAsync(verified.ResetToken)).Success);
+        }
+        else
+        {
+            Assert.Equal(BrokerErrorCodes.Denied, (await ResetAsync(verified.ResetToken)).ErrorCode);
+            Assert.Empty(_directory.ChangedPasswords);
+            Assert.True((await UnlockAsync(verified.ResetToken)).Success);
+            Assert.Contains(FakeDirectory.Jordan.Sid, _directory.Unlocked);
+        }
+    }
+
+    [Fact]
+    public async Task An_unlock_needs_the_session_that_verified_and_an_account_that_is_still_eligible()
+    {
+        var verified = await VerifiedAsync();
+        Assert.Equal(RecoveryErrorCodes.InvalidToken, (await UnlockAsync(verified.ResetToken, "another-" + PortalSession)).ErrorCode);
+        Assert.Equal(RecoveryErrorCodes.InvalidToken, (await UnlockAsync("r5.forged.token")).ErrorCode);
+
+        _directory.Recovery[FakeDirectory.Jordan.Sid] = (FakeDirectory.JordanRecoveryEmail, 1, [FakeDirectory.DomainUsers]);
+
+        Assert.Equal(BrokerErrorCodes.Denied, (await UnlockAsync(verified.ResetToken)).ErrorCode);
+        Assert.Empty(_directory.Unlocked);
+    }
+
     [Fact]
     public async Task Recovery_is_refused_while_disabled()
     {
