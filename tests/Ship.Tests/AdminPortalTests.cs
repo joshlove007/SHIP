@@ -583,6 +583,42 @@ public class AdminPortalTests
     }
 
     [Fact]
+    public async Task Where_the_objects_are_limited_object_pages_show_only_what_works()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        portal.Directory.ObjectsAvailable = false;
+        portal.Directory.ObjectsLimited = true;
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        async Task<string> GetAsync(string path) => WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(path, UriKind.Relative), ct));
+        const string NotOffered = "aren't offered with this directory connection";
+
+        var ou = await GetAsync($"/admin/objects/{FakeDirectory.GroupsOuId:D}?tab=overview");
+        var computer = await GetAsync($"/admin/objects/{FakeDirectory.WorkstationId:D}");
+        var delegation = await GetAsync($"/admin/objects/{FakeDirectory.GroupsOuId:D}/delegate");
+        var copy = await GetAsync($"/admin/users/{Guid.NewGuid():D}/copy");
+        var reports = await GetAsync("/admin/reports");
+
+        Assert.Contains("Overview", ou, StringComparison.Ordinal);
+        Assert.Contains("WS-ANN", computer, StringComparison.Ordinal);
+        foreach (var page in new[] { ou, computer })
+        {
+            Assert.DoesNotContain(NotOffered, page, StringComparison.Ordinal);
+            Assert.DoesNotContain("Delegate control", page, StringComparison.Ordinal);
+            Assert.DoesNotContain("All attributes", page, StringComparison.Ordinal);
+            Assert.DoesNotContain("tab=history", page, StringComparison.Ordinal);
+            Assert.DoesNotContain("tab=permissions", page, StringComparison.Ordinal);
+            Assert.DoesNotContain("tab=laps", page, StringComparison.Ordinal);
+            Assert.DoesNotContain("tab=bitlocker", page, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain("data-guard=\"admin\"", computer, StringComparison.Ordinal);
+        Assert.Contains(NotOffered, delegation, StringComparison.Ordinal);
+        Assert.Contains(NotOffered, copy, StringComparison.Ordinal);
+        Assert.Contains(NotOffered, reports, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_users_page_shows_their_authenticator_app_and_offers_to_reset_it()
     {
         var policy = new Dictionary<string, string?>(AdminPolicy) { ["Authenticator:Enabled"] = "true", ["Authenticator:Storage"] = "DirectoryAttribute" };
