@@ -450,7 +450,7 @@ else
 
     private bool CanAct => User is { IsCritical: false } user && (!user.Summary.IsProtected || Capabilities?.AllowProtectedAccounts != false);
 
-    private string JobLine => string.Join(" · ", new[] { User?.Title, User?.Department, User?.Company }.Where(part => !string.IsNullOrWhiteSpace(part)));
+    private string JobLine => Modes.IsHome ? string.Empty : string.Join(" · ", new[] { User?.Title, User?.Department, User?.Company }.Where(part => !string.IsNullOrWhiteSpace(part)));
 
     private string ExpiryText => User switch
     {

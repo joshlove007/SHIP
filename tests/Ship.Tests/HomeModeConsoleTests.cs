@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
+using Ship.Broker.Core.People;
 using Ship.Portal.Components.Admin;
 using Ship.Portal.Components.Settings;
 using Ship.Portal.Settings;
@@ -99,14 +100,95 @@ public class HomeModeConsoleTests
         Assert.DoesNotContain("Department", homeUser, StringComparison.Ordinal);
         Assert.Contains("<dt>First name</dt>", homeUser, StringComparison.Ordinal);
         Assert.Contains("<dt>Last name</dt>", homeUser, StringComparison.Ordinal);
-        Assert.Contains("Parent", homeTab, StringComparison.Ordinal);
-        Assert.Contains("Children", homeTab, StringComparison.Ordinal);
+        Assert.Contains("Engineer · IT", companyUser, StringComparison.Ordinal);
+        Assert.DoesNotContain("Engineer · IT", homeUser, StringComparison.Ordinal);
+        // Parent and children only exist while family accounts are on.
+        Assert.Equal(familyOn, homeTab.Contains("Children", StringComparison.Ordinal));
+        Assert.Equal(familyOn, homeTab.Contains("Parent", StringComparison.Ordinal));
+        Assert.Equal(!familyOn, homeTab.Contains("Direct reports", StringComparison.Ordinal));
         Assert.DoesNotContain("Job title", homeTab, StringComparison.Ordinal);
         Assert.DoesNotContain("Company", homeTab, StringComparison.Ordinal);
 
         // Family's entries are above Advanced only while family accounts are on.
         Assert.Equal(familyOn, homeUser.IndexOf("href=\"/admin/family\"", StringComparison.Ordinal) < homeUser.IndexOf(">Advanced<", StringComparison.Ordinal));
         Assert.Equal(familyOn, settings.IndexOf("href=\"/settings/Family\"", StringComparison.Ordinal) < settings.IndexOf(">Advanced<", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Home_mode_shows_secretary_parents_while_family_is_on_and_the_manager_while_it_is_off(bool familyOn)
+    {
+        var policy = new Dictionary<string, string?>(AdminPolicy)
+        {
+            ["Family:ParentAttribute"] = "Secretary",
+            ["Family:KidOus:0"] = FakeDirectory.KidsOu,
+        };
+        if (familyOn)
+        {
+            policy["Family:Enabled"] = "true";
+        }
+
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        var (kid, _) = portal.Directory.AddKid(1, "Emma Lovelace", "emma", parentDn: null);
+        portal.Directory.SetSecretary(kid, FakeDirectory.Ann.DistinguishedName);
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        var ct = TestContext.Current.CancellationToken;
+        async Task<string> TabAsync(Guid id) =>
+            WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri($"/admin/users/{id:D}?tab=organization", UriKind.Relative), ct));
+
+        portal.Factory.Services.GetRequiredService<ShipModeStore>().Save(new ModeChoice(ShipMode.Home));
+        var kidTab = await TabAsync(kid);
+        var parentTab = await TabAsync(FakeDirectory.Ann.Summary.Id);
+
+        if (familyOn)
+        {
+            Assert.Contains("aria-label=\"Parents\"", kidTab, StringComparison.Ordinal);
+            Assert.Contains("Ann Example</a>", kidTab, StringComparison.Ordinal);
+            Assert.Contains("aria-label=\"Children\"", parentTab, StringComparison.Ordinal);
+            Assert.Contains("Emma Lovelace</a>", parentTab, StringComparison.Ordinal);
+            Assert.DoesNotContain("Nothing set.</p><h3", kidTab, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains(">Manager<", kidTab, StringComparison.Ordinal);
+            Assert.DoesNotContain("Parent", kidTab, StringComparison.Ordinal);
+            Assert.DoesNotContain("Children", parentTab, StringComparison.Ordinal);
+            Assert.Contains("Direct reports", parentTab, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task People_in_home_mode_neither_searches_nor_shows_job_title_or_department()
+    {
+        var policy = new Dictionary<string, string?>(AdminPolicy) { ["People:Enabled"] = "true" };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        var ct = TestContext.Current.CancellationToken;
+        async Task<string> GetAsync(string path) => WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(path, UriKind.Relative), ct));
+
+        var company = await GetAsync("/people");
+        portal.Factory.Services.GetRequiredService<ShipModeStore>().Save(new ModeChoice(ShipMode.Home));
+        var home = await GetAsync("/people");
+        var start = await GetAsync("/");
+
+        Assert.Contains("Find colleagues by name, email address, job title or department.", company, StringComparison.Ordinal);
+        Assert.Contains("Find people by name or email address.", home, StringComparison.Ordinal);
+        Assert.DoesNotContain("job title", home, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("department", home, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("colleague", start, StringComparison.OrdinalIgnoreCase);
+
+        var all = new PeopleScope(new PeoplePolicy(), []);
+        var personal = all.WithoutCompanyAttributes();
+        string[] companyAttributes = ["title", "department", "company"];
+        Assert.Contains("department", all.SearchAttributes);
+        Assert.Empty(personal.SearchAttributes.Intersect(companyAttributes));
+        Assert.Empty(personal.DetailAttributes.Intersect(companyAttributes));
+        Assert.Empty(personal.CardAttributes.Intersect(companyAttributes));
+        Assert.Contains("mail", personal.SearchAttributes);
+        Assert.Equal(all.VisibilityFilter, personal.VisibilityFilter);
     }
 
     [Fact]

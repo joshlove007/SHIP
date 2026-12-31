@@ -10,6 +10,7 @@
 @inject SettingsClient SettingsApi
 @inject IJSRuntime JS
 @inject AppTilesClient AppTiles
+@inject Ship.Portal.Settings.ShipModeStore Modes
 
 <ShipPageTitle />
 
@@ -152,7 +153,7 @@
     // which links to forgot password, change password and registration.
     private static readonly Feature MyProfile = new("My profile", "See your account and password expiry, and keep your contact details and photo up to date.", Icons.Material.Outlined.AccountCircle, "/me");
     private static readonly Feature ChangePassword = new("Change password", "Pick a new password. We'll show the rules as you type.", Icons.Material.Outlined.Key, "/password");
-    private static readonly Feature People = new("People", "Look up family and colleagues: phone, email, photo.", Icons.Material.Outlined.Groups);
+    private Feature People => new("People", Modes.IsHome ? "Look up people: phone, email, photo." : "Look up family and colleagues: phone, email, photo.", Icons.Material.Outlined.Groups);
     private static readonly Feature Settings = new("Settings", "Choose who may do what in SHIP, set up mail, and change how the site looks.", Icons.Material.Outlined.Settings, "/settings");
     private static readonly Feature FamilyTile = new("My family", "See when your kids last signed in, set their password, pause their account or give them more time.", Icons.Material.Outlined.FamilyRestroom, "/family");
     private static readonly Feature HelpdeskTile = new("Helpdesk", "Help someone who called: check it's them, then reset their password or unlock their account.", Icons.Material.Outlined.SupportAgent, "/helpdesk");

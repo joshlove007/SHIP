@@ -39,6 +39,7 @@ public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects obje
             FreshSignInNotAsked: !gate.Policy.RequireFreshSignIn,
             StrictRecentSignInUntil: isAdmin ? gate.StrictRecentSignInUntil(session!.Ticket) : null,
             FamilyAccountsOn: isAdmin && familyPolicy?.Enabled == true && kids.Directory.FamilyAvailable,
-            FamilyParentIsManager: familyPolicy?.ParentAttribute != FamilyParentLink.Secretary));
+            // With family accounts off there's no parent, so the manager is just the manager.
+            FamilyParentIsManager: familyPolicy is not { Enabled: true, ParentAttribute: FamilyParentLink.Secretary } || !kids.Directory.FamilyAvailable));
     }
 }

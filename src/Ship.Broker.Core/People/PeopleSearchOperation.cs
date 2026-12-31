@@ -25,7 +25,7 @@ public sealed partial class PeopleSearchOperation(PeopleGate gate, IPeopleDirect
             return refusal!;
         }
 
-        var scope = session.Scope;
+        var scope = input.Personal ? session.Scope.WithoutCompanyAttributes() : session.Scope;
         var words = PeopleDirectoryText.Words(input.Query);
         // At least one word has to be long enough, so "a" (or "a b c") can't list the whole directory.
         if (words.Count == 0 || words.Max(word => word.Length) < scope.Policy.MinQueryLength)

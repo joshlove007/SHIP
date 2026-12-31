@@ -118,13 +118,21 @@ public sealed record AdminAccountChangeRequest(SessionRequest Session, string Ta
 /// <param name="DirectReports">The people whose manager this user is (directReports), as far as the admin can see them.</param>
 /// <param name="DirectReportsTruncated">More direct reports exist than are listed.</param>
 /// <param name="DirectReportsNote">Why direct reports aren't shown, when they aren't (the broker policy hides them).</param>
+/// <param name="Parents">This user's parents, when family accounts are on and name them in secretary; null otherwise (the manager is the parent).</param>
+/// <param name="Children">The kids naming this user in secretary, as far as the admin can see them; null like <paramref name="Parents"/>.</param>
+/// <param name="ChildrenTruncated">More children may exist than are listed.</param>
+/// <param name="ParentsNote">Why parents and children aren't shown, when they aren't.</param>
 public sealed record AdminOrganizationTab(
     AdminObjectSummary Target,
     string? EditingNote,
     IReadOnlyList<AdminAttributeRow> Fields,
     IReadOnlyList<AdminObjectSummary> DirectReports,
     bool DirectReportsTruncated,
-    string? DirectReportsNote = null)
+    string? DirectReportsNote = null,
+    IReadOnlyList<AdminObjectSummary>? Parents = null,
+    IReadOnlyList<AdminObjectSummary>? Children = null,
+    bool ChildrenTruncated = false,
+    string? ParentsNote = null)
 {
     public const int MaxDirectReports = 200;
 }

@@ -10,7 +10,7 @@ namespace Ship.Portal.People;
 /// Broker calls for people search. The broker checks the session and its policy on every call; the cached options here
 /// only decide what the portal shows (the Home tile, the app bar link).
 /// </summary>
-internal sealed class PeopleClient(BrokerClient broker, TimeProvider timeProvider) : IDisposable
+internal sealed class PeopleClient(BrokerClient broker, TimeProvider timeProvider, Settings.ShipModeStore modes) : IDisposable
 {
     private static readonly TimeSpan OptionsCacheTime = TimeSpan.FromMinutes(1);
     private const int MaxCachedSessions = 1000;
@@ -59,10 +59,10 @@ internal sealed class PeopleClient(BrokerClient broker, TimeProvider timeProvide
     }
 
     public Task<BrokerResult<PeopleSearchResult>> SearchAsync(ClaimsPrincipal user, string? query, int page, CancellationToken cancellationToken) =>
-        broker.CallAsync<PeopleSearchResult>(PeopleOperations.Search, new PeopleSearchRequest(ShipClaims.ToSessionRequest(user), query, page), cancellationToken);
+        broker.CallAsync<PeopleSearchResult>(PeopleOperations.Search, new PeopleSearchRequest(ShipClaims.ToSessionRequest(user), query, page, Personal: modes.IsHome), cancellationToken);
 
     public Task<BrokerResult<PersonDetails>> GetAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
-        broker.CallAsync<PersonDetails>(PeopleOperations.Get, new PersonRequest(ShipClaims.ToSessionRequest(user), id), cancellationToken);
+        broker.CallAsync<PersonDetails>(PeopleOperations.Get, new PersonRequest(ShipClaims.ToSessionRequest(user), id, modes.IsHome), cancellationToken);
 
     public async Task<BrokerResult<PersonPhoto>> GetPhotoAsync(ClaimsPrincipal user, Guid id, bool large, CancellationToken cancellationToken)
     {

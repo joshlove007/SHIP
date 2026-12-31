@@ -17,6 +17,7 @@
 @inject BrandingStore Branding
 @inject SignInRedirect Redirect
 @inject FramedAuditor FramedAudit
+@inject Ship.Portal.Settings.ShipModeStore Modes
 
 <ShipPageTitle Text="My profile" />
 
@@ -465,7 +466,7 @@ else
         string.Concat(new[] { Profile?.GivenName, Profile?.Surname }.Where(part => !string.IsNullOrEmpty(part)).Select(part => char.ToUpperInvariant(part![0])))
         is { Length: > 0 } initials ? initials : (Profile?.Account.DisplayName[..1].ToUpperInvariant() ?? "?");
 
-    private string JobLine => string.Join(" · ", new[] { Profile?.Title, Profile?.Department, Profile?.Company }.Where(part => !string.IsNullOrWhiteSpace(part)));
+    private string JobLine => Modes.IsHome ? string.Empty : string.Join(" · ", new[] { Profile?.Title, Profile?.Department, Profile?.Company }.Where(part => !string.IsNullOrWhiteSpace(part)));
 
     private string ExpiryText => Profile switch
     {

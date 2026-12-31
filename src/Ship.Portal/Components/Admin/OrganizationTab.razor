@@ -28,7 +28,7 @@ else
     <form @onsubmit="ReviewAsync">
         <div class="ship-panel-tools">
             <MudText Typo="Typo.body2" Class="mud-text-secondary flex-grow-1">
-                @(_editing ? "Change the fields you need, then review the changes." : !Modes.IsHome ? "Job, manager, phone numbers and address." : ParentShown ? "Parent, phone numbers and address." : "Phone numbers and address.")
+                @(_editing ? "Change the fields you need, then review the changes." : !Modes.IsHome ? "Job, manager, phone numbers and address." : !FamilyView ? "Manager, phone numbers and address." : ParentShown ? "Parent, phone numbers and address." : "Parents, phone numbers and address.")
             </MudText>
             @if (_editing)
             {
@@ -106,7 +106,10 @@ else
                             @* What's set, with the empty fields behind a toggle instead of a wall of dashes. *@
                             var empty = rows.Count(IsEmpty);
                             var showEmpty = _showEmpty.Contains(title);
-                            @if (empty == rows.Count && !showEmpty)
+                            @if (rows.Count == 0)
+                            {
+                            }
+                            else if (empty == rows.Count && !showEmpty)
                             {
                                 <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Nothing set.</MudText>
                             }
@@ -142,7 +145,26 @@ else
                             }
                         }
 
-                        @if (title == PeopleTitle && (!Modes.IsHome || ParentShown))
+                        @if (title == PeopleTitle && FamilyView && tab.Parents is { } parents)
+                        {
+                            <MudText Typo="Typo.subtitle2" HtmlTag="h3" Class="mb-1">Parents</MudText>
+                            @if (tab.ParentsNote is { } parentsNote)
+                            {
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary">@parentsNote</MudText>
+                            }
+                            else
+                            {
+                                @People(parents, "Parents", "No parents are listed.")
+                                <MudText Typo="Typo.subtitle2" HtmlTag="h3" Class="mt-4 mb-1">Children</MudText>
+                                @People(tab.Children ?? [], "Children", "Nobody has them as their parent.")
+                                @if (tab.ChildrenTruncated)
+                                {
+                                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-1">There are more than SHIP lists here.</MudText>
+                                }
+                                <MudText Typo="Typo.body2" Class="mt-3"><a href="/admin/family">Change parents on the Family page</a></MudText>
+                            }
+                        }
+                        else if (title == PeopleTitle)
                         {
                             <MudText Typo="Typo.subtitle2" HtmlTag="h3" Class="mt-4 mb-1">@ReportsTitle</MudText>
                             @if (tab.DirectReportsNote is { } reportsNote)
@@ -151,7 +173,7 @@ else
                             }
                             else if (tab.DirectReports.Count == 0)
                             {
-                                <MudText Typo="Typo.body2" Class="mud-text-secondary">Nobody has them as their @(Modes.IsHome ? "parent" : "manager").</MudText>
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary">Nobody has them as their @(FamilyView ? "parent" : "manager").</MudText>
                             }
                             else
                             {
@@ -193,9 +215,29 @@ else
     // parents another way (All attributes shows everything either way).
     private bool ParentShown => Capabilities?.FamilyParentIsManager != false;
 
-    private string PeopleTitle => Modes.IsHome ? "Family" : "Organization";
+    // Parents and children exist only in Home mode with family accounts on; otherwise the manager is just the manager.
+    private bool FamilyView => Modes.IsHome && Capabilities?.FamilyAccountsOn == true;
 
-    private string ReportsTitle => Modes.IsHome ? "Children" : "Direct reports";
+    private string PeopleTitle => !Modes.IsHome ? "Organization" : FamilyView ? "Family" : "Manager";
+
+    private string ReportsTitle => FamilyView ? "Children" : "Direct reports";
+
+    private RenderFragment People(IReadOnlyList<AdminObjectSummary> people, string label, string none) =>
+        @<text>
+            @if (people.Count == 0)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">@none</MudText>
+            }
+            else
+            {
+                <ul class="ship-admin-group-list" aria-label="@label">
+                    @foreach (var person in people)
+                    {
+                        <li><a href="@AdminObjectUi.Href(person.Kind, person.Id)">@person.Name</a></li>
+                    }
+                </ul>
+            }
+        </text>;
 
     private IEnumerable<(string Title, string[] Names)> ModeSections => !Modes.IsHome
         ? Sections
@@ -239,7 +281,7 @@ else
         "department" => "Department",
         "company" => "Company",
         "physicalDeliveryOfficeName" => "Office",
-        "manager" => Modes.IsHome ? "Parent" : "Manager",
+        "manager" => FamilyView ? "Parent" : "Manager",
         "telephoneNumber" => "Phone",
         "otherTelephone" => "Other phones",
         "mobile" => "Mobile phone",
@@ -374,7 +416,7 @@ else
     private async Task PickManagerAsync()
     {
         var tab = Tab;
-        var picked = await PickAsync(Modes.IsHome ? "Choose a parent" : "Choose a manager", "Choose", [AdminObjectFilter.User, AdminObjectFilter.Contact], multiple: false,
+        var picked = await PickAsync(FamilyView ? "Choose a parent" : "Choose a manager", "Choose", [AdminObjectFilter.User, AdminObjectFilter.Contact], multiple: false,
             exclude: tab is null ? null : new HashSet<Guid> { tab.Target.Id });
         if (picked is [var manager, ..] && Tab == tab && _editing)
         {

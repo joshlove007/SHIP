@@ -22,7 +22,7 @@ public sealed partial class PeopleGetOperation(PeopleGate gate, IPeopleDirectory
             return refusal!;
         }
 
-        var scope = session.Scope;
+        var scope = input.Personal ? session.Scope.WithoutCompanyAttributes() : session.Scope;
         var orgChart = scope.Policy.ShowOrgChart;
         var found = await directory.GetAsync(
             session.Account,

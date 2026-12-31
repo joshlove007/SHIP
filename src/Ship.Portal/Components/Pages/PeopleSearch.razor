@@ -4,11 +4,12 @@
 @inject PeopleClient People
 @inject NavigationManager Navigation
 @inject SessionActivity Activity
+@inject Ship.Portal.Settings.ShipModeStore Modes
 
 <PageTitle>People · SHIP</PageTitle>
 
 <PageHeader Icon="@Icons.Material.Outlined.Groups" Title="People" Color="Color.Tertiary">
-    Find colleagues by name, email address, job title or department.
+    @(Modes.IsHome ? "Find people by name or email address." : "Find colleagues by name, email address, job title or department.")
 </PageHeader>
 
 @if (Options is null)
@@ -65,7 +66,7 @@ else
             <div class="ship-people-state">
                 <MudIcon Icon="@Icons.Material.Outlined.PersonSearch" Size="Size.Large" Color="Color.Tertiary" />
                 <MudText Class="mt-2">Start typing to find someone.</MudText>
-                <MudText Typo="Typo.body2" Class="mud-text-secondary">Try part of a name, an email address, a job title or a department.</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">@(Modes.IsHome ? "Try part of a name or an email address." : "Try part of a name, an email address, a job title or a department.")</MudText>
             </div>
         }
         else if (IsTooShort)
