@@ -9,8 +9,8 @@ internal sealed partial class FakeDirectory : IAccountDirectory
 {
     public const string Password = "Correct-Horse-1";
 
-    public static readonly DirectoryAccount Josh = new(
-        "S-1-5-21-100-200-300-1105", "josh.lovelace", "josh.lovelace@example.test", "Josh Lovelace", "CN=Josh Lovelace,CN=Users,DC=example,DC=test", true);
+    public static readonly DirectoryAccount Jordan = new(
+        "S-1-5-21-100-200-300-1105", "jordan.langley", "jordan.langley@example.test", "Jordan Langley", "CN=Jordan Langley,CN=Users,DC=example,DC=test", true);
 
     public static readonly DirectoryAccount Expired = new(
         "S-1-5-21-100-200-300-1106", "old.timer", "old.timer@example.test", "Old Timer", "CN=Old Timer,CN=Users,DC=example,DC=test", true);
@@ -21,7 +21,7 @@ internal sealed partial class FakeDirectory : IAccountDirectory
     public static readonly DirectoryAccount Disabled = new(
         "S-1-5-21-100-200-300-1107", "gone.away", "gone.away@example.test", "Gone Away", "CN=Gone Away,CN=Users,DC=example,DC=test", false);
 
-    private readonly List<DirectoryAccount> _accounts = [Josh, Expired, BuiltInAdministrator, Disabled];
+    private readonly List<DirectoryAccount> _accounts = [Jordan, Expired, BuiltInAdministrator, Disabled];
     private int _passwordChecks;
 
     /// <summary>Makes the lookup by objectGUID or the profile read fail, as when the DC can't be reached.</summary>
@@ -140,11 +140,11 @@ internal sealed partial class FakeDirectory : IAccountDirectory
         : Task.FromResult(new UserProfile(
             account.ToSummary(),
             account.DistinguishedName,
-            "Josh",
-            "Lovelace",
+            "Jordan",
+            "Langley",
             "M",
             account.UserPrincipalName,
-            TextOf(account, ProfileAttributes.RecoveryEmail, "josh@personal.example"),
+            TextOf(account, ProfileAttributes.RecoveryEmail, "jordan@personal.example"),
             TextOf(account, ProfileAttributes.Mobile, "+1 555 0100"),
             "Owner",
             "IT",

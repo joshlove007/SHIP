@@ -14,7 +14,7 @@ namespace Ship.Broker.Core.Admin;
 /// must-change user's only allow of changing their password (<see cref="MustChangeMembers"/>).
 /// </summary>
 /// <remarks>
-/// A removal that would take the acting admin out of the admin group, directly or through nested groups (Josh in IT, IT in
+/// A removal that would take the acting admin out of the admin group, directly or through nested groups (Jordan in IT, IT in
 /// SHIP Admins), is refused, and so is one where that can't be told (<see cref="AdminGroupRoutes"/>).
 /// </remarks>
 public sealed class AdminMembershipChangeOperation(

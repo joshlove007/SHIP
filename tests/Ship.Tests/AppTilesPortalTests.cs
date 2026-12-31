@@ -30,7 +30,7 @@ public class AppTilesPortalTests
 
     private static string Sanitized(string body) => Encoding.UTF8.GetString(SvgSanitizer.Sanitize(Svg(body)) ?? throw new InvalidOperationException("refused"));
 
-    private static async Task<HttpClient> SignInAsync(PortalWithBroker portal, string username = "josh.lovelace")
+    private static async Task<HttpClient> SignInAsync(PortalWithBroker portal, string username = "jordan.langley")
     {
         var browser = portal.CreateBrowser();
         (await PortalWithBroker.PostSignInAsync(browser, username, FakeDirectory.Password)).Dispose();
@@ -52,7 +52,7 @@ public class AppTilesPortalTests
         Assert.DoesNotContain("Grown-ups only", home, StringComparison.Ordinal);
         Assert.DoesNotContain("router.example.com", home, StringComparison.Ordinal);
 
-        portal.Directory.GroupMembers["Parents"] = [FakeDirectory.Josh.Sid];
+        portal.Directory.GroupMembers["Parents"] = [FakeDirectory.Jordan.Sid];
         using var again = await SignInAsync(portal);
         Assert.Contains("Grown-ups only", await again.GetStringAsync(new Uri("/", UriKind.Relative), Ct), StringComparison.Ordinal);
     }
@@ -231,7 +231,7 @@ public class AppTilesPortalTests
             Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
         }
 
-        portal.Directory.GroupMembers[FakeDirectory.AdminGroup] = [FakeDirectory.Josh.Sid];
+        portal.Directory.GroupMembers[FakeDirectory.AdminGroup] = [FakeDirectory.Jordan.Sid];
         using var uploaded = await UploadAsync(browser, Svg("<script>alert(1)</script><circle r=\"5\"/>"));
         var id = JsonElement.Parse(await uploaded.Content.ReadAsStringAsync(Ct)).GetProperty("id").GetString()!;
 

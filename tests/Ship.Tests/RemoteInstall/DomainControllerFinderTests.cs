@@ -19,7 +19,7 @@ public sealed class DomainControllerFinderTests : IDisposable
     public DomainControllerFinderTests()
     {
         _setup = new SetupCodeService(new BrokerTrustStore(_data.Path), _time, NullLogger<SetupCodeService>.Instance);
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Ship:Hosting:PublicUrl"] = "https://ship.josh-nas.com" }).Build();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Ship:Hosting:PublicUrl"] = "https://ship.example.com" }).Build();
         _finder = new DomainControllerFinder(_probe, _setup, configuration, _time, NullLogger<DomainControllerFinder>.Instance);
     }
 
@@ -30,14 +30,14 @@ public sealed class DomainControllerFinderTests : IDisposable
     [Fact]
     public void Domains_come_from_what_was_typed_the_container_and_the_public_address()
     {
-        var domains = DomainControllerFinder.CandidateDomains(["local.josh-nas.com", "LOCAL.josh-nas.com.", "", null, "bad domain!"], "https://ship.passwords.josh-nas.com/", "Typed.Example");
+        var domains = DomainControllerFinder.CandidateDomains(["local.example.com", "LOCAL.example.com.", "", null, "bad domain!"], "https://ship.passwords.example.com/", "Typed.Example");
 
-        Assert.Equal(["typed.example", "local.josh-nas.com", "passwords.josh-nas.com", "josh-nas.com"], domains);
-        Assert.Empty(DomainControllerFinder.CandidateDomains([], "https://192.168.0.5", null));
+        Assert.Equal(["typed.example", "local.example.com", "passwords.example.com", "example.com"], domains);
+        Assert.Empty(DomainControllerFinder.CandidateDomains([], "https://192.168.1.5", null));
     }
 
     [Theory]
-    [InlineData("192.168.0.1", "192.168.0.0/24")]
+    [InlineData("192.168.1.1", "192.168.1.0/24")]
     [InlineData("10.20.30.40", "10.20.30.0/24")]
     [InlineData("203.0.113.5", null)]
     [InlineData("127.0.0.1", null)]
@@ -57,19 +57,19 @@ public sealed class DomainControllerFinderTests : IDisposable
     }
 
     [Fact]
-    public async Task Josh_finds_his_DC_by_scanning_his_home_network_a_few_at_a_time()
+    public async Task Jordan_finds_his_DC_by_scanning_his_home_network_a_few_at_a_time()
     {
-        _probe.Directories[IPAddress.Parse("192.168.0.15")] = new RootDse("WIN25VM01.local.josh-nas.com", "DC=local,DC=josh-nas,DC=com", true);
-        _probe.Directories[IPAddress.Parse("192.168.0.30")] = new RootDse("nas.local", null, false);
+        _probe.Directories[IPAddress.Parse("192.168.1.15")] = new RootDse("DC01.local.example.com", "DC=local,DC=example,DC=com", true);
+        _probe.Directories[IPAddress.Parse("192.168.1.30")] = new RootDse("nas.local", null, false);
 
-        var search = await _finder.FindAsync(Unlocked, "192.168.0.1", "192.168.0.1", null, TestContext.Current.CancellationToken);
+        var search = await _finder.FindAsync(Unlocked, "192.168.1.1", "192.168.1.1", null, TestContext.Current.CancellationToken);
 
         var dc = Assert.Single(search.Found);
-        Assert.Equal(new DomainControllerCandidate("WIN25VM01.local.josh-nas.com", "local.josh-nas.com", "192.168.0.15", "DC=local,DC=josh-nas,DC=com", "Network scan"), dc);
+        Assert.Equal(new DomainControllerCandidate("DC01.local.example.com", "local.example.com", "192.168.1.15", "DC=local,DC=example,DC=com", "Network scan"), dc);
         Assert.True(search.Scanned);
         Assert.Equal(254, _probe.Connects);
         Assert.InRange(_probe.MaxParallel, 1, DomainControllerFinder.ScanParallelism);
-        Assert.Contains("_ldap._tcp.dc._msdcs.josh-nas.com", _probe.Asked);
+        Assert.Contains("_ldap._tcp.dc._msdcs.example.com", _probe.Asked);
     }
 
     [Fact]
@@ -92,14 +92,14 @@ public sealed class DomainControllerFinderTests : IDisposable
     public async Task DNS_results_are_confirmed_only_inside_the_browsers_own_network()
     {
         _probe.Srv["_ldap._tcp.dc._msdcs.example.local"] = ["dc1.example.local", "dc2.example.local"];
-        _probe.Hosts["dc1.example.local"] = IPAddress.Parse("192.168.0.20");
+        _probe.Hosts["dc1.example.local"] = IPAddress.Parse("192.168.1.20");
         _probe.Hosts["dc2.example.local"] = IPAddress.Parse("198.51.100.7");
-        _probe.Directories[IPAddress.Parse("192.168.0.20")] = new RootDse("DC1.example.local", "DC=example,DC=local", true);
+        _probe.Directories[IPAddress.Parse("192.168.1.20")] = new RootDse("DC1.example.local", "DC=example,DC=local", true);
         _probe.Directories[IPAddress.Parse("198.51.100.7")] = new RootDse("DC2.example.local", "DC=example,DC=local", true);
 
-        var search = await _finder.FindAsync(Unlocked, "192.168.0.1", "192.168.0.1", "example.local", TestContext.Current.CancellationToken);
+        var search = await _finder.FindAsync(Unlocked, "192.168.1.1", "192.168.1.1", "example.local", TestContext.Current.CancellationToken);
 
-        Assert.Contains(search.Found, dc => dc is { HostName: "DC1.example.local", Address: "192.168.0.20", NamingContext: "DC=example,DC=local" });
+        Assert.Contains(search.Found, dc => dc is { HostName: "DC1.example.local", Address: "192.168.1.20", NamingContext: "DC=example,DC=local" });
         Assert.Contains(new DomainControllerCandidate("dc2.example.local", "example.local", "198.51.100.7", null, "DNS"), search.Found);
         Assert.DoesNotContain(IPAddress.Parse("198.51.100.7"), _probe.RootDseReads);
     }
@@ -123,11 +123,11 @@ public sealed class DomainControllerFinderTests : IDisposable
     public async Task Each_browser_looks_at_most_every_few_seconds()
     {
         var ct = TestContext.Current.CancellationToken;
-        var first = await _finder.FindAsync(Unlocked, "192.168.0.1", "192.168.0.1", null, ct);
-        var again = await _finder.FindAsync(Unlocked, "192.168.0.1", "192.168.0.1", null, ct);
-        var other = await _finder.FindAsync(Unlocked, "192.168.0.1", "192.168.0.1", "example.local", ct);
+        var first = await _finder.FindAsync(Unlocked, "192.168.1.1", "192.168.1.1", null, ct);
+        var again = await _finder.FindAsync(Unlocked, "192.168.1.1", "192.168.1.1", null, ct);
+        var other = await _finder.FindAsync(Unlocked, "192.168.1.1", "192.168.1.1", "example.local", ct);
         _time.Advance(DomainControllerFinder.MinInterval);
-        var later = await _finder.FindAsync(Unlocked, "192.168.0.1", "192.168.0.1", "example.local", ct);
+        var later = await _finder.FindAsync(Unlocked, "192.168.1.1", "192.168.1.1", "example.local", ct);
 
         Assert.Same(first, again);
         Assert.NotNull(other.Problem);
@@ -138,7 +138,7 @@ public sealed class DomainControllerFinderTests : IDisposable
     [Fact]
     public async Task A_typed_name_that_isnt_a_domain_is_refused()
     {
-        var search = await _finder.FindAsync(Unlocked, "192.168.0.1", "192.168.0.1", "not a domain", TestContext.Current.CancellationToken);
+        var search = await _finder.FindAsync(Unlocked, "192.168.1.1", "192.168.1.1", "not a domain", TestContext.Current.CancellationToken);
 
         Assert.NotNull(search.Problem);
         Assert.Equal(0, _probe.Connects);
@@ -214,17 +214,17 @@ public sealed class DomainControllerFinderTests : IDisposable
     public async Task A_container_name_lookup_that_never_answers_stays_inside_the_time_budget()
     {
         _probe.LocalDomainsGate = new TaskCompletionSource();
-        _probe.Directories[IPAddress.Parse("192.168.0.15")] = new RootDse("WIN25VM01.local.josh-nas.com", "DC=local,DC=josh-nas,DC=com", true);
+        _probe.Directories[IPAddress.Parse("192.168.1.15")] = new RootDse("DC01.local.example.com", "DC=local,DC=example,DC=com", true);
 
-        var search = _finder.FindAsync(Unlocked, "192.168.0.1", "192.168.0.1", null, TestContext.Current.CancellationToken);
+        var search = _finder.FindAsync(Unlocked, "192.168.1.1", "192.168.1.1", null, TestContext.Current.CancellationToken);
         await WaitForAsync(() => _probe.Connects == 254);
         Assert.False(search.IsCompleted);
         _time.Advance(DomainControllerFinder.Budget);
         var result = await search.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
 
         Assert.Null(result.Problem);
-        Assert.Equal("WIN25VM01.local.josh-nas.com", Assert.Single(result.Found).HostName);
-        Assert.Equal(["josh-nas.com"], result.Domains);
+        Assert.Equal("DC01.local.example.com", Assert.Single(result.Found).HostName);
+        Assert.Equal(["example.com"], result.Domains);
     }
 
     [Fact]
@@ -232,10 +232,10 @@ public sealed class DomainControllerFinderTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         _probe.LocalDomainsGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _probe.Directories[IPAddress.Parse("192.168.0.15")] = new RootDse("WIN25VM01.local.josh-nas.com", "DC=local,DC=josh-nas,DC=com", true);
+        _probe.Directories[IPAddress.Parse("192.168.1.15")] = new RootDse("DC01.local.example.com", "DC=local,DC=example,DC=com", true);
 
-        var first = _finder.FindAsync(Unlocked, "192.168.0.1", "192.168.0.1", null, ct);
-        var second = _finder.FindAsync(Unlocked, "192.168.0.1", "192.168.0.1", null, ct);
+        var first = _finder.FindAsync(Unlocked, "192.168.1.1", "192.168.1.1", null, ct);
+        var second = _finder.FindAsync(Unlocked, "192.168.1.1", "192.168.1.1", null, ct);
         Assert.False(second.IsCompleted);
         _probe.LocalDomainsGate.SetResult();
 

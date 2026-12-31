@@ -17,7 +17,7 @@ namespace Ship.Tests;
 
 public class SetupWizardPortalTests
 {
-    private static async Task<HttpClient> SignInAsync(PortalWithBroker portal, string username = "josh.lovelace")
+    private static async Task<HttpClient> SignInAsync(PortalWithBroker portal, string username = "jordan.langley")
     {
         var browser = portal.CreateBrowser();
         (await PortalWithBroker.PostSignInAsync(browser, username, FakeDirectory.Password)).Dispose();
@@ -27,7 +27,7 @@ public class SetupWizardPortalTests
     private static async Task<PortalWithBroker> FreshInstallAsync(string? policy = null)
     {
         var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(policy));
-        portal.Directory.GroupMembers["Domain Admins"] = [FakeDirectory.Josh.Sid];
+        portal.Directory.GroupMembers["Domain Admins"] = [FakeDirectory.Jordan.Sid];
         return portal;
     }
 
@@ -91,7 +91,7 @@ public class SetupWizardPortalTests
     public void Only_from_networks_I_pick_needs_a_network_and_only_From_anywhere_saves_an_empty_list()
     {
         Assert.NotNull(SetupWizard.NetworksProblem(restrict: true, []));
-        Assert.Null(SetupWizard.NetworksProblem(restrict: true, ["192.168.0.0/24"]));
+        Assert.Null(SetupWizard.NetworksProblem(restrict: true, ["192.168.1.0/24"]));
         Assert.Null(SetupWizard.NetworksProblem(restrict: false, []));
     }
 

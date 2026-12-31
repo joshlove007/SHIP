@@ -172,7 +172,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.Equal("none", request["prompt"]);
         Assert.False(request.ContainsKey("max_age"));
         Assert.Equal("/me", callback.Headers.Location?.OriginalString);
-        Assert.Contains("Josh Lovelace", await BodyAsync(profile), StringComparison.Ordinal);
+        Assert.Contains("Jordan Langley", await BodyAsync(profile), StringComparison.Ordinal);
         // Signed in without a click: no second attempt for a moment, in case the session doesn't hold.
         Assert.Contains(callback.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.silent=waiting; max-age=60;", StringComparison.Ordinal));
     }
@@ -274,7 +274,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         policy["Authenticator:Enabled"] = "true";
         var files = new FakeAuthenticatorFiles();
         var key = new FixedAuthenticatorKey(6);
-        var sid = FakeDirectory.Josh.Sid;
+        var sid = FakeDirectory.Jordan.Sid;
         var secret = Authenticators.NewSecret();
         files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(secret, DateTimeOffset.UtcNow, [], OtpFormat.Ship), sid, key.Value.Span);
         await using var portal = await StartAsync(policy, withCertificate: true, [], services =>
@@ -316,7 +316,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         var secret = Authenticators.NewSecret();
         if (atTheCode)
         {
-            var sid = FakeDirectory.Josh.Sid;
+            var sid = FakeDirectory.Jordan.Sid;
             policy["Authenticator:Enabled"] = "true";
             files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(secret, DateTimeOffset.UtcNow, [], OtpFormat.Ship), sid, key.Value.Span);
         }
@@ -378,7 +378,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         var secret = Authenticators.NewSecret();
         if (atTheCode)
         {
-            var sid = FakeDirectory.Josh.Sid;
+            var sid = FakeDirectory.Jordan.Sid;
             policy["Authenticator:Enabled"] = "true";
             files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(secret, DateTimeOffset.UtcNow, [], OtpFormat.Ship), sid, key.Value.Span);
         }
@@ -438,7 +438,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         policy["Authenticator:Enabled"] = "true";
         var files = new FakeAuthenticatorFiles();
         var key = new FixedAuthenticatorKey(6);
-        var sid = FakeDirectory.Josh.Sid;
+        var sid = FakeDirectory.Jordan.Sid;
         files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(Authenticators.NewSecret(), DateTimeOffset.UtcNow, [], OtpFormat.Ship), sid, key.Value.Span);
         await using var portal = await StartAsync(policy, withCertificate: true, [], services =>
         {
@@ -448,7 +448,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         using var browser = portal.CreateBrowser();
         using var signIn = await LoadAsync(browser, "/signin?returnUrl=%2Fme");
         var authorize = await AuthorizeUrlAsync(signIn);
-        using var password = await PortalWithBroker.PostSignInAsync(browser, FakeDirectory.Josh.SamAccountName, FakeDirectory.Password);
+        using var password = await PortalWithBroker.PostSignInAsync(browser, FakeDirectory.Jordan.SamAccountName, FakeDirectory.Password);
 
         using var callback = await LoadAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}", site: "cross-site");
 
@@ -471,7 +471,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         var policy = Silent();
         var files = new FakeAuthenticatorFiles();
         var key = new FixedAuthenticatorKey(6);
-        var sid = FakeDirectory.Josh.Sid;
+        var sid = FakeDirectory.Jordan.Sid;
         if (secondFactor)
         {
             policy["Authenticator:Enabled"] = "true";
@@ -483,7 +483,7 @@ public sealed class EntraSignInPortalTests : IDisposable
             services.AddSingleton<IAuthenticatorStore>(files);
             services.AddSingleton<IAuthenticatorKey>(key);
         });
-        portal.Factory.Services.GetRequiredService<SessionRevocations>().SecureAccount(sid, "josh.lovelace");
+        portal.Factory.Services.GetRequiredService<SessionRevocations>().SecureAccount(sid, "jordan.langley");
         // A browser with nothing left from before.
         using var browser = portal.CreateBrowser();
         using var signIn = await LoadAsync(browser, "/signin?returnUrl=%2Fme");
@@ -494,7 +494,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         // Not even as far as the code.
         Assert.Equal("/signin?returnUrl=%2Fme&auto=off", callback.Headers.Location?.OriginalString);
         Assert.DoesNotContain(callback.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("ship.session=", StringComparison.Ordinal) || cookie.StartsWith("ship.signin2=", StringComparison.Ordinal));
-        Assert.True(portal.Factory.Services.GetRequiredService<SessionActivity>().NeedsClick(sid, "josh.lovelace"));
+        Assert.True(portal.Factory.Services.GetRequiredService<SessionActivity>().NeedsClick(sid, "jordan.langley"));
     }
 
     [Fact]
@@ -514,12 +514,12 @@ public sealed class EntraSignInPortalTests : IDisposable
         }
 
         using var idle = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(idle, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(idle, "jordan.langley", FakeDirectory.Password)).Dispose();
         time.Advance(SessionActivity.IdleTimeout + TimeSpan.FromMinutes(1));
         Assert.True(await GoesSilentAsync(idle));
 
         using var signedOut = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(signedOut, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(signedOut, "jordan.langley", FakeDirectory.Password)).Dispose();
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(await signedOut.GetStringAsync(new Uri("/me", UriKind.Relative), ct)),
@@ -529,12 +529,12 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.False(await GoesSilentAsync(signedOut));
 
         using var ended = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(ended, "josh.lovelace", FakeDirectory.Password)).Dispose();
-        portal.Factory.Services.GetRequiredService<SessionActivity>().EndAll(FakeDirectory.Josh.Sid, null, null);
+        (await PortalWithBroker.PostSignInAsync(ended, "jordan.langley", FakeDirectory.Password)).Dispose();
+        portal.Factory.Services.GetRequiredService<SessionActivity>().EndAll(FakeDirectory.Jordan.Sid, null, null);
         Assert.False(await GoesSilentAsync(ended));
         // The next sign-in by hand lifts it.
         time.Advance(TimeSpan.FromSeconds(1));
-        using var again = await PortalWithBroker.PostSignInAsync(ended, "josh.lovelace", FakeDirectory.Password);
+        using var again = await PortalWithBroker.PostSignInAsync(ended, "jordan.langley", FakeDirectory.Password);
         Assert.Equal("/", again.Headers.Location?.OriginalString);
         time.Advance(SessionActivity.IdleTimeout + TimeSpan.FromMinutes(1));
         Assert.True(await GoesSilentAsync(ended));
@@ -696,7 +696,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         using var callback = await CallbackAsync(browser, $"?code={code}&state={request["state"]}");
 
         Assert.Equal("/me", callback.Headers.Location?.OriginalString);
-        Assert.Contains("Josh Lovelace", await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct), StringComparison.Ordinal);
+        Assert.Contains("Jordan Langley", await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct), StringComparison.Ordinal);
         var redeemed = Assert.Single(_server.TokenRequests);
         Assert.True(redeemed.ProofChecked, redeemed.Problem);
         Assert.False(redeemed.Form.ContainsKey("client_secret"));
@@ -797,7 +797,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         var set = callback.Headers.GetValues("Set-Cookie").ToList();
         Assert.Contains(set, cookie => cookie.StartsWith("__Host-ship.entra=;", StringComparison.Ordinal) && cookie.Contains("path=/;", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(set, cookie => cookie.StartsWith("__Host-ship.session=", StringComparison.Ordinal));
-        Assert.Contains("Josh Lovelace", await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct), StringComparison.Ordinal);
+        Assert.Contains("Jordan Langley", await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct), StringComparison.Ordinal);
     }
     [Fact]
     public async Task A_client_secret_replaces_the_certificate_when_one_is_configured()
@@ -954,7 +954,7 @@ public sealed class EntraSignInPortalTests : IDisposable
                 services.AddSingleton<IEntraMetadata>(new EntraMetadata(_entra, time, NullLogger<EntraMetadata>.Instance));
                 services.AddSingleton<IOidcKeyStore>(new FakeOidcKeyStore());
             });
-        portal.Directory.Replace(FakeDirectory.Josh with { ObjectGuid = Guid.NewGuid() });
+        portal.Directory.Replace(FakeDirectory.Jordan with { ObjectGuid = Guid.NewGuid() });
         _server.Certificate = portal.Factory.Services.GetRequiredService<EntraClientCertificate>().Create();
         _server.ChangeClaims = claims => claims["auth_time"] = time.GetUtcNow().ToUnixTimeSeconds();
         using var browser = portal.CreateBrowser();
@@ -986,14 +986,14 @@ public sealed class EntraSignInPortalTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         using var anonymous = portal.CreateBrowser();
         using var admin = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(admin, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(admin, "jordan.langley", FakeDirectory.Password)).Dispose();
         using var user = portal.CreateBrowser();
         portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Clear();
-        (await PortalWithBroker.PostSignInAsync(user, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(user, "jordan.langley", FakeDirectory.Password)).Dispose();
 
         using var asAnonymous = await anonymous.GetAsync(new Uri(EntraSignInEndpoints.CertificatePath, UriKind.Relative), ct);
         using var asUser = await user.GetAsync(new Uri(EntraSignInEndpoints.CertificatePath, UriKind.Relative), ct);
-        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Add(FakeDirectory.Josh.Sid);
+        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Add(FakeDirectory.Jordan.Sid);
         using var asAdmin = await admin.GetAsync(new Uri(EntraSignInEndpoints.CertificatePath, UriKind.Relative), ct);
 
         Assert.Equal(HttpStatusCode.Redirect, asAnonymous.StatusCode);
@@ -1017,7 +1017,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         var panel = scope.ServiceProvider.GetServices<ISettingsPanel>().Single(panel => panel.Section == "EntraSignIn");
         var context = new SettingsPanelContext(await SignedInUserAsync(portal), new Uri("http://localhost/"));
         using var admin = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(admin, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(admin, "jordan.langley", FakeDirectory.Password)).Dispose();
 
         using var before = await admin.GetAsync(new Uri(EntraSignInEndpoints.CertificatePath, UriKind.Relative), ct);
         var offered = await panel.DescribeAsync(context, ct);
@@ -1057,7 +1057,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.Empty(shown.Actions!);
     }
 
-    /// <summary>Signs josh.lovelace in and returns the user the portal sees for that session.</summary>
+    /// <summary>Signs jordan.langley in and returns the user the portal sees for that session.</summary>
     private static async Task<ClaimsPrincipal> SignedInUserAsync(PortalWithBroker portal)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -1066,7 +1066,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(await page.Content.ReadAsStringAsync(ct)),
-            ["username"] = "josh.lovelace",
+            ["username"] = "jordan.langley",
             ["password"] = FakeDirectory.Password,
         });
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/auth/signin", UriKind.Relative)) { Content = form };

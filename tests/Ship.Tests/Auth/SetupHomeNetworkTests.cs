@@ -67,10 +67,10 @@ public class SetupHomeNetworkTests
     // Proxied while no proxy is trusted explicitly: Docker's proxy makes everyone look private, so the headers decide.
     [InlineData(null, "172.17.0.1", "203.0.113.5", null)]
     [InlineData(null, "172.17.0.1", "192.168.1.20", null)]
-    // Josh's NAS: hairpin NAT through the trusted reverse proxy from home, and an internet visitor through the same proxy.
-    [InlineData(NasProxy, "172.16.91.1", "192.168.0.1", "192.168.0.1")]
+    // Jordan's NAS: hairpin NAT through the trusted reverse proxy from home, and an internet visitor through the same proxy.
+    [InlineData(NasProxy, "172.16.91.1", "192.168.1.1", "192.168.1.1")]
     [InlineData(NasProxy, "172.16.91.1", "203.0.113.9", null)]
-    [InlineData(NasProxy, "172.16.91.1", "203.0.113.9, 192.168.0.1", null)]
+    [InlineData(NasProxy, "172.16.91.1", "203.0.113.9, 192.168.1.1", null)]
     // Forwarding headers from somewhere that isn't the trusted proxy, even a private one.
     [InlineData(NasProxy, "192.168.1.50", "192.168.1.20", null)]
     // A direct visitor while a proxy is trusted still counts.
@@ -90,7 +90,7 @@ public class SetupHomeNetworkTests
     [InlineData(null, "172.17.0.1", "X-Forwarded-Host", "ship.example.com")]
     [InlineData(null, "172.17.0.1", "Via", "1.1 proxy")]
     [InlineData(null, "172.17.0.1", "CF-Connecting-IP", "203.0.113.5")]
-    [InlineData(NasProxy, "172.16.91.1", "Forwarded", "for=192.168.0.1")]
+    [InlineData(NasProxy, "172.16.91.1", "Forwarded", "for=192.168.1.1")]
     [InlineData(NasProxy, "172.16.91.1", "X-Forwarded-Proto", "https")]
     // Something other than the trusted proxy that passes requests on, without saying for whom.
     [InlineData(NasProxy, "192.168.1.50", "X-Forwarded-Proto", "https")]
@@ -100,10 +100,10 @@ public class SetupHomeNetworkTests
         Assert.Null(await PrivateClientAsync(trustedProxy, peer, (header, value)));
 
     [Theory]
-    [InlineData("192.168.0.1", "192.168.0.1")]
+    [InlineData("192.168.1.1", "192.168.1.1")]
     [InlineData("203.0.113.9", null)]
     public async Task A_trusted_proxys_X_Real_IP_has_to_name_the_same_browser(string realIp, string? expected) =>
-        Assert.Equal(expected, await PrivateClientAsync(NasProxy, "172.16.91.1", ("X-Forwarded-For", "192.168.0.1"), ("X-Forwarded-Proto", "https"), ("X-Real-IP", realIp)));
+        Assert.Equal(expected, await PrivateClientAsync(NasProxy, "172.16.91.1", ("X-Forwarded-For", "192.168.1.1"), ("X-Forwarded-Proto", "https"), ("X-Real-IP", realIp)));
 
     [Fact]
     public async Task A_trusted_proxy_that_doesnt_say_who_it_is_for_doesnt_count() =>
@@ -115,9 +115,9 @@ public class SetupHomeNetworkTests
         var setup = new SetupCodeService(trust, new FakeTimeProvider(), NullLogger<SetupCodeService>.Instance, proxyTrust: proxies,
             options: new SetupOptions { RequireCode = requirement });
         var home = new DefaultHttpContext();
-        home.Connection.RemoteIpAddress = IPAddress.Parse("192.168.0.20");
-        home.Features.Set(new ImmediatePeer(IPAddress.Parse("192.168.0.20")));
-        home.Request.Host = new HostString("192.168.0.5:8091");
+        home.Connection.RemoteIpAddress = IPAddress.Parse("192.168.1.20");
+        home.Features.Set(new ImmediatePeer(IPAddress.Parse("192.168.1.20")));
+        home.Request.Host = new HostString("192.168.1.5:8091");
         return (setup, home);
     }
 
@@ -147,7 +147,7 @@ public class SetupHomeNetworkTests
     }
 
     [Theory]
-    [InlineData("192.168.0.5:8091", true)]
+    [InlineData("192.168.1.5:8091", true)]
     [InlineData("[fd00::5]:8091", true)]
     [InlineData("localhost:8091", true)]
     [InlineData("ship.example.com", true)]
@@ -166,8 +166,8 @@ public class SetupHomeNetworkTests
         var setup = new SetupCodeService(new BrokerTrustStore(data.Path), new FakeTimeProvider(), NullLogger<SetupCodeService>.Instance,
             proxyTrust: new ProxyTrust(new PortalHostingOptions()), options: options);
         var home = new DefaultHttpContext();
-        home.Connection.RemoteIpAddress = IPAddress.Parse("192.168.0.20");
-        home.Features.Set(new ImmediatePeer(IPAddress.Parse("192.168.0.20")));
+        home.Connection.RemoteIpAddress = IPAddress.Parse("192.168.1.20");
+        home.Features.Set(new ImmediatePeer(IPAddress.Parse("192.168.1.20")));
         home.Request.Host = host.Length == 0 ? default : new HostString(host);
 
         Assert.Equal(skipped, setup.UnlockFromHomeNetwork(home) is not null);
@@ -263,7 +263,7 @@ public class SetupHomeNetworkTests
         var internet = await SetupPageAsync("203.0.113.5");
         var proxied = await SetupPageAsync("172.17.0.1", forwardedFor: "192.168.1.20");
         var always = await SetupPageAsync("192.168.1.20", null, ("Ship:Setup:RequireCode", "Always"));
-        var nas = await SetupPageAsync("172.16.91.1", "192.168.0.1", ("Ship:Hosting:TrustedProxyNetworks:0", NasProxy));
+        var nas = await SetupPageAsync("172.16.91.1", "192.168.1.1", ("Ship:Hosting:TrustedProxyNetworks:0", NasProxy));
 
         Assert.Contains("You're on the same network as SHIP", home, StringComparison.Ordinal);
         Assert.Contains("Install the broker", home, StringComparison.Ordinal);

@@ -28,7 +28,7 @@ public class DockManageTests
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: Policy);
         using var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         var manage = DockEndpoints.BuildManifest("SHIP")["manage"]!.AsObject();
         var ids = new Dictionary<string, Guid>
         {
@@ -87,13 +87,13 @@ public class DockManageTests
         }
     }
 
-    // The surface's content, as josh.lovelace, without the page around it (which waits for a host's welcome).
+    // The surface's content, as jordan.langley, without the page around it (which waits for a host's welcome).
     private static async Task<string> RenderAsync(PortalWithBroker portal, Guid id)
     {
         await using var scope = portal.Factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var signIn = (await services.GetRequiredService<BrokerClient>()
-            .SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, Ct)).Value!;
+            .SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, TestBroker.PortalSession, Ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
         ((IHostEnvironmentNavigationManager)services.GetRequiredService<NavigationManager>()).Initialize("http://localhost/", "http://localhost/dock/surface/admin-group");

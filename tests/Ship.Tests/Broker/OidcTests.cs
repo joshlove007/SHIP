@@ -401,13 +401,13 @@ public class OidcTests
 
     private string? _secret;
 
-    private static readonly Guid JoshGuid = Guid.Parse("6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11");
+    private static readonly Guid JordanGuid = Guid.Parse("6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11");
 
-    // A broker with HomePort registered (with a secret) and Josh's objectGUID known, and Josh signed in.
+    // A broker with HomePort registered (with a secret) and Jordan's objectGUID known, and Jordan signed in.
     private async Task<(IBrokerRequestHandler Broker, SessionRequest Session)> SignerAsync(string? client = null)
     {
-        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid });
-        _directory.GroupMembers["Family"] = [FakeDirectory.Josh.Sid];
+        _directory.Replace(FakeDirectory.Jordan with { ObjectGuid = JordanGuid });
+        _directory.GroupMembers["Family"] = [FakeDirectory.Jordan.Sid];
         _directory.GroupSids["Family"] = "S-1-5-21-100-200-300-2001";
         var broker = NewBroker();
         var session = await broker.SignInAsync(_time);
@@ -433,9 +433,9 @@ public class OidcTests
         var hint = (await SignAsync(broker, session)).PayloadAs<OidcIdTokenResult>()!.IdToken;
         var tickets = _services!.GetRequiredService<Ship.Broker.Core.Sessions.SessionTicketService>();
         // Issued for an account lookup that didn't give the objectGUID, like an older t1 ticket.
-        var (ticket, _, _) = tickets.Issue(FakeDirectory.Josh with { ObjectGuid = null }, TestBroker.PortalSession, "password");
+        var (ticket, _, _) = tickets.Issue(FakeDirectory.Jordan with { ObjectGuid = null }, TestBroker.PortalSession, "password");
         var unrecorded = new SessionRequest(ticket, TestBroker.PortalSession);
-        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid, IsEnabled = false });
+        _directory.Replace(FakeDirectory.Jordan with { ObjectGuid = JordanGuid, IsEnabled = false });
 
         Assert.Equal(OidcErrorCodes.LoginRequired, (await SignAsync(broker, unrecorded, hint: hint)).ErrorCode);
     }
@@ -458,7 +458,7 @@ public class OidcTests
         Assert.Equal(OidcErrorCodes.TemporarilyUnavailable, (await SignAsync(broker, session)).ErrorCode);
 
         // A group that does resolve and has the person settles it, whatever the other one says.
-        _directory.GroupMembers["Family"].Add(FakeDirectory.Josh.Sid);
+        _directory.GroupMembers["Family"].Add(FakeDirectory.Jordan.Sid);
         Assert.True((await SignAsync(broker, session)).Success);
 
         // Every group resolves and none has the person: a definite no.
@@ -473,10 +473,10 @@ public class OidcTests
     {
         var (broker, session) = await SignerAsync();
         var hint = (await SignAsync(broker, session)).PayloadAs<OidcIdTokenResult>()!.IdToken;
-        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid, IsEnabled = false, StatusUnreadable = true });
+        _directory.Replace(FakeDirectory.Jordan with { ObjectGuid = JordanGuid, IsEnabled = false, StatusUnreadable = true });
 
         Assert.Equal(OidcErrorCodes.TemporarilyUnavailable, (await SignAsync(broker, session, hint: hint)).ErrorCode);
-        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid, IsEnabled = false });
+        _directory.Replace(FakeDirectory.Jordan with { ObjectGuid = JordanGuid, IsEnabled = false });
         Assert.Equal(OidcErrorCodes.AccessDenied, (await SignAsync(broker, session, hint: hint)).ErrorCode);
     }
 
@@ -515,13 +515,13 @@ public class OidcTests
         Assert.True((await SignAsync(broker, session, hint: hint)).Success, "an expired hint is fine");
 
         // Someone else signed in to SHIP in this browser: login_required, and their account isn't judged for the app.
-        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = Guid.NewGuid(), IsEnabled = true });
+        _directory.Replace(FakeDirectory.Jordan with { ObjectGuid = Guid.NewGuid(), IsEnabled = true });
         var other = await broker.SignInAsync(_time);
         _directory.GroupMembers["Family"].Clear();
         Assert.Equal(OidcErrorCodes.LoginRequired, (await SignAsync(broker, other, hint: hint)).ErrorCode);
         Assert.Equal(OidcErrorCodes.AccessDenied, (await SignAsync(broker, other)).ErrorCode);
 
-        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid, IsEnabled = false });
+        _directory.Replace(FakeDirectory.Jordan with { ObjectGuid = JordanGuid, IsEnabled = false });
         Assert.Equal(OidcErrorCodes.AccessDenied, (await SignAsync(broker, session, hint: hint)).ErrorCode);
     }
 
@@ -537,7 +537,7 @@ public class OidcTests
 
         var hint = (await SignAsync(broker, session)).PayloadAs<OidcIdTokenResult>()!.IdToken;
         var check = await broker.SendAsync(_time, OidcOperations.CheckAuthorize, new OidcAuthorizeCheckRequest("homeport", Callback, ["openid", "email"], hint));
-        Assert.Equal(("HomePort", JoshGuid.ToString("D")), (check.PayloadAs<OidcAuthorizeCheckResult>()!.Name, check.PayloadAs<OidcAuthorizeCheckResult>()!.HintSubject));
+        Assert.Equal(("HomePort", JordanGuid.ToString("D")), (check.PayloadAs<OidcAuthorizeCheckResult>()!.Name, check.PayloadAs<OidcAuthorizeCheckResult>()!.HintSubject));
         Assert.Equal(OidcErrorCodes.UnknownClient, (await broker.SendAsync(_time, OidcOperations.CheckAuthorize, new OidcAuthorizeCheckRequest("nobody", Callback, ["openid"]))).ErrorCode);
         Assert.Equal(OidcErrorCodes.InvalidRedirectUri, (await broker.SendAsync(_time, OidcOperations.CheckAuthorize, new OidcAuthorizeCheckRequest("homeport", "https://evil.example/cb", ["openid"]))).ErrorCode);
     }
@@ -656,7 +656,7 @@ public class OidcTests
         Assert.Equal($$"""{"alg":"RS256","typ":"JWT","kid":"{{key.Kid}}"}""", Encoding.UTF8.GetString(Base64Url.DecodeFromChars(parts[0])));
         var claims = JsonNode.Parse(Base64Url.DecodeFromChars(parts[1]))!.AsObject();
         Assert.Equal(Issuer, claims["iss"]!.GetValue<string>());
-        Assert.Equal(JoshGuid.ToString("D"), claims["sub"]!.GetValue<string>());
+        Assert.Equal(JordanGuid.ToString("D"), claims["sub"]!.GetValue<string>());
         Assert.Equal("homeport", claims["aud"]!.GetValue<string>());
         Assert.Equal("nonce-123", claims["nonce"]!.GetValue<string>());
         Assert.Equal("pwd", claims["acr"]!.GetValue<string>());
@@ -708,11 +708,11 @@ public class OidcTests
         Assert.Equal(OidcErrorCodes.LoginRequired, (await SignAsync(broker, session, maxAge: 60)).ErrorCode);
     }
 
-    // A session for Josh that proved a second factor at mfaAt (an authenticator code), as the broker issues one.
+    // A session for Jordan that proved a second factor at mfaAt (an authenticator code), as the broker issues one.
     private SessionRequest MfaSession(DateTimeOffset signedInAt, DateTimeOffset mfaAt)
     {
         var tickets = _services!.GetRequiredService<Ship.Broker.Core.Sessions.SessionTicketService>();
-        var account = FakeDirectory.Josh with { ObjectGuid = JoshGuid };
+        var account = FakeDirectory.Jordan with { ObjectGuid = JordanGuid };
         var (ticket, _, _) = tickets.Issue(account, TestBroker.PortalSession, "password", signedInAt, new Ship.Broker.Core.Sessions.SecondFactorProof(true, mfaAt));
         return new SessionRequest(ticket, TestBroker.PortalSession);
     }
@@ -742,7 +742,7 @@ public class OidcTests
     {
         var (broker, _) = await SignerAsync();
         var tickets = _services!.GetRequiredService<Ship.Broker.Core.Sessions.SessionTicketService>();
-        var account = FakeDirectory.Josh with { ObjectGuid = JoshGuid };
+        var account = FakeDirectory.Jordan with { ObjectGuid = JordanGuid };
         var now = _time.GetUtcNow();
         SessionRequest Session(DateTimeOffset? signedInAt, Ship.Broker.Core.Sessions.SecondFactorProof? second = null) =>
             new(tickets.Issue(account, TestBroker.PortalSession, "entra", signedInAt, second).Ticket, TestBroker.PortalSession);
@@ -766,7 +766,7 @@ public class OidcTests
         var (broker, _) = await SignerAsync();
         _time.Advance(TimeSpan.FromMinutes(5));
         var tickets = _services!.GetRequiredService<Ship.Broker.Core.Sessions.SessionTicketService>();
-        var account = FakeDirectory.Josh with { ObjectGuid = JoshGuid };
+        var account = FakeDirectory.Jordan with { ObjectGuid = JordanGuid };
         var now = _time.GetUtcNow();
         SessionRequest Session(DateTimeOffset firstProof) => new(
             tickets.Issue(account, TestBroker.PortalSession, "entra", firstProof, new Ship.Broker.Core.Sessions.SecondFactorProof(true, now), finishedAt: now).Ticket,
@@ -791,11 +791,11 @@ public class OidcTests
     {
         var (broker, session) = await SignerAsync();
 
-        _directory.EntraStates[FakeDirectory.Josh.Sid] = FakeDirectory.OrdinaryState with { AccountExpires = _time.GetUtcNow() };
+        _directory.EntraStates[FakeDirectory.Jordan.Sid] = FakeDirectory.OrdinaryState with { AccountExpires = _time.GetUtcNow() };
         Assert.Equal(OidcErrorCodes.AccessDenied, (await SignAsync(broker, session)).ErrorCode);
-        _directory.EntraStates[FakeDirectory.Josh.Sid] = FakeDirectory.OrdinaryState with { MustChangePassword = true };
+        _directory.EntraStates[FakeDirectory.Jordan.Sid] = FakeDirectory.OrdinaryState with { MustChangePassword = true };
         Assert.Equal(OidcErrorCodes.LoginRequired, (await SignAsync(broker, session)).ErrorCode);
-        _directory.EntraStates[FakeDirectory.Josh.Sid] = null;
+        _directory.EntraStates[FakeDirectory.Jordan.Sid] = null;
         Assert.Equal(OidcErrorCodes.TemporarilyUnavailable, (await SignAsync(broker, session)).ErrorCode);
     }
 

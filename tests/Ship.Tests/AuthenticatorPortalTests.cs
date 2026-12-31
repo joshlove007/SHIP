@@ -27,7 +27,7 @@ public partial class AuthenticatorPortalTests
     private byte[] Enroll()
     {
         var secret = Authenticators.NewSecret();
-        var sid = FakeDirectory.Josh.Sid;
+        var sid = FakeDirectory.Jordan.Sid;
         _files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(secret, DateTimeOffset.UtcNow, [], OtpFormat.Ship), sid, _key.Value.Span);
         return secret;
     }
@@ -54,7 +54,7 @@ public partial class AuthenticatorPortalTests
         using var browser = portal.CreateBrowser();
         var ct = TestContext.Current.CancellationToken;
 
-        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, "/me");
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password, "/me");
         Assert.Equal("/signin/code", signIn.Headers.Location?.OriginalString);
         using var notYet = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
         Assert.Equal(HttpStatusCode.Redirect, notYet.StatusCode);
@@ -78,16 +78,16 @@ public partial class AuthenticatorPortalTests
         using var browser = portal.CreateBrowser();
         var ct = TestContext.Current.CancellationToken;
 
-        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, "/me");
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password, "/me");
         // Meanwhile the owner used a "Wasn't me" link (a password reset or an admin would do the same).
-        portal.Factory.Services.GetRequiredService<SessionRevocations>().SecureAccount(FakeDirectory.Josh.Sid, "josh.lovelace");
+        portal.Factory.Services.GetRequiredService<SessionRevocations>().SecureAccount(FakeDirectory.Jordan.Sid, "jordan.langley");
         using var code = await PostCodeAsync(browser, "/signin/code", CurrentCode(secret));
         using var profile = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
 
         Assert.Equal("/signin/code", signIn.Headers.Location?.OriginalString);
         Assert.Equal("/signin?error=invalid_session&returnUrl=%2Fme", code.Headers.Location?.OriginalString);
         Assert.Equal(HttpStatusCode.Redirect, profile.StatusCode);
-        Assert.Empty(portal.Factory.Services.GetRequiredService<SessionActivity>().ListFor(FakeDirectory.Josh.Sid));
+        Assert.Empty(portal.Factory.Services.GetRequiredService<SessionActivity>().ListFor(FakeDirectory.Jordan.Sid));
     }
 
     [Fact]
@@ -96,16 +96,16 @@ public partial class AuthenticatorPortalTests
         await using var portal = await StartAsync(signIn: "RequiredForEveryone");
         using var browser = portal.CreateBrowser();
 
-        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, "/me");
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password, "/me");
         var setup = await browser.GetStringAsync(new Uri("/signin/setup", UriKind.Relative), TestContext.Current.CancellationToken);
         var secret = Base32.Decode(GroupedKey().Match(setup).Groups[1].Value)!;
         // The owner reset the password meanwhile: even the right code never reaches the broker, and nothing is saved.
-        portal.Factory.Services.GetRequiredService<SessionRevocations>().PasswordRecovered(FakeDirectory.Josh.Sid, "josh.lovelace");
+        portal.Factory.Services.GetRequiredService<SessionRevocations>().PasswordRecovered(FakeDirectory.Jordan.Sid, "jordan.langley");
         using var code = await PostCodeAsync(browser, "/signin/setup", CurrentCode(secret));
 
         Assert.Equal("/signin/setup", signIn.Headers.Location?.OriginalString);
         Assert.Equal("/signin?error=invalid_session&returnUrl=%2Fme", code.Headers.Location?.OriginalString);
-        Assert.False(_files.Files.ContainsKey(FakeDirectory.Josh.Sid));
+        Assert.False(_files.Files.ContainsKey(FakeDirectory.Jordan.Sid));
     }
 
     [Fact]
@@ -115,16 +115,16 @@ public partial class AuthenticatorPortalTests
         Enroll();
         using (var first = portal.CreateBrowser())
         {
-            using var asked = await PostSignInAsync(first, "josh.lovelace");
+            using var asked = await PostSignInAsync(first, "jordan.langley");
             Assert.Equal("/signin/code", asked.Headers.Location?.OriginalString);
         }
 
-        // The broker's data folder is rebuilt, so it has no authenticator for Josh any more.
+        // The broker's data folder is rebuilt, so it has no authenticator for Jordan any more.
         _files.Files.Clear();
         using var browser = portal.CreateBrowser();
-        using var byName = await PostSignInAsync(browser, "josh.lovelace@example.test");
-        using var byDomain = await PostSignInAsync(browser, @"EXAMPLE\josh.lovelace");
-        using var byAlias = await PostSignInAsync(browser, @"EXAMPLE\josh.lovelace@example.test");
+        using var byName = await PostSignInAsync(browser, "jordan.langley@example.test");
+        using var byDomain = await PostSignInAsync(browser, @"EXAMPLE\jordan.langley");
+        using var byAlias = await PostSignInAsync(browser, @"EXAMPLE\jordan.langley@example.test");
         using var me = await browser.GetAsync(new Uri("/me", UriKind.Relative), TestContext.Current.CancellationToken);
 
         Assert.StartsWith($"/signin?error={AuthenticatorErrorCodes.Unavailable}", byName.Headers.Location?.OriginalString, StringComparison.Ordinal);
@@ -143,15 +143,15 @@ public partial class AuthenticatorPortalTests
             services.AddSingleton<IAuthenticatorKey>(_key);
         });
         using var browser = portal.CreateBrowser();
-        using var signIn = await PostSignInAsync(browser, "josh.lovelace");
+        using var signIn = await PostSignInAsync(browser, "jordan.langley");
         Assert.Equal("/signin/setup", signIn.Headers.Location?.OriginalString);
 
-        // Authenticator apps are turned off while Josh is on the set-up page: the broker lets him in without a code.
+        // Authenticator apps are turned off while Jordan is on the set-up page: the broker lets him in without a code.
         file.Edit("""{ "Authenticator": { "Enabled": false } }""");
         using var finished = await PostCodeAsync(browser, "/signin/setup", "123456");
 
         Assert.Equal("/me", finished.Headers.Location?.OriginalString);
-        Assert.False(portal.Factory.Services.GetRequiredService<EnrolledAuthenticators>().Contains(FakeDirectory.Josh.Sid));
+        Assert.False(portal.Factory.Services.GetRequiredService<EnrolledAuthenticators>().Contains(FakeDirectory.Jordan.Sid));
     }
 
     private static Task<HttpResponseMessage> PostSignInAsync(HttpClient browser, string username) =>
@@ -185,7 +185,7 @@ public partial class AuthenticatorPortalTests
         var target = $"{surface}#{card}";
         var step = setup ? "/signin/setup" : "/signin/code";
         using var browser = portal.CreateBrowser();
-        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, target);
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password, target);
         Assert.Equal($"{step}?returnUrl={Uri.EscapeDataString(target)}", signIn.Headers.Location?.OriginalString);
         var form = await browser.GetStringAsync(new Uri(signIn.Headers.Location!.OriginalString, UriKind.Relative), TestContext.Current.CancellationToken);
         var hidden = Regex.Match(StepForm(form), "name=\"returnUrl\" value=\"([^\"]*)\"");
@@ -218,7 +218,7 @@ public partial class AuthenticatorPortalTests
 
         // The ordinary target is still not put in either form (and the cookie remains authoritative while present).
         using var ordinary = portal.CreateBrowser();
-        using var ordinarySignIn = await PortalWithBroker.PostSignInAsync(ordinary, "josh.lovelace", FakeDirectory.Password, "/me");
+        using var ordinarySignIn = await PortalWithBroker.PostSignInAsync(ordinary, "jordan.langley", FakeDirectory.Password, "/me");
         var ordinaryForm = await ordinary.GetStringAsync(new Uri(ordinarySignIn.Headers.Location!.OriginalString, UriKind.Relative), TestContext.Current.CancellationToken);
         Assert.DoesNotMatch("name=\"returnUrl\"", StepForm(ordinaryForm));
         using var cookie = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -246,7 +246,7 @@ public partial class AuthenticatorPortalTests
         var step = setup ? "/signin/setup" : "/signin/code";
         var query = $"?returnUrl={Uri.EscapeDataString(target)}";
         using var browser = portal.CreateBrowser();
-        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, target);
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password, target);
         Assert.Equal(step + query, signIn.Headers.Location?.OriginalString);
         var form = await browser.GetStringAsync(new Uri(signIn.Headers.Location!.OriginalString, UriKind.Relative), TestContext.Current.CancellationToken);
         var hidden = Regex.Match(StepForm(form), "name=\"returnUrl\" value=\"([^\"]*)\"");
@@ -296,7 +296,7 @@ public partial class AuthenticatorPortalTests
         using var browser = portal.CreateBrowser();
         var ct = TestContext.Current.CancellationToken;
 
-        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, "/me");
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password, "/me");
         Assert.Equal("/signin/setup", signIn.Headers.Location?.OriginalString);
         using var setupPage = await browser.GetAsync(new Uri("/signin/setup", UriKind.Relative), ct);
         var setup = await setupPage.Content.ReadAsStringAsync(ct);
@@ -323,7 +323,7 @@ public partial class AuthenticatorPortalTests
         Assert.Contains("name=\"returnUrl\" value=\"/me\"", codes, StringComparison.Ordinal);
         // The theme button posts and reloads the page, so it isn't offered there.
         Assert.DoesNotContain("action=\"/theme\"", codes, StringComparison.Ordinal);
-        Assert.True(_files.Files.ContainsKey(FakeDirectory.Josh.Sid));
+        Assert.True(_files.Files.ContainsKey(FakeDirectory.Jordan.Sid));
 
         // "I've saved them" lets go of them.
         using var withToken = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -360,12 +360,12 @@ public partial class AuthenticatorPortalTests
         var ct = TestContext.Current.CancellationToken;
         const string session = "portal-session-0123456789";
 
-        var started = await recovery.StartAsync("203.0.113.9", "josh.lovelace", session, await BotCheckSolver.SolveAsync(portal, Ship.Portal.BotCheck.BotCheckPurpose.Recovery, "203.0.113.9"), ct);
-        var verified = await recovery.AuthenticatorAsync("203.0.113.9", "josh.lovelace", CurrentCode(secret), session, ct);
+        var started = await recovery.StartAsync("203.0.113.9", "jordan.langley", session, await BotCheckSolver.SolveAsync(portal, Ship.Portal.BotCheck.BotCheckPurpose.Recovery, "203.0.113.9"), ct);
+        var verified = await recovery.AuthenticatorAsync("203.0.113.9", "jordan.langley", CurrentCode(secret), session, ct);
         var reset = await recovery.ResetAsync("203.0.113.9", verified.Value!.ResetToken!, session, "Brand-New-Secret-42", ct);
 
         Assert.True(started.Value is { CodeOffered: false, AuthenticatorOffered: true });
-        Assert.Equal("josh.lovelace", reset.Value?.SamAccountName);
+        Assert.Equal("jordan.langley", reset.Value?.SamAccountName);
     }
 
     [GeneratedRegex(@"<code[^>]*>([A-Z2-7 ]{20,})</code>")]

@@ -18,7 +18,7 @@ public class SetupTests
     private readonly InMemoryPolicyFile _file = new();
     private IBrokerRequestHandler? _broker;
 
-    public SetupTests() => _directory.GroupMembers[DomainAdmins] = [FakeDirectory.Josh.Sid];
+    public SetupTests() => _directory.GroupMembers[DomainAdmins] = [FakeDirectory.Jordan.Sid];
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, logs: _logs, policyFile: _file);
 
@@ -54,7 +54,7 @@ public class SetupTests
         Assert.Equal(DomainAdmins, claimed.PayloadAs<SetupClaimAdminResult>()!.Group);
         Assert.Equal(DomainAdmins, JsonNode.Parse(_file.Read()!)!["Admin"]!["Group"]!.GetValue<string>());
         var audit = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 3400);
-        Assert.Contains("josh.lovelace", audit.Message, StringComparison.Ordinal);
+        Assert.Contains("jordan.langley", audit.Message, StringComparison.Ordinal);
         Assert.Contains(DomainAdmins, audit.Message, StringComparison.Ordinal);
         Assert.Contains("192.168.1.20", audit.Message, StringComparison.Ordinal);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8001 && record.Message.Contains("Group = \"Domain Admins\"", StringComparison.Ordinal));
@@ -149,7 +149,7 @@ public class SetupTests
     [InlineData("Users")]
     public async Task A_group_that_takes_in_everyone_is_refused_even_for_a_member(string group)
     {
-        _directory.GroupMembers[group] = [FakeDirectory.Josh.Sid];
+        _directory.GroupMembers[group] = [FakeDirectory.Jordan.Sid];
         var session = await Broker.SignInAsync(_time);
 
         var refused = await ClaimAsync(session, group);
@@ -296,12 +296,12 @@ public class SetupTests
         var found = await SendAsync(SetupOperations.SearchGroups, new SetupGroupSearchRequest(session, "Admins"));
         Assert.True(found.Success, found.ErrorMessage);
         Assert.Contains(found.PayloadAs<SettingsDirectorySearchResult>()!.Entries, entry => entry.Value == FakeDirectory.AdminGroup);
-        Assert.Contains("settings Group Admins by josh.lovelace", _directory.AdminCalls);
+        Assert.Contains("settings Group Admins by jordan.langley", _directory.AdminCalls);
 
         _directory.DomainAdministrators.Clear();
         Assert.Equal(SetupErrorCodes.NotDomainAdministrator, (await SendAsync(SetupOperations.SearchGroups, new SetupGroupSearchRequest(session, "Admins"))).ErrorCode);
 
-        _directory.DomainAdministrators.Add(FakeDirectory.Josh.Sid);
+        _directory.DomainAdministrators.Add(FakeDirectory.Jordan.Sid);
         Assert.True((await ClaimAsync(session)).Success);
         Assert.Equal(SetupErrorCodes.AdminGroupSet, (await SendAsync(SetupOperations.SearchGroups, new SetupGroupSearchRequest(session, "Admins"))).ErrorCode);
         Assert.Equal(2, _logs.GetSnapshot().Count(record => record.Id.Id == 3403));

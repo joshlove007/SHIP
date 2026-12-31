@@ -44,14 +44,14 @@ public class AppTilesTests
     }
 
     private Task<BrokerResponse> ChangePasswordAsync() =>
-        Broker.SendAsync(_time, BrokerOperations.ChangePassword, new PasswordChangeRequest("josh.lovelace", FakeDirectory.Password, "Brand-New-Pass-1"));
+        Broker.SendAsync(_time, BrokerOperations.ChangePassword, new PasswordChangeRequest("jordan.langley", FakeDirectory.Password, "Brand-New-Pass-1"));
 
     [Fact]
     public async Task Tiles_without_groups_are_for_everyone_and_the_others_only_for_members()
     {
         Assert.Equal(["Jellyfin"], await NamesAsync());
 
-        _directory.GroupMembers[Family] = [FakeDirectory.Josh.Sid];
+        _directory.GroupMembers[Family] = [FakeDirectory.Jordan.Sid];
         Assert.Equal(["Jellyfin", "Vaultwarden"], await NamesAsync());
 
         var tile = (await MineAsync()).PayloadAs<AppTileList>()!.Tiles[0];
@@ -65,7 +65,7 @@ public class AppTilesTests
         _policy["AppTiles:Tiles:1:Groups:0"] = "Famly";
         Assert.Equal(["Jellyfin"], await NamesAsync());
 
-        _directory.GroupMembers[Parents] = [FakeDirectory.Josh.Sid];
+        _directory.GroupMembers[Parents] = [FakeDirectory.Jordan.Sid];
         var session = await Broker.SignInAsync(_time);
         _directory.BeforeMembershipCheck = () => throw new InvalidOperationException("the DC went away");
         var response = await Broker.SendAsync(_time, AppTileOperations.Mine, session);

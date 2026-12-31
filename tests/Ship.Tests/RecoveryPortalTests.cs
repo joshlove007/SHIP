@@ -39,15 +39,15 @@ public class RecoveryPortalTests
         var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
         var ct = TestContext.Current.CancellationToken;
 
-        var started = await recovery.StartAsync("203.0.113.5", "josh.lovelace", PortalSession, await Proof(portal, "203.0.113.5"), ct);
+        var started = await recovery.StartAsync("203.0.113.5", "jordan.langley", PortalSession, await Proof(portal, "203.0.113.5"), ct);
         var code = FakeMailer.CodeIn(await mailer.NextAsync());
-        var verified = await recovery.VerifyAsync("203.0.113.5", "josh.lovelace", code, PortalSession, ct);
+        var verified = await recovery.VerifyAsync("203.0.113.5", "jordan.langley", code, PortalSession, ct);
         var reset = await recovery.ResetAsync("203.0.113.5", verified.Value!.ResetToken!, PortalSession, "Brand-New-Secret-42", ct);
 
         Assert.Equal(8, started.Value?.CodeLength);
-        Assert.Equal("josh.lovelace", reset.Value?.SamAccountName);
+        Assert.Equal("jordan.langley", reset.Value?.SamAccountName);
         using var browser = portal.CreateBrowser();
-        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", "Brand-New-Secret-42");
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", "Brand-New-Secret-42");
         Assert.Equal("/", signIn.Headers.Location?.OriginalString);
     }
 
@@ -59,12 +59,12 @@ public class RecoveryPortalTests
         var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
         var ct = TestContext.Current.CancellationToken;
         using var browser = portal.CreateBrowser();
-        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password);
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password);
         using var before = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
 
-        await recovery.StartAsync("203.0.113.5", "josh.lovelace", PortalSession, await Proof(portal, "203.0.113.5"), ct);
+        await recovery.StartAsync("203.0.113.5", "jordan.langley", PortalSession, await Proof(portal, "203.0.113.5"), ct);
         var code = FakeMailer.CodeIn(await mailer.NextAsync());
-        var verified = await recovery.VerifyAsync("203.0.113.5", "josh.lovelace", code, PortalSession, ct);
+        var verified = await recovery.VerifyAsync("203.0.113.5", "jordan.langley", code, PortalSession, ct);
         portal.Directory.LoseResetResponses = true;
         var reset = await recovery.ResetAsync("203.0.113.5", verified.Value!.ResetToken!, PortalSession, "Brand-New-Secret-42", ct, verified.Value.SamAccountName);
         using var after = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
@@ -114,7 +114,7 @@ public class RecoveryPortalTests
         await using var portal = await PortalWithBroker.StartAsync(policy: Enabled);
         var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
 
-        var started = await recovery.StartAsync("203.0.113.5", "josh.lovelace", PortalSession, await Proof(portal, "203.0.113.5"), TestContext.Current.CancellationToken);
+        var started = await recovery.StartAsync("203.0.113.5", "jordan.langley", PortalSession, await Proof(portal, "203.0.113.5"), TestContext.Current.CancellationToken);
 
         Assert.Equal(RecoveryErrorCodes.Unavailable, started.ErrorCode);
     }
@@ -145,19 +145,19 @@ public class RecoveryPortalTests
         var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
         var ct = TestContext.Current.CancellationToken;
 
-        var known = await recovery.UsernameAsync("203.0.113.5", FakeDirectory.JoshRecoveryEmail, await Proof(portal, "203.0.113.5"), ct);
+        var known = await recovery.UsernameAsync("203.0.113.5", FakeDirectory.JordanRecoveryEmail, await Proof(portal, "203.0.113.5"), ct);
         var unknown = await recovery.UsernameAsync("203.0.113.5", "nobody@personal.example", await Proof(portal, "203.0.113.5"), ct);
-        var unproven = await recovery.UsernameAsync("203.0.113.5", FakeDirectory.JoshRecoveryEmail, null, ct);
+        var unproven = await recovery.UsernameAsync("203.0.113.5", FakeDirectory.JordanRecoveryEmail, null, ct);
         for (var i = 3; i < RecoveryClient.PermitLimit; i++)
         {
             Assert.NotNull((await recovery.StartAsync("203.0.113.5", $"nobody{i}", PortalSession, await Proof(portal, "203.0.113.5"), ct)).Value);
         }
 
-        var limited = await recovery.UsernameAsync("203.0.113.5", FakeDirectory.JoshRecoveryEmail, await Proof(portal, "203.0.113.5"), ct);
+        var limited = await recovery.UsernameAsync("203.0.113.5", FakeDirectory.JordanRecoveryEmail, await Proof(portal, "203.0.113.5"), ct);
 
         Assert.Equal(known.Value!.Message, unknown.Value!.Message);
         Assert.Equal(BrokerErrorCodes.Denied, unproven.ErrorCode);
-        Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await mailer.NextAsync()).To);
+        Assert.Equal(FakeDirectory.JordanRecoveryEmail, (await mailer.NextAsync()).To);
         Assert.Equal(BrokerErrorCodes.Throttled, limited.ErrorCode);
         Assert.Equal(1, await mailer.CountAfterSettlingAsync(1));
     }

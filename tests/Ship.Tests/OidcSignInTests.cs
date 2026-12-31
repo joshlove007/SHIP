@@ -29,7 +29,7 @@ public class OidcSignInTests
     private const string Secret = "the-homeport-client-secret-for-tests-only-0123";
 
     private static readonly CancellationToken Ct = TestContext.Current.CancellationToken;
-    private static readonly Guid JoshGuid = Guid.Parse("6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11");
+    private static readonly Guid JordanGuid = Guid.Parse("6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11");
 
     private readonly string _verifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
 
@@ -66,14 +66,14 @@ public class OidcSignInTests
             {
                 TestServices = time is null ? null : services => services.AddSingleton(time),
             });
-        portal.Directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid });
+        portal.Directory.Replace(FakeDirectory.Jordan with { ObjectGuid = JordanGuid });
         return portal;
     }
 
     private static async Task<HttpClient> SignedInAsync(PortalWithBroker portal)
     {
         var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         return browser;
     }
 
@@ -144,7 +144,7 @@ public class OidcSignInTests
         Assert.Equal(300, body["expires_in"]!.GetValue<long>());
         Assert.Equal(43, body["access_token"]!.GetValue<string>().Length);
         var claims = JsonNode.Parse(Base64Url.DecodeFromChars(body["id_token"]!.GetValue<string>().Split('.')[1]))!;
-        Assert.Equal((Issuer, JoshGuid.ToString("D"), "homeport", "nonce-1"),
+        Assert.Equal((Issuer, JordanGuid.ToString("D"), "homeport", "nonce-1"),
             (claims["iss"]!.GetValue<string>(), claims["sub"]!.GetValue<string>(), claims["aud"]!.GetValue<string>(), claims["nonce"]!.GetValue<string>()));
         Assert.Equal(HttpStatusCode.BadRequest, again.StatusCode);
         Assert.Equal("invalid_grant", JsonNode.Parse(await again.Content.ReadAsStringAsync(Ct))!["error"]!.GetValue<string>());
@@ -183,7 +183,7 @@ public class OidcSignInTests
 
         // The sign-in form posts, SHIP redirects to /oidc/authorize, and that answers with a page, not a redirect to the app:
         // browsers hold a redirect chain that starts with a form post to the form page's form-action ('self').
-        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, authorize);
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password, authorize);
         Assert.Equal(authorize, signIn.Headers.Location?.OriginalString);
         using var response = await browser.GetAsync(signIn.Headers.Location, Ct);
         var csp = Assert.Single(response.Headers.GetValues("Content-Security-Policy"));
@@ -248,7 +248,7 @@ public class OidcSignInTests
 
     private static async Task<string> SignInToAsync(HttpClient browser, string returnUrl)
     {
-        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, returnUrl);
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password, returnUrl);
         Assert.Equal(returnUrl, signIn.Headers.Location?.OriginalString);
         return returnUrl;
     }
@@ -451,12 +451,12 @@ public class OidcSignInTests
             extraPolicy: new Dictionary<string, string?> { ["Authenticator:Enabled"] = "true", ["Authenticator:SignIn"] = "Optional" });
         using var browser = await SignedInAsync(portal);
         var secret = Authenticators.NewSecret();
-        var sid = FakeDirectory.Josh.Sid;
+        var sid = FakeDirectory.Jordan.Sid;
         files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(secret, time.GetUtcNow(), [], OtpFormat.Ship), sid, key.Value.Span);
 
         using var first = await GetAsync(browser, Authorize("&max_age=0&acr_values=mfa"));
         var returnUrl = SignInAgainTo(first);
-        using var password = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, returnUrl);
+        using var password = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password, returnUrl);
         var page = await browser.GetStringAsync(password.Headers.Location, Ct);
         time.Advance(TimeSpan.FromMinutes(2));
         using var content = new FormUrlEncodedContent(new Dictionary<string, string>

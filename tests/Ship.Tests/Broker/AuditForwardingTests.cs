@@ -343,7 +343,7 @@ public partial class AuditForwardingTests
         Assert.True(sent.Succeeded, sent.Message);
         var message = Assert.Single(_syslog.Sent).Message;
         Assert.Contains($" {AuditForwarder.TestEventId} [ship@32473 eventId=\"{AuditForwarder.TestEventId}\"", message, StringComparison.Ordinal);
-        Assert.Contains("outcome=\"test\" operation=\"settings.action\" actor=\"josh.lovelace\"", message, StringComparison.Ordinal);
+        Assert.Contains("outcome=\"test\" operation=\"settings.action\" actor=\"jordan.langley\"", message, StringComparison.Ordinal);
         Assert.All(_syslog.Targets, target => Assert.Equal("siem.example.test", target.Host));
         Assert.False(failed.Succeeded);
         Assert.Contains("certificate wasn't accepted", failed.Message, StringComparison.Ordinal);

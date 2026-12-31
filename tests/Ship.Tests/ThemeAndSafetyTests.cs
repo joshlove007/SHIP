@@ -181,12 +181,12 @@ public class ThemeAndSafetyTests
     public void Settings_refuse_an_accent_too_light_to_see_but_a_saved_one_still_loads()
     {
         using var folder = new TempDirectory();
-        File.WriteAllText(Path.Combine(folder.Path, "branding.json"), """{"siteName":"Lovelace Family","tagline":"","accentColor":"#fafafa"}""");
+        File.WriteAllText(Path.Combine(folder.Path, "branding.json"), """{"siteName":"Langley Family","tagline":"","accentColor":"#fafafa"}""");
 
         Assert.NotNull(BrandingStore.Check("SHIP", null, "#fafafa"));
         Assert.NotNull(BrandingStore.Check("SHIP", null, "#a3a3a3"));
         Assert.Null(BrandingStore.Check("SHIP", null, "#7c7c7c"));
-        Assert.Equal("Lovelace Family", new BrandingStore(folder.Path).Current.SiteName);
+        Assert.Equal("Langley Family", new BrandingStore(folder.Path).Current.SiteName);
     }
 
     [Theory]
@@ -295,8 +295,8 @@ public class ThemeAndSafetyTests
 
         Assert.Null(BrandingStore.HomePortalProblem(null, null));
         Assert.Null(BrandingStore.HomePortalProblem("  ", "  "));
-        Assert.NotNull(BrandingStore.HomePortalProblem(null, "Lovelace Home"));
-        Assert.NotNull(BrandingStore.HomePortalProblem("https://home.example.test", "Lovelace\nHome"));
+        Assert.NotNull(BrandingStore.HomePortalProblem(null, "Langley Home"));
+        Assert.NotNull(BrandingStore.HomePortalProblem("https://home.example.test", "Langley\nHome"));
         Assert.NotNull(BrandingStore.HomePortalProblem("https://home.example.test", new string('a', 41)));
         Assert.NotNull(BrandingStore.HomePortalProblem("https://home.example.test/" + new string('a', 2048), null));
         // 1,000 characters typed, but each is six once escaped, and the escaped form is what's saved and shown.
@@ -311,7 +311,7 @@ public class ThemeAndSafetyTests
         Assert.Equal("https://home.example.test:8443", BrandingStore.HomePortalOrigin("https://home.example.test:8443/share/abc?token=secret#key=1"));
         Assert.Equal("none", BrandingStore.HomePortalOrigin(null));
         // Saving the name, tagline and accent alone (the PWM import) keeps the link.
-        store.Save("Lovelace Family", null, null);
+        store.Save("Langley Family", null, null);
         Assert.Equal("https://home.example.test/", new BrandingStore(folder.Path).Current.HomePortal?.Url);
         store.Save("SHIP", null, null, null, null);
         Assert.Null(store.Current.HomePortal);
@@ -324,11 +324,11 @@ public class ThemeAndSafetyTests
     {
         using var folder = new TempDirectory();
         File.WriteAllText(Path.Combine(folder.Path, "branding.json"),
-            $$"""{"siteName":"Lovelace Family","tagline":"","homePortalUrl":{{System.Text.Json.JsonSerializer.Serialize(url)}},"homePortalName":"Home"}""");
+            $$"""{"siteName":"Langley Family","tagline":"","homePortalUrl":{{System.Text.Json.JsonSerializer.Serialize(url)}},"homePortalName":"Home"}""");
 
         var branding = new BrandingStore(folder.Path).Current;
 
-        Assert.Equal("Lovelace Family", branding.SiteName);
+        Assert.Equal("Langley Family", branding.SiteName);
         Assert.Null(branding.HomePortalUrl);
         Assert.Null(branding.HomePortal);
     }
@@ -341,14 +341,14 @@ public class ThemeAndSafetyTests
         var ct = TestContext.Current.CancellationToken;
 
         var without = await client.GetStringAsync(new Uri("/signin", UriKind.Relative), ct);
-        factory.Services.GetRequiredService<BrandingStore>().Save("SHIP", null, null, "https://home.example.test", "Lovelace Home");
+        factory.Services.GetRequiredService<BrandingStore>().Save("SHIP", null, null, "https://home.example.test", "Langley Home");
         var with = await client.GetStringAsync(new Uri("/signin", UriKind.Relative), ct);
 
         Assert.DoesNotContain("ship-home-portal", without, StringComparison.Ordinal);
         Assert.DoesNotContain("noreferrer", without, StringComparison.Ordinal);
         var link = Assert.Single(HomeLinks(with));
         Assert.Contains("rel=\"noopener noreferrer\"", link, StringComparison.Ordinal);
-        Assert.Contains("aria-label=\"Lovelace Home\"", link, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Langley Home\"", link, StringComparison.Ordinal);
         // The same tab, or the whole tab when SHIP is shown in a frame.
         Assert.Contains("target=\"_top\"", link, StringComparison.Ordinal);
     }
@@ -359,7 +359,7 @@ public class ThemeAndSafetyTests
         await using var portal = await PortalWithBroker.StartAsync();
         using var browser = portal.CreateBrowser();
         var ct = TestContext.Current.CancellationToken;
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", Broker.FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", Broker.FakeDirectory.Password)).Dispose();
 
         var without = await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct);
         portal.Factory.Services.GetRequiredService<BrandingStore>().Save("SHIP", null, null, "http://192.168.1.10:8080", null);
@@ -386,13 +386,13 @@ public class ThemeAndSafetyTests
         var render = () => renderer.Dispatcher.InvokeAsync(async () => (await renderer.RenderComponentAsync<HomePortalBackButton>()).ToHtmlString());
 
         var without = await render();
-        factory.Services.GetRequiredService<BrandingStore>().Save("SHIP", null, null, "https://home.example.test/", "Lovelace Home");
+        factory.Services.GetRequiredService<BrandingStore>().Save("SHIP", null, null, "https://home.example.test/", "Langley Home");
         var with = WebUtility.HtmlDecode(await render());
 
         Assert.Equal(string.Empty, without.Trim());
         Assert.Matches("<a[^>]*href=\"https://home.example.test/\"[^>]*rel=\"noopener noreferrer\"", with);
         Assert.Contains("target=\"_top\"", with, StringComparison.Ordinal);
-        Assert.Contains("Back to Lovelace Home", with, StringComparison.Ordinal);
+        Assert.Contains("Back to Langley Home", with, StringComparison.Ordinal);
     }
 
     private static List<string> HomeLinks(string html, string url = "https://home.example.test/") =>

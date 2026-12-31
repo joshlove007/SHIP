@@ -140,18 +140,18 @@ public partial class SignInTests
         using var browser = portal.CreateBrowser();
         var ct = TestContext.Current.CancellationToken;
 
-        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, "/me");
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password, "/me");
 
         Assert.Equal(HttpStatusCode.Redirect, signIn.StatusCode);
         Assert.Equal("/me", signIn.Headers.Location?.OriginalString);
         var profile = await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct);
-        Assert.Contains("Josh Lovelace", profile, StringComparison.Ordinal);
+        Assert.Contains("Jordan Langley", profile, StringComparison.Ordinal);
         Assert.Contains("Homepage Admin", profile, StringComparison.Ordinal);
-        Assert.Contains("josh@personal.example", profile, StringComparison.Ordinal);
+        Assert.Contains("jordan@personal.example", profile, StringComparison.Ordinal);
     }
 
     [Theory]
-    [InlineData("josh.lovelace", "wrong-password")]
+    [InlineData("jordan.langley", "wrong-password")]
     [InlineData("nobody.here", FakeDirectory.Password)]
     public async Task Failed_sign_ins_return_to_the_form_with_one_generic_error_and_no_session(string username, string password)
     {
@@ -187,7 +187,7 @@ public partial class SignInTests
         await using var portal = await PortalWithBroker.StartAsync();
         using var browser = portal.CreateBrowser();
 
-        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, returnUrl);
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password, returnUrl);
 
         Assert.Equal("/", signIn.Headers.Location?.OriginalString);
     }
@@ -197,7 +197,7 @@ public partial class SignInTests
     {
         await using var portal = await PortalWithBroker.StartAsync();
         using var browser = portal.CreateBrowser();
-        using var content = new FormUrlEncodedContent(new Dictionary<string, string> { ["username"] = "josh.lovelace", ["password"] = FakeDirectory.Password });
+        using var content = new FormUrlEncodedContent(new Dictionary<string, string> { ["username"] = "jordan.langley", ["password"] = FakeDirectory.Password });
 
         using var response = await browser.PostAsync(new Uri("/auth/signin", UriKind.Relative), content, TestContext.Current.CancellationToken);
 
@@ -210,7 +210,7 @@ public partial class SignInTests
         await using var portal = await PortalWithBroker.StartAsync();
         using var browser = portal.CreateBrowser();
         var ct = TestContext.Current.CancellationToken;
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
 
         var home = await browser.GetStringAsync(new Uri("/", UriKind.Relative), ct);
         var page = PageField().Match(home).Groups[1].Value;
@@ -237,7 +237,7 @@ public partial class SignInTests
         await using var portal = await PortalWithBroker.StartAsync();
         using var browser = portal.CreateBrowser();
         var ct = TestContext.Current.CancellationToken;
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         var home = await browser.GetStringAsync(new Uri("/", UriKind.Relative), ct);
         using var content = new FormUrlEncodedContent(new Dictionary<string, string>
         {
@@ -263,7 +263,7 @@ public partial class SignInTests
         using var signInForm = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(await signInPage.Content.ReadAsStringAsync(ct)),
-            ["username"] = "josh.lovelace",
+            ["username"] = "jordan.langley",
             ["password"] = FakeDirectory.Password,
         });
 
@@ -352,7 +352,7 @@ public partial class SignInTests
         await using var portal = await PortalWithBroker.StartAsync(time);
         using var browser = portal.CreateBrowser();
         var ct = TestContext.Current.CancellationToken;
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
 
         time.Advance(TimeSpan.FromMinutes(20));
         Assert.Contains("Homepage Admin", await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct), StringComparison.Ordinal);
@@ -371,7 +371,7 @@ public partial class SignInTests
         await using var portal = await PortalWithBroker.StartAsync();
         using var browser = portal.CreateBrowser();
         var ct = TestContext.Current.CancellationToken;
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
 
         using var content = new FormUrlEncodedContent(new Dictionary<string, string>());
         using var forced = await browser.PostAsync(new Uri("/auth/signout", UriKind.Relative), content, ct);
@@ -387,7 +387,7 @@ public partial class SignInTests
         await using var portal = await PortalWithBroker.StartAsync();
         portal.Directory.ProfileMustChange = true;
         using var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
 
         var profile = await browser.GetStringAsync(new Uri("/me", UriKind.Relative), TestContext.Current.CancellationToken);
 
@@ -416,7 +416,7 @@ public partial class SignInTests
         portal.Directory.PhotoDataUrl = "data:image/png;base64," + Convert.ToBase64String(new byte[40_000]);
         using var browser = portal.CreateBrowser();
         var ct = TestContext.Current.CancellationToken;
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
 
         var page = await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct);
         using var photo = await browser.GetAsync(new Uri("/me/photo", UriKind.Relative), ct);
@@ -470,7 +470,7 @@ public partial class SignInTests
             (await PortalWithBroker.PostSignInAsync(browser, $"someone{i}", "wrong")).Dispose();
         }
 
-        using var limited = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password);
+        using var limited = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password);
 
         Assert.Equal("/signin?error=throttled", limited.Headers.Location?.OriginalString);
     }

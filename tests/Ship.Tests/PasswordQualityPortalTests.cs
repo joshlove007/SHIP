@@ -55,7 +55,7 @@ public class PasswordQualityPortalTests
     public async Task The_checklist_shows_the_brokers_refusal_until_the_password_changes_and_a_strength_meter()
     {
         var refusal = new PasswordRefusal("Breached-Pass-77", [new PasswordProblem(PasswordProblemCodes.Breached, "This password has appeared in a known data breach.")]);
-        var refused = new PasswordCheck(Policy, "Breached-Pass-77", "josh.lovelace", "Josh Lovelace", Confirm: "Breached-Pass-77") { Refusal = refusal };
+        var refused = new PasswordCheck(Policy, "Breached-Pass-77", "jordan.langley", "Jordan Langley", Confirm: "Breached-Pass-77") { Refusal = refusal };
         var changed = refused with { Password = "Quiet-Rivers-Glow-7x", Confirm = "Quiet-Rivers-Glow-7x" };
 
         var html = await RenderAsync(refused);
@@ -122,8 +122,8 @@ public class PasswordQualityPortalTests
             renderer.RenderComponentAsync<PasswordChecklist>(ParameterView.FromDictionary(new Dictionary<string, object?> { ["Check"] = check })));
         Task<string> Html(HtmlRootComponent root) => renderer.Dispatcher.InvokeAsync(() => WebUtility.HtmlDecode(root.ToHtmlString()));
 
-        var empty = await Html(await Render(new PasswordCheck(Policy, null, "josh.lovelace", "Josh Lovelace")));
-        var typed = await Render(new PasswordCheck(Policy, "Quiet-Rivers-Glow-7x", "josh.lovelace", "Josh Lovelace", Confirm: "Quiet-Rivers-Glow-7x"));
+        var empty = await Html(await Render(new PasswordCheck(Policy, null, "jordan.langley", "Jordan Langley")));
+        var typed = await Render(new PasswordCheck(Policy, "Quiet-Rivers-Glow-7x", "jordan.langley", "Jordan Langley", Confirm: "Quiet-Rivers-Glow-7x"));
         var beforePause = await Html(typed);
         time.Advance(PasswordChecklist.AnnounceAfter);
         var afterPause = beforePause;

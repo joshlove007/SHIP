@@ -75,7 +75,7 @@ internal sealed class FakeEntra : IDocumentRetriever
         _appKeys.Add(SigningKey);
     }
 
-    /// <summary>The claims Entra puts in an ID token for Josh, for the portal session <paramref name="portalSessionId"/>.</summary>
+    /// <summary>The claims Entra puts in an ID token for Jordan, for the portal session <paramref name="portalSessionId"/>.</summary>
     public static Dictionary<string, object> Claims(DateTimeOffset now, string portalSessionId = TestBroker.PortalSession) => new()
     {
         ["iss"] = Issuer,
@@ -88,10 +88,10 @@ internal sealed class FakeEntra : IDocumentRetriever
         ["nonce"] = EntraSignIn.NonceFor(portalSessionId),
         ["oid"] = "99999999-8888-7777-6666-555555555555",
         ["sub"] = "pairwise-subject",
-        ["name"] = "Josh Lovelace",
-        ["preferred_username"] = FakeDirectory.Josh.UserPrincipalName,
-        ["upn"] = FakeDirectory.Josh.UserPrincipalName,
-        ["onprem_sid"] = FakeDirectory.Josh.Sid,
+        ["name"] = "Jordan Langley",
+        ["preferred_username"] = FakeDirectory.Jordan.UserPrincipalName,
+        ["upn"] = FakeDirectory.Jordan.UserPrincipalName,
+        ["onprem_sid"] = FakeDirectory.Jordan.Sid,
         ["amr"] = new[] { "pwd" },
         ["ver"] = "2.0",
         // Entra gives every token a unique id, so two tokens are never the same string.

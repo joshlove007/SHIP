@@ -12,10 +12,10 @@ namespace Ship.Tests.Hosting;
 /// Not a test: serves the whole portal against the fake directory on http://127.0.0.1:5400 (or $SHIP_DEV_PORT) for clicking through the UI.
 /// Settings (/settings) can be clicked through too: saved changes stay in memory and apply at once.
 /// Run it with <c>dotnet test --project tests/Ship.Tests -- --filter-method "*Serve_the_portal_for_manual_testing*" --xunit-info --explicit only</c>
-/// and stop it with Ctrl+C. Sign in as josh.lovelace (an admin) or jane.doe with <see cref="FakeDirectory.Password"/>;
+/// and stop it with Ctrl+C. Sign in as jordan.langley (an admin) or jane.doe with <see cref="FakeDirectory.Password"/>;
 /// one-time codes are written to %TEMP%\ship-dev-mail.txt. Security questions are on: set them up in My profile, then try
 /// Forgot password with a code, the questions, or (for dana.admin, a protected account) both. People search is on, with a small org
-/// chart around josh.lovelace. The directory admin console has a small domain tree with groups, computers, OUs and an
+/// chart around jordan.langley. The directory admin console has a small domain tree with groups, computers, OUs and an
 /// attribute schema, and a "Big Group" with 2,500 members. The computer WS-ANN has a LAPS password and BitLocker recovery
 /// keys to show (try "Find a BitLocker recovery key" with 1A2B3C4D). Bob Locked reports to Ann Example (the Organization
 /// tab), and Dana Admin has a fine-grained password policy (the rules the reset dialog shows). The New menus create users,
@@ -29,7 +29,7 @@ namespace Ship.Tests.Hosting;
 /// (ntfy or Gotify, in My profile; Forgot password then offers a code on the phone).
 /// My profile lists where you're signed in (sign in from a second browser to see two), and security emails in that file
 /// (a password reset by an admin or with Forgot password, a changed recovery email) carry a "Wasn't me" link.
-/// Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
+/// Authenticator apps are on and required for admins, so jordan.langley sets one up while signing in;
 /// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.
 /// Password rules are on (at least 12 characters, no names or "example", strength Fair or better); the breach check knows
 /// "Password123!" and "Brand-New-Pass-1" as breached. The Activity page lists what the broker logged since it started (as it
@@ -39,7 +39,7 @@ namespace Ship.Tests.Hosting;
 /// password expiry reminders (pat.expiring and sam.soon) are written to the mail file as well; Settings, Notifications previews them.
 /// Stale accounts (Manage) lists a few unused users and computers to disable, move, note or delete (Backup Agent is exempt), and has one
 /// report-only scheduled report (its email is in the mail file); Reports shows enrollment, usage since start, expiring passwords and stale accounts.
-/// Family accounts are on: Josh is the parent of Emma and Leo in OU=Kids (My family on Home), Mia's parent is Ann, and the
+/// Family accounts are on: Jordan is the parent of Emma and Leo in OU=Kids (My family on Home), Mia's parent is Ann, and the
 /// console's Family page creates kids from the Kid template, sets schedules (bedtime is allowed) and offers to create the Kids policy.
 /// </summary>
 public class DevHarness
@@ -76,14 +76,14 @@ public class DevHarness
             ["SecurityQuestions:Questions:2"] = "What was the name of your first school?",
             ["SecurityQuestions:Questions:3"] = "In what city were you born?",
             ["SecurityQuestions:Questions:4"] = "What was the make of your first car?",
-            // Authenticator apps: admins (josh.lovelace, dana.admin) set one up while signing in; jane.doe may in My profile.
+            // Authenticator apps: admins (jordan.langley, dana.admin) set one up while signing in; jane.doe may in My profile.
             ["Authenticator:Enabled"] = "true",
             ["Authenticator:SignIn"] = "RequiredForAdmins",
             // Settings: every section has something to look at; mail "sends" to the file below.
             ["Mail:Host"] = "mail.example.test",
             ["Mail:From"] = "ship@example.test",
             ["Mail:Username"] = "ship@example.test",
-        // Settings, Emails: one email with its own wording. "Forgot your username?" with josh@personal.example sends it.
+        // Settings, Emails: one email with its own wording. "Forgot your username?" with jordan@personal.example sends it.
         ["MailTemplates:Templates:0:Mail"] = "UsernameReminder",
         ["MailTemplates:Templates:0:Subject"] = "Your username for the family network",
             ["Profile:EditableAttributes:0"] = "otherMailbox",
@@ -91,7 +91,7 @@ public class DevHarness
             ["Profile:VerifyRecoveryEmail"] = "Required",
             ["People:Enabled"] = "true",
             ["People:ExcludeGroups:0"] = FakeDirectory.ServiceAccountsGroup,
-            // App tiles on Home: Josh sees the family's apps and the router (Parents); Jellyfin and Wi-Fi use the same password.
+            // App tiles on Home: Jordan sees the family's apps and the router (Parents); Jellyfin and Wi-Fi use the same password.
             ["AppTiles:AllowPrivateNetwork"] = "true",
             ["AppTiles:Tiles:0:Name"] = "Jellyfin",
             ["AppTiles:Tiles:0:Url"] = "https://jellyfin.example.test",
@@ -163,7 +163,7 @@ public class DevHarness
             ["Cleanup:ScheduleEnabled"] = "true",
             ["Cleanup:ReportTo:0"] = "it@example.test",
             ["Cleanup:ExcludeGroups:0"] = "Never clean up",
-            // Family accounts: Josh's kids in OU=Kids get My family, schedules and bedtime; New kid uses the Kid template.
+            // Family accounts: Jordan's kids in OU=Kids get My family, schedules and bedtime; New kid uses the Kid template.
             ["Family:Enabled"] = "true",
             ["Family:KidOus:0"] = FakeDirectory.KidsOu,
             ["Family:ParentsCanManage"] = "true",
@@ -252,7 +252,7 @@ public class DevHarness
         ann.Values["department"] = ["IT"];
         ann.Values["l"] = ["Springfield"];
         ann.Values["profilePath"] = [@"\\files\profiles\ann.example"];
-        ann.Values["manager"] = [FakeDirectory.JoshAsTarget.DistinguishedName];
+        ann.Values["manager"] = [FakeDirectory.JordanAsTarget.DistinguishedName];
         portal.Directory.AddOu("OU=Empty," + FakeDirectory.DomainDn, protectedFromDeletion: true);
         portal.Directory.AddOu("OU=Old projects," + FakeDirectory.DomainDn);
         portal.Directory.AddObjectUser("CN=Old Account,OU=Old projects," + FakeDirectory.DomainDn, "old.account");
@@ -277,14 +277,14 @@ public class DevHarness
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
         // The History tab has replication metadata to show for Ann and the Staff group, including a removed member.
         portal.Directory.AddHistorySamples(now);
-        // The helpdesk: kim.helpdesk can help Ann and Bob (Josh is an admin, Dana protected), checking them by code or questions.
+        // The helpdesk: kim.helpdesk can help Ann and Bob (Jordan is an admin, Dana protected), checking them by code or questions.
         var kim = portal.Directory.Add("1500", "kim.helpdesk", "kim@personal.example", groups: [FakeDirectory.DomainUsers, FakeDirectory.Helpdesk], container: "OU=IT,DC=example,DC=test");
         portal.Directory.GroupMembers[FakeDirectory.HelpdeskGroup] = [kim.Sid];
-        portal.Directory.GroupMembers["Family"] = [FakeDirectory.Josh.Sid];
-        portal.Directory.GroupMembers["Parents"] = [FakeDirectory.Josh.Sid];
+        portal.Directory.GroupMembers["Family"] = [FakeDirectory.Jordan.Sid];
+        portal.Directory.GroupMembers["Parents"] = [FakeDirectory.Jordan.Sid];
         portal.Directory.AddHelpdeskTarget(FakeDirectory.Ann, "ann@personal.example");
         portal.Directory.AddHelpdeskTarget(FakeDirectory.LockedBob, "bob@personal.example");
-        portal.Directory.AddHelpdeskTarget(FakeDirectory.JoshAsTarget, FakeDirectory.JoshRecoveryEmail, groups: [FakeDirectory.DomainUsers, FakeDirectory.AdminGroupSid]);
+        portal.Directory.AddHelpdeskTarget(FakeDirectory.JordanAsTarget, FakeDirectory.JordanRecoveryEmail, groups: [FakeDirectory.DomainUsers, FakeDirectory.AdminGroupSid]);
         // A few people have photos; the rest show their initials.
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));
         portal.Directory.PeoplePhotos[FakeDirectory.Alan.Id] = (TestPng.Gradient(96, (14, 165, 233), (16, 185, 129)), null);
@@ -299,8 +299,8 @@ public class DevHarness
         directory.RegisterCreatedUsers = true;
         directory.AddOu(FakeDirectory.KidsOu);
         directory.AddGroup(960, "Kids");
-        var emma = directory.AddKid(1, "Emma Lovelace", "emma.lovelace", FakeDirectory.JoshAsTarget.DistinguishedName).Id;
-        var leo = directory.AddKid(2, "Leo Lovelace", "leo.lovelace", FakeDirectory.JoshAsTarget.DistinguishedName).Id;
+        var emma = directory.AddKid(1, "Emma Langley", "emma.langley", FakeDirectory.JordanAsTarget.DistinguishedName).Id;
+        var leo = directory.AddKid(2, "Leo Langley", "leo.langley", FakeDirectory.JordanAsTarget.DistinguishedName).Id;
         directory.AddKid(3, "Mia Example", "mia.example", FakeDirectory.Ann.DistinguishedName);
         directory.Object(emma).Values["lastLogonTimestamp"] = [now.AddHours(-20).UtcDateTime.ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture)];
         directory.Object(leo).Values["lastLogonTimestamp"] = [now.AddDays(-3).UtcDateTime.ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture)];
@@ -357,7 +357,7 @@ public class DevHarness
 
     /// <summary>
     /// Not a test: serves a portal whose broker was just paired, with no policy.json yet, on http://127.0.0.1:5400 (or
-    /// $SHIP_DEV_PORT), to click through the setup wizard (/setup, then /setup/wizard). Sign in as josh.lovelace (a domain
+    /// $SHIP_DEV_PORT), to click through the setup wizard (/setup, then /setup/wizard). Sign in as jordan.langley (a domain
     /// administrator, in Domain Admins) with <see cref="FakeDirectory.Password"/>; jane.doe isn't one. Saved settings stay in
     /// memory; mail "sends" to %TEMP%\ship-dev-mail.txt, and Import from PWM takes tests/Ship.Tests/Broker/PwmConfiguration.sample.xml.
     /// The portal trusts an explicit (unused) proxy, so Admin access shows the address SHIP sees. Run it with
@@ -382,7 +382,7 @@ public class DevHarness
                 services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorStore>(new FakeAuthenticatorFiles());
             },
             factory: factory);
-        portal.Directory.GroupMembers["Domain Admins"] = [FakeDirectory.Josh.Sid];
+        portal.Directory.GroupMembers["Domain Admins"] = [FakeDirectory.Jordan.Sid];
         // Paired, as after the install command: /setup moves on to signing in.
         portal.Factory.Services.GetRequiredService<Ship.Portal.Broker.BrokerTrustStore>().Trust(new string('a', 64), DateTimeOffset.UtcNow);
         await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
@@ -390,7 +390,7 @@ public class DevHarness
 
     /// <summary>
     /// Not a test: serves the portal in direct LDAP mode against an in-memory directory server on http://127.0.0.1:5400 (or
-    /// $SHIP_DEV_PORT). $SHIP_DEV_LDAP_FLAVOR picks ActiveDirectory (the default), Samba or OpenLdap. Sign in as josh.lovelace
+    /// $SHIP_DEV_PORT). $SHIP_DEV_LDAP_FLAVOR picks ActiveDirectory (the default), Samba or OpenLdap. Sign in as jordan.langley
     /// (an admin; the console may change accounts in OU=Staff) or jane.doe with <see cref="LdapBroker.Password"/>. With
     /// $SHIP_DEV_LDAP_SETUP=1 it starts unconfigured instead, so /setup can be clicked through: the setup code is in the
     /// test output, and any server name connects to the same fake directory. Run it with

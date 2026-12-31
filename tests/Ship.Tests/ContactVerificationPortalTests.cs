@@ -33,19 +33,19 @@ public class ContactVerificationPortalTests
         var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
         var profiles = portal.Factory.Services.GetRequiredService<ProfileEditingClient>();
         var ct = TestContext.Current.CancellationToken;
-        var signIn = (await broker.SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, PortalSession, ct)).Value!;
+        var signIn = (await broker.SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, PortalSession, ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, PortalSession)], "test"));
 
-        var sent = await profiles.SendRecoveryEmailCodeAsync(user, "josh@new.example", ct);
+        var sent = await profiles.SendRecoveryEmailCodeAsync(user, "jordan@new.example", ct);
         var code = FakeMailer.CodeIn(await mailer.NextAsync());
-        var wrong = await profiles.ConfirmRecoveryEmailAsync(user, "josh@new.example", code == "00000000" ? "11111111" : "00000000", null, ct);
-        var confirmed = await profiles.ConfirmRecoveryEmailAsync(user, "josh@new.example", code, null, ct);
+        var wrong = await profiles.ConfirmRecoveryEmailAsync(user, "jordan@new.example", code == "00000000" ? "11111111" : "00000000", null, ct);
+        var confirmed = await profiles.ConfirmRecoveryEmailAsync(user, "jordan@new.example", code, null, ct);
         var profile = (await broker.GetMyProfileAsync(user, ct)).Value!;
 
-        Assert.Equal("josh@new.example", sent.Value?.Address);
+        Assert.Equal("jordan@new.example", sent.Value?.Address);
         Assert.Equal("That code didn't work. Check the latest email we sent, or ask for a new code.", ProfileEditingClient.Explain(wrong));
         Assert.NotNull(confirmed.Value);
-        Assert.Equal("josh@new.example", profile.RecoveryEmail);
+        Assert.Equal("jordan@new.example", profile.RecoveryEmail);
     }
 
     [Fact]

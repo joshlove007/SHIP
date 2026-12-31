@@ -47,7 +47,7 @@ public class RecoveryProfileTests
         _directory.Add("1207", "switched.off", "off@personal.example", enabled: false);
         _directory.Add("1210", "kid", "kid@personal.example", container: "OU=Kids,DC=example,DC=test");
         _directory.Recovery[FakeDirectory.BuiltInAdministrator.Sid] = ("administrator@personal.example", 1, [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
-        foreach (var sam in new[] { "josh.lovelace", "domain.admin", "nested.admin", "switched.off", "kid", "Administrator" })
+        foreach (var sam in new[] { "jordan.langley", "domain.admin", "nested.admin", "switched.off", "kid", "Administrator" })
         {
             Seed(sam);
         }
@@ -134,12 +134,12 @@ public class RecoveryProfileTests
     [Fact]
     public async Task By_default_nothing_changes_for_users_the_code_is_offered_and_questions_are_not()
     {
-        var start = (await StartAsync("josh.lovelace")).PayloadAs<RecoveryStartResult>()!;
-        var questionsFirst = await AnswerAsync("josh.lovelace", OwnAnswers.Keys);
+        var start = (await StartAsync("jordan.langley")).PayloadAs<RecoveryStartResult>()!;
+        var questionsFirst = await AnswerAsync("jordan.langley", OwnAnswers.Keys);
 
         Assert.True(start is { CodeOffered: true, QuestionsOffered: false });
         Assert.Equal(RecoveryStartOperation.StartMessage, start.Message);
-        Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
+        Assert.Equal(FakeDirectory.JordanRecoveryEmail, (await _mailer.NextAsync()).To);
         Assert.Equal(RecoveryErrorCodes.InvalidAnswers, questionsFirst.ErrorCode);
     }
 
@@ -148,15 +148,15 @@ public class RecoveryProfileTests
     {
         QuestionsOnly();
 
-        var start = (await StartAsync("josh.lovelace")).PayloadAs<RecoveryStartResult>()!;
-        var asked = await QuestionsAsync("josh.lovelace");
-        var verified = Step(await AnswerAsync("josh.lovelace", asked, question => "  " + OwnAnswers[question].ToUpperInvariant()));
+        var start = (await StartAsync("jordan.langley")).PayloadAs<RecoveryStartResult>()!;
+        var asked = await QuestionsAsync("jordan.langley");
+        var verified = Step(await AnswerAsync("jordan.langley", asked, question => "  " + OwnAnswers[question].ToUpperInvariant()));
         var reset = await ResetAsync(verified.ResetToken!);
 
         Assert.True(start is { CodeOffered: false, QuestionsOffered: true });
         Assert.Equal(2, asked.Count);
         Assert.All(asked, question => Assert.Contains(question, OwnAnswers.Keys));
-        Assert.Equal("josh.lovelace", verified.SamAccountName);
+        Assert.Equal("jordan.langley", verified.SamAccountName);
         Assert.True(reset.Success, reset.ErrorMessage);
         Assert.False(reset.PayloadAs<RecoveryResetResult>()!.UpdateQuestions);
         var notice = await _mailer.NextAsync();
@@ -180,7 +180,7 @@ public class RecoveryProfileTests
         var first = await QuestionsAsync(username);
         var again = await QuestionsAsync(username);
         var decoyAnswer = await AnswerAsync(username, first, _ => "Mrs Smith");
-        var realWrong = await AnswerAsync("josh.lovelace", await QuestionsAsync("josh.lovelace"), _ => "wrong");
+        var realWrong = await AnswerAsync("jordan.langley", await QuestionsAsync("jordan.langley"), _ => "wrong");
 
         Assert.Equal(2, first.Count);
         Assert.Equal(first, again);
@@ -203,7 +203,7 @@ public class RecoveryProfileTests
         // one that doesn't exist. Lookups and decoys share one rule for which suffixes the directory drops, so for every
         // kind of name the pair comes out alike (known suffix) or different (unknown suffix).
         var pairs = new List<bool>();
-        foreach (var name in new[] { "josh.lovelace", "no.answers", "nobody.here" })
+        foreach (var name in new[] { "jordan.langley", "no.answers", "nobody.here" })
         {
             pairs.Add((await QuestionsAsync(name)).SequenceEqual(await QuestionsAsync($"{name}@{suffix}")));
         }
@@ -259,13 +259,13 @@ public class RecoveryProfileTests
         QuestionsOnly();
         _answerPepper = new FlakyPepper(_pepper);
 
-        var duringFailure = await QuestionsAsync("josh.lovelace");
-        var afterwards = await QuestionsAsync("josh.lovelace");
+        var duringFailure = await QuestionsAsync("jordan.langley");
+        var afterwards = await QuestionsAsync("jordan.langley");
 
         Assert.All(duringFailure, question => Assert.DoesNotContain(question, OwnAnswers.Keys));
         Assert.All(afterwards, question => Assert.Contains(question, OwnAnswers.Keys));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6116);
-        Assert.NotNull(Step(await AnswerAsync("josh.lovelace", afterwards)).ResetToken);
+        Assert.NotNull(Step(await AnswerAsync("jordan.langley", afterwards)).ResetToken);
     }
 
     private sealed class FlakyPepper(IAnswerPepper inner) : IAnswerPepper
@@ -284,14 +284,14 @@ public class RecoveryProfileTests
         Assert.Equal(1, new RecoveryProfile { CorrectAnswersRequired = 0 }.CorrectAnswersNeeded(2));
         // Written into policy.json, it breaks the section's rules, so recovery isn't offered at all.
         _policy["Recovery:CorrectAnswersRequired"] = "0";
-        await TestBroker.RefusedForBrokenRulesAsync(() => QuestionsAsync("josh.lovelace"));
+        await TestBroker.RefusedForBrokenRulesAsync(() => QuestionsAsync("jordan.langley"));
     }
 
     [Fact]
     public void Tries_in_flight_count_against_the_wrong_answer_budget()
     {
         var throttle = new QuestionsThrottle(_time);
-        var sid = FakeDirectory.Josh.Sid;
+        var sid = FakeDirectory.Jordan.Sid;
 
         Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30), out _));
         Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30), out _));
@@ -308,7 +308,7 @@ public class RecoveryProfileTests
     public void A_try_given_back_after_its_window_ended_does_not_cancel_a_wrong_try_in_the_next()
     {
         var throttle = new QuestionsThrottle(_time);
-        var sid = FakeDirectory.Josh.Sid;
+        var sid = FakeDirectory.Jordan.Sid;
         var lockout = TimeSpan.FromMinutes(30);
 
         // Reserved in the first window, given back (the broker was busy) only after it ended.
@@ -337,9 +337,9 @@ public class RecoveryProfileTests
         var unknownStart = await StartAsync("nobody.here");
         _directory.FailRecoveryLookups = true;
 
-        var start = await StartAsync("josh.lovelace");
-        var asked = await QuestionsAsync("josh.lovelace");
-        var answered = await AnswerAsync("josh.lovelace", OwnAnswers.Keys);
+        var start = await StartAsync("jordan.langley");
+        var asked = await QuestionsAsync("jordan.langley");
+        var answered = await AnswerAsync("jordan.langley", OwnAnswers.Keys);
 
         Assert.Equal(unknownStart.Payload!.Value.GetRawText(), start.Payload!.Value.GetRawText());
         Assert.All(asked, question => Assert.DoesNotContain(question, OwnAnswers.Keys));
@@ -358,8 +358,8 @@ public class RecoveryProfileTests
         _policy["Recovery:Profiles:0:SecurityQuestions"] = "Required";
         _directory.FailGroupLookups = true;
 
-        var asked = await QuestionsAsync("josh.lovelace");
-        var answered = await AnswerAsync("josh.lovelace", OwnAnswers.Keys);
+        var asked = await QuestionsAsync("jordan.langley");
+        var answered = await AnswerAsync("jordan.langley", OwnAnswers.Keys);
 
         Assert.All(asked, question => Assert.DoesNotContain(question, OwnAnswers.Keys));
         Assert.Equal(RecoveryErrorCodes.InvalidAnswers, answered.ErrorCode);
@@ -372,8 +372,8 @@ public class RecoveryProfileTests
         _policy["Recovery:SecurityQuestions"] = "Required";
         _directory.FailResponseReads = true;
 
-        var beforeCode = await QuestionsAsync("josh.lovelace");
-        var afterCode = await VerifyAsync("josh.lovelace");
+        var beforeCode = await QuestionsAsync("jordan.langley");
+        var afterCode = await VerifyAsync("jordan.langley");
 
         Assert.All(beforeCode, question => Assert.DoesNotContain(question, OwnAnswers.Keys));
         Assert.Equal(RecoveryErrorCodes.MethodUnavailable, afterCode.ErrorCode);
@@ -388,16 +388,16 @@ public class RecoveryProfileTests
     public void Blank_profile_entries_match_nothing(string[] groups, string[] ous, bool matches)
     {
         var profile = new RecoveryProfile { Groups = groups, Ous = ous };
-        var josh = new RecoveryAccount(FakeDirectory.Josh, FakeDirectory.JoshRecoveryEmail, 0, [FakeDirectory.DomainUsers]);
+        var jordan = new RecoveryAccount(FakeDirectory.Jordan, FakeDirectory.JordanRecoveryEmail, 0, [FakeDirectory.DomainUsers]);
 
-        Assert.Equal(matches, RecoveryEligibility.Matches(profile, josh, new Dictionary<string, string?> { ["Domain Users"] = FakeDirectory.DomainUsers }));
+        Assert.Equal(matches, RecoveryEligibility.Matches(profile, jordan, new Dictionary<string, string?> { ["Domain Users"] = FakeDirectory.DomainUsers }));
         Assert.Equal(groups.Concat(ous).Any(entry => !string.IsNullOrWhiteSpace(entry)), profile.IsExplicit);
     }
 
     [Theory]
-    [InlineData("josh.lovelace", false)]
+    [InlineData("jordan.langley", false)]
     [InlineData("nobody.here", false)]
-    [InlineData("josh.lovelace", true)]
+    [InlineData("jordan.langley", true)]
     public async Task Questions_and_refused_answers_take_the_same_minimum_time(string username, bool failLookups)
     {
         QuestionsOnly();
@@ -417,10 +417,10 @@ public class RecoveryProfileTests
     {
         _policy["Recovery:SecurityQuestions"] = "Required";
 
-        var beforeCode = await QuestionsAsync("josh.lovelace");
-        var answeredEarly = await AnswerAsync("josh.lovelace", OwnAnswers.Keys);
-        var afterCode = Step(await VerifyAsync("josh.lovelace"));
-        var done = Step(await AnswerAsync("josh.lovelace", afterCode.Questions!.Select(question => question.Text)));
+        var beforeCode = await QuestionsAsync("jordan.langley");
+        var answeredEarly = await AnswerAsync("jordan.langley", OwnAnswers.Keys);
+        var afterCode = Step(await VerifyAsync("jordan.langley"));
+        var done = Step(await AnswerAsync("jordan.langley", afterCode.Questions!.Select(question => question.Text)));
 
         Assert.All(beforeCode, question => Assert.DoesNotContain(question, OwnAnswers.Keys));
         Assert.Equal(RecoveryErrorCodes.InvalidAnswers, answeredEarly.ErrorCode);
@@ -437,8 +437,8 @@ public class RecoveryProfileTests
         _policy["Recovery:EmailCode"] = "Optional";
         _policy["Recovery:SecurityQuestions"] = "Optional";
 
-        var byCode = Step(await VerifyAsync("josh.lovelace"));
-        var byQuestions = Step(await AnswerAsync("josh.lovelace", await QuestionsAsync("josh.lovelace", OtherSession), session: OtherSession));
+        var byCode = Step(await VerifyAsync("jordan.langley"));
+        var byQuestions = Step(await AnswerAsync("jordan.langley", await QuestionsAsync("jordan.langley", OtherSession), session: OtherSession));
 
         Assert.NotNull(byCode.ResetToken);
         Assert.NotNull(byQuestions.ResetToken);
@@ -452,10 +452,10 @@ public class RecoveryProfileTests
         _policy["Recovery:SecurityQuestions"] = "Optional";
         _policy["Recovery:MinimumOptionalMethods"] = "2";
 
-        Assert.True((await StartAsync("josh.lovelace")).Success);
+        Assert.True((await StartAsync("jordan.langley")).Success);
         var code = FakeMailer.CodeIn(await _mailer.NextAsync());
-        var afterQuestions = Step(await AnswerAsync("josh.lovelace", await QuestionsAsync("josh.lovelace")));
-        var afterCode = Step(await SendAsync(RecoveryOperations.Verify, new RecoveryVerifyRequest("josh.lovelace", code, PortalSession)));
+        var afterQuestions = Step(await AnswerAsync("jordan.langley", await QuestionsAsync("jordan.langley")));
+        var afterCode = Step(await SendAsync(RecoveryOperations.Verify, new RecoveryVerifyRequest("jordan.langley", code, PortalSession)));
 
         Assert.True(afterQuestions is { ResetToken: null, CodeNeeded: true });
         Assert.NotNull(afterCode.ResetToken);
@@ -468,17 +468,17 @@ public class RecoveryProfileTests
         _policy["Recovery:Profiles:0:Ous:0"] = "OU=Kids,DC=example,DC=test";
         _policy["Recovery:Profiles:0:EmailCode"] = "Required";
         _policy["Recovery:Profiles:0:SecurityQuestions"] = "Required";
-        var token = Step(await VerifyAsync("josh.lovelace")).ResetToken!;
+        var token = Step(await VerifyAsync("jordan.langley")).ResetToken!;
 
         // The account moves to an OU whose profile also asks for security answers before the token is used.
-        _directory.Replace(FakeDirectory.Josh with { DistinguishedName = "CN=Josh Lovelace,OU=Kids,DC=example,DC=test" });
+        _directory.Replace(FakeDirectory.Jordan with { DistinguishedName = "CN=Jordan Langley,OU=Kids,DC=example,DC=test" });
         var reset = await ResetAsync(token);
         var again = await ResetAsync(token);
 
         Assert.Equal(RecoveryErrorCodes.InvalidToken, reset.ErrorCode);
         Assert.Equal(RecoveryResetOperation.InvalidTokenMessage, reset.ErrorMessage);
         Assert.Equal(RecoveryErrorCodes.InvalidToken, again.ErrorCode);
-        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Josh.Sid));
+        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Jordan.Sid));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6007 && record.Message.Contains("'Kids' now asks for more", StringComparison.Ordinal));
     }
 
@@ -493,16 +493,16 @@ public class RecoveryProfileTests
         _policy["Recovery:Profiles:0:EmailCode"] = "Off";
         _policy["Recovery:Profiles:0:SecurityQuestions"] = "Required";
         _policy["Recovery:Profiles:0:CorrectAnswersRequired"] = "3";
-        var asked = await QuestionsAsync("josh.lovelace");
+        var asked = await QuestionsAsync("jordan.langley");
         var first = asked[0];
-        var token = Step(await AnswerAsync("josh.lovelace", asked, question => question == first ? OwnAnswers[question] : "no idea")).ResetToken!;
+        var token = Step(await AnswerAsync("jordan.langley", asked, question => question == first ? OwnAnswers[question] : "no idea")).ResetToken!;
 
-        // One right answer was enough where Josh was; the profile he's under now needs all three.
-        _directory.Replace(FakeDirectory.Josh with { DistinguishedName = "CN=Josh Lovelace,OU=Kids,DC=example,DC=test" });
+        // One right answer was enough where Jordan was; the profile he's under now needs all three.
+        _directory.Replace(FakeDirectory.Jordan with { DistinguishedName = "CN=Jordan Langley,OU=Kids,DC=example,DC=test" });
         var reset = await ResetAsync(token);
 
         Assert.Equal(RecoveryErrorCodes.InvalidToken, reset.ErrorCode);
-        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Josh.Sid));
+        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Jordan.Sid));
     }
 
     [Fact]
@@ -513,20 +513,20 @@ public class RecoveryProfileTests
         _policy["Recovery:Profiles:0:Ous:0"] = "OU=Kids,DC=example,DC=test";
         _policy["Recovery:Profiles:0:EmailCode"] = "Required";
         _policy["Recovery:Profiles:0:Authenticator"] = "Required";
-        Enroll("josh.lovelace");
-        var token = Step(await VerifyAsync("josh.lovelace")).ResetToken!;
+        Enroll("jordan.langley");
+        var token = Step(await VerifyAsync("jordan.langley")).ResetToken!;
 
         // The account moves to an OU whose profile also asks for the authenticator app before the token is used.
-        _directory.Replace(FakeDirectory.Josh with { DistinguishedName = "CN=Josh Lovelace,OU=Kids,DC=example,DC=test" });
+        _directory.Replace(FakeDirectory.Jordan with { DistinguishedName = "CN=Jordan Langley,OU=Kids,DC=example,DC=test" });
         var reset = await ResetAsync(token);
 
         Assert.Equal(RecoveryErrorCodes.InvalidToken, reset.ErrorCode);
-        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Josh.Sid));
+        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Jordan.Sid));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6007 && record.Message.Contains("'Kids' now asks for more", StringComparison.Ordinal));
     }
 
     [Theory]
-    [InlineData("josh.lovelace")]
+    [InlineData("jordan.langley")]
     [InlineData("nobody.here")]
     public async Task An_authenticator_section_that_cant_be_used_fails_every_recovery_request_alike_while_a_profile_takes_codes(string username)
     {
@@ -545,7 +545,7 @@ public class RecoveryProfileTests
     {
         _policy["Authenticator:Issuer"] = "SHIP: Example";
 
-        var verified = Step(await VerifyAsync("josh.lovelace"));
+        var verified = Step(await VerifyAsync("jordan.langley"));
 
         Assert.NotNull(verified.ResetToken);
     }
@@ -579,7 +579,7 @@ public class RecoveryProfileTests
     }
 
     [Theory]
-    [InlineData("josh.lovelace")]
+    [InlineData("jordan.langley")]
     [InlineData("nobody.here")]
     public async Task A_security_questions_section_that_cant_be_used_fails_every_recovery_request_alike(string username)
     {
@@ -613,16 +613,16 @@ public class RecoveryProfileTests
         _policy["Recovery:Profiles:1:Groups:0"] = "Domain Users";
 
         var kid = await StartAsync("kid");
-        var josh = await StartAsync("josh.lovelace");
+        var jordan = await StartAsync("jordan.langley");
         var nobody = await StartAsync("nobody.here");
 
-        Assert.Equal(kid.Payload!.Value.GetRawText(), josh.Payload!.Value.GetRawText());
+        Assert.Equal(kid.Payload!.Value.GetRawText(), jordan.Payload!.Value.GetRawText());
         Assert.Equal(kid.Payload!.Value.GetRawText(), nobody.Payload!.Value.GetRawText());
-        Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
+        Assert.Equal(FakeDirectory.JordanRecoveryEmail, (await _mailer.NextAsync()).To);
         Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6002 && record.Message.Contains("'Kids' doesn't use email codes", StringComparison.Ordinal));
         Assert.All(await QuestionsAsync("kid"), question => Assert.Contains(question, OwnAnswers.Keys));
-        Assert.All(await QuestionsAsync("josh.lovelace"), question => Assert.DoesNotContain(question, OwnAnswers.Keys));
+        Assert.All(await QuestionsAsync("jordan.langley"), question => Assert.DoesNotContain(question, OwnAnswers.Keys));
     }
 
     [Fact]
@@ -630,23 +630,23 @@ public class RecoveryProfileTests
     {
         QuestionsOnly();
         _policy["SecurityQuestions:MaxWrongAnswers"] = "3";
-        var asked = await QuestionsAsync("josh.lovelace");
+        var asked = await QuestionsAsync("jordan.langley");
 
         for (var i = 0; i < 3; i++)
         {
-            Assert.Equal(RecoveryErrorCodes.InvalidAnswers, (await AnswerAsync("josh.lovelace", asked, _ => "wrong")).ErrorCode);
+            Assert.Equal(RecoveryErrorCodes.InvalidAnswers, (await AnswerAsync("jordan.langley", asked, _ => "wrong")).ErrorCode);
         }
 
-        var whilePaused = await AnswerAsync("josh.lovelace", asked);
+        var whilePaused = await AnswerAsync("jordan.langley", asked);
         var notice = await _mailer.NextAsync();
         Assert.Equal(RecoveryErrorCodes.InvalidAnswers, whilePaused.ErrorCode);
-        Assert.Equal(FakeDirectory.JoshRecoveryEmail, notice.To);
+        Assert.Equal(FakeDirectory.JordanRecoveryEmail, notice.To);
         Assert.Contains("wrong 3 times", notice.TextBody, StringComparison.Ordinal);
         Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6103);
 
         _time.Advance(TimeSpan.FromMinutes(30));
-        Assert.NotNull(Step(await AnswerAsync("josh.lovelace", asked)).ResetToken);
+        Assert.NotNull(Step(await AnswerAsync("jordan.langley", asked)).ResetToken);
     }
 
     [Fact]
@@ -654,11 +654,11 @@ public class RecoveryProfileTests
     {
         QuestionsOnly();
         _policy["Recovery:CorrectAnswersRequired"] = "1";
-        var asked = await QuestionsAsync("josh.lovelace");
+        var asked = await QuestionsAsync("jordan.langley");
         var notAsked = OwnAnswers.Keys.Except(asked).Single();
 
-        var swapped = await AnswerAsync("josh.lovelace", [asked[0], notAsked]);
-        var oneRight = await AnswerAsync("josh.lovelace", asked, question => question == asked[0] ? OwnAnswers[question] : "wrong");
+        var swapped = await AnswerAsync("jordan.langley", [asked[0], notAsked]);
+        var oneRight = await AnswerAsync("jordan.langley", asked, question => question == asked[0] ? OwnAnswers[question] : "wrong");
 
         Assert.Equal(RecoveryErrorCodes.InvalidAnswers, swapped.ErrorCode);
         Assert.NotNull(Step(oneRight).ResetToken);
@@ -680,7 +680,7 @@ public class RecoveryProfileTests
     [InlineData("switched.off", 0)]
     [InlineData("expensive", 0)]
     [InlineData("paused", 0)]
-    [InlineData("josh.lovelace", 2 * TestBroker.AnswerHashIterations)]
+    [InlineData("jordan.langley", 2 * TestBroker.AnswerHashIterations)]
     public async Task Every_failed_answer_check_waits_as_long_as_the_costliest_check_and_only_real_answers_are_hashed(string username, long hashed)
     {
         QuestionsOnly();
@@ -696,7 +696,7 @@ public class RecoveryProfileTests
         if (username == "paused")
         {
             _policy["SecurityQuestions:MaxWrongAnswers"] = "1";
-            username = "josh.lovelace";
+            username = "jordan.langley";
             var first = AnswerAsync(username, await QuestionsAsync(username), _ => "certainly wrong");
             _time.Advance(TimeSpan.FromSeconds(1));
             await first.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
@@ -721,14 +721,14 @@ public class RecoveryProfileTests
         QuestionsOnly();
         _policy["SecurityQuestions:MaxWrongAnswers"] = "1";
         _options = options => options.MaxConcurrentAnswerChecks = 1;
-        var asked = await QuestionsAsync("josh.lovelace");
+        var asked = await QuestionsAsync("jordan.langley");
         var before = _questions!.WorkSpent;
 
         _questions.CheckSlots.Wait(TestContext.Current.CancellationToken);
         BrokerResponse busy;
         try
         {
-            busy = await AnswerAsync("josh.lovelace", asked);
+            busy = await AnswerAsync("jordan.langley", asked);
         }
         finally
         {
@@ -738,14 +738,14 @@ public class RecoveryProfileTests
         Assert.Equal(RecoveryErrorCodes.InvalidAnswers, busy.ErrorCode);
         Assert.Equal(0, _questions.WorkSpent - before);
         // Not a wrong try: with one allowed, the right answers still work.
-        Assert.NotNull(Step(await AnswerAsync("josh.lovelace", asked)).ResetToken);
+        Assert.NotNull(Step(await AnswerAsync("jordan.langley", asked)).ResetToken);
     }
 
     [Fact]
     public async Task Answers_saved_by_PWM_work_and_the_user_is_told_to_save_them_again()
     {
         QuestionsOnly();
-        _directory.Responses[FakeDirectory.Josh.Sid] =
+        _directory.Responses[FakeDirectory.Jordan.Sid] =
             "0002#.#.#<ResponseSet caseInsensitive=\"true\" minRandomRequired=\"2\">" +
             "<response adminDefined=\"true\"><challenge>Favourite colour?</challenge><answer format=\"SHA1_SALT\" hashcount=\"3\" salt=\"Qx7GmT2pVbN9cLs4WkZ1hY8rJd3FeA6u\">B:4lqO9rymTx70qx2WtvC3bGEOrQM=</answer></response>" +
             "<response adminDefined=\"true\"><challenge>First pet?</challenge><answer format=\"PBKDF2_SHA256\" hashcount=\"1000\" salt=\"Qx7GmT2pVbN9cLs4WkZ1hY8rJd3FeA6u\">" +
@@ -753,7 +753,7 @@ public class RecoveryProfileTests
             "</ResponseSet>";
         var pwm = new Dictionary<string, string> { ["Favourite colour?"] = "blue", ["First pet?"] = "Rex" };
 
-        var done = Step(await AnswerAsync("josh.lovelace", await QuestionsAsync("josh.lovelace"), question => pwm[question]));
+        var done = Step(await AnswerAsync("jordan.langley", await QuestionsAsync("jordan.langley"), question => pwm[question]));
         var reset = await ResetAsync(done.ResetToken!);
 
         Assert.True(reset.PayloadAs<RecoveryResetResult>()!.UpdateQuestions);
@@ -766,10 +766,10 @@ public class RecoveryProfileTests
         QuestionsOnly();
         _mailer.IsConfigured = false;
 
-        var start = await StartAsync("josh.lovelace");
+        var start = await StartAsync("jordan.langley");
 
         Assert.True(start.PayloadAs<RecoveryStartResult>() is { CodeOffered: false, QuestionsOffered: true });
-        Assert.NotNull(Step(await AnswerAsync("josh.lovelace", await QuestionsAsync("josh.lovelace"))).ResetToken);
+        Assert.NotNull(Step(await AnswerAsync("jordan.langley", await QuestionsAsync("jordan.langley"))).ResetToken);
     }
 
     [Fact]
@@ -778,7 +778,7 @@ public class RecoveryProfileTests
         _policy["Recovery:Profiles:0:Name"] = "Typo";
         _policy["Recovery:Profiles:0:Groups:0"] = "Domain Admns";
 
-        await StartAsync("josh.lovelace");
+        await StartAsync("jordan.langley");
         await StartAsync("no.answers");
 
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6107 && record.Message.Contains("Domain Admns", StringComparison.Ordinal));
@@ -798,7 +798,7 @@ public class RecoveryProfileTests
         _policy[$"Recovery:Profiles:{good}:Name"] = "Users";
         _policy[$"Recovery:Profiles:{good}:Groups:0"] = "Domain Users";
 
-        var start = await StartAsync("josh.lovelace");
+        var start = await StartAsync("jordan.langley");
 
         Assert.True(start.Success, start.ErrorMessage);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6107 && record.Message.Contains("Domain Userz", StringComparison.Ordinal));
@@ -810,7 +810,7 @@ public class RecoveryProfileTests
         else
         {
             // A profile after the one that matched can't change the outcome.
-            Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
+            Assert.Equal(FakeDirectory.JordanRecoveryEmail, (await _mailer.NextAsync()).To);
         }
     }
 
@@ -818,13 +818,13 @@ public class RecoveryProfileTests
     public async Task Answers_never_reach_the_log_or_ToString()
     {
         QuestionsOnly();
-        var asked = await QuestionsAsync("josh.lovelace");
-        await AnswerAsync("josh.lovelace", asked, _ => "wrong guess");
-        var done = Step(await AnswerAsync("josh.lovelace", asked));
+        var asked = await QuestionsAsync("jordan.langley");
+        await AnswerAsync("jordan.langley", asked, _ => "wrong guess");
+        var done = Step(await AnswerAsync("jordan.langley", asked));
 
         var printed = string.Join('\n', _logs.GetSnapshot().Select(record => $"{record.Message} {string.Join(' ', record.StructuredState?.Select(pair => pair.Value) ?? [])}"));
         printed += new RecoveryAnswer(asked[0], OwnAnswers[asked[0]]).ToString() +
-                   new RecoveryAnswerRequest("josh.lovelace", PortalSession, [.. asked.Select(question => new RecoveryAnswer(question, OwnAnswers[question]))]).ToString() +
+                   new RecoveryAnswerRequest("jordan.langley", PortalSession, [.. asked.Select(question => new RecoveryAnswer(question, OwnAnswers[question]))]).ToString() +
                    done.ToString();
         Assert.Contains("Security answers accepted", printed, StringComparison.Ordinal);
         Assert.DoesNotContain("wrong guess", printed, StringComparison.Ordinal);
@@ -929,16 +929,16 @@ public class RecoveryProfileTests
     public async Task An_authenticator_only_profile_resets_with_a_code_from_the_app_and_sends_no_email_code()
     {
         AuthenticatorOnly();
-        var secret = Enroll("josh.lovelace");
+        var secret = Enroll("jordan.langley");
 
-        var start = (await StartAsync("josh.lovelace")).PayloadAs<RecoveryStartResult>()!;
-        var verified = Step(await AuthenticatorAsync("josh.lovelace", CodeFor(secret)));
+        var start = (await StartAsync("jordan.langley")).PayloadAs<RecoveryStartResult>()!;
+        var verified = Step(await AuthenticatorAsync("jordan.langley", CodeFor(secret)));
         var reset = await ResetAsync(verified.ResetToken!);
 
         Assert.True(start is { CodeOffered: false, QuestionsOffered: false, AuthenticatorOffered: true });
         Assert.Equal(RecoveryStartOperation.AuthenticatorOnlyMessage, start.Message);
         Assert.True(reset.Success, reset.ErrorMessage);
-        Assert.Equal(NewPassword, _directory.ChangedPasswords[FakeDirectory.Josh.Sid]);
+        Assert.Equal(NewPassword, _directory.ChangedPasswords[FakeDirectory.Jordan.Sid]);
         var notice = await _mailer.NextAsync();
         Assert.Contains("a code from the account's authenticator app", notice.TextBody, StringComparison.Ordinal);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1214);
@@ -947,52 +947,52 @@ public class RecoveryProfileTests
     [Fact]
     public async Task A_ticket_key_that_cant_be_read_refuses_before_an_emailed_or_authenticator_code_is_used_up()
     {
-        Assert.True((await StartAsync("josh.lovelace")).Success);
+        Assert.True((await StartAsync("jordan.langley")).Success);
         var emailed = FakeMailer.CodeIn(await _mailer.NextAsync());
         _ticketKey.Unavailable = true;
-        await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(RecoveryOperations.Verify, new RecoveryVerifyRequest("josh.lovelace", emailed, PortalSession)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(RecoveryOperations.Verify, new RecoveryVerifyRequest("jordan.langley", emailed, PortalSession)));
         _ticketKey.Unavailable = false;
-        Step(await SendAsync(RecoveryOperations.Verify, new RecoveryVerifyRequest("josh.lovelace", emailed, PortalSession)));
+        Step(await SendAsync(RecoveryOperations.Verify, new RecoveryVerifyRequest("jordan.langley", emailed, PortalSession)));
     }
 
     [Fact]
     public async Task A_ticket_key_that_cant_be_read_refuses_before_a_recovery_code_is_used_up()
     {
         AuthenticatorOnly();
-        Enroll("josh.lovelace");
-        Assert.True((await StartAsync("josh.lovelace")).Success);
+        Enroll("jordan.langley");
+        Assert.True((await StartAsync("jordan.langley")).Success);
 
         _ticketKey.Unavailable = true;
-        await Assert.ThrowsAsync<InvalidOperationException>(() => AuthenticatorAsync("josh.lovelace", "abcdefghjk"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => AuthenticatorAsync("jordan.langley", "abcdefghjk"));
         _ticketKey.Unavailable = false;
 
-        Assert.NotNull(Step(await AuthenticatorAsync("josh.lovelace", "abcdefghjk")).ResetToken);
+        Assert.NotNull(Step(await AuthenticatorAsync("jordan.langley", "abcdefghjk")).ResetToken);
     }
 
     [Fact]
     public async Task A_recovery_code_works_once_for_recovery()
     {
         AuthenticatorOnly();
-        Enroll("josh.lovelace");
+        Enroll("jordan.langley");
 
-        var first = await AuthenticatorAsync("josh.lovelace", "abcde-fghjk");
-        var again = await AuthenticatorAsync("josh.lovelace", "abcde-fghjk", OtherSession);
+        var first = await AuthenticatorAsync("jordan.langley", "abcde-fghjk");
+        var again = await AuthenticatorAsync("jordan.langley", "abcde-fghjk", OtherSession);
 
         Assert.NotNull(Step(first).ResetToken);
         Assert.Equal(RecoveryErrorCodes.InvalidAuthenticatorCode, again.ErrorCode);
     }
 
     [Theory]
-    [InlineData("josh.lovelace", "wrong code")]
+    [InlineData("jordan.langley", "wrong code")]
     [InlineData("nobody.here", "no such user")]
     [InlineData("no.answers", "no authenticator set up")]
     [InlineData("domain.admin", "protected account")]
-    [InlineData("josh.lovelace", "lookup fails")]
+    [InlineData("jordan.langley", "lookup fails")]
     public async Task Every_refused_authenticator_code_gets_the_same_answer_after_the_same_time(string username, string why)
     {
         AuthenticatorOnly();
         _floor = TimeSpan.FromSeconds(3.5);
-        var secret = Enroll("josh.lovelace");
+        var secret = Enroll("jordan.langley");
         Enroll("domain.admin");
         _directory.FailRecoveryLookups = why == "lookup fails";
         var code = why == "wrong code" ? "000000" : CodeFor(secret);
@@ -1010,12 +1010,12 @@ public class RecoveryProfileTests
     {
         _policy["Authenticator:Enabled"] = "true";
         _policy["Recovery:Authenticator"] = "Required";
-        var secret = Enroll("josh.lovelace");
+        var secret = Enroll("jordan.langley");
 
-        var codeFirst = Step(await VerifyAsync("josh.lovelace"));
-        var thenApp = Step(await AuthenticatorAsync("josh.lovelace", CodeFor(secret)));
+        var codeFirst = Step(await VerifyAsync("jordan.langley"));
+        var thenApp = Step(await AuthenticatorAsync("jordan.langley", CodeFor(secret)));
         _time.Advance(TimeSpan.FromSeconds(Totp.PeriodSeconds));
-        var appFirst = Step(await AuthenticatorAsync("josh.lovelace", CodeFor(secret), OtherSession));
+        var appFirst = Step(await AuthenticatorAsync("jordan.langley", CodeFor(secret), OtherSession));
 
         Assert.True(codeFirst is { ResetToken: null, AuthenticatorNeeded: true, CodeNeeded: false });
         Assert.NotNull(thenApp.ResetToken);
@@ -1026,14 +1026,14 @@ public class RecoveryProfileTests
     public async Task Wrong_codes_during_recovery_pause_recovery_but_not_signing_in()
     {
         AuthenticatorOnly();
-        var secret = Enroll("josh.lovelace");
+        var secret = Enroll("jordan.langley");
         for (var i = 0; i < 5; i++)
         {
-            Assert.Equal(RecoveryErrorCodes.InvalidAuthenticatorCode, (await AuthenticatorAsync("josh.lovelace", "000000")).ErrorCode);
+            Assert.Equal(RecoveryErrorCodes.InvalidAuthenticatorCode, (await AuthenticatorAsync("jordan.langley", "000000")).ErrorCode);
         }
 
-        var paused = await AuthenticatorAsync("josh.lovelace", CodeFor(secret));
-        var challenge = (await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession)))
+        var paused = await AuthenticatorAsync("jordan.langley", CodeFor(secret));
+        var challenge = (await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jordan.langley", FakeDirectory.Password, PortalSession)))
             .PayloadAs<SignInResult>()!.SecondFactor!.Token;
         var signIn = await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(challenge, PortalSession, CodeFor(secret)));
 
@@ -1055,15 +1055,15 @@ public class RecoveryProfileTests
         // A bare PWM secret is what someone with the password could put there over LDAP if AD let the account write it; SHIP's
         // own format can't be made without the broker's key, but an older value of it (recovery codes not yet used, a replaced
         // secret) could be written back just the same.
-        _directory.AuthenticatorValues[FakeDirectory.Josh.Sid] = shipFormat
-            ? ShipOtpFormat.Write(new AuthenticatorRecord(secret, _time.GetUtcNow(), [], OtpFormat.Ship), FakeDirectory.Josh.Sid, _authenticatorKey.Value.Span)
+        _directory.AuthenticatorValues[FakeDirectory.Jordan.Sid] = shipFormat
+            ? ShipOtpFormat.Write(new AuthenticatorRecord(secret, _time.GetUtcNow(), [], OtpFormat.Ship), FakeDirectory.Jordan.Sid, _authenticatorKey.Value.Span)
             : "JBSWY3DPEHPK3PXP";
         if (userCanWrite)
         {
-            _directory.MayWriteOwnAuthenticator.Add(FakeDirectory.Josh.Sid);
+            _directory.MayWriteOwnAuthenticator.Add(FakeDirectory.Jordan.Sid);
         }
 
-        var answer = await AuthenticatorAsync("josh.lovelace", CodeFor(Base32.Decode("JBSWY3DPEHPK3PXP")!));
+        var answer = await AuthenticatorAsync("jordan.langley", CodeFor(Base32.Decode("JBSWY3DPEHPK3PXP")!));
 
         var trusted = !userCanWrite;
         Assert.Equal(trusted ? null : RecoveryErrorCodes.InvalidAuthenticatorCode, answer.ErrorCode);
@@ -1074,10 +1074,10 @@ public class RecoveryProfileTests
     public async Task Without_authenticator_apps_turned_on_the_method_is_never_offered_or_accepted()
     {
         _policy["Recovery:Authenticator"] = "Optional";
-        var secret = Enroll("josh.lovelace");
+        var secret = Enroll("jordan.langley");
 
-        var start = (await StartAsync("josh.lovelace")).PayloadAs<RecoveryStartResult>()!;
-        var refused = await AuthenticatorAsync("josh.lovelace", CodeFor(secret));
+        var start = (await StartAsync("jordan.langley")).PayloadAs<RecoveryStartResult>()!;
+        var refused = await AuthenticatorAsync("jordan.langley", CodeFor(secret));
 
         Assert.False(start.AuthenticatorOffered);
         Assert.Equal(RecoveryErrorCodes.InvalidAuthenticatorCode, refused.ErrorCode);

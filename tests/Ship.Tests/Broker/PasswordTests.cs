@@ -21,25 +21,25 @@ public class PasswordTests
         SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest(username, password, portalSession));
 
     [Theory]
-    [InlineData("josh.lovelace")]
-    [InlineData("EXAMPLE\\josh.lovelace")]
-    [InlineData(" Josh.Lovelace@example.test ")]
+    [InlineData("jordan.langley")]
+    [InlineData("EXAMPLE\\jordan.langley")]
+    [InlineData(" Jordan.Langley@example.test ")]
     public async Task A_correct_password_gives_a_ticket_that_reads_the_profile(string username)
     {
         var signIn = await SignInAsync(username);
 
         Assert.True(signIn.Success, signIn.ErrorMessage);
         var result = signIn.PayloadAs<SignInResult>()!;
-        Assert.Equal(FakeDirectory.Josh.Sid, result.Account.Sid);
+        Assert.Equal(FakeDirectory.Jordan.Sid, result.Account.Sid);
         Assert.Equal(_time.GetUtcNow() + SessionTicketService.Lifetime, result.ExpiresAt);
 
         var profile = await SendAsync(BrokerOperations.GetMyProfile, new SessionRequest(result.Ticket, PortalSession));
         Assert.True(profile.Success);
-        Assert.Equal("Josh Lovelace", profile.PayloadAs<UserProfile>()!.Account.DisplayName);
+        Assert.Equal("Jordan Langley", profile.PayloadAs<UserProfile>()!.Account.DisplayName);
     }
 
     [Theory]
-    [InlineData("josh.lovelace", "wrong")]
+    [InlineData("jordan.langley", "wrong")]
     [InlineData("nobody.here", FakeDirectory.Password)]
     [InlineData("gone.away", FakeDirectory.Password)]
     [InlineData("Administrator", FakeDirectory.Password)]
@@ -71,17 +71,17 @@ public class PasswordTests
     {
         for (var i = 0; i < SignInThrottle.MaxAttempts; i++)
         {
-            await SignInAsync("josh.lovelace", "wrong");
+            await SignInAsync("jordan.langley", "wrong");
         }
 
         var checks = _directory.PasswordChecks;
-        var throttled = await SignInAsync("JOSH.LOVELACE@example.test");
+        var throttled = await SignInAsync("JORDAN.LANGLEY@example.test");
         // Indistinguishable from a wrong password, so it doesn't reveal that the account exists.
         Assert.Equal(BrokerErrorCodes.InvalidCredentials, throttled.ErrorCode);
         Assert.Equal(checks, _directory.PasswordChecks);
 
         _time.Advance(SignInThrottle.Window);
-        Assert.True((await SignInAsync("josh.lovelace")).Success);
+        Assert.True((await SignInAsync("jordan.langley")).Success);
     }
 
     [Fact]
@@ -89,7 +89,7 @@ public class PasswordTests
     {
         for (var i = 0; i < SignInThrottle.MaxAttempts; i++)
         {
-            await SignInAsync("josh.lovelace", "wrong");
+            await SignInAsync("jordan.langley", "wrong");
         }
 
         for (var i = 0; i < 2_000; i++)
@@ -98,7 +98,7 @@ public class PasswordTests
         }
 
         var checks = _directory.PasswordChecks;
-        Assert.Equal(BrokerErrorCodes.InvalidCredentials, (await SignInAsync("josh.lovelace")).ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, (await SignInAsync("jordan.langley")).ErrorCode);
         Assert.Equal(checks, _directory.PasswordChecks);
     }
 
@@ -123,7 +123,7 @@ public class PasswordTests
     {
         _directory.CheckDelay = TimeSpan.FromMilliseconds(50);
 
-        await Task.WhenAll(Enumerable.Range(0, 40).Select(_ => SignInAsync("josh.lovelace", "wrong")));
+        await Task.WhenAll(Enumerable.Range(0, 40).Select(_ => SignInAsync("jordan.langley", "wrong")));
 
         Assert.Equal(SignInThrottle.MaxAttempts, _directory.PasswordChecks);
     }
@@ -131,21 +131,21 @@ public class PasswordTests
     [Fact]
     public async Task Tickets_only_work_with_their_own_portal_session_and_only_while_the_account_is_enabled()
     {
-        var ticket = (await SignInAsync("josh.lovelace")).PayloadAs<SignInResult>()!.Ticket;
+        var ticket = (await SignInAsync("jordan.langley")).PayloadAs<SignInResult>()!.Ticket;
 
         Assert.Equal(BrokerErrorCodes.InvalidSession, (await SendAsync(BrokerOperations.GetMyProfile, new SessionRequest(ticket, "another-portal-session-01"))).ErrorCode);
         Assert.Equal(BrokerErrorCodes.InvalidSession, (await SendAsync(BrokerOperations.GetMyProfile, new SessionRequest(ticket + "x", PortalSession))).ErrorCode);
 
-        _directory.Replace(FakeDirectory.Josh with { IsEnabled = false });
+        _directory.Replace(FakeDirectory.Jordan with { IsEnabled = false });
         Assert.Equal(BrokerErrorCodes.InvalidSession, (await SendAsync(BrokerOperations.GetMyProfile, new SessionRequest(ticket, PortalSession))).ErrorCode);
     }
 
     [Theory]
     [InlineData(null, FakeDirectory.Password, PortalSession)]
-    [InlineData("josh.lovelace", "", PortalSession)]
-    [InlineData("josh.lovelace", FakeDirectory.Password, "short")]
+    [InlineData("jordan.langley", "", PortalSession)]
+    [InlineData("jordan.langley", FakeDirectory.Password, "short")]
     [InlineData("bad\nname", FakeDirectory.Password, PortalSession)]
-    [InlineData("josh.lovelace", FakeDirectory.Password + "\0anything", PortalSession)]
+    [InlineData("jordan.langley", FakeDirectory.Password + "\0anything", PortalSession)]
     public async Task Malformed_sign_in_requests_are_rejected_before_any_lookup(string? username, string password, string portalSession)
     {
         var response = await SignInAsync(username!, password, portalSession);
@@ -176,7 +176,7 @@ public class PasswordTests
     [Fact]
     public void Sign_in_requests_never_print_the_password()
     {
-        Assert.DoesNotContain("Secret!", new PasswordSignInRequest("josh", "Secret!", PortalSession).ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Secret!", new PasswordSignInRequest("jordan", "Secret!", PortalSession).ToString(), StringComparison.Ordinal);
     }
 
     private Task<BrokerResponse> ChangeAsync(string username, string current, string next) =>
@@ -185,14 +185,14 @@ public class PasswordTests
     [Fact]
     public async Task Changing_a_password_needs_the_current_one_and_then_the_new_one_signs_in()
     {
-        Assert.Equal(BrokerErrorCodes.InvalidCredentials, (await ChangeAsync("josh.lovelace", "wrong", "Brand-New-Pass-1")).ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, (await ChangeAsync("jordan.langley", "wrong", "Brand-New-Pass-1")).ErrorCode);
 
-        var changed = await ChangeAsync("josh.lovelace", FakeDirectory.Password, "Brand-New-Pass-1");
+        var changed = await ChangeAsync("jordan.langley", FakeDirectory.Password, "Brand-New-Pass-1");
 
         Assert.True(changed.Success, changed.ErrorMessage);
-        Assert.Equal(FakeDirectory.Josh.Sid, changed.PayloadAs<PasswordChangeResult>()!.Account.Sid);
-        Assert.Equal(BrokerErrorCodes.InvalidCredentials, (await SignInAsync("josh.lovelace", FakeDirectory.Password)).ErrorCode);
-        Assert.True((await SignInAsync("josh.lovelace", "Brand-New-Pass-1")).Success);
+        Assert.Equal(FakeDirectory.Jordan.Sid, changed.PayloadAs<PasswordChangeResult>()!.Account.Sid);
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, (await SignInAsync("jordan.langley", FakeDirectory.Password)).ErrorCode);
+        Assert.True((await SignInAsync("jordan.langley", "Brand-New-Pass-1")).Success);
     }
 
     [Fact]
@@ -204,7 +204,7 @@ public class PasswordTests
     [Fact]
     public async Task A_new_password_that_breaks_the_rules_is_reported_as_rejected()
     {
-        var response = await ChangeAsync("josh.lovelace", FakeDirectory.Password, "short");
+        var response = await ChangeAsync("jordan.langley", FakeDirectory.Password, "short");
 
         Assert.Equal(BrokerErrorCodes.PasswordRejected, response.ErrorCode);
     }
@@ -217,19 +217,19 @@ public class PasswordTests
 
         for (var i = 0; i < SignInThrottle.MaxAttempts; i++)
         {
-            await SignInAsync("josh.lovelace", "wrong");
+            await SignInAsync("jordan.langley", "wrong");
         }
 
-        Assert.Equal(BrokerErrorCodes.InvalidCredentials, (await ChangeAsync("josh.lovelace", FakeDirectory.Password, "Brand-New-Pass-1")).ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, (await ChangeAsync("jordan.langley", FakeDirectory.Password, "Brand-New-Pass-1")).ErrorCode);
     }
 
     [Fact]
     public async Task A_new_password_with_an_embedded_nul_is_refused_instead_of_being_cut_short()
     {
-        var response = await ChangeAsync("josh.lovelace", FakeDirectory.Password, "Brand-New-Pass-1\0ignored");
+        var response = await ChangeAsync("jordan.langley", FakeDirectory.Password, "Brand-New-Pass-1\0ignored");
 
         Assert.Equal(BrokerErrorCodes.InvalidRequest, response.ErrorCode);
-        Assert.True((await SignInAsync("josh.lovelace", FakeDirectory.Password)).Success);
+        Assert.True((await SignInAsync("jordan.langley", FakeDirectory.Password)).Success);
     }
 
     [Theory]
@@ -253,7 +253,7 @@ public class PasswordTests
     [Fact]
     public void Password_change_requests_never_print_passwords()
     {
-        var text = new PasswordChangeRequest("josh", "Old-Secret!", "New-Secret!").ToString();
+        var text = new PasswordChangeRequest("jordan", "Old-Secret!", "New-Secret!").ToString();
 
         Assert.DoesNotContain("Secret", text, StringComparison.Ordinal);
     }

@@ -9,7 +9,7 @@ public class EnrollmentTokenTests
     [Fact]
     public void Round_trips_through_the_command_line_text()
     {
-        var token = new EnrollmentToken(new Uri("wss://192.168.0.113:21444/broker/channel"), Fingerprint, "c0de");
+        var token = new EnrollmentToken(new Uri("wss://192.0.2.113:21444/broker/channel"), Fingerprint, "c0de");
 
         var decoded = EnrollmentToken.Decode("  " + token.Encode() + " ");
 
@@ -29,8 +29,8 @@ public class EnrollmentTokenTests
     [Fact]
     public void Rejects_tokens_that_would_connect_without_tls_or_without_a_pin()
     {
-        var plain = new EnrollmentToken(new Uri("ws://192.168.0.113:8443/broker/channel"), Fingerprint, "c0de").Encode();
-        var unpinned = new EnrollmentToken(new Uri("wss://192.168.0.113:8443/broker/channel"), "not-a-fingerprint", "c0de").Encode();
+        var plain = new EnrollmentToken(new Uri("ws://192.0.2.113:8443/broker/channel"), Fingerprint, "c0de").Encode();
+        var unpinned = new EnrollmentToken(new Uri("wss://192.0.2.113:8443/broker/channel"), "not-a-fingerprint", "c0de").Encode();
 
         Assert.Throws<FormatException>(() => EnrollmentToken.Decode(plain));
         Assert.Throws<FormatException>(() => EnrollmentToken.Decode(unpinned));

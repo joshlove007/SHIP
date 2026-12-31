@@ -17,18 +17,18 @@ public class SecurityHeadersTests
     [Fact]
     public void Configured_embed_origins_are_added_to_frame_ancestors()
     {
-        var csp = SecurityHeaders.BuildContentSecurityPolicy(["https://homepage.josh-nas.com/", " https://other.example:8443 "]);
+        var csp = SecurityHeaders.BuildContentSecurityPolicy(["https://homepage.example.com/", " https://other.example:8443 "]);
 
-        Assert.EndsWith("frame-ancestors 'self' https://homepage.josh-nas.com https://other.example:8443", csp, StringComparison.Ordinal);
+        Assert.EndsWith("frame-ancestors 'self' https://homepage.example.com https://other.example:8443", csp, StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData("*")]
-    [InlineData("homepage.josh-nas.com")]
-    [InlineData("https://homepage.josh-nas.com; script-src *")]
-    [InlineData("https://homepage.josh-nas.com/path")]
+    [InlineData("homepage.example.com")]
+    [InlineData("https://homepage.example.com; script-src *")]
+    [InlineData("https://homepage.example.com/path")]
     [InlineData("javascript:alert(1)")]
-    [InlineData("https://user:pass@homepage.josh-nas.com")]
+    [InlineData("https://user:pass@homepage.example.com")]
     public void Anything_but_a_bare_origin_is_rejected(string origin)
     {
         Assert.Throws<InvalidOperationException>(() => SecurityHeaders.BuildContentSecurityPolicy([origin]));

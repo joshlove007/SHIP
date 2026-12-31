@@ -13,7 +13,7 @@ public class HistoryPortalTests
     private static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
     {
         var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         return browser;
     }
 
@@ -25,13 +25,13 @@ public class HistoryPortalTests
         using var browser = await SignInAsync(portal);
         var ct = TestContext.Current.CancellationToken;
 
-        var page = await browser.GetStringAsync(new Uri("/admin/activity?feature=signin&actor=josh", UriKind.Relative), ct);
+        var page = await browser.GetStringAsync(new Uri("/admin/activity?feature=signin&actor=jordan", UriKind.Relative), ct);
         var nothing = await browser.GetStringAsync(new Uri("/admin/activity?outcome=failed", UriKind.Relative), ct);
         var invalid = await browser.GetStringAsync(new Uri("/admin/activity?feature=nope", UriKind.Relative), ct);
         var farAway = await browser.GetStringAsync(new Uri("/admin/activity?to=9999-12-31", UriKind.Relative), ct);
 
         Assert.Contains("href=\"/admin/activity\"", page, StringComparison.Ordinal);
-        Assert.DoesNotContain("Sign-in succeeded for josh.lovelace.", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("Sign-in succeeded for jordan.langley.", page, StringComparison.Ordinal);
         Assert.DoesNotContain("Sign-in succeeded", nothing, StringComparison.Ordinal);
         Assert.Contains("This address has filters SHIP", invalid, StringComparison.Ordinal);
         Assert.Contains("This address has filters SHIP", farAway, StringComparison.Ordinal);

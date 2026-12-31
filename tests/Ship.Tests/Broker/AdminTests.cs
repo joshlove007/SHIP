@@ -158,7 +158,7 @@ public class AdminTests
         Assert.Contains(@"\2a\29\28objectClass=\2a", search.LdapFilter, StringComparison.Ordinal);
         Assert.DoesNotContain("*)(objectClass=*", search.LdapFilter, StringComparison.Ordinal);
         Assert.StartsWith("(&(objectCategory=person)(objectClass=user)", search.LdapFilter, StringComparison.Ordinal);
-        Assert.Equal("search *)(objectClass=* by josh.lovelace", Assert.Single(_directory.AdminCalls));
+        Assert.Equal("search *)(objectClass=* by jordan.langley", Assert.Single(_directory.AdminCalls));
     }
 
     [Theory]
@@ -235,7 +235,7 @@ public class AdminTests
         Assert.True(user.PasswordMustChange);
         Assert.False(user.Summary.LockedOut);
         Assert.Equal(NewPassword, _directory.ResetPasswords[FakeDirectory.LockedBob.Summary.Id]);
-        Assert.Equal($"reset {FakeDirectory.LockedBob.Summary.Id} by josh.lovelace", Assert.Single(Changes()));
+        Assert.Equal($"reset {FakeDirectory.LockedBob.Summary.Id} by jordan.langley", Assert.Single(Changes()));
     }
 
     [Fact]
@@ -262,14 +262,14 @@ public class AdminTests
         var session = await SignInAsync();
         _time.Advance(TimeSpan.FromHours(2));
 
-        var reset = await ResetAsync(session, FakeDirectory.JoshAsTarget);
+        var reset = await ResetAsync(session, FakeDirectory.JordanAsTarget);
         var join = await SendAsync(AdminObjectOperations.ChangeMembership, new AdminMembershipChangeRequest(session,
-            [FakeDirectory.StaffGroupId.ToString("D")], [FakeDirectory.JoshAsTarget.Summary.Id.ToString("D")], Add: true));
+            [FakeDirectory.StaffGroupId.ToString("D")], [FakeDirectory.JordanAsTarget.Summary.Id.ToString("D")], Add: true));
 
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired, reset.ErrorCode);
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired, join.ErrorCode);
         Assert.Empty(Changes());
-        Assert.True((await ResetAsync(await SignInAsync(), FakeDirectory.JoshAsTarget)).Success);
+        Assert.True((await ResetAsync(await SignInAsync(), FakeDirectory.JordanAsTarget)).Success);
     }
 
     [Theory]
@@ -399,13 +399,13 @@ public class AdminTests
         _policy["Admin:RequireFreshSignIn"] = asksForFreshSignIns ? "true" : "false";
         if (protectedAccount)
         {
-            _directory.UpdateAdminUser(FakeDirectory.JoshAsTarget.Summary.Id, user => user with { Summary = user.Summary with { IsProtected = true } });
+            _directory.UpdateAdminUser(FakeDirectory.JordanAsTarget.Summary.Id, user => user with { Summary = user.Summary with { IsProtected = true } });
         }
 
         var session = await SignInAsync();
         _time.Advance(TimeSpan.FromHours(2));
 
-        var own = await SendAsync(AdminOperations.SignOutSessions, new AdminUserRequest(session, Id(FakeDirectory.JoshAsTarget)));
+        var own = await SendAsync(AdminOperations.SignOutSessions, new AdminUserRequest(session, Id(FakeDirectory.JordanAsTarget)));
         var other = await SendAsync(AdminOperations.SignOutSessions, new AdminUserRequest(session, Id(FakeDirectory.ProtectedDana)));
 
         Assert.True(own.Success, own.ErrorMessage);
@@ -500,7 +500,7 @@ public class AdminTests
     {
         var session = await SignInAsync();
 
-        Assert.Equal(AdminErrorCodes.SelfAction, (await SetEnabledAsync(session, FakeDirectory.JoshAsTarget, false)).ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, (await SetEnabledAsync(session, FakeDirectory.JordanAsTarget, false)).ErrorCode);
         Assert.Empty(Changes());
     }
 
@@ -528,7 +528,7 @@ public class AdminTests
             done =>
             {
                 Assert.Equal(LogLevel.Information, done.Level);
-                Assert.Contains("josh.lovelace", done.Message, StringComparison.Ordinal);
+                Assert.Contains("jordan.langley", done.Message, StringComparison.Ordinal);
                 Assert.Contains("ann.example", done.Message, StringComparison.Ordinal);
                 Assert.Contains("reset password", done.Message, StringComparison.Ordinal);
                 Assert.Contains("succeeded", done.Message, StringComparison.Ordinal);
@@ -567,7 +567,7 @@ public class AdminTests
         Assert.True(cleared.Success, cleared.ErrorMessage);
         Assert.False(cleared.PayloadAs<AdminUserDetails>()!.SecurityQuestionsSet);
         Assert.False(_directory.Responses.ContainsKey(ann.Sid));
-        Assert.Equal(["ann.example pwmResponseSet by josh.lovelace as User"], _directory.ResponseWrites);
+        Assert.Equal(["ann.example pwmResponseSet by jordan.langley as User"], _directory.ResponseWrites);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7001 && record.Message.Contains("clear security questions", StringComparison.Ordinal));
     }
 

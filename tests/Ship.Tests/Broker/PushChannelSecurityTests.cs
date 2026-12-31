@@ -178,7 +178,7 @@ public sealed class PushChannelSecurityTests : IDisposable
         _file.Edit(Before.Replace("gotify.example.test", "gotify.elsewhere.test", StringComparison.Ordinal));
         var mine = (await SendAsync(PushChannelOperations.Mine, session)).PayloadAs<PushChannelStatus>()!;
         var stale = await SendAsync(PushChannelOperations.Confirm, new PushConfirmRequest(session, "Gotify", "AKsd8-other.token", pending));
-        var started = await SendAsync(RecoveryOperations.Start, new RecoveryStartRequest("josh.lovelace", TestBroker.PortalSession, RecoveryCodeVia.Push));
+        var started = await SendAsync(RecoveryOperations.Start, new RecoveryStartRequest("jordan.langley", TestBroker.PortalSession, RecoveryCodeVia.Push));
 
         Assert.Null(mine.Current);
         Assert.True(mine.Unreadable);

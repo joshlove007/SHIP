@@ -58,7 +58,7 @@ public class HygieneTests
         }
     }
 
-    private Task<SessionRequest> SignInAsync(string username = "josh.lovelace") => Broker.SignInAsync(_time, username);
+    private Task<SessionRequest> SignInAsync(string username = "jordan.langley") => Broker.SignInAsync(_time, username);
 
     private async Task<AdminStaleResult> StaleAsync(SessionRequest session, int? inactive = null, int? never = null, bool includeDisabled = false)
     {
@@ -177,7 +177,7 @@ public class HygieneTests
         Assert.Equal(AdminErrorCodes.NotAdmin, (await Broker.SendAsync(_time, AdminHygieneOperations.Stale, new AdminStaleRequest(outsider))).ErrorCode);
         Assert.Empty(_directory.QuerySearches);
 
-        _directory.GroupMembers[FakeDirectory.AdminGroup].Add(FakeDirectory.Josh.Sid);
+        _directory.GroupMembers[FakeDirectory.AdminGroup].Add(FakeDirectory.Jordan.Sid);
         _policy["Cleanup:ExcludeGroups:0"] = "No Such Group";
         _broker = null;
         var admin = await SignInAsync();
@@ -297,11 +297,11 @@ public class HygieneTests
         Assert.Equal(AdminQueryErrorCodes.ActionUnavailable, (await PreviewAsync(session, AdminBulkAction.Delete, [gone.Id])).ErrorCode);
 
         _directory.RecycleBinEnabled = true;
-        var plan = await PlanAsync(session, AdminBulkAction.Delete, [gone.Id, holder.Id, FakeDirectory.JoshAsTarget.Summary.Id, FakeDirectory.ProtectedDana.Summary.Id, FakeDirectory.StaffGroupId]);
+        var plan = await PlanAsync(session, AdminBulkAction.Delete, [gone.Id, holder.Id, FakeDirectory.JordanAsTarget.Summary.Id, FakeDirectory.ProtectedDana.Summary.Id, FakeDirectory.StaffGroupId]);
 
         Assert.Equal(AdminBulkItemState.Change, plan.Items.Single(item => item.Id == gone.Id).State);
         Assert.Equal(AdminBulkItemState.Skip, plan.Items.Single(item => item.Id == holder.Id).State);
-        Assert.Equal(AdminBulkItemState.Skip, plan.Items.Single(item => item.Id == FakeDirectory.JoshAsTarget.Summary.Id).State);
+        Assert.Equal(AdminBulkItemState.Skip, plan.Items.Single(item => item.Id == FakeDirectory.JordanAsTarget.Summary.Id).State);
         Assert.Equal(AdminBulkItemState.Skip, plan.Items.Single(item => item.Id == FakeDirectory.ProtectedDana.Summary.Id).State);
         Assert.Equal(AdminBulkItemState.Skip, plan.Items.Single(item => item.Id == FakeDirectory.StaffGroupId).State);
         var applied = await Broker.SendAsync(_time, AdminQueryOperations.BulkApply, new AdminBulkApplyRequest(session, plan.PlanId!.Value, [gone.Id]));

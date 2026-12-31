@@ -43,7 +43,7 @@ Delegate control only offers the **Family** preset once family accounts are on, 
 
 ![The console's Family page](images/admin-family.png)
 
-- **New kid** creates an account from the template, suggests a username (`emma.lovelace`) and sets the parent.
+- **New kid** creates an account from the template, suggests a username (`emma.langley`) and sets the parent.
 - **Kids' password policy**: SHIP offers to create a fine-grained password policy called `Kids` (for example a minimum
   length of 8 without complexity), so kids can use simple passphrases while everyone else keeps the domain's rules.
 - **Hours** picks schedules or custom hours for a kid, written to `logonHours`. SHIP rewrites them when daylight saving

@@ -39,7 +39,7 @@ public class MailTemplateTests
 
     private async Task<BrokerMail> RecoveryCodeMailAsync()
     {
-        Assert.True((await SendAsync(RecoveryOperations.Start, new RecoveryStartRequest("josh.lovelace", TestBroker.PortalSession))).Success);
+        Assert.True((await SendAsync(RecoveryOperations.Start, new RecoveryStartRequest("jordan.langley", TestBroker.PortalSession))).Success);
         return await _mailer.NextAsync();
     }
 
@@ -115,13 +115,13 @@ public class MailTemplateTests
     {
         var mail = MailTemplateText.Render(MailTemplates.Get(MailTemplateKind.RecoveryCode), null, null, new Dictionary<string, string?>
         {
-            [MailTemplates.DisplayName] = "Josh Lovelace", [MailTemplates.Username] = "josh.lovelace", [MailTemplates.Code] = "12345678", [MailTemplates.ExpiresIn] = "15 minutes",
+            [MailTemplates.DisplayName] = "Jordan Langley", [MailTemplates.Username] = "jordan.langley", [MailTemplates.Code] = "12345678", [MailTemplates.ExpiresIn] = "15 minutes",
         });
 
         Assert.Equal("Your password reset code", mail.Subject);
         Assert.Equal(
-            "Hi Josh Lovelace,\n\n" +
-            "Someone asked to reset the password of the account josh.lovelace. If that was you, enter this code on the password reset page:\n\n" +
+            "Hi Jordan Langley,\n\n" +
+            "Someone asked to reset the password of the account jordan.langley. If that was you, enter this code on the password reset page:\n\n" +
             "    12345678\n\n" +
             "The code works once and expires in 15 minutes.\n\n" +
             "If you didn't ask for this, you can ignore this email: your password hasn't changed. Never share this code with anyone; nobody from IT will ask for it.\n",
@@ -132,7 +132,7 @@ public class MailTemplateTests
     public async Task Saved_wording_goes_out_with_the_values_and_reset_to_default_brings_back_SHIPs_own()
     {
         var session = await Broker.SignInAsync(_time);
-        _directory.Replace(FakeDirectory.Josh with { DisplayName = "Josh <b>{Code}</b>" });
+        _directory.Replace(FakeDirectory.Jordan with { DisplayName = "Jordan <b>{Code}</b>" });
 
         var saved = await SaveAsync(session, new
         {
@@ -146,16 +146,16 @@ public class MailTemplateTests
 
         var custom = await RecoveryCodeMailAsync();
         var code = FakeMailer.CodeIn(custom);
-        Assert.Equal("Reset code for Josh <b>{Code}</b>", custom.Subject);
-        Assert.Equal($"Hi Josh <b>{{Code}}</b>,\n\n    {code}\n\nIt expires in 15 minutes. Go to https://ship.example.test.\n", custom.TextBody);
-        Assert.Contains("<p>Hi Josh &lt;b&gt;{Code}&lt;/b&gt;,</p>", custom.HtmlBody, StringComparison.Ordinal);
+        Assert.Equal("Reset code for Jordan <b>{Code}</b>", custom.Subject);
+        Assert.Equal($"Hi Jordan <b>{{Code}}</b>,\n\n    {code}\n\nIt expires in 15 minutes. Go to https://ship.example.test.\n", custom.TextBody);
+        Assert.Contains("<p>Hi Jordan &lt;b&gt;{Code}&lt;/b&gt;,</p>", custom.HtmlBody, StringComparison.Ordinal);
         Assert.DoesNotContain(code, custom.Subject, StringComparison.Ordinal);
 
         Assert.True((await SaveAsync(session, new { Templates = Array.Empty<object>() })).Saved);
         _time.Advance(TimeSpan.FromMinutes(1));
         var standard = await RecoveryCodeMailAsync();
         Assert.Equal("Your password reset code", standard.Subject);
-        Assert.Contains("Someone asked to reset the password of the account josh.lovelace.", standard.TextBody, StringComparison.Ordinal);
+        Assert.Contains("Someone asked to reset the password of the account jordan.langley.", standard.TextBody, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -239,7 +239,7 @@ public class MailTemplateTests
         Assert.True(sent.PayloadAs<SettingsActionResult>()!.Succeeded);
         Assert.False(unknown.PayloadAs<SettingsActionResult>()!.Succeeded);
         var mail = Assert.Single(_mailer.Sent);
-        Assert.Equal(FakeDirectory.Josh.UserPrincipalName, mail.To);
+        Assert.Equal(FakeDirectory.Jordan.UserPrincipalName, mail.To);
         Assert.Equal("[Test] Your Jane Doe sign-in name", mail.Subject);
         Assert.Contains("    jane.doe\n", mail.TextBody, StringComparison.Ordinal);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6310);

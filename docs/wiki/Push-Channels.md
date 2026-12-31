@@ -42,7 +42,7 @@ or in a recovery profile. **Forgot password** then offers "Get a code on my phon
 
 ![Setting up ntfy in My profile](images/me-push-setup.png)
 
-SHIP never shows a destination in full (My profile shows something like `jos…`) and stores it encrypted, tied to the
+SHIP never shows a destination in full (My profile shows something like `jor…`) and stores it encrypted, tied to the
 account. If the server changes later, users confirm their channel again.
 
 ## Troubleshooting

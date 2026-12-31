@@ -8,7 +8,7 @@ namespace Ship.Tests.Channel;
 public sealed class EnrollmentTests : IDisposable
 {
     private const string BrokerFingerprint = "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789";
-    private static readonly Uri ChannelUrl = new("wss://192.168.0.113:21444/broker/channel");
+    private static readonly Uri ChannelUrl = new("wss://192.0.2.113:21444/broker/channel");
 
     private readonly TempDirectory _data = new();
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
@@ -56,7 +56,7 @@ public sealed class EnrollmentTests : IDisposable
         var identity = PortalChannelIdentity.LoadOrCreate(PrivateDirectory.Ensure(Path.Combine(_data.Path, "keys")));
 
         Assert.Equal(identity.Fingerprint, _enrollment.Create(ChannelUrl).PortalFingerprint);
-        Assert.Throws<ArgumentException>(() => _enrollment.Create(new Uri("ws://192.168.0.113:8443/broker/channel")));
+        Assert.Throws<ArgumentException>(() => _enrollment.Create(new Uri("ws://192.0.2.113:8443/broker/channel")));
     }
 
     [Fact]
@@ -102,7 +102,7 @@ public sealed class EnrollmentTests : IDisposable
 
         Assert.True(setup.IsThrottled("203.0.113.9"));
         Assert.False(setup.Verify(code, "203.0.113.9"));
-        Assert.True(setup.Verify(code, "192.168.0.20"));
+        Assert.True(setup.Verify(code, "192.168.1.20"));
 
         _time.Advance(SetupCodeService.FailureWindow);
         Assert.False(setup.IsThrottled("203.0.113.9"));

@@ -65,7 +65,7 @@ public class PeopleTests
         var result = await SearchAsync("  engineer  IT ");
 
         Assert.Equal(["Alan Turing", "Katherine Johnson"], Names(result.People));
-        Assert.Equal("search by josh.lovelace", Assert.Single(_directory.PeopleCalls));
+        Assert.Equal("search by jordan.langley", Assert.Single(_directory.PeopleCalls));
         Assert.Equal(["engineer", "IT"], _directory.LastPeopleQuery!.Words);
     }
 
@@ -135,7 +135,7 @@ public class PeopleTests
         _directory.IgnorePeopleFilter = true;
         Assert.DoesNotContain("Rita Retired", Names((await SearchAsync("engineer")).People));
         Assert.Equal(PeopleErrorCodes.NotFound, (await GetAsync(FakeDirectory.Retired)).ErrorCode);
-        Assert.DoesNotContain("Rita Retired", Names((await GetAsync(FakeDirectory.JoshPerson)).PayloadAs<PersonDetails>()!.DirectReports));
+        Assert.DoesNotContain("Rita Retired", Names((await GetAsync(FakeDirectory.JordanPerson)).PayloadAs<PersonDetails>()!.DirectReports));
     }
 
     [Fact]
@@ -157,7 +157,7 @@ public class PeopleTests
         Assert.Empty(result.People);
         Assert.Contains($"(!(memberOf:1.2.840.113556.1.4.1941:={FakeDirectory.ServiceAccountsGroupDn}))", _directory.LastPeopleQuery!.LdapFilter, StringComparison.Ordinal);
         Assert.Equal(PeopleErrorCodes.NotFound, (await GetAsync(FakeDirectory.BackupService)).ErrorCode);
-        Assert.Contains($"group {FakeDirectory.ServiceAccountsGroup} by josh.lovelace", _directory.PeopleCalls);
+        Assert.Contains($"group {FakeDirectory.ServiceAccountsGroup} by jordan.langley", _directory.PeopleCalls);
     }
 
     [Fact]
@@ -171,7 +171,7 @@ public class PeopleTests
         Assert.Empty(result.People);
         Assert.Contains($"(!(primaryGroupID={FakeDirectory.DomainUsersRid}))", _directory.LastPeopleQuery!.LdapFilter, StringComparison.Ordinal);
         Assert.Equal(PeopleErrorCodes.NotFound, (await GetAsync(FakeDirectory.Alan)).ErrorCode);
-        Assert.Contains($"primary groups of {FakeDirectory.DomainUsersGroupDn} by josh.lovelace", _directory.PeopleCalls);
+        Assert.Contains($"primary groups of {FakeDirectory.DomainUsersGroupDn} by jordan.langley", _directory.PeopleCalls);
     }
 
     [Fact]
@@ -207,7 +207,7 @@ public class PeopleTests
 
         Assert.Empty((await SearchAsync("backup")).People);
         Assert.Equal(PeopleErrorCodes.NotFound, (await GetAsync(FakeDirectory.BackupService)).ErrorCode);
-        // Josh (in CN=Users) is Alan's manager, so Alan's chain stops before him rather than skip to Grace.
+        // Jordan (in CN=Users) is Alan's manager, so Alan's chain stops before him rather than skip to Grace.
         var alan = (await GetAsync(FakeDirectory.Alan)).PayloadAs<PersonDetails>()!;
         Assert.Empty(alan.Managers);
     }
@@ -218,9 +218,9 @@ public class PeopleTests
         _policy["People:SearchBases:0"] = FakeDirectory.StaffOu;
         _directory.IgnorePeopleFilter = true;
 
-        Assert.Empty((await SearchAsync("josh")).People);
+        Assert.Empty((await SearchAsync("jordan")).People);
         Assert.Equal([FakeDirectory.StaffOu], _directory.LastPeopleQuery!.SearchBases);
-        Assert.Equal(PeopleErrorCodes.NotFound, (await GetAsync(FakeDirectory.JoshPerson)).ErrorCode);
+        Assert.Equal(PeopleErrorCodes.NotFound, (await GetAsync(FakeDirectory.JordanPerson)).ErrorCode);
         Assert.Equal(PeopleErrorCodes.NotFound, (await GetAsync(FakeDirectory.BackupService)).ErrorCode);
     }
 
@@ -268,7 +268,7 @@ public class PeopleTests
         var second = await SearchAsync("example.test", page: 1, pageSize: 2);
         var beyond = await SearchAsync("example.test", page: 5, pageSize: 2);
 
-        // The directory returns matches in no particular order; the limit applies to what it returned (Ada, Grace, Josh, Alan).
+        // The directory returns matches in no particular order; the limit applies to what it returned (Ada, Grace, Jordan, Alan).
         Assert.Equal(4, _directory.LastPeopleQuery!.SizeLimit);
         Assert.Equal(["Ada Byron", "Alan Turing"], Names(first.People));
         Assert.True(first.HasMore);
@@ -281,7 +281,7 @@ public class PeopleTests
     [Fact]
     public async Task People_hidden_by_an_excluded_ou_dont_use_up_the_result_limit()
     {
-        // Josh (CN=Users) and Alan and Katherine (Staff) work in IT; with Staff excluded, Josh and Dana are the only ones shown.
+        // Jordan (CN=Users) and Alan and Katherine (Staff) work in IT; with Staff excluded, Jordan and Dana are the only ones shown.
         _policy["People:MaxResults"] = "2";
         _policy["People:ExcludeOus:0"] = FakeDirectory.StaffOu;
         _directory.AddPerson(new PersonEntry(Guid.NewGuid(), "CN=Dana Scully,CN=Users,DC=example,DC=test", true, new Dictionary<string, IReadOnlyList<string>>
@@ -292,7 +292,7 @@ public class PeopleTests
 
         var result = await SearchAsync("IT");
 
-        Assert.Equal(["Dana Scully", "Josh Lovelace"], Names(result.People));
+        Assert.Equal(["Dana Scully", "Jordan Langley"], Names(result.People));
         Assert.False(result.Truncated);
     }
 
@@ -333,16 +333,16 @@ public class PeopleTests
     [Fact]
     public async Task A_card_shows_the_detail_fields_and_the_org_chart_up_to_the_top()
     {
-        var response = await GetAsync(FakeDirectory.JoshPerson);
+        var response = await GetAsync(FakeDirectory.JordanPerson);
 
         Assert.True(response.Success, response.ErrorMessage);
-        var josh = response.PayloadAs<PersonDetails>()!;
-        Assert.Equal("Josh Lovelace", josh.Person.Name);
-        Assert.Equal(["Job title", "Department", "Company", "Email", "Phone", "Mobile phone"], josh.Fields.Select(field => field.Label));
-        Assert.Equal(PersonFieldKind.Email, josh.Fields.Single(field => field.Attribute == "mail").Kind);
-        Assert.Equal(["Grace Hopper", "Ada Byron"], Names(josh.Managers));
-        Assert.Equal(["Alan Turing", "Katherine Johnson"], Names(josh.DirectReports));
-        Assert.Equal($"get {FakeDirectory.JoshPerson.Id} by josh.lovelace", Assert.Single(_directory.PeopleCalls));
+        var jordan = response.PayloadAs<PersonDetails>()!;
+        Assert.Equal("Jordan Langley", jordan.Person.Name);
+        Assert.Equal(["Job title", "Department", "Company", "Email", "Phone", "Mobile phone"], jordan.Fields.Select(field => field.Label));
+        Assert.Equal(PersonFieldKind.Email, jordan.Fields.Single(field => field.Attribute == "mail").Kind);
+        Assert.Equal(["Grace Hopper", "Ada Byron"], Names(jordan.Managers));
+        Assert.Equal(["Alan Turing", "Katherine Johnson"], Names(jordan.DirectReports));
+        Assert.Equal($"get {FakeDirectory.JordanPerson.Id} by jordan.langley", Assert.Single(_directory.PeopleCalls));
         Assert.True(_directory.LastPersonLookup!.WithOrgChart);
     }
 
@@ -351,10 +351,10 @@ public class PeopleTests
     {
         _policy["People:ShowOrgChart"] = "false";
 
-        var josh = (await GetAsync(FakeDirectory.JoshPerson)).PayloadAs<PersonDetails>()!;
+        var jordan = (await GetAsync(FakeDirectory.JordanPerson)).PayloadAs<PersonDetails>()!;
 
-        Assert.Empty(josh.Managers);
-        Assert.Empty(josh.DirectReports);
+        Assert.Empty(jordan.Managers);
+        Assert.Empty(jordan.DirectReports);
         Assert.False(_directory.LastPersonLookup!.WithOrgChart);
     }
 
@@ -405,7 +405,7 @@ public class PeopleTests
         Assert.Equal($"data:image/jpeg;base64,{Convert.ToBase64String(photo)}", large.DataUrl);
         Assert.Equal(PeopleErrorCodes.NotFound, none.ErrorCode);
         Assert.Equal(PeopleErrorCodes.NotFound, hidden.ErrorCode);
-        Assert.All(_directory.PeopleCalls, call => Assert.EndsWith("by josh.lovelace", call, StringComparison.Ordinal));
+        Assert.All(_directory.PeopleCalls, call => Assert.EndsWith("by jordan.langley", call, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -431,7 +431,7 @@ public class PeopleTests
         var view = Assert.Single(logs, log => log.Id.Id == 9002);
         Assert.Equal(LogLevel.Debug, search.Level);
         Assert.Equal(LogLevel.Information, view.Level);
-        Assert.Contains("josh.lovelace", search.Message, StringComparison.Ordinal);
+        Assert.Contains("jordan.langley", search.Message, StringComparison.Ordinal);
         Assert.Contains("1 found", search.Message, StringComparison.Ordinal);
         Assert.Contains(FakeDirectory.Katherine.Id.ToString(), view.Message, StringComparison.Ordinal);
         Assert.All(logs, log =>

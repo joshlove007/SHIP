@@ -73,7 +73,7 @@ public class RecoveryTests
         return FakeMailer.CodeIn(await _mailer.NextAsync());
     }
 
-    private async Task<RecoveryVerifyResult> VerifiedAsync(string username = "josh.lovelace")
+    private async Task<RecoveryVerifyResult> VerifiedAsync(string username = "jordan.langley")
     {
         var verify = await VerifyAsync(username, await CodeForAsync(username));
         Assert.True(verify.Success, verify.ErrorMessage);
@@ -83,25 +83,25 @@ public class RecoveryTests
     [Fact]
     public async Task The_code_goes_to_the_recovery_email_and_leads_to_a_reset_unlock_and_notice()
     {
-        var code = await CodeForAsync("Josh.Lovelace@example.test");
+        var code = await CodeForAsync("Jordan.Langley@example.test");
         var mail = _mailer.Sent.Single();
-        Assert.Equal(FakeDirectory.JoshRecoveryEmail, mail.To);
+        Assert.Equal(FakeDirectory.JordanRecoveryEmail, mail.To);
         Assert.Contains(code, mail.HtmlBody, StringComparison.Ordinal);
 
-        var verify = await VerifyAsync("josh.lovelace", code);
+        var verify = await VerifyAsync("jordan.langley", code);
         Assert.True(verify.Success, verify.ErrorMessage);
         var verified = verify.PayloadAs<RecoveryVerifyResult>()!;
-        Assert.Equal("josh.lovelace", verified.SamAccountName);
+        Assert.Equal("jordan.langley", verified.SamAccountName);
         Assert.Equal(_time.GetUtcNow() + ResetTokenService.Lifetime, verified.ExpiresAt);
 
         var reset = await ResetAsync(verified.ResetToken);
         Assert.True(reset.Success, reset.ErrorMessage);
-        Assert.Equal(NewPassword, _directory.ChangedPasswords[FakeDirectory.Josh.Sid]);
-        Assert.Contains(FakeDirectory.Josh.Sid, _directory.Unlocked);
+        Assert.Equal(NewPassword, _directory.ChangedPasswords[FakeDirectory.Jordan.Sid]);
+        Assert.Contains(FakeDirectory.Jordan.Sid, _directory.Unlocked);
         var notice = await _mailer.NextAsync();
-        Assert.Equal(FakeDirectory.JoshRecoveryEmail, notice.To);
+        Assert.Equal(FakeDirectory.JordanRecoveryEmail, notice.To);
         Assert.Equal("Your password was reset", notice.Subject);
-        Assert.True((await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", NewPassword, PortalSession))).Success);
+        Assert.True((await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jordan.langley", NewPassword, PortalSession))).Success);
     }
 
     [Fact]
@@ -114,14 +114,14 @@ public class RecoveryTests
 
         // A request that may wait no time at all for the change holding the lock.
         var busy = await Broker.HandleAsync(new BrokerRequest(Guid.NewGuid(), RecoveryOperations.Reset, now, now, payload), TestContext.Current.CancellationToken);
-        var changedWhileBusy = _directory.ChangedPasswords.ContainsKey(FakeDirectory.Josh.Sid);
+        var changedWhileBusy = _directory.ChangedPasswords.ContainsKey(FakeDirectory.Jordan.Sid);
         held!.Dispose();
         var reset = await ResetAsync(verified.ResetToken);
 
         Assert.Equal(BrokerErrorCodes.Busy, busy.ErrorCode);
         Assert.False(changedWhileBusy);
         Assert.True(reset.Success, reset.ErrorMessage);
-        Assert.Equal(NewPassword, _directory.ChangedPasswords[FakeDirectory.Josh.Sid]);
+        Assert.Equal(NewPassword, _directory.ChangedPasswords[FakeDirectory.Jordan.Sid]);
     }
 
     [Fact]
@@ -141,20 +141,20 @@ public class RecoveryTests
 
         Assert.False(response.Success);
         Assert.Equal(RecoveryErrorCodes.Unavailable, response.ErrorCode);
-        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Josh.Sid));
+        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Jordan.Sid));
     }
 
     [Theory]
     [MemberData(nameof(IneligibleUsernames))]
     public async Task Ineligible_accounts_get_the_same_answer_as_an_eligible_one_and_no_code(string username)
     {
-        var eligible = await StartAsync("josh.lovelace");
+        var eligible = await StartAsync("jordan.langley");
         var response = await StartAsync(username);
 
         Assert.True(response.Success);
         Assert.Equal(eligible.Payload!.Value.GetRawText(), response.Payload!.Value.GetRawText());
         Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
-        Assert.All(_mailer.Sent, mail => Assert.Equal(FakeDirectory.JoshRecoveryEmail, mail.To));
+        Assert.All(_mailer.Sent, mail => Assert.Equal(FakeDirectory.JordanRecoveryEmail, mail.To));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6002 && record.Message.Contains(username, StringComparison.OrdinalIgnoreCase));
     }
 
@@ -164,7 +164,7 @@ public class RecoveryTests
         var unknown = await StartAsync("nobody.here");
         _directory.FailRecoveryLookups = true;
 
-        var response = await StartAsync("josh.lovelace");
+        var response = await StartAsync("jordan.langley");
 
         Assert.True(response.Success);
         Assert.Equal(unknown.Payload!.Value.GetRawText(), response.Payload!.Value.GetRawText());
@@ -173,7 +173,7 @@ public class RecoveryTests
     }
 
     [Theory]
-    [InlineData("josh.lovelace")]
+    [InlineData("jordan.langley")]
     [InlineData("nobody.here")]
     [InlineData("domain.admin")]
     [InlineData("no.email")]
@@ -206,7 +206,7 @@ public class RecoveryTests
     [Fact]
     public async Task Wrong_codes_and_unknown_accounts_get_one_answer_and_five_misses_burn_the_code()
     {
-        var code = await CodeForAsync("josh.lovelace");
+        var code = await CodeForAsync("jordan.langley");
         var wrong = code == "00000000" ? "11111111" : "00000000";
 
         var unknown = await VerifyAsync("nobody.here", code);
@@ -215,45 +215,45 @@ public class RecoveryTests
         Assert.Equal(unknown.ErrorMessage, noCode.ErrorMessage);
         for (var i = 0; i < OneTimeCodeService.MaxTries; i++)
         {
-            var miss = await VerifyAsync("josh.lovelace", wrong);
+            var miss = await VerifyAsync("jordan.langley", wrong);
             Assert.Equal(RecoveryErrorCodes.InvalidCode, miss.ErrorCode);
             Assert.Equal(unknown.ErrorMessage, miss.ErrorMessage);
         }
 
-        Assert.Equal(RecoveryErrorCodes.InvalidCode, (await VerifyAsync("josh.lovelace", code)).ErrorCode);
+        Assert.Equal(RecoveryErrorCodes.InvalidCode, (await VerifyAsync("jordan.langley", code)).ErrorCode);
     }
 
     [Fact]
     public async Task Asking_again_within_a_minute_sends_nothing_and_later_replaces_the_code()
     {
-        var first = await CodeForAsync("josh.lovelace");
+        var first = await CodeForAsync("jordan.langley");
 
-        Assert.True((await StartAsync("josh.lovelace")).Success);
+        Assert.True((await StartAsync("jordan.langley")).Success);
         Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
 
         _time.Advance(OneTimeCodeService.ResendCooldown);
-        var second = await CodeForAsync("josh.lovelace");
-        Assert.Equal(RecoveryErrorCodes.InvalidCode, (await VerifyAsync("josh.lovelace", first)).ErrorCode);
-        Assert.True((await VerifyAsync("josh.lovelace", second)).Success);
+        var second = await CodeForAsync("jordan.langley");
+        Assert.Equal(RecoveryErrorCodes.InvalidCode, (await VerifyAsync("jordan.langley", first)).ErrorCode);
+        Assert.True((await VerifyAsync("jordan.langley", second)).Success);
     }
 
     [Fact]
     public async Task Repeated_attempts_throttle_the_account_even_with_the_right_code()
     {
-        var code = await CodeForAsync("josh.lovelace");
+        var code = await CodeForAsync("jordan.langley");
         for (var i = 0; i < OneTimeCodeService.MaxTries; i++)
         {
-            await VerifyAsync("josh.lovelace", "99999999");
+            await VerifyAsync("jordan.langley", "99999999");
         }
 
         _time.Advance(OneTimeCodeService.ResendCooldown);
-        code = await CodeForAsync("josh.lovelace");
+        code = await CodeForAsync("jordan.langley");
         for (var i = 0; i < SignInThrottle.MaxAttempts - OneTimeCodeService.MaxTries - 2; i++)
         {
-            await VerifyAsync("josh.lovelace", code == "99999999" ? "88888888" : "99999999");
+            await VerifyAsync("jordan.langley", code == "99999999" ? "88888888" : "99999999");
         }
 
-        Assert.Equal(RecoveryErrorCodes.InvalidCode, (await VerifyAsync("josh.lovelace", code)).ErrorCode);
+        Assert.Equal(RecoveryErrorCodes.InvalidCode, (await VerifyAsync("jordan.langley", code)).ErrorCode);
     }
 
     [Fact]
@@ -265,7 +265,7 @@ public class RecoveryTests
         var again = await ResetAsync(verified.ResetToken, "Another-Secret-43");
 
         Assert.Equal(RecoveryErrorCodes.InvalidToken, again.ErrorCode);
-        Assert.Equal(NewPassword, _directory.ChangedPasswords[FakeDirectory.Josh.Sid]);
+        Assert.Equal(NewPassword, _directory.ChangedPasswords[FakeDirectory.Jordan.Sid]);
     }
 
     [Fact]
@@ -279,7 +279,7 @@ public class RecoveryTests
         var again = await ResetAsync(verified.ResetToken, "Another-Secret-43");
 
         Assert.Equal(RecoveryErrorCodes.InvalidToken, again.ErrorCode);
-        Assert.Equal(NewPassword, _directory.ChangedPasswords[FakeDirectory.Josh.Sid]);
+        Assert.Equal(NewPassword, _directory.ChangedPasswords[FakeDirectory.Jordan.Sid]);
     }
 
     [Fact]
@@ -290,7 +290,7 @@ public class RecoveryTests
         var response = await ResetAsync(verified.ResetToken, "Brand-New-Secret-42\0ignored");
 
         Assert.Equal(BrokerErrorCodes.InvalidRequest, response.ErrorCode);
-        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Josh.Sid));
+        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Jordan.Sid));
     }
 
     [Fact]
@@ -332,7 +332,7 @@ public class RecoveryTests
     public async Task An_account_that_became_protected_after_the_code_is_not_reset()
     {
         var verified = await VerifiedAsync();
-        _directory.Recovery[FakeDirectory.Josh.Sid] = (FakeDirectory.JoshRecoveryEmail, 1, [FakeDirectory.DomainUsers]);
+        _directory.Recovery[FakeDirectory.Jordan.Sid] = (FakeDirectory.JordanRecoveryEmail, 1, [FakeDirectory.DomainUsers]);
 
         var reset = await ResetAsync(verified.ResetToken);
 
@@ -372,8 +372,8 @@ public class RecoveryTests
     [Fact]
     public async Task Codes_passwords_and_tokens_never_reach_the_log_or_ToString()
     {
-        var code = await CodeForAsync("josh.lovelace");
-        var verify = await VerifyAsync("josh.lovelace", code);
+        var code = await CodeForAsync("jordan.langley");
+        var verify = await VerifyAsync("jordan.langley", code);
         var token = verify.PayloadAs<RecoveryVerifyResult>()!.ResetToken!;
         Assert.True((await ResetAsync(token, "short")).Success is false);
         Assert.True((await ResetAsync(token)).Success);
@@ -381,7 +381,7 @@ public class RecoveryTests
 
         var printed = string.Join('\n',
             _logs.GetSnapshot().Select(record => $"{record.Message} {string.Join(' ', record.StructuredState?.Select(pair => pair.Value) ?? [])}"));
-        printed += new RecoveryVerifyRequest("josh.lovelace", code, PortalSession).ToString() +
+        printed += new RecoveryVerifyRequest("jordan.langley", code, PortalSession).ToString() +
                    verify.PayloadAs<RecoveryVerifyResult>()!.ToString() +
                    new RecoveryResetRequest(token, PortalSession, NewPassword).ToString() +
                    _mailer.Sent.First().ToString();
@@ -410,8 +410,8 @@ public class RecoveryTests
 
     private async Task AssertUnavailableAsync()
     {
-        var start = await StartAsync("josh.lovelace");
-        var verify = await VerifyAsync("josh.lovelace", "12345678");
+        var start = await StartAsync("jordan.langley");
+        var verify = await VerifyAsync("jordan.langley", "12345678");
         var reset = await ResetAsync("r1.whatever.sig");
 
         Assert.All([start, verify, reset], response => Assert.Equal(RecoveryErrorCodes.Unavailable, response.ErrorCode));
@@ -432,32 +432,32 @@ public class RecoveryTests
     [Fact]
     public async Task A_forgotten_username_goes_to_the_recovery_email_of_the_one_account_that_may_use_recovery()
     {
-        var response = await UsernameAsync("  JOSH@Personal.Example ");
+        var response = await UsernameAsync("  JORDAN@Personal.Example ");
 
         Assert.True(response.Success, response.ErrorMessage);
         Assert.Equal(RecoveryUsernameOperation.SentMessage, response.PayloadAs<RecoveryUsernameResult>()!.Message);
         var mail = await _mailer.NextAsync();
-        Assert.Equal(FakeDirectory.JoshRecoveryEmail, mail.To);
+        Assert.Equal(FakeDirectory.JordanRecoveryEmail, mail.To);
         Assert.Equal("Your username", mail.Subject);
-        Assert.Contains("\n\n    josh.lovelace\n\n", mail.TextBody, StringComparison.Ordinal);
-        Assert.Contains("You can sign in with josh.lovelace or josh.lovelace@example.test.", mail.TextBody, StringComparison.Ordinal);
-        Assert.Contains(">josh.lovelace</p>", mail.HtmlBody, StringComparison.Ordinal);
+        Assert.Contains("\n\n    jordan.langley\n\n", mail.TextBody, StringComparison.Ordinal);
+        Assert.Contains("You can sign in with jordan.langley or jordan.langley@example.test.", mail.TextBody, StringComparison.Ordinal);
+        Assert.Contains(">jordan.langley</p>", mail.HtmlBody, StringComparison.Ordinal);
         Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
-        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6300 && record.Message.Contains("josh.lovelace", StringComparison.Ordinal));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6300 && record.Message.Contains("jordan.langley", StringComparison.Ordinal));
     }
 
     [Theory]
     [MemberData(nameof(AddressesWithoutAReminder))]
     public async Task Unknown_and_ineligible_addresses_get_the_same_answer_as_an_eligible_one_and_no_mail(string address)
     {
-        var eligible = await UsernameAsync(FakeDirectory.JoshRecoveryEmail);
+        var eligible = await UsernameAsync(FakeDirectory.JordanRecoveryEmail);
 
         var response = await UsernameAsync(address);
 
         Assert.True(response.Success);
         Assert.Equal(eligible.Payload!.Value.GetRawText(), response.Payload!.Value.GetRawText());
         Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
-        Assert.All(_mailer.Sent, mail => Assert.Equal(FakeDirectory.JoshRecoveryEmail, mail.To));
+        Assert.All(_mailer.Sent, mail => Assert.Equal(FakeDirectory.JordanRecoveryEmail, mail.To));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301);
     }
 
@@ -465,18 +465,18 @@ public class RecoveryTests
     public async Task Only_one_eligible_account_on_the_address_and_only_where_codes_go_gets_a_reminder()
     {
         // A protected account sharing the address doesn't stop the eligible one.
-        _directory.Add("1210", "josh.admin", FakeDirectory.JoshRecoveryEmail, adminCount: 1);
-        Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
-        Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
+        _directory.Add("1210", "jordan.admin", FakeDirectory.JordanRecoveryEmail, adminCount: 1);
+        Assert.True((await UsernameAsync(FakeDirectory.JordanRecoveryEmail)).Success);
+        Assert.Equal(FakeDirectory.JordanRecoveryEmail, (await _mailer.NextAsync()).To);
 
         // Another value of the attribute isn't the recovery email.
-        _directory.OtherMailboxes[FakeDirectory.Josh.Sid] = ["old@personal.example"];
+        _directory.OtherMailboxes[FakeDirectory.Jordan.Sid] = ["old@personal.example"];
         Assert.True((await UsernameAsync("old@personal.example")).Success);
 
         // Two accounts that may both use recovery: neither gets one.
-        _directory.Add("1211", "josh.twin", FakeDirectory.JoshRecoveryEmail);
+        _directory.Add("1211", "jordan.twin", FakeDirectory.JordanRecoveryEmail);
         _time.Advance(TimeSpan.FromHours(1));
-        Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
+        Assert.True((await UsernameAsync(FakeDirectory.JordanRecoveryEmail)).Success);
 
         Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("not the recovery email codes go to", StringComparison.Ordinal));
@@ -490,8 +490,8 @@ public class RecoveryTests
     [InlineData(true, false)]
     public async Task An_undecided_account_on_the_address_stops_the_reminder_only_when_it_might_get_email_codes(bool lookupFails, bool kidsUseEmail)
     {
-        // Josh matches the first profile; the kid, listed first, would be decided by one whose group isn't in the directory,
-        // or by any profile when looking the groups up fails for the kid only (Josh's lookup works).
+        // Jordan matches the first profile; the kid, listed first, would be decided by one whose group isn't in the directory,
+        // or by any profile when looking the groups up fails for the kid only (Jordan's lookup works).
         _policy["Recovery:AllowedOus:1"] = "OU=Kids,DC=example,DC=test";
         _policy["Recovery:EmailCode"] = kidsUseEmail ? "Required" : "Off";
         _policy["Recovery:SecurityQuestions"] = "Required";
@@ -504,10 +504,10 @@ public class RecoveryTests
         _policy["Recovery:Profiles:1:Ous:0"] = "OU=Kids,DC=example,DC=test";
         _policy["Recovery:Profiles:1:EmailCode"] = kidsUseEmail ? "Required" : "Off";
         _policy["Recovery:Profiles:1:SecurityQuestions"] = "Required";
-        _directory.Add("1099", "kid", FakeDirectory.JoshRecoveryEmail, container: "OU=Kids,DC=example,DC=test");
+        _directory.Add("1099", "kid", FakeDirectory.JordanRecoveryEmail, container: "OU=Kids,DC=example,DC=test");
         _directory.FailNextGroupLookups = lookupFails ? 1 : 0;
 
-        Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
+        Assert.True((await UsernameAsync(FakeDirectory.JordanRecoveryEmail)).Success);
 
         if (kidsUseEmail)
         {
@@ -517,7 +517,7 @@ public class RecoveryTests
         }
         else
         {
-            Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
+            Assert.Equal(FakeDirectory.JordanRecoveryEmail, (await _mailer.NextAsync()).To);
             Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
         }
 
@@ -538,31 +538,31 @@ public class RecoveryTests
         _policy["Recovery:Profiles:1:Name"] = "Kids";
         _policy["Recovery:Profiles:1:Groups:0"] = "No Such Group";
         _policy["Recovery:Profiles:1:EmailCode"] = "Required";
-        var kid = _directory.Add("1099", "kid", FakeDirectory.JoshRecoveryEmail, container: "OU=Kids,DC=example,DC=test");
-        _directory.Recovery[kid.Sid] = (FakeDirectory.JoshRecoveryEmail, 0, []);
+        var kid = _directory.Add("1099", "kid", FakeDirectory.JordanRecoveryEmail, container: "OU=Kids,DC=example,DC=test");
+        _directory.Recovery[kid.Sid] = (FakeDirectory.JordanRecoveryEmail, 0, []);
 
-        Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
+        Assert.True((await UsernameAsync(FakeDirectory.JordanRecoveryEmail)).Success);
 
-        Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
+        Assert.Equal(FakeDirectory.JordanRecoveryEmail, (await _mailer.NextAsync()).To);
         Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
     }
 
     [Fact]
     public async Task An_account_with_unreadable_groups_that_could_never_get_email_codes_doesnt_stop_the_reminder()
     {
-        // Josh's profile sends email codes; nothing the other account could fall under does, whatever its groups.
+        // Jordan's profile sends email codes; nothing the other account could fall under does, whatever its groups.
         _policy["Recovery:AllowedOus:1"] = "OU=Kids,DC=example,DC=test";
         _policy["Recovery:EmailCode"] = "Off";
         _policy["Recovery:SecurityQuestions"] = "Required";
         _policy["Recovery:Profiles:0:Name"] = "Staff";
         _policy["Recovery:Profiles:0:Ous:0"] = "CN=Users,DC=example,DC=test";
         _policy["Recovery:Profiles:0:EmailCode"] = "Required";
-        var kid = _directory.Add("1214", "kid.unread", FakeDirectory.JoshRecoveryEmail, container: "OU=Kids,DC=example,DC=test");
-        _directory.Recovery[kid.Sid] = (FakeDirectory.JoshRecoveryEmail, 0, null);
+        var kid = _directory.Add("1214", "kid.unread", FakeDirectory.JordanRecoveryEmail, container: "OU=Kids,DC=example,DC=test");
+        _directory.Recovery[kid.Sid] = (FakeDirectory.JordanRecoveryEmail, 0, null);
 
-        Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
+        Assert.True((await UsernameAsync(FakeDirectory.JordanRecoveryEmail)).Success);
 
-        Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
+        Assert.Equal(FakeDirectory.JordanRecoveryEmail, (await _mailer.NextAsync()).To);
         Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
     }
 
@@ -587,12 +587,12 @@ public class RecoveryTests
         _policy[$"Recovery:Profiles:{kids}:Ous:0"] = "OU=Kids,DC=example,DC=test";
         _policy[$"Recovery:Profiles:{kids}:EmailCode"] = "Off";
         _policy[$"Recovery:Profiles:{kids}:SecurityQuestions"] = "Required";
-        var kid = _directory.Add("1099", "kid.unread", FakeDirectory.JoshRecoveryEmail, container: "OU=Kids,DC=example,DC=test");
-        _directory.Recovery[kid.Sid] = (FakeDirectory.JoshRecoveryEmail, 0, null);
+        var kid = _directory.Add("1099", "kid.unread", FakeDirectory.JordanRecoveryEmail, container: "OU=Kids,DC=example,DC=test");
+        _directory.Recovery[kid.Sid] = (FakeDirectory.JordanRecoveryEmail, 0, null);
 
-        Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
+        Assert.True((await UsernameAsync(FakeDirectory.JordanRecoveryEmail)).Success);
 
-        Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
+        Assert.Equal(FakeDirectory.JordanRecoveryEmail, (await _mailer.NextAsync()).To);
         Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
     }
 
@@ -611,14 +611,14 @@ public class RecoveryTests
             _policy["Recovery:Profiles:0:SecurityQuestions"] = "Required";
         }
 
-        var twin = _directory.Add("1212", "josh.unread", FakeDirectory.JoshRecoveryEmail);
-        _directory.Recovery[twin.Sid] = (FakeDirectory.JoshRecoveryEmail, adminCount, null);
+        var twin = _directory.Add("1212", "jordan.unread", FakeDirectory.JordanRecoveryEmail);
+        _directory.Recovery[twin.Sid] = (FakeDirectory.JordanRecoveryEmail, adminCount, null);
 
-        var response = await UsernameAsync(FakeDirectory.JoshRecoveryEmail);
+        var response = await UsernameAsync(FakeDirectory.JordanRecoveryEmail);
 
         Assert.True(response.Success);
         Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
-        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("josh.unread", StringComparison.Ordinal) &&
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("jordan.unread", StringComparison.Ordinal) &&
             record.Message.Contains("couldn't be decided", StringComparison.Ordinal));
     }
 
@@ -627,10 +627,10 @@ public class RecoveryTests
     {
         for (var i = 0; i < RecoveryUsernameOperation.MaxMatches; i++)
         {
-            _directory.Add($"13{i:00}", $"retired.{i}", FakeDirectory.JoshRecoveryEmail, enabled: false);
+            _directory.Add($"13{i:00}", $"retired.{i}", FakeDirectory.JordanRecoveryEmail, enabled: false);
         }
 
-        Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
+        Assert.True((await UsernameAsync(FakeDirectory.JordanRecoveryEmail)).Success);
 
         Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
         Assert.Equal(RecoveryUsernameOperation.MaxMatches, _directory.LastEmailLookupLimit);
@@ -642,7 +642,7 @@ public class RecoveryTests
         var unknown = await UsernameAsync("nobody@personal.example");
         _directory.FailRecoveryLookups = true;
 
-        var response = await UsernameAsync(FakeDirectory.JoshRecoveryEmail);
+        var response = await UsernameAsync(FakeDirectory.JordanRecoveryEmail);
 
         Assert.True(response.Success);
         Assert.Equal(unknown.Payload!.Value.GetRawText(), response.Payload!.Value.GetRawText());
@@ -651,10 +651,10 @@ public class RecoveryTests
     }
 
     [Theory]
-    [InlineData(FakeDirectory.JoshRecoveryEmail, false)]
+    [InlineData(FakeDirectory.JordanRecoveryEmail, false)]
     [InlineData("nobody@personal.example", false)]
     [InlineData("admin@personal.example", false)]
-    [InlineData(FakeDirectory.JoshRecoveryEmail, true)]
+    [InlineData(FakeDirectory.JordanRecoveryEmail, true)]
     public async Task Every_username_reminder_takes_the_same_minimum_time(string address, bool lookupFails)
     {
         _floor = TimeSpan.FromSeconds(3.5);
@@ -673,7 +673,7 @@ public class RecoveryTests
         var answers = new List<string>();
         for (var i = 0; i < RecoveryUsernameOperation.PerAddressPerHour + 2; i++)
         {
-            answers.Add((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Payload!.Value.GetRawText());
+            answers.Add((await UsernameAsync(FakeDirectory.JordanRecoveryEmail)).Payload!.Value.GetRawText());
         }
 
         Assert.Single(answers.Distinct());
@@ -681,7 +681,7 @@ public class RecoveryTests
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("reminders in the last hour", StringComparison.Ordinal));
 
         _time.Advance(TimeSpan.FromHours(1));
-        await UsernameAsync(FakeDirectory.JoshRecoveryEmail);
+        await UsernameAsync(FakeDirectory.JordanRecoveryEmail);
         Assert.Equal(RecoveryUsernameOperation.PerAddressPerHour + 1, await _mailer.CountAfterSettlingAsync(RecoveryUsernameOperation.PerAddressPerHour + 1));
     }
 
@@ -690,10 +690,10 @@ public class RecoveryTests
     {
         for (var i = 0; i < SignInThrottle.MaxAttempts; i++)
         {
-            await UsernameAsync(FakeDirectory.JoshRecoveryEmail);
+            await UsernameAsync(FakeDirectory.JordanRecoveryEmail);
         }
 
-        Assert.True((await StartAsync("josh.lovelace")).Success);
+        Assert.True((await StartAsync("jordan.langley")).Success);
 
         Assert.Equal(1, await _mailer.CountAfterSettlingAsync(mail => mail.Subject == "Your password reset code", 1));
     }
@@ -703,10 +703,10 @@ public class RecoveryTests
     {
         for (var i = 0; i < SignInThrottle.MaxAttempts; i++)
         {
-            await StartAsync("josh.lovelace");
+            await StartAsync("jordan.langley");
         }
 
-        Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
+        Assert.True((await UsernameAsync(FakeDirectory.JordanRecoveryEmail)).Success);
 
         await _mailer.CountAfterSettlingAsync();
         Assert.Equal(0, Reminders);
@@ -716,9 +716,9 @@ public class RecoveryTests
     [Theory]
     [InlineData("")]
     [InlineData("not-an-address")]
-    [InlineData("josh@personal")]
-    [InlineData("josh@personal.example\r\nBcc: someone@example.test")]
-    [InlineData("Josh <josh@personal.example>")]
+    [InlineData("jordan@personal")]
+    [InlineData("jordan@personal.example\r\nBcc: someone@example.test")]
+    [InlineData("Jordan <jordan@personal.example>")]
     public async Task Anything_but_an_email_address_is_an_invalid_request_without_a_lookup(string email)
     {
         Assert.Equal(BrokerErrorCodes.InvalidRequest, (await UsernameAsync(email)).ErrorCode);
@@ -740,7 +740,7 @@ public class RecoveryTests
             _policy[setting] = value;
         }
 
-        foreach (var address in new[] { FakeDirectory.JoshRecoveryEmail, "nobody@personal.example" })
+        foreach (var address in new[] { FakeDirectory.JordanRecoveryEmail, "nobody@personal.example" })
         {
             Assert.Equal(RecoveryErrorCodes.Unavailable, (await UsernameAsync(address)).ErrorCode);
         }

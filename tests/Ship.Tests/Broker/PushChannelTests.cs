@@ -14,7 +14,7 @@ namespace Ship.Tests.Broker;
 
 public sealed class PushChannelTests : IDisposable
 {
-    private const string Topic = "josh-codes-7f3k2q9x";
+    private const string Topic = "jordan-codes-7f3k2q9x";
     private const string NtfyToken = "tk_abcdefghijklmnopqrstuvwxyz012";
     private const string PushoverToken = "azGDORePK8gMaC0QOYAMyEEuzJnyUi";
     private const string PushoverUser = "uQiRzpo4DXghDmr9QzzfQu27cmVRsG";
@@ -84,7 +84,7 @@ public sealed class PushChannelTests : IDisposable
         return confirmed.PayloadAs<PushChannelStatus>()!;
     }
 
-    private async Task JoshConfirmsNtfyAsync() => await ConfirmAsync(await Broker.SignInAsync(_time), PushChannelKind.Ntfy, Topic);
+    private async Task JordanConfirmsNtfyAsync() => await ConfirmAsync(await Broker.SignInAsync(_time), PushChannelKind.Ntfy, Topic);
 
     private Task<BrokerResponse> StartAsync(string username, string? via = RecoveryCodeVia.Push) =>
         SendAsync(RecoveryOperations.Start, new RecoveryStartRequest(username, TestBroker.PortalSession, via));
@@ -118,7 +118,7 @@ public sealed class PushChannelTests : IDisposable
                     Assert.Equal("Bearer " + NtfyToken, call.Headers["Authorization"]);
                     Assert.Equal("Confirm SHIP notifications", call.Headers["Title"]);
                     Assert.Equal("high", call.Headers["Priority"]);
-                    Assert.Contains("josh.lovelace", call.Body, StringComparison.Ordinal);
+                    Assert.Contains("jordan.langley", call.Body, StringComparison.Ordinal);
                     break;
                 case PushChannelKind.Gotify:
                     Assert.Equal("https://gotify.example.test/message", call.Uri.ToString());
@@ -185,9 +185,9 @@ public sealed class PushChannelTests : IDisposable
         Assert.True(confirmed.Success, confirmed.ErrorMessage);
         var status = confirmed.PayloadAs<PushChannelStatus>()!;
         Assert.Equal("ntfy", status.Current!.Name);
-        Assert.Equal("jos…", status.Current.Shown);
+        Assert.Equal("jor…", status.Current.Shown);
         Assert.DoesNotContain(Topic, confirmed.Payload!.Value.GetRawText(), StringComparison.Ordinal);
-        var stored = _push.Destinations[FakeDirectory.Josh.Sid];
+        var stored = _push.Destinations[FakeDirectory.Jordan.Sid];
         Assert.DoesNotContain(Topic, stored, StringComparison.Ordinal);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6403);
 
@@ -233,16 +233,16 @@ public sealed class PushChannelTests : IDisposable
     [Fact]
     public async Task Recovery_sends_the_code_to_the_confirmed_channel_and_it_leads_to_a_reset_with_a_notice_there()
     {
-        await JoshConfirmsNtfyAsync();
+        await JordanConfirmsNtfyAsync();
 
-        var started = await StartAsync("josh.lovelace");
+        var started = await StartAsync("jordan.langley");
         Assert.True(started.Success, started.ErrorMessage);
         Assert.True(started.PayloadAs<RecoveryStartResult>()!.PushOffered);
         var call = await _push.NextAsync();
         Assert.Equal("Password reset code", call.Headers["Title"]);
-        Assert.Equal(RecoveryErrorCodes.InvalidCode, (await VerifyAsync("josh.lovelace", "00000000")).ErrorCode);
+        Assert.Equal(RecoveryErrorCodes.InvalidCode, (await VerifyAsync("jordan.langley", "00000000")).ErrorCode);
 
-        var verified = await VerifyAsync("josh.lovelace", FakePush.CodeIn(call));
+        var verified = await VerifyAsync("jordan.langley", FakePush.CodeIn(call));
         Assert.True(verified.Success, verified.ErrorMessage);
         var token = verified.PayloadAs<RecoveryVerifyResult>()!.ResetToken;
         Assert.NotNull(token);
@@ -260,11 +260,11 @@ public sealed class PushChannelTests : IDisposable
     {
         var session = await Broker.SignInAsync(_time);
         await ConfirmAsync(session, PushChannelKind.Ntfy, Topic);
-        Assert.True((await StartAsync("josh.lovelace")).Success);
+        Assert.True((await StartAsync("jordan.langley")).Success);
         var code = FakePush.CodeIn(await _push.NextAsync());
 
         Assert.True((await SendAsync(PushChannelOperations.Remove, session)).Success);
-        var verified = await VerifyAsync("josh.lovelace", code);
+        var verified = await VerifyAsync("jordan.langley", code);
 
         Assert.Equal(RecoveryErrorCodes.InvalidCode, verified.ErrorCode);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6414 && record.Message.Contains("no usable push channel", StringComparison.Ordinal));
@@ -293,8 +293,8 @@ public sealed class PushChannelTests : IDisposable
     [InlineData("domain.admin")]
     public async Task Starting_by_push_answers_every_account_alike_and_only_sends_to_a_confirmed_channel(string username)
     {
-        await JoshConfirmsNtfyAsync();
-        var eligible = await StartAsync("josh.lovelace");
+        await JordanConfirmsNtfyAsync();
+        var eligible = await StartAsync("jordan.langley");
         await _push.NextAsync();
 
         var response = await StartAsync(username);
@@ -310,10 +310,10 @@ public sealed class PushChannelTests : IDisposable
     public async Task A_destination_that_cant_be_read_answers_like_none_and_every_push_start_takes_the_minimum_time()
     {
         _floor = TimeSpan.FromSeconds(3.5);
-        await JoshConfirmsNtfyAsync();
+        await JordanConfirmsNtfyAsync();
         _push.FailReads = true;
 
-        var unreadable = StartAsync("josh.lovelace");
+        var unreadable = StartAsync("jordan.langley");
         var unknown = StartAsync("nobody.here");
         var done = await TestBroker.AdvanceUntilDoneAsync(_time, _floor * 2, unreadable, unknown);
 
@@ -326,12 +326,12 @@ public sealed class PushChannelTests : IDisposable
     [Fact]
     public async Task An_emailed_code_is_no_push_code()
     {
-        await JoshConfirmsNtfyAsync();
-        Assert.True((await StartAsync("josh.lovelace", RecoveryCodeVia.Email)).Success);
+        await JordanConfirmsNtfyAsync();
+        Assert.True((await StartAsync("jordan.langley", RecoveryCodeVia.Email)).Success);
         var emailed = FakeMailer.CodeIn(await NextCodeMailAsync());
 
-        Assert.Equal(RecoveryErrorCodes.InvalidCode, (await VerifyAsync("josh.lovelace", emailed)).ErrorCode);
-        Assert.True((await VerifyAsync("josh.lovelace", emailed, RecoveryCodeVia.Email)).Success);
+        Assert.Equal(RecoveryErrorCodes.InvalidCode, (await VerifyAsync("jordan.langley", emailed)).ErrorCode);
+        Assert.True((await VerifyAsync("jordan.langley", emailed, RecoveryCodeVia.Email)).Success);
     }
 
     [Fact]
@@ -339,29 +339,29 @@ public sealed class PushChannelTests : IDisposable
     {
         _policy["Recovery:EmailCode"] = "Required";
         _policy["Recovery:PushCode"] = "Required";
-        await JoshConfirmsNtfyAsync();
-        Assert.True((await StartAsync("josh.lovelace", RecoveryCodeVia.Email)).Success);
+        await JordanConfirmsNtfyAsync();
+        Assert.True((await StartAsync("jordan.langley", RecoveryCodeVia.Email)).Success);
 
-        var afterEmail = await VerifyAsync("josh.lovelace", FakeMailer.CodeIn(await NextCodeMailAsync()), RecoveryCodeVia.Email);
+        var afterEmail = await VerifyAsync("jordan.langley", FakeMailer.CodeIn(await NextCodeMailAsync()), RecoveryCodeVia.Email);
         Assert.True(afterEmail.Success, afterEmail.ErrorMessage);
         var step = afterEmail.PayloadAs<RecoveryVerifyResult>()!;
         Assert.True(step.PushNeeded);
         Assert.Null(step.ResetToken);
 
-        Assert.True((await StartAsync("josh.lovelace")).Success);
-        var done = await VerifyAsync("josh.lovelace", FakePush.CodeIn(await _push.NextAsync()));
+        Assert.True((await StartAsync("jordan.langley")).Success);
+        var done = await VerifyAsync("jordan.langley", FakePush.CodeIn(await _push.NextAsync()));
         Assert.NotNull(done.PayloadAs<RecoveryVerifyResult>()!.ResetToken);
     }
 
     [Fact]
     public async Task Security_notices_go_to_the_push_channel_too()
     {
-        await JoshConfirmsNtfyAsync();
+        await JordanConfirmsNtfyAsync();
         await _push.CountAfterSettlingAsync();
         var before = _push.Calls.Count;
 
         await _services!.GetRequiredService<SecurityNoticeSender>().SendAsync(
-            new SecurityNotice(SecurityEvent.PasswordChanged, FakeDirectory.Josh.Sid, "josh.lovelace", _time.GetUtcNow(), "203.0.113.7"), TestContext.Current.CancellationToken);
+            new SecurityNotice(SecurityEvent.PasswordChanged, FakeDirectory.Jordan.Sid, "jordan.langley", _time.GetUtcNow(), "203.0.113.7"), TestContext.Current.CancellationToken);
 
         Assert.Equal(before + 1, _push.Calls.Count);
         var call = _push.Calls.Last();
@@ -383,13 +383,13 @@ public sealed class PushChannelTests : IDisposable
     [Fact]
     public async Task A_security_notice_goes_to_push_without_waiting_for_the_email_retries()
     {
-        await JoshConfirmsNtfyAsync();
+        await JordanConfirmsNtfyAsync();
         await _push.CountAfterSettlingAsync();
         _mailer.Failure = new IOException("The mail server is down.");
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
 
         var sending = _services!.GetRequiredService<SecurityNoticeSender>().SendAsync(
-            new SecurityNotice(SecurityEvent.PasswordChanged, FakeDirectory.Josh.Sid, "josh.lovelace", _time.GetUtcNow(), "203.0.113.7"), stop.Token);
+            new SecurityNotice(SecurityEvent.PasswordChanged, FakeDirectory.Jordan.Sid, "jordan.langley", _time.GetUtcNow(), "203.0.113.7"), stop.Token);
 
         // The clock doesn't move, so the email's retries (1 and 5 minutes) never come: the push notice can't wait for them.
         Assert.Equal("Your password was changed", (await _push.NextAsync()).Headers["Title"]);

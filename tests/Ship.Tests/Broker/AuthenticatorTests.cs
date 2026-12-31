@@ -35,7 +35,7 @@ public class AuthenticatorTests
 
     private Task<BrokerResponse> SendAsync(string operation, object payload) => Broker.SendAsync(_time, operation, payload);
 
-    private Task<BrokerResponse> PasswordSignInAsync(string username = "josh.lovelace", string portalSession = PortalSession) =>
+    private Task<BrokerResponse> PasswordSignInAsync(string username = "jordan.langley", string portalSession = PortalSession) =>
         SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest(username, FakeDirectory.Password, portalSession));
 
     private string CodeFor(byte[] secret, int stepsFromNow = 0) => Totp.Compute(secret, Totp.StepAt(_time.GetUtcNow()) + stepsFromNow);
@@ -52,7 +52,7 @@ public class AuthenticatorTests
         return (secret, saved.PayloadAs<AuthenticatorSaved>()!.RecoveryCodes);
     }
 
-    private async Task<(byte[] Secret, IReadOnlyList<string> Codes)> EnrollJoshAsync() => await SetUpAsync(await Broker.SignInAsync(_time));
+    private async Task<(byte[] Secret, IReadOnlyList<string> Codes)> EnrollJordanAsync() => await SetUpAsync(await Broker.SignInAsync(_time));
 
     [Theory]
     [InlineData("false", null, true)]
@@ -89,7 +89,7 @@ public class AuthenticatorTests
         var file = new Ship.Broker.Core.Settings.InMemoryPolicyFile("{ not json");
         var broker = TestBroker.Create(_directory, _time, logs: _logs, policyFile: file);
 
-        var response = await broker.SendAsync(_time, BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession));
+        var response = await broker.SendAsync(_time, BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jordan.langley", FakeDirectory.Password, PortalSession));
 
         Assert.Equal(AuthenticatorErrorCodes.Unavailable, response.ErrorCode);
     }
@@ -109,7 +109,7 @@ public class AuthenticatorTests
     {
         var broker = TestBroker.Create(_directory, _time, logs: _logs, policyFile: new Ship.Broker.Core.Settings.InMemoryPolicyFile(json));
 
-        var response = await broker.SendAsync(_time, BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession));
+        var response = await broker.SendAsync(_time, BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jordan.langley", FakeDirectory.Password, PortalSession));
 
         Assert.Equal(AuthenticatorErrorCodes.Unavailable, response.ErrorCode);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1221);
@@ -162,7 +162,7 @@ public class AuthenticatorTests
     public void Pwm_json_is_read_like_pwm_reads_it()
     {
         const string json = """
-            {"timestamp":"2024-05-01T10:20:30Z","identifier":"josh@example.test","secret":"JBSWY3DPEHPK3PXP",
+            {"timestamp":"2024-05-01T10:20:30Z","identifier":"jordan@example.test","secret":"JBSWY3DPEHPK3PXP",
              "recoveryCodes":[{"hashCode":"JqLTA1ueHfnecuXqfIMv5e2GIVw=","used":false},{"hashCode":"x","used":true}],
              "recoveryInfo":{"salt":"abcdefghijklmnopqrstuvwxyz012345","hashMethod":"SHA1","hashCount":1000},
              "attemptCount":0,"type":"TOTP","version":"1"}
@@ -179,7 +179,7 @@ public class AuthenticatorTests
     }
 
     [Theory]
-    [InlineData("otpauth://totp/josh@example.test?secret=JBSWY3DPEHPK3PXP", 0)]
+    [InlineData("otpauth://totp/jordan@example.test?secret=JBSWY3DPEHPK3PXP", 0)]
     [InlineData("JBSWY3DPEHPK3PXP\n\" TOTP_AUTH\n12345678\n87654321\n", 2)]
     [InlineData("JBSWY3DPEHPK3PXP", 0)]
     public void Pwms_other_formats_are_read_too(string value, int recoveryCodes)
@@ -192,8 +192,8 @@ public class AuthenticatorTests
 
     [Theory]
     [InlineData("""{"secret":"JBSWY3DPEHPK3PXP","type":"HOTP"}""")]
-    [InlineData("""{"identifier":"josh"}""")]
-    [InlineData("otpauth://hotp/josh?secret=JBSWY3DPEHPK3PXP")]
+    [InlineData("""{"identifier":"jordan"}""")]
+    [InlineData("otpauth://hotp/jordan?secret=JBSWY3DPEHPK3PXP")]
     public void Pwm_values_ship_cant_use_are_refused_rather_than_guessed_at(string value)
     {
         Assert.Throws<FormatException>(() => PwmOtpFormat.Read(value));
@@ -206,7 +206,7 @@ public class AuthenticatorTests
         var record = new AuthenticatorRecord(Base32.Decode("JBSWY3DPEHPK3PXP")!, new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero),
             [new StoredRecoveryCode(PwmOtpFormat.Hash("12345678", how), false)], OtpFormat.Pwm, how);
 
-        var json = PwmOtpFormat.Write(record, "josh@example.test", DateTimeOffset.UnixEpoch);
+        var json = PwmOtpFormat.Write(record, "jordan@example.test", DateTimeOffset.UnixEpoch);
         var root = JsonElement.Parse(json);
 
         Assert.Equal(["timestamp", "identifier", "secret", "recoveryCodes", "recoveryInfo", "attemptCount", "type", "version"],
@@ -225,14 +225,14 @@ public class AuthenticatorTests
         var secret = Authenticators.NewSecret();
         var record = new AuthenticatorRecord(secret, DateTimeOffset.UnixEpoch, [new StoredRecoveryCode("h", false)], OtpFormat.Ship);
 
-        var value = ShipOtpFormat.Write(record, FakeDirectory.Josh.Sid, _key.Value.Span);
+        var value = ShipOtpFormat.Write(record, FakeDirectory.Jordan.Sid, _key.Value.Span);
 
         Assert.StartsWith(ShipOtpFormat.Prefix, value, StringComparison.Ordinal);
         Assert.DoesNotContain(Base32.Encode(secret), value, StringComparison.Ordinal);
         Assert.DoesNotContain(Convert.ToBase64String(secret), value, StringComparison.Ordinal);
-        Assert.Equal(secret, ShipOtpFormat.Read(value, FakeDirectory.Josh.Sid, _key.Value.Span).Secret);
+        Assert.Equal(secret, ShipOtpFormat.Read(value, FakeDirectory.Jordan.Sid, _key.Value.Span).Secret);
         Assert.ThrowsAny<System.Security.Cryptography.CryptographicException>(() => ShipOtpFormat.Read(value, FakeDirectory.Expired.Sid, _key.Value.Span));
-        Assert.ThrowsAny<System.Security.Cryptography.CryptographicException>(() => ShipOtpFormat.Read(value, FakeDirectory.Josh.Sid, new FixedAuthenticatorKey(8).Value.Span));
+        Assert.ThrowsAny<System.Security.Cryptography.CryptographicException>(() => ShipOtpFormat.Read(value, FakeDirectory.Jordan.Sid, new FixedAuthenticatorKey(8).Value.Span));
     }
 
     [Fact]
@@ -248,11 +248,11 @@ public class AuthenticatorTests
 
         var saved = (await SendAsync(AuthenticatorOperations.ConfirmSetup, new AuthenticatorConfirmRequest(session, CodeFor(secret)))).PayloadAs<AuthenticatorSaved>()!;
 
-        Assert.StartsWith("otpauth://totp/SHIP:josh.lovelace%40example.test?secret=" + setup.Secret, setup.OtpAuthUri, StringComparison.Ordinal);
+        Assert.StartsWith("otpauth://totp/SHIP:jordan.langley%40example.test?secret=" + setup.Secret, setup.OtpAuthUri, StringComparison.Ordinal);
         Assert.Equal(10, saved.RecoveryCodes.Count);
         Assert.Equal(10, saved.RecoveryCodes.Distinct().Count());
         Assert.True(saved.Status is { IsSet: true, RecoveryCodesLeft: 10 });
-        var stored = _files.Files[FakeDirectory.Josh.Sid];
+        var stored = _files.Files[FakeDirectory.Jordan.Sid];
         Assert.DoesNotContain(setup.Secret, stored, StringComparison.Ordinal);
         Assert.All(saved.RecoveryCodes, code => Assert.DoesNotContain(code.Replace("-", string.Empty, StringComparison.Ordinal), stored, StringComparison.Ordinal));
         Assert.DoesNotContain(setup.Secret, setup.ToString(), StringComparison.Ordinal);
@@ -354,7 +354,7 @@ public class AuthenticatorTests
     [Fact]
     public async Task Once_set_up_signing_in_asks_for_a_code_and_each_code_works_once()
     {
-        var (secret, _) = await EnrollJoshAsync();
+        var (secret, _) = await EnrollJordanAsync();
 
         var first = (await PasswordSignInAsync()).PayloadAs<SignInResult>()!;
         Assert.Empty(first.Ticket);
@@ -384,7 +384,7 @@ public class AuthenticatorTests
         var passwordOnly = (await PasswordSignInAsync()).PayloadAs<SignInResult>()!;
         Assert.Equal(["pwd"], passwordOnly.Amr);
         Assert.Null(passwordOnly.MfaAt);
-        var (secret, _) = await EnrollJoshAsync();
+        var (secret, _) = await EnrollJordanAsync();
 
         var challenge = (await PasswordSignInAsync()).PayloadAs<SignInResult>()!.SecondFactor!.Token;
         _time.Advance(TimeSpan.FromSeconds(20));
@@ -397,7 +397,7 @@ public class AuthenticatorTests
     [Fact]
     public async Task A_ticket_key_that_cant_be_read_refuses_before_the_code_is_used_up()
     {
-        var (_, codes) = await EnrollJoshAsync();
+        var (_, codes) = await EnrollJordanAsync();
         var challenge = (await PasswordSignInAsync()).PayloadAs<SignInResult>()!.SecondFactor!.Token;
 
         _ticketKey.Unavailable = true;
@@ -411,7 +411,7 @@ public class AuthenticatorTests
     [Fact]
     public async Task A_recovery_code_finishes_a_sign_in_once()
     {
-        var (_, codes) = await EnrollJoshAsync();
+        var (_, codes) = await EnrollJordanAsync();
 
         var challenge = (await PasswordSignInAsync()).PayloadAs<SignInResult>()!.SecondFactor!.Token;
         var used = await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(challenge, PortalSession, codes[3].ToUpperInvariant()));
@@ -428,7 +428,7 @@ public class AuthenticatorTests
     [Fact]
     public async Task A_challenge_only_works_for_the_browser_session_that_signed_in()
     {
-        var (secret, _) = await EnrollJoshAsync();
+        var (secret, _) = await EnrollJordanAsync();
         var challenge = (await PasswordSignInAsync()).PayloadAs<SignInResult>()!.SecondFactor!.Token;
 
         var stolen = await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(challenge, "another-portal-session-0001", CodeFor(secret)));
@@ -439,7 +439,7 @@ public class AuthenticatorTests
     [Fact]
     public async Task Wrong_codes_pause_the_account_and_end_the_challenge()
     {
-        var (secret, _) = await EnrollJoshAsync();
+        var (secret, _) = await EnrollJordanAsync();
         var challenge = (await PasswordSignInAsync()).PayloadAs<SignInResult>()!.SecondFactor!.Token;
 
         var answers = new List<string?>();
@@ -519,7 +519,7 @@ public class AuthenticatorTests
         Assert.NotEmpty(finished.Ticket);
         Assert.True(finished.AuthenticatorConfirmed);
         Assert.Equal(10, finished.RecoveryCodes!.Count);
-        Assert.True(_files.Files.ContainsKey(FakeDirectory.Josh.Sid));
+        Assert.True(_files.Files.ContainsKey(FakeDirectory.Jordan.Sid));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1211);
         // From now on signing in asks for a code from it.
         Assert.False((await PasswordSignInAsync()).PayloadAs<SignInResult>()!.SecondFactor!.SetupRequired);
@@ -548,14 +548,14 @@ public class AuthenticatorTests
             _policy["Authenticator:SignIn"] = signIn;
         }
 
-        // Nothing is stored for Josh (the broker's data folder was rebuilt), but the portal saw his authenticator.
+        // Nothing is stored for Jordan (the broker's data folder was rebuilt), but the portal saw his authenticator.
         static RememberedEnrollments Remembered(params string[] sids) => new([.. sids.Select(RememberedEnrollments.Hash)]);
         // Signed in by another name than the one the portal saw: the broker checks the account it resolved.
-        var lost = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace@example.test", FakeDirectory.Password, PortalSession, Remembered(FakeDirectory.Josh.Sid)));
-        var notHis = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, Remembered("S-1-5-21-100-200-300-9999")));
-        var tooManyFlag = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, new RememberedEnrollments([], TooMany: true)));
+        var lost = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jordan.langley@example.test", FakeDirectory.Password, PortalSession, Remembered(FakeDirectory.Jordan.Sid)));
+        var notHis = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jordan.langley", FakeDirectory.Password, PortalSession, Remembered("S-1-5-21-100-200-300-9999")));
+        var tooManyFlag = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jordan.langley", FakeDirectory.Password, PortalSession, new RememberedEnrollments([], TooMany: true)));
         var malformed = await SendAsync(BrokerOperations.SignInWithPassword,
-            new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, new RememberedEnrollments([FakeDirectory.Josh.Sid])));
+            new PasswordSignInRequest("jordan.langley", FakeDirectory.Password, PortalSession, new RememberedEnrollments([FakeDirectory.Jordan.Sid])));
 
         // Neither a password-only sign-in nor setting up a new app with just the password.
         Assert.Equal(AuthenticatorErrorCodes.Unavailable, lost.ErrorCode);
@@ -608,7 +608,7 @@ public class AuthenticatorTests
         var (other, otherSecret) = await SetupChallengeAsync(OtherSession);
         var (third, thirdSecret) = await SetupChallengeAsync("third-portal-session-0002");
         Assert.True((await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(owner, PortalSession, CodeFor(ownerSecret)))).Success);
-        var stored = _files.Files[FakeDirectory.Josh.Sid];
+        var stored = _files.Files[FakeDirectory.Jordan.Sid];
         _time.Advance(TimeSpan.FromSeconds(Totp.PeriodSeconds));
 
         var otherSetup = await SendAsync(AuthenticatorOperations.SignInSetup, new AuthenticatorChallengeRequest(other, OtherSession));
@@ -616,16 +616,16 @@ public class AuthenticatorTests
 
         Assert.Equal(AuthenticatorErrorCodes.ChallengeExpired, otherSetup.ErrorCode);
         Assert.Equal(AuthenticatorErrorCodes.ChallengeExpired, otherVerify.ErrorCode);
-        Assert.Equal(stored, _files.Files[FakeDirectory.Josh.Sid]);
+        Assert.Equal(stored, _files.Files[FakeDirectory.Jordan.Sid]);
 
         // Even a setup challenge still waiting when one appears some other way (here: written straight to the store) can't replace it.
         _files.Files.Clear();
         var (fourth, fourthSecret) = await SetupChallengeAsync("fourth-portal-session-0003");
-        _files.Files[FakeDirectory.Josh.Sid] = stored;
+        _files.Files[FakeDirectory.Jordan.Sid] = stored;
         _time.Advance(TimeSpan.FromSeconds(Totp.PeriodSeconds));
         var fourthVerify = await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(fourth, "fourth-portal-session-0003", CodeFor(fourthSecret)));
         Assert.Equal(AuthenticatorErrorCodes.ChallengeExpired, fourthVerify.ErrorCode);
-        Assert.Equal(stored, _files.Files[FakeDirectory.Josh.Sid]);
+        Assert.Equal(stored, _files.Files[FakeDirectory.Jordan.Sid]);
         Assert.Equal(AuthenticatorErrorCodes.ChallengeExpired,
             (await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(third, "third-portal-session-0002", CodeFor(thirdSecret)))).ErrorCode);
     }
@@ -639,23 +639,23 @@ public class AuthenticatorTests
         var secondSecret = Base32.Decode((await SendAsync(AuthenticatorOperations.BeginSetup, second)).PayloadAs<AuthenticatorSetup>()!.Secret)!;
 
         Assert.True((await SendAsync(AuthenticatorOperations.ConfirmSetup, new AuthenticatorConfirmRequest(first, CodeFor(firstSecret)))).Success);
-        var stored = _files.Files[FakeDirectory.Josh.Sid];
+        var stored = _files.Files[FakeDirectory.Jordan.Sid];
         _time.Advance(TimeSpan.FromSeconds(Totp.PeriodSeconds));
         var replaced = await SendAsync(AuthenticatorOperations.ConfirmSetup, new AuthenticatorConfirmRequest(second, CodeFor(secondSecret)));
 
         Assert.Equal(AuthenticatorErrorCodes.SetupExpired, replaced.ErrorCode);
-        Assert.Equal(stored, _files.Files[FakeDirectory.Josh.Sid]);
+        Assert.Equal(stored, _files.Files[FakeDirectory.Jordan.Sid]);
         // Starting again from what's stored now replaces it, as before.
         var again = Base32.Decode((await SendAsync(AuthenticatorOperations.BeginSetup, second)).PayloadAs<AuthenticatorSetup>()!.Secret)!;
         Assert.True((await SendAsync(AuthenticatorOperations.ConfirmSetup, new AuthenticatorConfirmRequest(second, CodeFor(again)))).Success);
-        Assert.NotEqual(stored, _files.Files[FakeDirectory.Josh.Sid]);
+        Assert.NotEqual(stored, _files.Files[FakeDirectory.Jordan.Sid]);
     }
 
     [Fact]
     public void A_set_up_being_confirmed_keeps_its_own_secret_when_it_is_started_again()
     {
         var setups = new PendingSetups(_time);
-        var sid = FakeDirectory.Josh.Sid;
+        var sid = FakeDirectory.Jordan.Sid;
         var begun = setups.Begin(PortalSession, sid, replaces: null)!.Value.Secret;
 
         var lease = setups.Find(PortalSession, sid)!;
@@ -671,8 +671,8 @@ public class AuthenticatorTests
     [Fact]
     public async Task A_stored_authenticator_that_cant_be_read_refuses_the_sign_in()
     {
-        await EnrollJoshAsync();
-        _files.Files[FakeDirectory.Josh.Sid] = ShipOtpFormat.Prefix + "{\"v\":1,\"secret\":\"AAAA\",\"codes\":[]}";
+        await EnrollJordanAsync();
+        _files.Files[FakeDirectory.Jordan.Sid] = ShipOtpFormat.Prefix + "{\"v\":1,\"secret\":\"AAAA\",\"codes\":[]}";
 
         var refused = await PasswordSignInAsync();
 
@@ -695,7 +695,7 @@ public class AuthenticatorTests
         var refused = await SendAsync(AuthenticatorOperations.Remove, new SessionRequest(ticket, PortalSession));
 
         Assert.Equal(AuthenticatorErrorCodes.Required, refused.ErrorCode);
-        Assert.True(_files.Files.ContainsKey(FakeDirectory.Josh.Sid));
+        Assert.True(_files.Files.ContainsKey(FakeDirectory.Jordan.Sid));
     }
     [Fact]
     public async Task Users_can_remove_theirs_and_get_new_recovery_codes()
@@ -723,7 +723,7 @@ public class AuthenticatorTests
 
         var admin = await Broker.SignInAsync(_time);
         var (secret, _) = await SetUpAsync(admin);
-        var value = _directory.AuthenticatorValues[FakeDirectory.Josh.Sid];
+        var value = _directory.AuthenticatorValues[FakeDirectory.Jordan.Sid];
         var ann = FakeDirectory.Ann.Summary;
         _directory.AuthenticatorValues[ann.Sid] = "JBSWY3DPEHPK3PXP";
         var reset = await SendAsync(AdminOperations.ResetAuthenticator, new AdminUserRequest(admin, ann.Sid));
@@ -731,7 +731,7 @@ public class AuthenticatorTests
         Assert.StartsWith(ShipOtpFormat.Prefix, value, StringComparison.Ordinal);
         Assert.DoesNotContain(Base32.Encode(secret), value, StringComparison.Ordinal);
         Assert.True(reset.Success, reset.ErrorMessage);
-        Assert.Equal(["josh.lovelace pwmOtpSecret by josh.lovelace as Broker", "ann.example pwmOtpSecret by josh.lovelace as User"], _directory.AuthenticatorWrites);
+        Assert.Equal(["jordan.langley pwmOtpSecret by jordan.langley as Broker", "ann.example pwmOtpSecret by jordan.langley as User"], _directory.AuthenticatorWrites);
     }
 
     [Fact]
@@ -739,7 +739,7 @@ public class AuthenticatorTests
     {
         // With write access, anyone holding the password could clear or replace the second factor over LDAP.
         _policy["Authenticator:Storage"] = "DirectoryAttribute";
-        _directory.MayWriteOwnAuthenticator.Add(FakeDirectory.Josh.Sid);
+        _directory.MayWriteOwnAuthenticator.Add(FakeDirectory.Jordan.Sid);
 
         var refused = await PasswordSignInAsync();
 
@@ -750,9 +750,9 @@ public class AuthenticatorTests
     [Fact]
     public async Task Two_recovery_codes_used_at_once_are_both_marked_used()
     {
-        var (_, codes) = await EnrollJoshAsync();
+        var (_, codes) = await EnrollJordanAsync();
         var first = (await PasswordSignInAsync()).PayloadAs<SignInResult>()!.SecondFactor!.Token;
-        var second = (await PasswordSignInAsync("josh.lovelace", "portal-session-second-0001")).PayloadAs<SignInResult>()!.SecondFactor!.Token;
+        var second = (await PasswordSignInAsync("jordan.langley", "portal-session-second-0001")).PayloadAs<SignInResult>()!.SecondFactor!.Token;
         _files.ReadDelay = TimeSpan.FromMilliseconds(50);
 
         var both = await Task.WhenAll(
@@ -761,7 +761,7 @@ public class AuthenticatorTests
 
         _files.ReadDelay = TimeSpan.Zero;
         Assert.All(both, response => Assert.True(response.Success, response.ErrorMessage));
-        var stored = ShipOtpFormat.Read(_files.Files[FakeDirectory.Josh.Sid], FakeDirectory.Josh.Sid, _key.Value.Span);
+        var stored = ShipOtpFormat.Read(_files.Files[FakeDirectory.Jordan.Sid], FakeDirectory.Jordan.Sid, _key.Value.Span);
         Assert.Equal(8, stored.RecoveryCodesLeft);
     }
 
@@ -771,10 +771,10 @@ public class AuthenticatorTests
         _policy["Authenticator:Storage"] = "DirectoryAttribute";
         _policy["Authenticator:PwmFormat"] = "true";
 
-        var (secret, codes) = await EnrollJoshAsync();
-        var written = PwmOtpFormat.Read(_directory.AuthenticatorValues[FakeDirectory.Josh.Sid])!;
+        var (secret, codes) = await EnrollJordanAsync();
+        var written = PwmOtpFormat.Read(_directory.AuthenticatorValues[FakeDirectory.Jordan.Sid])!;
         Assert.Equal(secret, written.Secret);
-        Assert.Equal("josh.lovelace@example.test", JsonElement.Parse(_directory.AuthenticatorValues[FakeDirectory.Josh.Sid]).GetProperty("identifier").GetString());
+        Assert.Equal("jordan.langley@example.test", JsonElement.Parse(_directory.AuthenticatorValues[FakeDirectory.Jordan.Sid]).GetProperty("identifier").GetString());
         // PWM compares what is typed, so the code as shown (with its dash) must match.
         Assert.True(PwmOtpFormat.Matches(written.RecoveryCodes[0], codes[0], written.PwmHash));
 
@@ -784,15 +784,15 @@ public class AuthenticatorTests
 
         // An authenticator PWM set up (its JSON, a known recovery code) signs in, and using the code keeps PWM's format.
         var how = new PwmRecoveryHash("abcdefghijklmnopqrstuvwxyz012345", "SHA1", 1000);
-        _directory.AuthenticatorValues[FakeDirectory.Josh.Sid] =
-            $$"""{"identifier":"josh","secret":"JBSWY3DPEHPK3PXP","recoveryCodes":[{"hashCode":"{{PwmOtpFormat.Hash("12345678", how)}}","used":false}],"recoveryInfo":{"salt":"{{how.Salt}}","hashMethod":"SHA1","hashCount":1000},"type":"TOTP","version":"1"}""";
+        _directory.AuthenticatorValues[FakeDirectory.Jordan.Sid] =
+            $$"""{"identifier":"jordan","secret":"JBSWY3DPEHPK3PXP","recoveryCodes":[{"hashCode":"{{PwmOtpFormat.Hash("12345678", how)}}","used":false}],"recoveryInfo":{"salt":"{{how.Salt}}","hashMethod":"SHA1","hashCount":1000},"type":"TOTP","version":"1"}""";
         var challenge = (await PasswordSignInAsync()).PayloadAs<SignInResult>()!.SecondFactor!.Token;
         var signedIn = await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(challenge, PortalSession, "12345678"));
 
         Assert.True(signedIn.Success, signedIn.ErrorMessage);
-        var after = PwmOtpFormat.Read(_directory.AuthenticatorValues[FakeDirectory.Josh.Sid])!;
+        var after = PwmOtpFormat.Read(_directory.AuthenticatorValues[FakeDirectory.Jordan.Sid])!;
         Assert.True(after.RecoveryCodes[0].Used);
-        Assert.Equal("josh", JsonElement.Parse(_directory.AuthenticatorValues[FakeDirectory.Josh.Sid]).GetProperty("identifier").GetString());
+        Assert.Equal("jordan", JsonElement.Parse(_directory.AuthenticatorValues[FakeDirectory.Jordan.Sid]).GetProperty("identifier").GetString());
     }
 
     [Theory]

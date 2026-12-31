@@ -35,14 +35,14 @@ public class PortalPipelineTests
     [Fact]
     public async Task Configured_origins_can_frame_pages_and_nothing_else_overrides_them()
     {
-        using var factory = new PortalFactory(("Ship:Hosting:FrameAncestors:0", "https://homepage.josh-nas.com"));
+        using var factory = new PortalFactory(("Ship:Hosting:FrameAncestors:0", "https://homepage.example.com"));
         using var client = factory.CreateClient();
 
         using var response = await client.GetAsync(new Uri("/forgot-username", UriKind.Relative), TestContext.Current.CancellationToken);
 
         response.EnsureSuccessStatusCode();
         var csp = Assert.Single(response.Headers.GetValues("Content-Security-Policy"));
-        Assert.EndsWith("frame-ancestors 'self' https://homepage.josh-nas.com", csp, StringComparison.Ordinal);
+        Assert.EndsWith("frame-ancestors 'self' https://homepage.example.com", csp, StringComparison.Ordinal);
         Assert.False(response.Headers.Contains("X-Frame-Options"));
     }
 

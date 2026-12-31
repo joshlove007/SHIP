@@ -11,8 +11,8 @@ namespace Ship.Tests.Broker;
 
 public class ContactVerificationTests
 {
-    private const string NewAddress = "josh@new.example";
-    private const string OldAddress = "josh@personal.example";
+    private const string NewAddress = "jordan@new.example";
+    private const string OldAddress = "jordan@personal.example";
     private const string RegistrantAddress = "ann@personal.example";
     private const string OtherSession = "another-portal-session-1234";
 
@@ -100,7 +100,7 @@ public class ContactVerificationTests
         var again = await ConfirmProfileAsync(session, code);
 
         Assert.True(confirmed.Success, confirmed.ErrorMessage);
-        Assert.Equal(NewAddress, _directory.Written(FakeDirectory.Josh, "otherMailbox")!.Text);
+        Assert.Equal(NewAddress, _directory.Written(FakeDirectory.Jordan, "otherMailbox")!.Text);
         Assert.Equal(WriteAs.User, Assert.Single(_directory.WriteAttempts).WriteAs);
         Assert.Equal(OldAddress, notice.To);
         Assert.Contains("j***@new.example", notice.TextBody, StringComparison.Ordinal);
@@ -127,11 +127,11 @@ public class ContactVerificationTests
     }
 
     [Theory]
-    [InlineData("josh@example.test")]
+    [InlineData("jordan@example.test")]
     [InlineData("Someone.Else@EXAMPLE.test")]
     public async Task A_recovery_email_at_the_accounts_own_domain_is_refused_before_any_code(string address)
     {
-        Assert.EndsWith("@example.test", FakeDirectory.Josh.UserPrincipalName, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith("@example.test", FakeDirectory.Jordan.UserPrincipalName, StringComparison.OrdinalIgnoreCase);
         var session = await Broker.SignInAsync(_time);
 
         var sent = await SendProfileCodeAsync(session, address);
@@ -152,7 +152,7 @@ public class ContactVerificationTests
         var notice = await _mailer.NextAsync();
 
         Assert.True(cleared.Success, cleared.ErrorMessage);
-        Assert.True(_directory.Written(FakeDirectory.Josh, "otherMailbox")!.Clears);
+        Assert.True(_directory.Written(FakeDirectory.Jordan, "otherMailbox")!.Clears);
         Assert.Equal((OldAddress, "Your recovery email was removed"), (notice.To, notice.Subject));
     }
 
@@ -168,7 +168,7 @@ public class ContactVerificationTests
 
         Assert.False(options.VerifiesRecoveryEmail);
         Assert.True(saved.Success, saved.ErrorMessage);
-        Assert.Equal(NewAddress, _directory.Written(FakeDirectory.Josh, "otherMailbox")!.Text);
+        Assert.Equal(NewAddress, _directory.Written(FakeDirectory.Jordan, "otherMailbox")!.Text);
         Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
     }
 
@@ -210,20 +210,20 @@ public class ContactVerificationTests
         var remaining = ContactCodeThrottle.PerAccount - ContactCodeThrottle.PerAddress;
         for (var i = 0; i < remaining; i++)
         {
-            Assert.True((await SendProfileCodeAsync(session, $"josh{i}@new.example")).Success);
+            Assert.True((await SendProfileCodeAsync(session, $"jordan{i}@new.example")).Success);
             _time.Advance(OneTimeCodeService.ResendCooldown);
         }
 
-        Assert.Equal(BrokerErrorCodes.Throttled, (await SendProfileCodeAsync(session, "josh.last@new.example")).ErrorCode);
+        Assert.Equal(BrokerErrorCodes.Throttled, (await SendProfileCodeAsync(session, "jordan.last@new.example")).ErrorCode);
         _time.Advance(ContactCodeThrottle.Window);
         // The hour is longer than a sign-in stays recent.
-        Assert.True((await SendProfileCodeAsync(await Broker.SignInAsync(_time), "josh.last@new.example")).Success);
+        Assert.True((await SendProfileCodeAsync(await Broker.SignInAsync(_time), "jordan.last@new.example")).Success);
     }
 
     [Fact]
     public async Task Asking_again_too_soon_uses_no_budget_and_a_corrected_address_gets_its_code_at_once()
     {
-        const string typo = "josh@nwe.example";
+        const string typo = "jordan@nwe.example";
         var session = await Broker.SignInAsync(_time);
 
         Assert.True((await SendProfileCodeAsync(session, typo)).Success);

@@ -91,11 +91,11 @@ public sealed class DirectLdapPortalTests : IDisposable
 
         // The admin group from setup opens the console and Settings to its members.
         var hub = factory.Services.GetRequiredService<BrokerHub>();
-        var signIn = await hub.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", LdapBroker.Password, Broker.TestBroker.PortalSession), ct);
+        var signIn = await hub.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jordan.langley", LdapBroker.Password, Broker.TestBroker.PortalSession), ct);
         var capabilities = await hub.SendAsync(AdminOperations.Capabilities, new SessionRequest(signIn.PayloadAs<SignInResult>()!.Ticket, Broker.TestBroker.PortalSession), ct);
         Assert.True(capabilities.PayloadAs<AdminCapabilities>()!.IsAdmin);
 
-        setup.Stop("josh.lovelace");
+        setup.Stop("jordan.langley");
         Assert.True(factory.Services.GetRequiredService<SetupCodeService>().IsSetupOpen);
         Assert.False(factory.Services.GetRequiredService<SetupCodeService>().CodeShownInWebsite);
         Assert.False(enrollment.TryEnroll(pairing.Code, new string('a', 64)));

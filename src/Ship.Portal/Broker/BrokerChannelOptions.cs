@@ -12,7 +12,7 @@ public sealed class BrokerChannelOptions
 
     /// <summary>
     /// The address the broker should use to reach this port, as seen from the domain controller, for example
-    /// <c>wss://192.168.0.113:21444/broker/channel</c>. Pre-fills the setup page.
+    /// <c>wss://192.0.2.10:21444/broker/channel</c>. Pre-fills the setup page.
     /// </summary>
     public string? AdvertisedUrl { get; set; }
 }

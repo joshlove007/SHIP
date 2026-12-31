@@ -6,8 +6,8 @@ namespace Ship.Tests.Broker;
 // Finishing setup: who counts as a domain administrator, with group membership from the admin console's GroupMembers.
 internal sealed partial class FakeDirectory : ISetupDirectory
 {
-    /// <summary>SIDs whose token holds BUILTIN\Administrators (josh.lovelace to start with).</summary>
-    public HashSet<string> DomainAdministrators { get; } = new(StringComparer.OrdinalIgnoreCase) { Josh.Sid };
+    /// <summary>SIDs whose token holds BUILTIN\Administrators (jordan.langley to start with).</summary>
+    public HashSet<string> DomainAdministrators { get; } = new(StringComparer.OrdinalIgnoreCase) { Jordan.Sid };
 
     /// <summary>When set, setup's check answers this (for example <see cref="SetupAdministrator.NotSupported"/>).</summary>
     public SetupAdministrator? SetupAdministratorOverride { get; set; }

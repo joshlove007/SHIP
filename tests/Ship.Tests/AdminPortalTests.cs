@@ -243,7 +243,7 @@ public class AdminPortalTests
     private static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
     {
         var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         return browser;
     }
 
@@ -454,7 +454,7 @@ public class AdminPortalTests
         Assert.DoesNotContain("Ann Example", search, StringComparison.Ordinal);
         Assert.Contains("ann.example@example.test", details, StringComparison.Ordinal);
         Assert.Contains("Reset password", details, StringComparison.Ordinal);
-        Assert.All(portal.Directory.AdminCalls, call => Assert.EndsWith("by josh.lovelace", call, StringComparison.Ordinal));
+        Assert.All(portal.Directory.AdminCalls, call => Assert.EndsWith("by jordan.langley", call, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -481,7 +481,7 @@ public class AdminPortalTests
         Assert.Contains("aria-label=\"Directory tree\"", ou, StringComparison.Ordinal);
         Assert.DoesNotContain("aria-label=\"Directory tree\"", group, StringComparison.Ordinal);
         Assert.Contains("Global security group", group, StringComparison.Ordinal);
-        Assert.Contains($"href=\"/admin/objects/{FakeDirectory.JoshAsTarget.Summary.Id:D}\"", group, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/admin/objects/{FakeDirectory.JordanAsTarget.Summary.Id:D}\"", group, StringComparison.Ordinal);
         Assert.Contains("All attributes", group, StringComparison.Ordinal);
         Assert.Contains("Protected from deletion", ou, StringComparison.Ordinal);
         Assert.Contains("Windows 11 Pro", workstation, StringComparison.Ordinal);
@@ -661,8 +661,8 @@ public class AdminPortalTests
 
         var refused = await broker.SignInWithPasswordAsync("ann.example", FakeDirectory.Password, AdminSession, ct);
         var lost = WebUtility.HtmlDecode(await browser.GetStringAsync(page, ct));
-        var josh = (await broker.SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, AdminSession, ct)).Value!;
-        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, josh.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
+        var jordan = (await broker.SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, AdminSession, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, jordan.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
         var reset = await admin.ResetAuthenticatorAsync(principal, ann.Id, ct);
         var signedIn = await broker.SignInWithPasswordAsync("ann.example", FakeDirectory.Password, AdminSession, ct);
         var after = WebUtility.HtmlDecode(await browser.GetStringAsync(page, ct));
@@ -743,7 +743,7 @@ public class AdminPortalTests
         Assert.Contains("Building 2", organization, StringComparison.Ordinal);
         Assert.Contains($"href=\"/admin/objects/{ann:D}\"", organization, StringComparison.Ordinal);
         Assert.Contains($"href=\"/admin/users/{bob:D}\"", annOrganization, StringComparison.Ordinal);
-        Assert.All(portal.Directory.AdminCalls, call => Assert.EndsWith("by josh.lovelace", call, StringComparison.Ordinal));
+        Assert.All(portal.Directory.AdminCalls, call => Assert.EndsWith("by jordan.langley", call, StringComparison.Ordinal));
     }
 
     [Fact]

@@ -230,16 +230,16 @@ public partial class BotCheckTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         for (var i = 0; i < 3; i++)
         {
-            (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", "wrong-password")).Dispose();
+            (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", "wrong-password")).Dispose();
         }
 
-        using var unchecked_ = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password);
+        using var unchecked_ = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password);
         using var unknown = await PortalWithBroker.PostSignInAsync(browser, "nobody.here", FakeDirectory.Password);
         var page = await browser.GetStringAsync(new Uri("/signin?error=invalid_credentials&check=1", UriKind.Relative), ct);
-        using var solved = await PostSolvedSignInAsync(browser, page, page, "josh.lovelace", FakeDirectory.Password, ct);
+        using var solved = await PostSolvedSignInAsync(browser, page, page, "jordan.langley", FakeDirectory.Password, ct);
         using var second = portal.CreateBrowser();
         var secondPage = await second.GetStringAsync(new Uri("/signin", UriKind.Relative), ct);
-        using var replayed = await PostSolvedSignInAsync(second, page, secondPage, "josh.lovelace", FakeDirectory.Password, ct);
+        using var replayed = await PostSolvedSignInAsync(second, page, secondPage, "jordan.langley", FakeDirectory.Password, ct);
 
         Assert.Equal("/signin?error=invalid_credentials&check=1", unchecked_.Headers.Location?.OriginalString);
         Assert.Equal("/signin?error=invalid_credentials&check=1", unknown.Headers.Location?.OriginalString);
@@ -256,7 +256,7 @@ public partial class BotCheckTests : IDisposable
         using var browser = portal.CreateBrowser();
 
         var page = await browser.GetStringAsync(new Uri("/signin", UriKind.Relative), TestContext.Current.CancellationToken);
-        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password);
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password);
 
         Assert.DoesNotContain("data-ship-bot-check", page, StringComparison.Ordinal);
         Assert.Equal("/", signIn.Headers.Location?.OriginalString);
@@ -271,11 +271,11 @@ public partial class BotCheckTests : IDisposable
         var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
         var ct = TestContext.Current.CancellationToken;
 
-        var known = await recovery.StartAsync(Client, "josh.lovelace", "portal-session-0123456789", null, ct);
+        var known = await recovery.StartAsync(Client, "jordan.langley", "portal-session-0123456789", null, ct);
         var unknown = await recovery.StartAsync(Client, "nobody.here", "portal-session-0123456789", null, ct);
         var proof = await BotCheckSolver.SolveAsync(portal, BotCheckPurpose.Recovery, Client);
-        var started = await recovery.StartAsync(Client, "josh.lovelace", "portal-session-0123456789", proof, ct);
-        var again = await recovery.StartAsync(Client, "josh.lovelace", "portal-session-0123456789", proof, ct);
+        var started = await recovery.StartAsync(Client, "jordan.langley", "portal-session-0123456789", proof, ct);
+        var again = await recovery.StartAsync(Client, "jordan.langley", "portal-session-0123456789", proof, ct);
 
         Assert.Equal((BrokerErrorCodes.Denied, ShipText.SomethingWentWrong), (known.ErrorCode, known.ErrorMessage));
         Assert.Equal((known.ErrorCode, known.ErrorMessage), (unknown.ErrorCode, unknown.ErrorMessage));
@@ -326,7 +326,7 @@ public partial class BotCheckTests : IDisposable
         var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
         var settings = await portal.Factory.Services.GetRequiredService<IBotCheckSettings>().GetAsync(TestContext.Current.CancellationToken);
 
-        var started = await recovery.StartAsync(Client, "josh.lovelace", "portal-session-0123456789", null, TestContext.Current.CancellationToken);
+        var started = await recovery.StartAsync(Client, "jordan.langley", "portal-session-0123456789", null, TestContext.Current.CancellationToken);
 
         Assert.Equal(BrokerBotCheckSettings.Defaults, settings);
         Assert.Equal(BrokerErrorCodes.Denied, started.ErrorCode);

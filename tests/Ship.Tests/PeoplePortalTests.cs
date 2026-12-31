@@ -21,7 +21,7 @@ public class PeoplePortalTests
     private static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
     {
         var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         return browser;
     }
 
@@ -33,7 +33,7 @@ public class PeoplePortalTests
         await using var portal = await PortalWithBroker.StartAsync(policy: PeoplePolicy);
         var services = portal.Factory.Services;
         var ct = TestContext.Current.CancellationToken;
-        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
         var people = services.GetRequiredService<PeopleClient>();
         var page = new PeopleSearch();
@@ -41,8 +41,8 @@ public class PeoplePortalTests
         Set(page, "AuthenticationState", Task.FromResult(new AuthenticationState(user)));
         Set(page, nameof(PeopleSearch.Options), (await people.GetOptionsAsync(user, ct)).Value!);
 
-        // Josh is shown; then a search for Turing is held back while the user goes back to Josh.
-        Set(page, nameof(PeopleSearch.Query), "lovelace");
+        // Jordan is shown; then a search for Turing is held back while the user goes back to Jordan.
+        Set(page, nameof(PeopleSearch.Query), "langley");
         await ParametersSetAsync(page);
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -59,12 +59,12 @@ public class PeoplePortalTests
         Set(page, nameof(PeopleSearch.Query), "turing");
         var slow = ParametersSetAsync(page);
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
-        Set(page, nameof(PeopleSearch.Query), "lovelace");
+        Set(page, nameof(PeopleSearch.Query), "langley");
         await ParametersSetAsync(page);
         release.SetResult();
         await slow;
 
-        Assert.Equal(["Josh Lovelace"], page.Results!.People.Select(person => person.Name));
+        Assert.Equal(["Jordan Langley"], page.Results!.People.Select(person => person.Name));
         Assert.False((bool)typeof(PeopleSearch).GetField("_loading", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!);
 
         static void Set(object target, string name, object value) =>
@@ -81,7 +81,7 @@ public class PeoplePortalTests
         var services = portal.Factory.Services;
         var ct = TestContext.Current.CancellationToken;
         const string portalSession = TestBroker.PortalSession;
-        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, portalSession, ct)).Value!;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, portalSession, ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, portalSession)], "test"));
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -200,7 +200,7 @@ public class PeoplePortalTests
             brokerServices: services => services.CaptureBrokerLogs(logs));
         using var browser = await SignInAsync(portal);
 
-        var page = await browser.GetStringAsync(Path($"/people/{FakeDirectory.JoshPerson.Id:D}"), TestContext.Current.CancellationToken);
+        var page = await browser.GetStringAsync(Path($"/people/{FakeDirectory.JordanPerson.Id:D}"), TestContext.Current.CancellationToken);
 
         Assert.DoesNotContain("IT Manager", page, StringComparison.Ordinal);
         Assert.DoesNotContain(portal.Directory.PeopleCalls, call => call.StartsWith("get ", StringComparison.Ordinal));
@@ -213,9 +213,9 @@ public class PeoplePortalTests
         var logs = new FakeLogCollector();
         await using var portal = await PortalWithBroker.StartAsync(policy: PeoplePolicy,
             brokerServices: services => services.CaptureBrokerLogs(logs));
-        var id = FakeDirectory.JoshPerson.Id;
+        var id = FakeDirectory.JordanPerson.Id;
 
-        var page = await InteractiveHtml.RenderAsync<PersonProfile>(portal, "josh.lovelace", $"/people/{id:D}", new() { [nameof(PersonProfile.Id)] = id });
+        var page = await InteractiveHtml.RenderAsync<PersonProfile>(portal, "jordan.langley", $"/people/{id:D}", new() { [nameof(PersonProfile.Id)] = id });
 
         Assert.Contains("IT Manager", page, StringComparison.Ordinal);
         Assert.Contains("Mobile phone", page, StringComparison.Ordinal);
@@ -251,7 +251,7 @@ public class PeoplePortalTests
         Assert.Equal(photo, await large.Content.ReadAsByteArrayAsync(ct));
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
         Assert.Empty(await missing.Content.ReadAsByteArrayAsync(ct));
-        Assert.All(portal.Directory.PeopleCalls, call => Assert.EndsWith("by josh.lovelace", call, StringComparison.Ordinal));
+        Assert.All(portal.Directory.PeopleCalls, call => Assert.EndsWith("by jordan.langley", call, StringComparison.Ordinal));
     }
 
     [Theory]

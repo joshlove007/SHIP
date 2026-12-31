@@ -42,12 +42,12 @@ public class EntraSignInTests
 
     private static SessionRequest Session(BrokerResponse response) => new(response.PayloadAs<SignInResult>()!.Ticket, PortalSession);
 
-    /// <summary>Name matching only works with AllowedGroups; Josh is in the allowed group.</summary>
+    /// <summary>Name matching only works with AllowedGroups; Jordan is in the allowed group.</summary>
     private void AllowNameMatching(EntraAccountMatching matching)
     {
         _policy["EntraSignIn:AccountMatching"] = matching.ToString();
         _policy["EntraSignIn:AllowedGroups:0"] = "Entra Users";
-        _directory.GroupMembers["Entra Users"] = [FakeDirectory.Josh.Sid];
+        _directory.GroupMembers["Entra Users"] = [FakeDirectory.Jordan.Sid];
     }
 
     private Dictionary<string, object> WithAuthTime()
@@ -74,13 +74,13 @@ public class EntraSignInTests
         var response = await SignInAsync(claims);
 
         Assert.True(response.Success, response.ErrorMessage);
-        Assert.Equal(FakeDirectory.Josh.Sid, response.PayloadAs<SignInResult>()!.Account.Sid);
+        Assert.Equal(FakeDirectory.Jordan.Sid, response.PayloadAs<SignInResult>()!.Account.Sid);
         var profile = await Broker.SendAsync(_time, BrokerOperations.GetMyProfile, Session(response));
         Assert.True(profile.Success);
         // The admin console's recent sign-in rule runs from auth_time, not from when the ticket was issued.
         var capabilities = (await Broker.SendAsync(_time, AdminOperations.Capabilities, Session(response))).PayloadAs<AdminCapabilities>()!;
         Assert.Equal(_time.GetUtcNow().AddMinutes(-5) + TimeSpan.FromMinutes(15), capabilities.RecentSignInUntil);
-        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1101 && record.Message.Contains("josh.lovelace", StringComparison.Ordinal));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1101 && record.Message.Contains("jordan.langley", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -222,7 +222,7 @@ public class EntraSignInTests
 
         var response = await SignInAsync(claims);
 
-        Assert.Equal(FakeDirectory.Josh.Sid, response.PayloadAs<SignInResult>()!.Account.Sid);
+        Assert.Equal(FakeDirectory.Jordan.Sid, response.PayloadAs<SignInResult>()!.Account.Sid);
     }
 
     [Fact]
@@ -241,10 +241,10 @@ public class EntraSignInTests
     public async Task User_principal_name_matching_uses_the_upn_and_never_the_sAMAccountName()
     {
         AllowNameMatching(EntraAccountMatching.UserPrincipalName);
-        Assert.Equal(FakeDirectory.Josh.Sid, (await SignInAsync(ClaimsWithoutSid())).PayloadAs<SignInResult>()!.Account.Sid);
+        Assert.Equal(FakeDirectory.Jordan.Sid, (await SignInAsync(ClaimsWithoutSid())).PayloadAs<SignInResult>()!.Account.Sid);
 
         var claims = ClaimsWithoutSid();
-        claims["upn"] = claims["preferred_username"] = FakeDirectory.Josh.SamAccountName;
+        claims["upn"] = claims["preferred_username"] = FakeDirectory.Jordan.SamAccountName;
         Assert.Equal(EntraErrorCodes.NoAccount, (await SignInAsync(claims)).ErrorCode);
     }
 
@@ -281,9 +281,9 @@ public class EntraSignInTests
         var ordinary = FakeDirectory.OrdinaryState;
         switch (kind)
         {
-            case "adminCount": _directory.EntraStates[FakeDirectory.Josh.Sid] = ordinary with { AdminCount = 1 }; break;
-            case "nested in Domain Admins": _directory.EntraStates[FakeDirectory.Josh.Sid] = ordinary with { GroupSids = [.. ordinary.GroupSids!, "S-1-5-21-100-200-300-512"] }; break;
-            case "groups unreadable": _directory.EntraStates[FakeDirectory.Josh.Sid] = ordinary with { GroupSids = null }; break;
+            case "adminCount": _directory.EntraStates[FakeDirectory.Jordan.Sid] = ordinary with { AdminCount = 1 }; break;
+            case "nested in Domain Admins": _directory.EntraStates[FakeDirectory.Jordan.Sid] = ordinary with { GroupSids = [.. ordinary.GroupSids!, "S-1-5-21-100-200-300-512"] }; break;
+            case "groups unreadable": _directory.EntraStates[FakeDirectory.Jordan.Sid] = ordinary with { GroupSids = null }; break;
             case "SHIP admin": _policy["Admin:Group"] = FakeDirectory.AdminGroup; break;
             // Out of range, so the Admin section is refused and nobody can be shown not to be an admin.
             case "Admin settings unusable": _policy["Admin:ProtectedActionMaxSignInAge"] = "7.00:00:00"; break;
@@ -323,7 +323,7 @@ public class EntraSignInTests
     [InlineData("unreadable", "couldn't be read")]
     public async Task Expired_locked_out_or_unreadable_accounts_cant_sign_in(string kind, string logged)
     {
-        _directory.EntraStates[FakeDirectory.Josh.Sid] = kind switch
+        _directory.EntraStates[FakeDirectory.Jordan.Sid] = kind switch
         {
             "expired" => FakeDirectory.OrdinaryState with { AccountExpires = _time.GetUtcNow().AddDays(-1) },
             "locked out" => FakeDirectory.OrdinaryState with { LockedOut = true },
@@ -339,7 +339,7 @@ public class EntraSignInTests
     [Fact]
     public async Task An_account_that_expires_later_can_sign_in()
     {
-        _directory.EntraStates[FakeDirectory.Josh.Sid] = FakeDirectory.OrdinaryState with { AccountExpires = _time.GetUtcNow().AddDays(1) };
+        _directory.EntraStates[FakeDirectory.Jordan.Sid] = FakeDirectory.OrdinaryState with { AccountExpires = _time.GetUtcNow().AddDays(1) };
 
         Assert.True((await SignInAsync(Claims())).Success);
     }
@@ -349,7 +349,7 @@ public class EntraSignInTests
     [InlineData(false, true)]
     public async Task An_expired_password_or_one_that_must_be_changed_sends_them_to_change_it(bool expired, bool mustChange)
     {
-        _directory.EntraStates[FakeDirectory.Josh.Sid] = FakeDirectory.OrdinaryState with { PasswordExpired = expired, MustChangePassword = mustChange };
+        _directory.EntraStates[FakeDirectory.Jordan.Sid] = FakeDirectory.OrdinaryState with { PasswordExpired = expired, MustChangePassword = mustChange };
 
         var response = await SignInAsync(Claims());
 
@@ -374,7 +374,7 @@ public class EntraSignInTests
         _policy["EntraSignIn:AllowedGroups:0"] = "Entra Users";
         Assert.Equal(EntraErrorCodes.NoAccount, (await SignInAsync(Claims())).ErrorCode);
 
-        _directory.GroupMembers["Entra Users"] = [FakeDirectory.Josh.Sid];
+        _directory.GroupMembers["Entra Users"] = [FakeDirectory.Jordan.Sid];
         Assert.True((await SignInAsync(Claims())).Success);
     }
 
@@ -433,9 +433,9 @@ public class EntraSignInTests
     {
         _policy["Authenticator:Enabled"] = "true";
         _policy["Authenticator:TrustEntraMfa"] = trust;
-        var josh = FakeDirectory.Josh.Sid;
-        _authenticators.Files[josh] = ShipOtpFormat.Write(
-            new AuthenticatorRecord(Authenticators.NewSecret(), _time.GetUtcNow(), [], OtpFormat.Ship), josh, _authenticatorKey.Value.Span);
+        var jordan = FakeDirectory.Jordan.Sid;
+        _authenticators.Files[jordan] = ShipOtpFormat.Write(
+            new AuthenticatorRecord(Authenticators.NewSecret(), _time.GetUtcNow(), [], OtpFormat.Ship), jordan, _authenticatorKey.Value.Span);
         var claims = Claims();
         if (mfa)
         {
@@ -477,10 +477,10 @@ public class EntraSignInTests
     public async Task A_code_after_Microsoft_moves_auth_time_only_when_Microsoft_had_just_authenticated(int minutesBefore, bool moves)
     {
         _policy["Authenticator:Enabled"] = "true";
-        var josh = FakeDirectory.Josh.Sid;
+        var jordan = FakeDirectory.Jordan.Sid;
         var secret = Authenticators.NewSecret();
-        _authenticators.Files[josh] = ShipOtpFormat.Write(
-            new AuthenticatorRecord(secret, _time.GetUtcNow(), [], OtpFormat.Ship), josh, _authenticatorKey.Value.Span);
+        _authenticators.Files[jordan] = ShipOtpFormat.Write(
+            new AuthenticatorRecord(secret, _time.GetUtcNow(), [], OtpFormat.Ship), jordan, _authenticatorKey.Value.Span);
         var proved = _time.GetUtcNow().AddMinutes(-minutesBefore);
         var claims = Claims();
         claims["auth_time"] = proved.ToUnixTimeSeconds();
@@ -563,7 +563,7 @@ public class EntraSignInTests
 
     [Theory]
     [InlineData("false", FakeEntra.TenantId)]
-    [InlineData("true", "josh-nas.com")]
+    [InlineData("true", "example.com")]
     public async Task Turned_off_or_misconfigured_it_is_not_offered_and_refuses_tokens(string enabled, string tenant)
     {
         _policy["EntraSignIn:Enabled"] = enabled;

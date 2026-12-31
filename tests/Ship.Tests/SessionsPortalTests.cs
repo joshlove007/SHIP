@@ -24,7 +24,7 @@ public class SessionsPortalTests
         ["Notifications:PortalAddress"] = "https://passwords.example.test",
     };
 
-    private static async Task<HttpClient> SignInAsync(PortalWithBroker portal, string username = "josh.lovelace", string userAgent = Windows)
+    private static async Task<HttpClient> SignInAsync(PortalWithBroker portal, string username = "jordan.langley", string userAgent = Windows)
     {
         var browser = portal.CreateBrowser();
         browser.DefaultRequestHeaders.UserAgent.ParseAdd(userAgent);
@@ -49,9 +49,9 @@ public class SessionsPortalTests
     private static async Task<ClaimsPrincipal> AdminAsync(PortalWithBroker portal)
     {
         var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
-        var josh = (await broker.SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, AdminSession, TestContext.Current.CancellationToken)).Value!;
+        var jordan = (await broker.SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, AdminSession, TestContext.Current.CancellationToken)).Value!;
         return new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.Name, "josh.lovelace"), new Claim(ClaimTypes.PrimarySid, josh.Account.Sid), new Claim(ShipClaims.Ticket, josh.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)],
+            [new Claim(ClaimTypes.Name, "jordan.langley"), new Claim(ClaimTypes.PrimarySid, jordan.Account.Sid), new Claim(ShipClaims.Ticket, jordan.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)],
             "test"));
     }
 
@@ -77,7 +77,7 @@ public class SessionsPortalTests
     {
         var guid = Guid.Parse("6f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b");
         var mfaAt = new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
-        var signIn = new SignInResult("t2.x.y", mfaAt.AddHours(8), FakeDirectory.Josh.ToSummary(), Amr: ["pwd", "otp", "mfa"], ObjectGuid: guid, MfaAt: mfaAt);
+        var signIn = new SignInResult("t2.x.y", mfaAt.AddHours(8), FakeDirectory.Jordan.ToSummary(), Amr: ["pwd", "otp", "mfa"], ObjectGuid: guid, MfaAt: mfaAt);
 
         var facts = ShipClaims.SignInFactsOf(new ClaimsPrincipal(new ClaimsIdentity(ShipClaims.SignInFactClaims(signIn), "test")));
         var older = ShipClaims.SignInFactsOf(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, "t1.x.y")], "test")));
@@ -104,7 +104,7 @@ public class SessionsPortalTests
         var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
 
         // As on the change password page before signing in (an expired password, say): nothing here is kept.
-        var changed = await broker.ChangePasswordAsync("josh.lovelace", FakeDirectory.Password, "Brand-New-Passw0rd", null, null, TestContext.Current.CancellationToken);
+        var changed = await broker.ChangePasswordAsync("jordan.langley", FakeDirectory.Password, "Brand-New-Passw0rd", null, null, TestContext.Current.CancellationToken);
 
         Assert.NotNull(changed.Value);
         Assert.False(await IsSignedInAsync(laptop));
@@ -139,7 +139,7 @@ public class SessionsPortalTests
         Assert.False(await IsSignedInAsync(annPhone));
         Assert.True(await IsSignedInAsync(admin));
         var logs = portal.Factory.Services.GetFakeLogCollector().GetSnapshot();
-        Assert.Contains(logs, record => record.Id.Id == 5215 && record.Message.Contains("josh.lovelace", StringComparison.Ordinal) && record.Message.Contains("ann.example", StringComparison.Ordinal));
+        Assert.Contains(logs, record => record.Id.Id == 5215 && record.Message.Contains("jordan.langley", StringComparison.Ordinal) && record.Message.Contains("ann.example", StringComparison.Ordinal));
         Assert.Contains(logs, record => record.Id.Id == 5214 && record.Message.Contains("ann.example", StringComparison.Ordinal));
     }
 
@@ -171,7 +171,7 @@ public class SessionsPortalTests
         using var laptop = await SignInAsync(portal);
         using var phone = await SignInAsync(portal, userAgent: Android);
         var links = brokerServices!.GetRequiredService<SecureAccountLinks>();
-        var token = links.CreateToken(FakeDirectory.Josh, TimeSpan.FromDays(7));
+        var token = links.CreateToken(FakeDirectory.Jordan, TimeSpan.FromDays(7));
         var tampered = token[..^4] + (token[^4] == 'x' ? 'y' : 'x') + token[^3..];
         using var visitor = portal.CreateBrowser();
 
@@ -198,8 +198,8 @@ public class SessionsPortalTests
         Assert.Contains("href=\"/forgot\"", done, StringComparison.Ordinal);
         Assert.Contains("This link can't be used.", invalid, StringComparison.Ordinal);
         // The pages name nobody (tokens on them are random, so look for the names themselves).
-        Assert.DoesNotContain("josh.lovelace", invalid + done, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("Josh Lovelace", invalid + done, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("jordan.langley", invalid + done, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Jordan Langley", invalid + done, StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task<string> PostAsync(HttpClient browser, string token)

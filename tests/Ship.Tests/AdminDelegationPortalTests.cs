@@ -12,7 +12,7 @@ public class AdminDelegationPortalTests
     private static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
     {
         var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         return browser;
     }
 
@@ -55,7 +55,7 @@ public class AdminDelegationPortalTests
         Assert.Contains("Custom permissions", wizard, StringComparison.Ordinal);
         Assert.Contains("critical to the domain", domain, StringComparison.Ordinal);
         Assert.Empty(portal.Directory.PermissionWrites);
-        Assert.All(portal.Directory.AdminCalls, call => Assert.EndsWith("by josh.lovelace", call, StringComparison.Ordinal));
+        Assert.All(portal.Directory.AdminCalls, call => Assert.EndsWith("by jordan.langley", call, StringComparison.Ordinal));
     }
 
     [Fact]

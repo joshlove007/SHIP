@@ -11,7 +11,7 @@ public class AdminLifecyclePortalTests
     private static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
     {
         var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         return browser;
     }
 
@@ -39,7 +39,7 @@ public class AdminLifecyclePortalTests
         Assert.DoesNotContain("ann@personal.example", copy, StringComparison.Ordinal);
         Assert.DoesNotContain("+1 555 0101", copy, StringComparison.Ordinal);
         Assert.DoesNotContain("ann.example@example.test", copy, StringComparison.Ordinal);
-        Assert.All(portal.Directory.AdminCalls, call => Assert.EndsWith("by josh.lovelace", call, StringComparison.Ordinal));
+        Assert.All(portal.Directory.AdminCalls, call => Assert.EndsWith("by jordan.langley", call, StringComparison.Ordinal));
     }
 
     [Fact]

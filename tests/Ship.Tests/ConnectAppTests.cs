@@ -124,8 +124,8 @@ public class ConnectAppTests
         var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
         using var scope = portal.Factory.Services.CreateScope();
         var connector = scope.ServiceProvider.GetRequiredService<AppConnector>();
-        var josh = (await broker.SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, AdminSession, ct)).Value!;
-        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, josh.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
+        var jordan = (await broker.SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, AdminSession, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, jordan.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
 
         var first = await connector.CreateAsync(principal, "Jellyfin", ct);
         var second = await connector.CreateAsync(principal, "Gitea", ct);
@@ -156,8 +156,8 @@ public class ConnectAppTests
         var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
         using var scope = portal.Factory.Services.CreateScope();
         var connector = scope.ServiceProvider.GetRequiredService<AppConnector>();
-        var josh = (await broker.SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, AdminSession, ct)).Value!;
-        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, josh.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
+        var jordan = (await broker.SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, AdminSession, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, jordan.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
 
         Assert.NotNull((await connector.CreateAsync(principal, "Jellyfin", ct)).App);
         foreach (var dn in portal.Directory.ObjectDistinguishedNames().Where(dn => dn.Contains("OU=SHIP Apps,", StringComparison.Ordinal)).ToList())
@@ -181,8 +181,8 @@ public class ConnectAppTests
         var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
         using var scope = portal.Factory.Services.CreateScope();
         var connector = scope.ServiceProvider.GetRequiredService<AppConnector>();
-        var josh = (await broker.SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, AdminSession, ct)).Value!;
-        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, josh.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
+        var jordan = (await broker.SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, AdminSession, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, jordan.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
 
         var outcome = await connector.CreateAsync(principal, "Jellyfin", ct);
 
@@ -199,8 +199,8 @@ public class ConnectAppTests
         var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
         using var scope = portal.Factory.Services.CreateScope();
         var connector = scope.ServiceProvider.GetRequiredService<AppConnector>();
-        var josh = (await broker.SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, AdminSession, ct)).Value!;
-        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, josh.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
+        var jordan = (await broker.SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, AdminSession, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, jordan.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
 
         var outcomes = await Task.WhenAll(connector.CreateAsync(principal, "Jellyfin", ct), connector.CreateAsync(principal, "Gitea", ct));
 
@@ -220,8 +220,8 @@ public class ConnectAppTests
         var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
         using var scope = portal.Factory.Services.CreateScope();
         var connector = scope.ServiceProvider.GetRequiredService<AppConnector>();
-        var josh = (await broker.SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, AdminSession, ct)).Value!;
-        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, josh.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
+        var jordan = (await broker.SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, AdminSession, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, jordan.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
 
         var outcome = await connector.CreateAsync(principal, "Jellyfin", ct);
 
@@ -237,7 +237,7 @@ public class ConnectAppTests
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
         using var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         var ct = TestContext.Current.CancellationToken;
         var modes = portal.Factory.Services.GetRequiredService<ShipModeStore>();
 
