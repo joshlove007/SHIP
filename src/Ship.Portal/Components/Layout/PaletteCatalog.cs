@@ -277,7 +277,8 @@ public static class PaletteCatalog
         foreach (var page in AdminExtras.Where(page => access.DirectoryObjects || access.ObjectsLimited || page.Href != NewUserPath))
         {
             yield return !access.Home || page.Detail is null ? page
-                : page.Href == NewUserPath ? page with { Label = "New person", Detail = console, Words = $"{page.Words} user" }
+                // Home mode adds people on its own one-screen page.
+                : page.Href == NewUserPath ? page with { Label = "Add a person", Href = "/admin/users/new", Detail = console, Words = $"{page.Words} new user person" }
                 : page with { Detail = console };
         }
 

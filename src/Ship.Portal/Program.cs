@@ -69,6 +69,7 @@ builder.AddShipProfileEditing();
 builder.Services.AddScoped<QuestionsClient>();
 builder.Services.AddSingleton<PushChannelClient>();
 builder.Services.AddSingleton<AdminCapabilitiesCache>();
+builder.Services.AddSingleton(new Ship.Portal.Favorites.AdvancedView(hosting.GetDataPath(builder.Environment.ContentRootPath)));
 builder.Services.AddSingleton(services => new Ship.Portal.Favorites.AdminPins(
     hosting.GetDataPath(builder.Environment.ContentRootPath), services.GetRequiredService<ILogger<Ship.Portal.Favorites.AdminPins>>()));
 builder.Services.AddScoped<DockChanges>();

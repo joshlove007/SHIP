@@ -1,0 +1,59 @@
+@inherits AdminPageBase
+
+@* The apps on this person's Home page, as their groups give them: Home mode's person page. *@
+
+<MudPaper Class="pa-6 ship-card" Outlined="true">
+    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Their apps</MudText>
+    @if (_error is not null)
+    {
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">@_error</MudText>
+    }
+    else if (_apps is not { } apps)
+    {
+        <ListSkeleton Rows="2" />
+    }
+    else if (apps.Count == 0)
+    {
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">
+            No apps yet. Add them in <MudLink Href="/settings/AppTiles">Settings, App tiles</MudLink>.
+        </MudText>
+    }
+    else
+    {
+        <ul class="ship-admin-group-list">
+            @foreach (var app in apps)
+            {
+                <li>
+                    <MudLink Href="@app.Url" Target="_blank" rel="noopener noreferrer">@app.Name</MudLink>
+                    @if (app.Description is { } description)
+                    {
+                        <span class="ship-admin-sub">&nbsp;@description</span>
+                    }
+                </li>
+            }
+        </ul>
+    }
+</MudPaper>
+
+@code {
+    [Parameter, EditorRequired]
+    public Guid TargetId { get; set; }
+
+    private IReadOnlyList<AppTileView>? _apps;
+    private string? _error;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        var user = await GetUserAsync();
+        var result = await Admin.GetUserAppsAsync(user, TargetId, CancellationToken.None);
+        _apps = result.Value?.Tiles;
+        // An older broker doesn't know the question; say so rather than "no apps".
+        _error = result.Value is null ? "SHIP can't list their apps right now." : null;
+        StateHasChanged();
+    }
+}
