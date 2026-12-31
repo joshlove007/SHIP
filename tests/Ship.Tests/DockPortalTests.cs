@@ -231,7 +231,8 @@ public class DockPortalTests
         using var console = await GetAsync(client, "/helpdesk", framed: true);
         using var selfService = await GetAsync(client, "/forgot-username", framed: true);
 
-        Assert.Equal("'self'", FrameAncestorsOf(console));
+        // No frame may show it: the frame is sent to the page that offers SHIP's own window, not left blank.
+        Assert.Equal("/in-own-window?page=%2Fhelpdesk", console.Headers.Location?.OriginalString);
         Assert.Equal($"'self' {Host} {Console}", FrameAncestorsOf(selfService));
     }
 

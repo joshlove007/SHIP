@@ -185,6 +185,9 @@ internal static class FramePaths
          ((TakesPassword(pathAndQuery) && !(accountPages && IsUnder(pathAndQuery, HostNavigablePasswordAreas))) ||
           ClassOf(pathAndQuery) is FrameClass.FullApp or FrameClass.AccountConsole));
 
+    /// <summary>The admin's pages: Settings, setup, the directory console and the helpdesk. Not email links, which carry a token.</summary>
+    public static bool IsAdminPage(string path) => IsUnder(path, [SettingsArea, "/setup", .. ConsoleAreas]);
+
     /// <summary>The pages SHIP shows inside a home portal with the security phrase: trust, setup and account management.</summary>
     public static bool ShowsIdentityCue(string path) => IsUnder(path, [SettingsArea, "/setup", "/admin", "/me", "/password"]);
 

@@ -689,6 +689,62 @@ public class FramedAccountTests
         Assert.False(await topLevel);
     }
 
+    [Theory]
+    // No host here has everything: these would be blank for all of them, a deep link or a reload alike.
+    [InlineData("/settings", null, "full-app")]
+    [InlineData("/settings/general", Both, "full-app")]
+    [InlineData("/setup/wizard", Both, "full-app")]
+    // The host showing it isn't allowed the page, though another is.
+    [InlineData("/admin/users", Account, "console")]
+    [InlineData("/settings/Mail", Console, "account-console")]
+    public async Task An_admin_page_the_frame_may_not_show_offers_SHIPs_own_window_instead_of_a_blank_frame(string path, string? host, string check)
+    {
+        await using var portal = await StartAsync();
+        using var client = portal.CreateBrowser();
+
+        using var direct = await HostLoadAsync(client, path, host);
+
+        Assert.Equal(HttpStatusCode.Redirect, direct.StatusCode);
+        var offer = direct.Headers.Location!.OriginalString;
+        Assert.Equal($"/in-own-window?page={Uri.EscapeDataString(path)}", offer);
+        using var page = await HostLoadAsync(client, offer, host);
+        var html = await page.Content.ReadAsStringAsync(Ct);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains(Account, AncestorsOf(Assert.Single(page.Headers.GetValues("Content-Security-Policy"))), StringComparison.Ordinal);
+        Assert.Contains("This page opens in its own window", html, StringComparison.Ordinal);
+        Assert.Contains($"data-ship-frame-check=\"{check}\"", html, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/admin/users", Console)]
+    [InlineData("/settings/Mail", Both)]
+    [InlineData("/me", Plain)]
+    // A load that doesn't say who it's from, where some host is allowed the page: the browser decides, as before.
+    [InlineData("/admin/users", null)]
+    public async Task A_page_the_frame_may_show_is_served_as_before(string path, string? host)
+    {
+        await using var portal = await StartAsync();
+        using var client = portal.CreateBrowser();
+
+        using var direct = await HostLoadAsync(client, path, host);
+
+        Assert.DoesNotContain("/in-own-window", direct.Headers.Location?.OriginalString ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    // A portal's own load of its frame: cross-site, naming itself in the Referer (or not at all).
+    private static async Task<HttpResponseMessage> HostLoadAsync(HttpClient client, string path, string? host)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(path, UriKind.Relative));
+        request.Headers.Add("Sec-Fetch-Dest", "iframe");
+        request.Headers.Add("Sec-Fetch-Site", "same-site");
+        if (host is not null)
+        {
+            request.Headers.Referrer = new Uri(host + "/");
+        }
+
+        return await client.SendAsync(request, Ct);
+    }
+
     /// <summary>Asks OwnWindowDialog.RefuseInFrameAsync, as the admin pages do before deleting, renaming, restoring or a bulk change.</summary>
     private sealed class RefusingHost : Microsoft.AspNetCore.Components.ComponentBase
     {

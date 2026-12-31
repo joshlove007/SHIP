@@ -116,6 +116,14 @@ internal static class SecurityHeaders
                     context.Response.Redirect(plain);
                     return;
                 }
+
+                // A host's deep link to an admin page it may not show, or a reload of one, would be a blank rectangle.
+                if (HttpMethods.IsGet(context.Request.Method) && ancestors.WouldBeBlank(context.Request, decision))
+                {
+                    var page = path + context.Request.QueryString.Value;
+                    context.Response.Redirect($"{DockRoutes.LauncherPath}?{DockRoutes.LauncherPageParameter}={Uri.EscapeDataString(page)}");
+                    return;
+                }
             }
 
             var headers = context.Response.Headers;
