@@ -62,6 +62,35 @@ public class DockStartupTests
     }
 
     [Fact]
+    public async Task The_list_is_read_again_ahead_of_its_bound_without_a_request()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var file = new InMemoryPolicyFile(Policy);
+        await using var portal = await PortalWithBroker.StartAsync(portalTime: time, policyFile: file);
+        using var browser = portal.CreateBrowser();
+        AssertSaysHello(await FramedSecurityAsync(browser));
+        var hosts = portal.Factory.Services.GetRequiredService<Ship.Portal.Embedding.DockHosts>();
+
+        // An admin unpairs the host by hand on the DC: nothing tells the portal.
+        file.Edit("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        time.Advance(TimeSpan.FromSeconds(10));
+        hosts.KeepFresh();
+        Assert.Single(hosts.Current);
+
+        // Read again once it's RefreshAhead old, well inside the Fresh bound, with no framed page asking.
+        time.Advance(Ship.Portal.Embedding.DockHosts.RefreshAhead - TimeSpan.FromSeconds(10));
+        hosts.KeepFresh();
+        var until = DateTime.UtcNow.AddSeconds(10);
+        while (hosts.Current.Count > 0 && DateTime.UtcNow < until)
+        {
+            await Task.Delay(20, Ct);
+        }
+
+        Assert.Empty(hosts.Current);
+        Assert.True(Ship.Portal.Embedding.DockHosts.RefreshAhead < Ship.Portal.Embedding.DockHosts.Fresh);
+    }
+
+    [Fact]
     public async Task A_framed_request_before_the_broker_connects_waits_for_the_list()
     {
         var factory = new PortalFactory();
