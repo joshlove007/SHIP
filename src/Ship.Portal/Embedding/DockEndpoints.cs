@@ -70,7 +70,7 @@ internal static partial class DockEndpoints
     /// </summary>
     /// <param name="siteName">The site's name (Settings, General).</param>
     /// <param name="usersOnly">
-    /// The portal's direct LDAP mode, whose console is users only: the group surface and the group and create links are left out.
+    /// The portal's direct LDAP mode, whose console is users only: the group surface and every manage link but the user one are left out.
     /// </param>
     public static JsonObject BuildManifest(string siteName, bool usersOnly = false)
     {
@@ -147,11 +147,12 @@ internal static partial class DockEndpoints
             [DockProtocol.ManageNames.Group] = $"/admin/objects/{DockProtocol.ManageNames.IdPlaceholder}",
             [DockProtocol.ManageNames.NewUser] = Components.Admin.AdminCreateUi.Href(Channel.AdminNewObjectKind.User),
             [DockProtocol.ManageNames.NewGroup] = Components.Admin.AdminCreateUi.Href(Channel.AdminNewObjectKind.Group),
+            [DockProtocol.ManageNames.ConnectApp] = Components.Admin.AdminShell.ConnectApp.Href,
         };
         if (usersOnly)
         {
             manifest["surfaces"]!.AsObject().Remove(DockProtocol.SurfaceNames.AdminGroup);
-            foreach (var link in new[] { DockProtocol.ManageNames.Group, DockProtocol.ManageNames.NewUser, DockProtocol.ManageNames.NewGroup })
+            foreach (var link in new[] { DockProtocol.ManageNames.Group, DockProtocol.ManageNames.NewUser, DockProtocol.ManageNames.NewGroup, DockProtocol.ManageNames.ConnectApp })
             {
                 manifest["manage"]!.AsObject().Remove(link);
             }
@@ -247,7 +248,7 @@ internal static partial class DockEndpoints
 
         // Asked of the broker now, never from a cache: an admin, signed in recently, from an allowed network. The page says
         // why when it isn't (and offers to sign in again when that's what's missing).
-        var (allowed, errorCode) = await admin.AuthorizeChangeAsync(context.User, context.RequestAborted);
+        var (allowed, errorCode) = await admin.AuthorizeChangeAsync(context.User, context.RequestAborted, alwaysAsks: true);
         if (!allowed)
         {
             LogRefused(logger, request.Origin, account, errorCode ?? BrokerErrorCodes.BrokerError);

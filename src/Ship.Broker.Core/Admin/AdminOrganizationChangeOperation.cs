@@ -46,7 +46,7 @@ public sealed class AdminOrganizationChangeOperation(AdminObjectActions actions,
             return actions.Refuse(request, admin, action, state, refused.Code, refused.Message, refused.Reason);
         }
 
-        if (plan.NeedsRecentSignIn && actions.Check(request, admin, state, action, needsRecentSignIn: true, ownAccountTab: true) is { } stale)
+        if (plan.NeedsRecentSignIn && await actions.CheckAsync(request, admin, state, action, needsRecentSignIn: true, ownAccountTab: true, cancellationToken) is { } stale)
         {
             return stale;
         }

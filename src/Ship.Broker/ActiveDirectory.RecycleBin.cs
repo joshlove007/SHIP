@@ -2,6 +2,7 @@ using System.DirectoryServices.Protocols;
 using System.Globalization;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.RecycleBin;
 
 namespace Ship.Broker;
@@ -92,6 +93,60 @@ internal sealed partial class ActiveDirectory : IRecycleBinDirectory
                 return null;
             }
         }), cancellationToken);
+
+    public Task<IReadOnlyList<string>?> ReadDeletedMemberOfAsync(DirectoryAccount admin, Guid id, string deletedDistinguishedName, CancellationToken cancellationToken) =>
+        Task.Run(() => AsUser<IReadOnlyList<string>?>(admin, connection =>
+        {
+            try
+            {
+                // The object's own back links.
+                var read = new SearchRequest(GuidDn(id), "(objectClass=*)", SearchScope.Base, "memberOf");
+                AddShowDeleted(read);
+                AddShowDeactivatedLinks(read);
+                var response = (SearchResponse)connection.SendRequest(read);
+                if (response.Entries.Count != 1)
+                {
+                    return null;
+                }
+
+                var entry = ToAdminEntry(connection, response.Entries[0], int.MaxValue, followRanges: false);
+                if (entry.IsTruncated("memberOf"))
+                {
+                    return null;
+                }
+
+                var groups = entry.Texts("memberOf").ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                // And the forward links: the groups that still name it.
+                var search = new SearchRequest(_baseDn.Value, $"(&(objectClass=group)(member={LdapFilter.Escape(deletedDistinguishedName)}))", SearchScope.Subtree, "objectGUID");
+                AddShowDeactivatedLinks(search);
+                var paging = new PageResultRequestControl(SearchPageSize);
+                search.Controls.Add(paging);
+                while (true)
+                {
+                    var page = (SearchResponse)connection.SendRequest(search);
+                    groups.UnionWith(page.Entries.Cast<SearchResultEntry>().Select(found => found.DistinguishedName));
+                    if (page.Controls.OfType<PageResultResponseControl>().FirstOrDefault()?.Cookie is not { Length: > 0 } cookie)
+                    {
+                        return [.. groups];
+                    }
+
+                    paging.Cookie = cookie;
+                }
+            }
+            catch (DirectoryOperationException)
+            {
+                return null;
+            }
+        }), cancellationToken);
+
+    // LDAP_SERVER_SHOW_DEACTIVATED_LINK_OID: links of and to deleted objects, which AD otherwise hides. Critical, so a DC
+    // that doesn't know it fails the read rather than answering with no memberships. Extended DNs name each group by GUID.
+    private static void AddShowDeactivatedLinks(SearchRequest request)
+    {
+        request.Controls.Add(new DirectoryControl("1.2.840.113556.1.4.2065", null, isCritical: true, serverSide: true));
+        request.Controls.Add(new ExtendedDNControl(ExtendedDNFlag.StandardString));
+    }
 
     public Task<AdminChangeOutcome> RestoreAsync(DirectoryAccount admin, Guid id, string newDistinguishedName, CancellationToken cancellationToken) =>
         Task.Run(() =>

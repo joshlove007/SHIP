@@ -119,6 +119,11 @@ public static class AdminErrorCodes
 /// <param name="RecentSignInUntil">
 /// Until when this session counts as a recent sign-in for protected actions (password resets, actions on protected accounts).
 /// </param>
+/// <param name="FreshSignInNotAsked">
+/// <c>Admin:RequireFreshSignIn</c> is off, so <see cref="RecentSignInUntil"/> is the end of the session and changes that always
+/// ask go by <see cref="StrictRecentSignInUntil"/>. A broker without the setting leaves this false.
+/// </param>
+/// <param name="StrictRecentSignInUntil">The same as <see cref="RecentSignInUntil"/> with fresh sign-ins asked for, whatever the setting says.</param>
 /// <param name="DirectoryObjects">Whether groups, computers, OUs, the tree and the attribute editor are offered (not in direct LDAP mode).</param>
 /// <param name="ObjectsLimited">
 /// <see cref="DirectoryObjects"/> is false but the tree, groups, OUs and creating objects are offered (a broker that works through one
@@ -137,7 +142,9 @@ public sealed record AdminCapabilities(
     bool DirectoryObjects = true,
     bool OutsideAllowedNetworks = false,
     bool ObjectsLimited = false,
-    bool MicrosoftSignInTimeMissing = false);
+    bool MicrosoftSignInTimeMissing = false,
+    bool FreshSignInNotAsked = false,
+    DateTimeOffset? StrictRecentSignInUntil = null);
 
 /// <summary>Payload of <see cref="AdminOperations.SearchUsers"/>. Pages are zero-based; at most <see cref="MaxPageSize"/> results each.</summary>
 public sealed record AdminUserSearchRequest(SessionRequest Session, string? Query, int Page = 0, int PageSize = AdminUserSearchRequest.DefaultPageSize)

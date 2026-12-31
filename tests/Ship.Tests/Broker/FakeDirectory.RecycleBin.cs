@@ -89,6 +89,20 @@ internal sealed partial class FakeDirectory : IRecycleBinDirectory
         return Task.FromResult(found is null ? null : DeletedEntry(found, attributes));
     }
 
+    /// <summary>True: a deleted object's memberships can't be read.</summary>
+    public bool DeletedMembershipsUnreadable { get; set; }
+
+    public Task<IReadOnlyList<string>?> ReadDeletedMemberOfAsync(DirectoryAccount admin, Guid id, string deletedDistinguishedName, CancellationToken cancellationToken)
+    {
+        ActAs(admin);
+        return Task.FromResult<IReadOnlyList<string>?>(DeletedMembershipsUnreadable ? null :
+        [
+            .. (_deactivatedLinks.GetValueOrDefault(id) ?? []).Where(link => link.Attribute == "member")
+                .Select(link => _objects.Concat(_deleted).First(holder => holder.Id == link.Holder))
+                .Select(holder => $"<GUID={holder.Id:D}>;{holder.DistinguishedName}"),
+        ]);
+    }
+
     public Task<AdminChangeOutcome> RestoreAsync(DirectoryAccount admin, Guid id, string newDistinguishedName, CancellationToken cancellationToken)
     {
         ActAs(admin);

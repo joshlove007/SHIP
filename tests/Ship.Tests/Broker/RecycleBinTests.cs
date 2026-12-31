@@ -198,7 +198,7 @@ public class RecycleBinTests
 
         Assert.Equal((FakeDirectory.StaffOuId, false, (string?)null, (string?)null), (preview.Parent!.Id, preview.NameTaken, preview.ParentProblem, preview.Blocker));
         Assert.Empty(preview.DeletedParents);
-        Assert.False(preview.NeedsRecentSignIn);
+        Assert.Equal((true, false), (preview.NeedsRecentSignIn, preview.ProtectedOrAdmin));
         Assert.Equal([$"restore {Ann} to {FakeDirectory.Ann.DistinguishedName} by josh.lovelace"], Restores());
         Assert.Equal((Ann, true), (Assert.Single(result.Objects).Id, result.Objects[0].Done));
         Assert.Equal((Ann, true, "example.test/Staff"), (result.Restored!.Id, result.Restored.Enabled, result.Restored.Location));
@@ -371,6 +371,47 @@ public class RecycleBinTests
         Assert.Equal(AdminErrorCodes.ProtectedAccount, critical.ErrorCode);
         Assert.Equal(AdminErrorCodes.NotFound, live.ErrorCode);
         Assert.Empty(Restores());
+    }
+
+    [Theory]
+    [InlineData("ordinary", false, false)]
+    [InlineData("ordinary", true, false)]
+    [InlineData("in the admin group", false, true)]
+    [InlineData("nested in the admin group", false, true)]
+    [InlineData("memberships unreadable", false, true)]
+    [InlineData("the admin group", false, true)]
+    [InlineData("protected", false, true)]
+    public async Task Every_restore_needs_a_fresh_sign_in_and_the_preview_says_which_may_make_a_SHIP_admin(string what, bool asksForFreshSignIns, bool protectedOrAdmin)
+    {
+        _policy["Admin:RequireFreshSignIn"] = asksForFreshSignIns ? "true" : "false";
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        var target = what == "the admin group" ? FakeDirectory.ShipAdminsGroupId : Ann;
+        if (what == "in the admin group")
+        {
+            admins.Add(_directory.Object(Ann).DistinguishedName);
+        }
+        else if (what == "nested in the admin group")
+        {
+            admins.Add(_directory.Object(FakeDirectory.StaffGroupId).DistinguishedName);
+        }
+        else if (what == "protected")
+        {
+            target = FakeDirectory.ProtectedDana.Summary.Id;
+        }
+
+        _directory.DeletedMembershipsUnreadable = what == "memberships unreadable";
+        var session = await SignInAsync();
+        Delete(target);
+        _time.Advance(TimeSpan.FromHours(2));
+
+        var restore = await SendAsync(RecycleBinOperations.Restore, new AdminRestoreRequest(session, Id(target)));
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, restore.ErrorCode);
+        Assert.Empty(Restores());
+        var preview = await PreviewAsync(await SignInAsync(), target);
+        Assert.Equal((true, protectedOrAdmin), (preview.NeedsRecentSignIn, preview.ProtectedOrAdmin));
+        var fresh = await SendAsync(RecycleBinOperations.Restore, new AdminRestoreRequest(await SignInAsync(), Id(target)));
+        Assert.True(fresh.Success, fresh.ErrorMessage);
     }
 
     [Fact]

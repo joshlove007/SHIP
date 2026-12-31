@@ -42,7 +42,7 @@ public sealed partial class OidcClientSecretOperation(
         }
 
         var account = admin.Account.SamAccountName;
-        if (!gate.HasRecentSignIn(admin))
+        if (!gate.HasStrictRecentSignIn(admin))
         {
             settings.RecordRefusal(admin, OidcClientsPolicy.SectionName, $"new client secret for {clientId}: signed in {admin.Ticket.IssuedAt:u}, longer ago than the policy allows");
             return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.");
@@ -83,7 +83,7 @@ public sealed partial class OidcClientSecretOperation(
             client[nameof(OidcClient.ClientSecretHash)] = hash;
             var values = JsonSerializer.SerializeToElement(new JsonObject { [nameof(OidcClientsPolicy.Clients)] = new JsonArray([.. clients]) });
             var saved = await settings.UpdateAsync(
-                request, admin, new SettingsUpdateRequest(input.Session, OidcClientsPolicy.SectionName, section.Version, values), cancellationToken);
+                request, admin, new SettingsUpdateRequest(input.Session, OidcClientsPolicy.SectionName, section.Version, values), freshSignIn: true, cancellationToken);
             if (saved.ErrorCode == SettingsErrorCodes.Conflict)
             {
                 secrets.Forget(hash);

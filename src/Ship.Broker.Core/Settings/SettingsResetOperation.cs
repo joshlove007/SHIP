@@ -29,6 +29,6 @@ public sealed class SettingsResetOperation(AdminGate gate, SettingsService setti
             return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Changing settings needs a recent sign-in. Sign in again to continue.");
         }
 
-        return await settings.ResetAsync(request, admin, input, cancellationToken);
+        return await settings.ResetAsync(request, admin, input, gate.HasStrictRecentSignIn(admin), cancellationToken);
     }
 }

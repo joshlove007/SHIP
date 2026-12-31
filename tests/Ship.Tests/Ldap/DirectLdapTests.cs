@@ -1072,6 +1072,23 @@ public class DirectLdapTests
     }
 
     [Fact]
+    public async Task With_fresh_sign_ins_off_the_direct_LDAP_rules_still_need_one()
+    {
+        var file = new Ship.Broker.Core.Settings.InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins", "RequireFreshSignIn": false } }""");
+        var broker = LdapBroker.Create(LdapBroker.Sample(DirectoryFlavor.ActiveDirectory), policyFile: file);
+        var admin = await broker.SignInAsync();
+        ((Microsoft.Extensions.Time.Testing.FakeTimeProvider)broker.Time).Advance(TimeSpan.FromHours(2));
+        var version = (await broker.SendAsync(SettingsOperations.Get, new SettingsGetRequest(admin, "DirectLdap"))).PayloadAs<SettingsOverview>()!.Details[0].Version;
+
+        var update = await broker.SendAsync(SettingsOperations.Update, new SettingsUpdateRequest(admin, "DirectLdap", version,
+            System.Text.Json.JsonSerializer.SerializeToElement(new { RecoveryEmailAttribute = "description" })));
+        var reset = await broker.SendAsync(SettingsOperations.Reset, new SettingsResetRequest(admin, "DirectLdap", version));
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, update.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, reset.ErrorCode);
+    }
+
+    [Fact]
     public async Task Push_destinations_are_never_kept_in_an_attribute_in_direct_ldap_mode()
     {
         var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);

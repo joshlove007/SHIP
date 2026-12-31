@@ -125,7 +125,7 @@ else
     // The broker says, now, that it's an admin with a recent sign-in asking; else why not.
     private async Task<bool> AuthorizeUnpairAsync()
     {
-        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(User, CancellationToken.None);
+        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(User, CancellationToken.None, alwaysAsks: true);
         if (allowed)
         {
             return true;

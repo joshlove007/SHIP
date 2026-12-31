@@ -58,7 +58,7 @@ public sealed class AdminComputerSetEnabledOperation(AdminObjectActions actions,
                     return actions.Refuse(request, admin, action, reread, AdminErrorCodes.WrongKind, "That isn't a computer.", "not a computer");
                 }
 
-                if (actions.Check(request, admin, reread, action, needsRecentSignIn: false) is { } changed)
+                if (await actions.CheckAsync(request, admin, reread, action, needsRecentSignIn: false, ownAccountTab: false, cancellationToken) is { } changed)
                 {
                     return changed;
                 }

@@ -59,6 +59,11 @@ public sealed partial class AdminActions(
             return BrokerResponse.Fail(request.Id, code, message);
         }
 
+        // A SHIP admin's account (adminCount or not) is a way into the console, so changing it waits for a fresh sign-in too.
+        // Signing someone out everywhere doesn't take an account over, so membership doesn't count there.
+        var adminAccount = request.Operation != AdminOperations.SignOutSessions &&
+            await gate.StaleForAdminAccountAsync(admin, AdminObjectKind.User, user.Summary.Sid, cancellationToken);
+
         // The shared rules, on the user as read now: before the change, and again before each retry after a conflict, so
         // an account that became critical or protected meanwhile is never changed.
         BrokerResponse? Checked(AdminUserDetails current)
@@ -75,7 +80,12 @@ public sealed partial class AdminActions(
                     "protected account (adminCount=1) and the policy doesn't allow it");
             }
 
-            if ((alwaysNeedsRecentSignIn || current.Summary.IsProtected) && !gate.HasRecentSignIn(admin))
+            var self = AdminSelfChanges.IsSelf(admin, current.Summary.Id, current.Summary.Sid);
+
+            // Signing yourself out everywhere is how a compromised account is secured, so it never waits for a sign-in.
+            var never = self && request.Operation == AdminOperations.SignOutSessions;
+            var always = current.Summary.IsProtected || self || adminAccount;
+            if (!never && (always ? !gate.HasStrictRecentSignIn(admin) : alwaysNeedsRecentSignIn && !gate.HasRecentSignIn(admin)))
             {
                 return Refuse(AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.",
                     admin.Ticket.SignedInAt is { } signedIn

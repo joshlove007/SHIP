@@ -182,6 +182,25 @@ public class PasswordPolicyTests
     }
 
     [Fact]
+    public async Task With_fresh_sign_ins_off_policies_reaching_protected_accounts_or_the_admins_own_still_need_one()
+    {
+        _policy["Admin:RequireFreshSignIn"] = "false";
+        var session = await Broker.SignInAsync(_time);
+        var admins = await GetAsync(session, Admins);
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        var change = await SendAsync(PasswordPolicyOperations.Change, new PasswordSettingsChangeRequest(session, Admins.ToString("D"),
+            new PasswordSettingsValues(10, null, admins.Summary.Settings!), new PasswordSettingsValues(11, null, admins.Summary.Settings!)));
+        var delete = await SendAsync(PasswordPolicyOperations.Delete, new PasswordSettingsDeleteRequest(session, Admins.ToString("D"), "Admins"));
+        var own = await AppliesToAsync(session, true, FakeDirectory.JoshAsTarget.Summary.Id);
+        var ordinary = await AppliesToAsync(session, true, Ann);
+
+        Assert.All([change, delete, own], response => Assert.Equal(AdminErrorCodes.ReauthenticationRequired, response.ErrorCode));
+        Assert.True(ordinary.Success, ordinary.ErrorMessage);
+        Assert.Equal("10", Value(Admins, PasswordSettingsText.Precedence));
+    }
+
+    [Fact]
     public async Task Turning_changes_off_keeps_the_page_and_refuses_every_change()
     {
         _policy["PasswordPolicies:AllowChanges"] = "false";

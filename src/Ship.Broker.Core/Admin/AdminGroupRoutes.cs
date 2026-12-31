@@ -85,6 +85,39 @@ public sealed class AdminGroupRoutes(AdminObjects objects, IOptionsMonitor<Admin
         return answers;
     }
 
+    /// <summary>
+    /// Whether adding a member to <paramref name="group"/> can make someone a SHIP admin: it's the admin group or a security
+    /// group in it, directly or through others. A group that can't be told either way counts as one. Callers ask for a fresh
+    /// sign-in for these whatever <see cref="AdminPolicy.RequireFreshSignIn"/> says.
+    /// </summary>
+    public async Task<bool> AddsAdminsAsync(AdminSession admin, AdminObjectState group, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(group);
+        return policy.CurrentValue.IsAdminGroup(group.Details.Summary.SamAccountName, group.Entry.DistinguishedName) ||
+            group.Details.Sid is not { } sid || (await AreRoutesAsync(admin, [sid], cancellationToken))[sid] != false;
+    }
+
+    /// <summary>
+    /// Whether being directly in any of <paramref name="groups"/> (objectGUIDs or SIDs) can make someone a SHIP admin: one of
+    /// them is the admin group or a security group in it, or that can't be told.
+    /// </summary>
+    public async Task<bool> AnyLeadsToAdminsAsync(AdminSession admin, IReadOnlyCollection<string> groups, CancellationToken cancellationToken) =>
+        (await AreRoutesAsync(admin, groups, cancellationToken)).Values.Any(route => route != false);
+
+    /// <summary>
+    /// Whether <paramref name="group"/> is in the admin group or a security group in it, so making it a security group would
+    /// make its members SHIP admins. Counts as yes when its memberships can't all be read.
+    /// </summary>
+    public async Task<bool> IsInsideAdminsAsync(AdminSession admin, AdminObjectState group, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(group);
+        var parents = group.Entry.Texts("memberOf").Select(AdminObjectText.ParseLink).ToList();
+        return objects.Rules.NeverRead.Contains("memberOf") || group.Entry.IsTruncated("memberOf") || parents.Any(parent => parent.Id is null) ||
+            await AnyLeadsToAdminsAsync(admin, [.. parents.Select(parent => parent.Id!.Value.ToString("D"))], cancellationToken);
+    }
+
     /// <summary>The admin's groups as read during one check, each read once.</summary>
     private sealed class Graph(AdminObjects objects, AdminSession admin)
     {

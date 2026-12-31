@@ -2,7 +2,8 @@
 // password, an authenticator, recovery details, an account or Settings, marked data-guard. Inside a frame, a click on one
 // only goes through when the browser says a person made it (isTrusted, from a pointer or the keyboard), this page has the
 // focus, and the button has been visible for at least half a second. Otherwise the click is stopped before Blazor sees it,
-// and "Click again to confirm" appears next to the button. Top-level pages load none of this.
+// and "Click again to confirm" appears near the button, clear of every guarded one: v2 counts anything drawn over a button,
+// this note included, or over the room its shadow takes, as covering it. Top-level pages load none of this.
 //
 // Visible means the whole button in view (a portal can't clip it to a sliver) and, with IntersectionObserver v2
 // (trackVisibility, Chromium), not covered, faded or transformed by anything, the portal's page included. Where the browser
@@ -22,6 +23,8 @@
   const FULL_RATIO = 0.99;
   const THRESHOLDS = [0, FULL_RATIO, 1];
   const NOTE_MS = 6000;
+  // How far the note stays from any guarded button: more than the furthest a button's shadow or focus ring reaches.
+  const CLEAR_PX = 24;
   const NOTE_TEXT = 'Click again to confirm';
   const STEP_UP_TEXT = 'Confirm it\'s you to go on';
   const NOT_READY_TEXT = 'Try again in a moment';
@@ -73,6 +76,25 @@
     }
   }
 
+  let note = null;
+  let hideNote = null;
+  const clearNote = () => {
+    if (note) {
+      note.hidden = true;
+      note.textContent = '';
+    }
+
+    clearTimeout(hideNote);
+  };
+  // Asks the browser for a fresh reading of a button that isn't counted as visible, so one that's in plain sight again
+  // never stays refused for want of an update. Only the browser's answer counts, and the half second starts over with it.
+  const recheck = (element) => {
+    if (observer && typeof observer.unobserve === 'function' && watched.has(element) && state(element).since === null) {
+      observer.unobserve(element);
+      observer.observe(element);
+    }
+  };
+
   // Buttons appear and go as Blazor renders; each is watched from when it's first seen.
   const watch = () => {
     for (const element of document.querySelectorAll('[data-guard]')) {
@@ -81,6 +103,8 @@
       }
 
       watched.add(element);
+      // It may have appeared under the note.
+      clearNote();
       if (observer) {
         observer.observe(element);
       } else {
@@ -98,15 +122,34 @@
     }
   });
 
-  let note = null;
-  let hideNote = null;
-  const clearNote = () => {
-    if (note) {
-      note.hidden = true;
-      note.textContent = '';
+  // Below the button, or above or beside it, or else at the bottom or top of the frame: wherever it's clear of every
+  // guarded button. With nowhere clear it goes out of sight, where screen readers still announce it.
+  const place = (element) => {
+    if (typeof element.getBoundingClientRect !== 'function') {
+      return;
     }
 
-    clearTimeout(hideNote);
+    note.style.top = '0px';
+    note.style.left = '0px';
+    const rect = element.getBoundingClientRect();
+    const { width, height } = note.getBoundingClientRect();
+    const maxLeft = window.innerWidth - width - 8;
+    const maxTop = window.innerHeight - height - 8;
+    const left = Math.max(8, Math.min(rect.left, maxLeft));
+    const guarded = [...document.querySelectorAll('[data-guard]')].map((other) => other.getBoundingClientRect())
+      .filter((other) => other.width > 0 && other.height > 0);
+    const clear = ([x, y]) => x >= 8 && y >= 8 && x <= maxLeft && y <= maxTop && guarded.every((other) =>
+      x + width <= other.left - CLEAR_PX || x >= other.right + CLEAR_PX || y + height <= other.top - CLEAR_PX || y >= other.bottom + CLEAR_PX);
+    const [x, y] = [
+      [left, rect.bottom + CLEAR_PX],
+      [left, rect.top - CLEAR_PX - height],
+      [rect.right + CLEAR_PX, rect.top],
+      [rect.left - CLEAR_PX - width, rect.top],
+      [left, maxTop],
+      [left, 8],
+    ].find(clear) || [left, -9999];
+    note.style.top = `${Math.round(y)}px`;
+    note.style.left = `${Math.round(x)}px`;
   };
   const showNote = (element, text) => {
     if (!note) {
@@ -117,14 +160,9 @@
       document.body.append(note);
     }
 
-    const rect = typeof element.getBoundingClientRect === 'function' ? element.getBoundingClientRect() : null;
-    if (rect) {
-      note.style.top = `${Math.round(rect.bottom + 6)}px`;
-      note.style.left = `${Math.max(8, Math.round(rect.left))}px`;
-    }
-
     note.hidden = false;
     note.textContent = text;
+    place(element);
     clearTimeout(hideNote);
     hideNote = setTimeout(clearNote, NOTE_MS);
   };
@@ -169,6 +207,7 @@
     if (!allowed(event, target)) {
       stop(event);
       showNote(target, NOTE_TEXT);
+      recheck(target);
       return;
     }
 
@@ -208,6 +247,22 @@
       confirming = false;
       showNote(target, NOTE_TEXT);
     });
+  }, true);
+
+  // The note stays put while the page moves, so a button could slide under it.
+  document.addEventListener('scroll', clearNote, true);
+  window.addEventListener('resize', clearNote);
+  // A password manager's menu, say, or another window may have been in the way: look again when the person comes back.
+  window.addEventListener('focus', () => {
+    for (const element of document.querySelectorAll('[data-guard]')) {
+      recheck(element);
+    }
+  });
+  document.addEventListener('pointerover', (event) => {
+    const target = event.target instanceof Element ? event.target.closest('[data-guard]') : null;
+    if (target) {
+      recheck(target);
+    }
   }, true);
 
   watch();

@@ -76,7 +76,7 @@ public sealed class FamilyMineOperation(FamilyActions actions, ResultantPassword
             policy.MaxExtension,
             zone.DisplayName,
             PasswordPolicyFound: await actions.Kids.PasswordPolicyAsync(policy, cancellationToken) is not null,
-            gate.HasRecentSignIn(parent, policy) ? parent.Ticket.RecentSignInUntil(policy.MaxSignInAge) : null,
+            gate.HasRecentSignIn(parent, policy) ? gate.AdminGate.RecentSignInUntil(parent.Ticket, policy.MaxSignInAge) : null,
             truncated));
     }
 

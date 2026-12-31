@@ -5,7 +5,21 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Authenticator;
+using Ship.Broker.Core.Dock;
+using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.Family;
+using Ship.Broker.Core.Helpdesk;
+using Ship.Broker.Core.Mail;
+using Ship.Broker.Core.Notifications;
+using Ship.Broker.Core.Observability;
+using Ship.Broker.Core.Oidc;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Profile;
+using Ship.Broker.Core.PushChannels;
+using Ship.Broker.Core.Questions;
+using Ship.Broker.Core.Recovery;
+using Ship.Broker.Core.Registration;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Settings;
@@ -290,8 +304,12 @@ public sealed partial class SettingsService : IDisposable
         }
     }
 
-    /// <summary>Checks and saves one section's new values. The admin's recent sign-in has already been checked.</summary>
-    public async Task<BrokerResponse> UpdateAsync(BrokerRequest request, AdminSession admin, SettingsUpdateRequest input, CancellationToken cancellationToken)
+    /// <summary>
+    /// Checks and saves one section's new values. The admin's recent sign-in has already been checked (as the policy asks for it);
+    /// <paramref name="freshSignIn"/> says whether it is recent whatever the policy asks, which the Directory admin section
+    /// needs for anything but turning "Ask for a fresh sign-in" on.
+    /// </summary>
+    public async Task<BrokerResponse> UpdateAsync(BrokerRequest request, AdminSession admin, SettingsUpdateRequest input, bool freshSignIn, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(admin);
@@ -325,6 +343,12 @@ public sealed partial class SettingsService : IDisposable
             var errors = new List<SettingFieldError>();
             SettingValues.Apply(section.Settings, policy, input.Values, string.Empty, errors);
             var secrets = ReadSecrets(section, input.Secrets, errors);
+            if (!freshSignIn && NeedsFreshSignIn(section, before, policy, secrets.Count))
+            {
+                RecordRefusal(admin, section.Name, "these settings need a recent sign-in, whatever Ask for a fresh sign-in says");
+                return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Changing these settings needs a recent sign-in. Sign in again to continue.");
+            }
+
             var keep = ReadKeepWritten(section, input.KeepWritten, errors);
             if (errors.Count == 0)
             {
@@ -427,7 +451,7 @@ public sealed partial class SettingsService : IDisposable
     /// admin's recent sign-in has already been checked. The defaults go through the same checks a save does, so for example
     /// the admin group can't be reset away.
     /// </summary>
-    public async Task<BrokerResponse> ResetAsync(BrokerRequest request, AdminSession admin, SettingsResetRequest input, CancellationToken cancellationToken)
+    public async Task<BrokerResponse> ResetAsync(BrokerRequest request, AdminSession admin, SettingsResetRequest input, bool freshSignIn, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(admin);
@@ -435,6 +459,12 @@ public sealed partial class SettingsService : IDisposable
         if (Find(input.Section) is not { } section)
         {
             return BrokerResponse.Fail(request.Id, SettingsErrorCodes.UnknownSection, "This broker doesn't have that settings section. Reload the page.");
+        }
+
+        if (!freshSignIn && AlwaysAsksFreshSignIn(section.Name))
+        {
+            RecordRefusal(admin, section.Name, "these settings need a recent sign-in, whatever Ask for a fresh sign-in says");
+            return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Changing these settings needs a recent sign-in. Sign in again to continue.");
         }
 
         await _gate.WaitAsync(cancellationToken);
@@ -1101,6 +1131,58 @@ public sealed partial class SettingsService : IDisposable
         }
 
         return node;
+    }
+
+    /// <summary>
+    /// The sections that can hand someone another person's account, or change who SHIP trusts. Saving or resetting them needs
+    /// a recent sign-in whatever the policy asks for:
+    /// <list type="bullet">
+    /// <item>who is trusted: who is an admin (Admin), Sign in with Microsoft, the paired portals (Dock), the apps that sign in
+    /// with SHIP, the direct LDAP rules and where the audit trail is sent;</item>
+    /// <item>where codes and links go, and what they say: the mail server, the email wording, push servers and the portal
+    /// address in Notifications;</item>
+    /// <item>how an account is recovered or protected: password recovery, security questions and authenticator apps;</item>
+    /// <item>who may act on other people's accounts or create one: the helpdesk, parents (Family) and registration.</item>
+    /// </list>
+    /// </summary>
+    private static readonly string[] AlwaysFreshSections =
+    [
+        AdminPolicy.SectionName, EntraSignInPolicy.SectionName, DockPolicy.SectionName, OidcClientsPolicy.SectionName,
+        // Ship.Ldap's section: this project doesn't reference it.
+        "DirectLdap",
+        AuditForwardingPolicy.SectionName, MailPolicy.SectionName, MailTemplatesPolicy.SectionName, PushChannelsPolicy.SectionName,
+        NotificationsPolicy.SectionName, RecoveryPolicy.SectionName, SecurityQuestionsPolicy.SectionName,
+        AuthenticatorPolicy.SectionName, HelpdeskPolicy.SectionName, FamilyPolicy.SectionName, RegistrationPolicy.SectionName,
+        // Which recovery details people may change, and how recent their sign-in must be to do it.
+        ProfilePolicy.SectionName,
+    ];
+
+    internal static bool AlwaysAsksFreshSignIn(string? section) => AlwaysFreshSections.Contains(section, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether saving <paramref name="after"/> over <paramref name="before"/> in this section needs a fresh sign-in even when the
+    /// policy doesn't ask for them (<see cref="AlwaysAsksFreshSignIn"/>), except for just turning "Ask for a fresh sign-in" on,
+    /// which only makes SHIP stricter.
+    /// </summary>
+    private static bool NeedsFreshSignIn(Section section, object before, object after, int secretsChanged)
+    {
+        if (!AlwaysAsksFreshSignIn(section.Name))
+        {
+            return false;
+        }
+
+        if (!string.Equals(section.Name, AdminPolicy.SectionName, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (before is not AdminPolicy was || after is not AdminPolicy now || secretsChanged > 0 || (was.RequireFreshSignIn && !now.RequireFreshSignIn))
+        {
+            return true;
+        }
+
+        return section.Settings.Where(setting => setting.IsStored && setting.Key != nameof(AdminPolicy.RequireFreshSignIn))
+            .Any(setting => !JsonNode.DeepEquals(SettingValues.ToJson(setting, setting.Property.GetValue(before)), SettingValues.ToJson(setting, setting.Property.GetValue(after))));
     }
 
     /// <summary>What changed, for the audit log: names and new values, but for secrets only that they changed.</summary>

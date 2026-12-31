@@ -248,8 +248,9 @@ claim, an Entra sign-in still works but never counts as recent; those admins re-
 actions instead. While that's so, SHIP shows admins a warning with the steps to add the claim, on the Users page (the
 admin console's first page) and under **Settings › Sign in with Microsoft**. It goes away after the next Microsoft sign-in
 that has the claim. SHIP can't count a repeated sign-in as recent without it: that it asked Microsoft for credentials
-doesn't prove anyone typed them. Apps that [sign in with SHIP](oidc-provider.md#signing-in-to-an-app) and ask for `prompt=login` or
-`max_age` can't be satisfied by a Microsoft sign-in without it either.
+doesn't prove anyone typed them. Apps that [sign in with SHIP](oidc-provider.md#signing-in-to-an-app) get no token at all from a
+Microsoft sign-in without it: every ID token carries `auth_time`, so SHIP answers `login_required`. People can still sign in
+to those apps with their AD username and password.
 
 ## Troubleshooting
 

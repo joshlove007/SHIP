@@ -82,13 +82,23 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
   later (a tab left open, Microsoft's "Stay signed in?" left waiting) is `login_required`: start again from the app.
   `prompt=login` without `max_age` has 15 minutes.
 - **Sign in with Microsoft** needs Entra's optional [`auth_time` claim](entra.md) for this: without it SHIP can't tell
-  when the person entered their credentials, so `prompt=login`, `max_age=0` (and any `max_age`) can't succeed for
-  Microsoft sign-ins (SHIP warns admins when the claim is missing). While an app's demand is pending, the sign-in page has Microsoft ask again, also after a failed or
+  when the person entered their credentials, so no app sign-in can succeed with a Microsoft sign-in (every ID token
+  carries `auth_time`, see below; SHIP warns admins when the claim is missing). While an app's demand is pending, the sign-in page has Microsoft ask again, also after a failed or
   cancelled attempt.
 - **`auth_time`** is when the whole sign-in finished: with a password and then an authenticator code (or setting one up),
   when the code checked out. With Microsoft it's Entra's `auth_time`, moved to the code only when Microsoft had
   authenticated within the 2 minutes before SHIP asked for the code, so an older single sign-on never looks new. It never
-  changes after that. SHIP's own recent sign-in rules still count from the password or Microsoft step.
+  changes after that. SHIP's own recent sign-in rules still count from the password or Microsoft step. **Every ID token
+  carries it** (suite sign-in profile 1.2, §2.8): a session that doesn't know when the person signed in (a Microsoft sign-in
+  without the optional `auth_time` claim) gets `login_required` rather than a token with an invented time.
+- **`amr` and `acr`**: `mfa` is in `amr` (and `acr` is `mfa`) whenever a second factor SHIP relies on happened: a code from
+  an authenticator app gives `pwd`, `otp`, `mfa`; a Microsoft sign-in whose own second factor shows in Entra's `amr` gives
+  `pwd`, `mfa`, but only with `TrustEntraMfa` on (the default). With it off and no SHIP code asked for, the token says `pwd`.
+  Never `mfa` when none was proved.
+- **`prompt=login` and `max_age=0`** need a genuinely new sign-in: the first step and the finished sign-in are both after the
+  request was made. A Microsoft sign-in from just before the app asked doesn't count as new, even when a code entered after it
+  moves `auth_time`.
+- **`groups`** stays filtered per app (the client's `GroupClaimFilter`).
 - **`prompt=consent` and `prompt=select_account`** are refused with `consent_required` and `account_selection_required`:
   SHIP has no consent screen or account chooser yet.
 - **`prompt=none`** (renewal) follows the profile's rules in order: no or a bad `id_token_hint` is `invalid_request`, no

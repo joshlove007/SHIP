@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
+using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -95,7 +97,15 @@ public sealed partial class AdminAttributeChangeOperation(
             return actions.Refuse(request, admin, action, state, AdminErrorCodes.SelfAction, AdminConsoleAccess.GroupTypeMessage, "the type of a group the admin is in");
         }
 
-        if (plan.NeedsRecentSignIn && actions.Check(request, admin, state, action, needsRecentSignIn: true, ownAccountTab: true) is { } stale)
+        // A distribution group that's already inside the admin group makes its members admins once it's a security group.
+        if (isGroup && state.Details.Group is not { IsSecurity: true } && BecomesSecurity(plan.Modifications) &&
+            !actions.Gate.HasStrictRecentSignIn(admin) && await routes.IsInsideAdminsAsync(admin, state, cancellationToken))
+        {
+            var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
+            return actions.Refuse(request, admin, action, state, code, message, reason + " (a security group inside the admin group)");
+        }
+
+        if (plan.NeedsRecentSignIn && await actions.CheckAsync(request, admin, state, action, needsRecentSignIn: true, ownAccountTab: true, cancellationToken) is { } stale)
         {
             return stale;
         }
@@ -150,6 +160,12 @@ public sealed partial class AdminAttributeChangeOperation(
             ? BrokerResponse.Ok(request.Id, sheets.Build(updated, editor: admin))
             : BrokerResponse.Fail(request.Id, AdminErrorCodes.SavedButUnreadable, "The change was saved, but SHIP couldn't read it back. Reload the page to see it.");
     }
+
+    /// <summary>Whether the edit can turn a group into a security group: groupType changes to a value with the security bit, or one that can't be read.</summary>
+    private static bool BecomesSecurity(IReadOnlyList<AdminModification> modifications) =>
+        modifications.Any(modification => string.Equals(modification.Name, "groupType", StringComparison.OrdinalIgnoreCase)) &&
+        (!long.TryParse(Added(modifications, "groupType"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var type) ||
+            AdminObjectText.IsSecurityGroup(type));
 
     /// <summary>The single value a modification adds, or null when it adds none.</summary>
     private static string? Added(IReadOnlyList<AdminModification> modifications, string name) =>

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
@@ -235,6 +236,180 @@ public class AdminTests
         Assert.False(user.Summary.LockedOut);
         Assert.Equal(NewPassword, _directory.ResetPasswords[FakeDirectory.LockedBob.Summary.Id]);
         Assert.Equal($"reset {FakeDirectory.LockedBob.Summary.Id} by josh.lovelace", Assert.Single(Changes()));
+    }
+
+    [Fact]
+    public async Task With_fresh_sign_ins_off_an_old_session_is_enough_except_for_protected_accounts()
+    {
+        _policy["Admin:RequireFreshSignIn"] = "false";
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromHours(2));
+
+        var capabilities = (await SendAsync(AdminOperations.Capabilities, session)).PayloadAs<AdminCapabilities>()!;
+        var reset = await ResetAsync(session, FakeDirectory.LockedBob);
+        var protectedChange = await SetEnabledAsync(session, FakeDirectory.ProtectedDana, false);
+
+        Assert.True(capabilities.RecentSignInUntil > _time.GetUtcNow());
+        Assert.True(reset.Success, reset.ErrorMessage);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, protectedChange.ErrorCode);
+        Assert.True((await SetEnabledAsync(await SignInAsync(), FakeDirectory.ProtectedDana, false)).Success);
+    }
+
+    [Fact]
+    public async Task With_fresh_sign_ins_off_changes_to_the_admins_own_account_still_need_one()
+    {
+        _policy["Admin:RequireFreshSignIn"] = "false";
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromHours(2));
+
+        var reset = await ResetAsync(session, FakeDirectory.JoshAsTarget);
+        var join = await SendAsync(AdminObjectOperations.ChangeMembership, new AdminMembershipChangeRequest(session,
+            [FakeDirectory.StaffGroupId.ToString("D")], [FakeDirectory.JoshAsTarget.Summary.Id.ToString("D")], Add: true));
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, reset.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, join.ErrorCode);
+        Assert.Empty(Changes());
+        Assert.True((await ResetAsync(await SignInAsync(), FakeDirectory.JoshAsTarget)).Success);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Adding_anyone_to_the_admin_group_or_a_group_inside_it_always_needs_a_fresh_sign_in(bool asksForFreshSignIns, bool nested)
+    {
+        _policy["Admin:RequireFreshSignIn"] = asksForFreshSignIns ? "true" : "false";
+        var staff = _directory.Object(FakeDirectory.StaffGroupId);
+        staff.Values["member"].Remove(_directory.Object(FakeDirectory.Ann.Summary.Id).DistinguishedName);
+        if (nested)
+        {
+            _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(staff.DistinguishedName);
+        }
+
+        var group = (nested ? FakeDirectory.StaffGroupId : FakeDirectory.ShipAdminsGroupId).ToString("D");
+        var ann = Id(FakeDirectory.Ann);
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromHours(2));
+        Task<BrokerResponse> Join(SessionRequest from) =>
+            SendAsync(AdminObjectOperations.ChangeMembership, new AdminMembershipChangeRequest(from, [group], [ann], Add: true));
+
+        var joined = await Join(session);
+        var created = await SendAsync(AdminCreateOperations.Create, new AdminCreateRequest(session, AdminNewObjectKind.User, FakeDirectory.StaffOuId.ToString("D"), "Carl New", null,
+            User: new AdminNewUser("Carl", null, "New", "Carl New", "carl.new", "example.test", "carl.new", null, "Long-enough-1", true, false, false), MemberOf: [group]));
+        var copied = await SendAsync(AdminLifecycleOperations.CopyUser, new AdminUserCopyRequest(session, ann, FakeDirectory.StaffOuId.ToString("D"),
+            "Cara Copy", "Cara", null, "Copy", "Cara Copy", "cara.copy", "cara.copy@example.test", "Long-enough-1", true, false, false, [], [group]));
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, joined.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, created.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, copied.ErrorCode);
+        Assert.Empty(Changes());
+        var fresh = await Join(await SignInAsync());
+        Assert.True(fresh.Success, fresh.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task Making_a_group_inside_the_admin_group_a_security_group_always_needs_a_fresh_sign_in(bool asksForFreshSignIns, bool inside)
+    {
+        _policy["Admin:RequireFreshSignIn"] = asksForFreshSignIns ? "true" : "false";
+        var list = _directory.Object(FakeDirectory.AllStaffListId);
+        if (inside)
+        {
+            _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(list.DistinguishedName);
+        }
+
+        var current = list.Values["groupType"][0];
+        var security = (int.Parse(current, CultureInfo.InvariantCulture) | int.MinValue).ToString(CultureInfo.InvariantCulture);
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromHours(2));
+        Task<BrokerResponse> Convert(SessionRequest from) => SendAsync(AdminObjectOperations.ChangeAttributes,
+            new AdminAttributeChangeRequest(from, FakeDirectory.AllStaffListId.ToString("D"), [new AdminAttributeEdit("groupType", [current], [security])]));
+
+        var stale = await Convert(session);
+
+        if (inside)
+        {
+            Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
+            Assert.Empty(Changes());
+            var fresh = await Convert(await SignInAsync());
+            Assert.True(fresh.Success, fresh.ErrorMessage);
+        }
+        else
+        {
+            Assert.True(stale.Success, stale.ErrorMessage);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, "direct")]
+    [InlineData(true, "direct")]
+    [InlineData(false, "nested")]
+    [InlineData(false, "unreadable")]
+    public async Task Changing_another_SHIP_admins_account_always_needs_a_fresh_sign_in(bool asksForFreshSignIns, string how)
+    {
+        _policy["Admin:RequireFreshSignIn"] = asksForFreshSignIns ? "true" : "false";
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        if (how == "direct")
+        {
+            admins.Add(_directory.Object(FakeDirectory.LockedBob.Summary.Id).DistinguishedName);
+        }
+        else if (how == "nested")
+        {
+            admins.Add(_directory.Object(FakeDirectory.StaffGroupId).DistinguishedName);
+        }
+
+        _directory.SidMembershipsUnreadable = how == "unreadable";
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromHours(2));
+        var bob = FakeDirectory.LockedBob;
+
+        BrokerResponse[] refused =
+        [
+            await ResetAsync(session, bob),
+            await SendAsync(AdminOperations.Unlock, new AdminUserRequest(session, Id(bob))),
+            await SetEnabledAsync(session, bob, false),
+            await SetEnabledAsync(session, bob, true),
+            await SendAsync(AdminOperations.ResetAuthenticator, new AdminUserRequest(session, Id(bob))),
+            await SendAsync(AdminOperations.ClearQuestions, new AdminUserRequest(session, Id(bob))),
+            await SendAsync(AdminObjectOperations.ChangeAttributes,
+                new AdminAttributeChangeRequest(session, Id(bob), [new AdminAttributeEdit("description", [], ["changed"])])),
+            await SendAsync(AdminObjectOperations.ChangeMembership,
+                new AdminMembershipChangeRequest(session, [FakeDirectory.AllStaffListId.ToString("D")], [Id(bob)], Add: true)),
+        ];
+
+        Assert.All(refused, response => Assert.Equal(AdminErrorCodes.ReauthenticationRequired, response.ErrorCode));
+        Assert.Empty(Changes());
+        Assert.False(_directory.ResetPasswords.ContainsKey(bob.Summary.Id));
+        var signedOut = await SendAsync(AdminOperations.SignOutSessions, new AdminUserRequest(session, Id(bob)));
+        Assert.True(signedOut.Success, signedOut.ErrorMessage);
+        var fresh = await ResetAsync(await SignInAsync(), bob);
+        Assert.True(fresh.Success, fresh.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Signing_yourself_out_everywhere_never_needs_a_fresh_sign_in(bool asksForFreshSignIns, bool protectedAccount)
+    {
+        _policy["Admin:RequireFreshSignIn"] = asksForFreshSignIns ? "true" : "false";
+        if (protectedAccount)
+        {
+            _directory.UpdateAdminUser(FakeDirectory.JoshAsTarget.Summary.Id, user => user with { Summary = user.Summary with { IsProtected = true } });
+        }
+
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromHours(2));
+
+        var own = await SendAsync(AdminOperations.SignOutSessions, new AdminUserRequest(session, Id(FakeDirectory.JoshAsTarget)));
+        var other = await SendAsync(AdminOperations.SignOutSessions, new AdminUserRequest(session, Id(FakeDirectory.ProtectedDana)));
+
+        Assert.True(own.Success, own.ErrorMessage);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, other.ErrorCode);
     }
 
     [Fact]

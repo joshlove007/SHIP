@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.PasswordQuality;
@@ -14,7 +15,8 @@ namespace Ship.Broker.Core.AdminCreate;
 /// a user disabled, then its password, then its final flags, deleted again if a step fails, and the groups last.
 /// </summary>
 public sealed partial class AdminCreateOperation(
-    AdminObjectActions actions, AdminObjects objects, AdminTemplates templates, IAdminCreateDirectory directory, AdminObjectCreation creation, AppAccountRegistrar appAccounts, ILogger<AdminCreateOperation> logger)
+    AdminObjectActions actions, AdminObjects objects, AdminTemplates templates, IAdminCreateDirectory directory, AdminObjectCreation creation,
+    AdminGroupRoutes routes, AppAccountRegistrar appAccounts, AppAccountGuard appGuard, ILogger<AdminCreateOperation> logger)
     : IDirectoryWriteOperation
 {
     public string Name => AdminCreateOperations.Create;
@@ -125,7 +127,7 @@ public sealed partial class AdminCreateOperation(
                     $"{member.Details.Summary.Name} can't be a group member. Members are users, groups, computers and contacts.", "not something that can be a member");
             }
 
-            if (actions.Check(request, admin, member, $"{action} (add as a member)", needsRecentSignIn: false) is { } refused)
+            if (await actions.CheckAsync(request, admin, member, $"{action} (add as a member)", needsRecentSignIn: false, ownAccountTab: false, cancellationToken) is { } refused)
             {
                 return refused;
             }
@@ -146,12 +148,25 @@ public sealed partial class AdminCreateOperation(
                 return actions.Refuse(request, admin, action, group, AdminErrorCodes.WrongKind, $"{group.Details.Summary.Name} isn't a group.", "not a group");
             }
 
-            if (actions.Check(request, admin, group, $"{action} (join the group)", needsRecentSignIn: false) is { } refused)
+            if (await actions.CheckAsync(request, admin, group, $"{action} (join the group)", needsRecentSignIn: false, ownAccountTab: false, cancellationToken) is { } refused)
             {
                 return refused;
             }
 
+            if (!actions.Gate.HasStrictRecentSignIn(admin) && await routes.AddsAdminsAsync(admin, group, cancellationToken))
+            {
+                var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
+                return actions.Refuse(request, admin, action, group, code, message, reason + " (adding to the admin group)");
+            }
+
             groups.Add(group);
+        }
+
+        // "Connect an app" ends in a password that reads the directory, so each of its steps asks whatever the switch says.
+        if (!actions.Gate.HasStrictRecentSignIn(admin) && await appGuard.MakesAppAccountAsync(
+                input.Kind, input.Name, parent.DistinguishedName, groups.Select(group => group.Details.Summary.Id), cancellationToken))
+        {
+            return Refuse(AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.", "it makes an app account and the sign-in isn't recent");
         }
 
         if (input.User is { } newPassword && await creation.CheckPasswordAsync(request, admin, what,

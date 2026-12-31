@@ -38,7 +38,7 @@ public sealed class AdminMoves(AdminLifecycleActions actions, AppAccountGuard ap
         ArgumentNullException.ThrowIfNull(destination);
         var dn = state.Entry.DistinguishedName;
         var destinationDn = destination.Entry.DistinguishedName;
-        if (actions.Rule(admin, state, needsRecentSignIn: false) is { } refused)
+        if (await actions.RuleAsync(admin, state, needsRecentSignIn: false, cancellationToken) is { } refused)
         {
             return (refused, false);
         }
@@ -97,7 +97,25 @@ public sealed class AdminMoves(AdminLifecycleActions actions, AppAccountGuard ap
                     "protection from accidental deletion can't be read"), false);
         }
 
+        // Into the app accounts OU makes app accounts, and out of it lets them go again: part of "Connect an app", which always asks.
+        if (!actions.Gate.HasStrictRecentSignIn(admin) && await TouchesAppAccountsAsync(state, destination, cancellationToken))
+        {
+            return (AdminLifecycleActions.RecentSignInNeeded(admin), false);
+        }
+
         return (null, false);
+    }
+
+    /// <summary>Whether moving <paramref name="state"/> to <paramref name="destination"/> takes it into the app accounts OU or out of a place in it.</summary>
+    public async Task<bool> TouchesAppAccountsAsync(AdminObjectState state, AdminObjectState destination, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(destination);
+        var dn = state.Entry.DistinguishedName;
+        var destinationDn = destination.Entry.DistinguishedName;
+        return !string.Equals(AdminLifecycleText.Parent(dn), destinationDn, StringComparison.OrdinalIgnoreCase) &&
+            await appAccounts.OuDnAsync(cancellationToken) is { } appOu &&
+            (AdminLifecycleText.IsAtOrUnder(destinationDn, appOu) || AdminLifecycleText.IsAtOrUnder(dn, appOu));
     }
 
     /// <summary>Moves it with one modify DN, as the admin, once <see cref="CheckAsync"/> allowed it; recorded as event 7201.</summary>

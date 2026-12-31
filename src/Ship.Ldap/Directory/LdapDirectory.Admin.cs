@@ -42,6 +42,13 @@ internal sealed partial class LdapDirectory : IAdminDirectory
             return member == true;
         }, cancellationToken);
 
+    // Users only: anything else counts as unreadable.
+    public Task<bool?> IsSidInGroupAsync(string sid, string group, CancellationToken cancellationToken) =>
+        AsServiceAccount<bool?>(async session =>
+            await FindUserBySidAsync(session, sid, AccountAttributes, cancellationToken) is { } entry
+                ? await IsMemberAsync(session, await GroupsOfAsync(session, entry, cancellationToken), group, cancellationToken)
+                : null, cancellationToken);
+
     public Task<AdminUserSearchResult> SearchUsersAsync(DirectoryAccount admin, AdminUserSearch search, CancellationToken cancellationToken) =>
         AsServiceAccount(async session =>
         {

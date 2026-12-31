@@ -54,16 +54,18 @@ public sealed partial class AdminObjectActions(AdminGate gate, AdminObjects obje
             return new Entered(admin, null, NotFound(request));
         }
 
-        return new Entered(admin, state, Check(request, admin, state, action, needsRecentSignIn, ownAccountTab));
+        return new Entered(admin, state, await CheckAsync(request, admin, state, action, needsRecentSignIn, ownAccountTab, cancellationToken));
     }
 
     /// <summary>
     /// The shared rules for one object the change touches (the target, or a group or member along the way); null when they
     /// pass. With <paramref name="ownAccountTab"/> (a change from a user's Account, Organization or All attributes tab), the
     /// admin's own account may be changed when <see cref="AdminSelfChanges.Allowed"/> even if it's protected and the policy
-    /// doesn't allow changes to protected accounts, and always needs a recent sign-in.
+    /// doesn't allow changes to protected accounts. A change to a protected object, to the admin's own account or to an account in the admin group always needs a recent
+    /// sign-in, whatever <see cref="AdminPolicy.RequireFreshSignIn"/> says.
     /// </summary>
-    public BrokerResponse? Check(BrokerRequest request, AdminSession admin, AdminObjectState state, string action, bool needsRecentSignIn, bool ownAccountTab = false)
+    public async Task<BrokerResponse?> CheckAsync(
+        BrokerRequest request, AdminSession admin, AdminObjectState state, string action, bool needsRecentSignIn, bool ownAccountTab, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(state);
@@ -82,7 +84,9 @@ public sealed partial class AdminObjectActions(AdminGate gate, AdminObjects obje
                 "protected object (adminCount=1) and the policy doesn't allow it");
         }
 
-        return (needsRecentSignIn || isProtected || self) && !gate.HasRecentSignIn(admin)
+        var always = isProtected || AdminSelfChanges.IsSelf(admin, state.Details.Summary.Kind, state.Id, state.Details.Sid) ||
+            await gate.StaleForAdminAccountAsync(admin, state.Details.Summary.Kind, state.Details.Sid, cancellationToken);
+        return (always ? !gate.HasStrictRecentSignIn(admin) : needsRecentSignIn && !gate.HasRecentSignIn(admin))
             ? Refuse(request, admin, action, state, AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.",
                 admin.Ticket.SignedInAt is { } signedIn
                     ? $"signed in {signedIn:u}, longer ago than the policy allows for this action"
