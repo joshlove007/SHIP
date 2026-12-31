@@ -189,11 +189,12 @@ internal static class FramePaths
     public static bool IsAdminPage(string path) => IsUnder(path, [SettingsArea, "/setup", .. ConsoleAreas]);
 
     /// <summary>
-    /// The address the "opens in its own window" offer may link to for <paramref name="pathAndQuery"/>: a plain path to one
-    /// of the admin's pages (<see cref="IsAdminPage"/>), keeping only a <c>tab</c> from the query. Null for anything else,
-    /// such as an encoded separator or a dot segment, which a browser would resolve to another page.
+    /// The one check on an address <see cref="DockRoutes.LauncherPath"/> is asked to open: a plain path on SHIP, decoded,
+    /// with its query and fragment as they came. Null for anything a browser could read as another page or another site:
+    /// <c>//host</c>, a scheme, a backslash, an encoded separator (<c>%2F</c>, <c>%5C</c>), a dot segment however it's
+    /// encoded, or a control character.
     /// </summary>
-    public static string? AdminOffer(string? pathAndQuery)
+    private static string? OwnWindowTarget(string? pathAndQuery)
     {
         if (string.IsNullOrEmpty(pathAndQuery))
         {
@@ -202,6 +203,7 @@ internal static class FramePaths
 
         var end = pathAndQuery.IndexOfAny(['?', '#']);
         var path = end < 0 ? pathAndQuery : pathAndQuery[..end];
+        var rest = end < 0 ? string.Empty : pathAndQuery[end..];
         // Decoded until nothing changes, so nothing hides behind a second round of encoding.
         while (true)
         {
@@ -220,17 +222,38 @@ internal static class FramePaths
         }
 
         // Only the characters SHIP's own addresses use: no backslash, colon, percent or control character gets past this.
-        if (!path.StartsWith('/') || path.Contains("//", StringComparison.Ordinal) ||
-            !path.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '-' or '.' or '_' or '~') ||
-            path.Split('/').Any(segment => segment is "." or "..") || !IsAdminPage(path))
+        return path.StartsWith('/') && !path.Contains("//", StringComparison.Ordinal) &&
+               path.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '-' or '.' or '_' or '~') &&
+               !path.Split('/').Any(segment => segment is "." or "..") &&
+               !rest.Any(c => char.IsControl(c) || c == '\\')
+            ? path + rest
+            : null;
+    }
+
+    /// <summary>
+    /// The password page the "opens in its own window" button may open for <paramref name="pathAndQuery"/>, keeping its query
+    /// (a sign-in keeps where it was going), or null when it isn't a plain address of one.
+    /// </summary>
+    public static string? PasswordOffer(string? pathAndQuery) =>
+        OwnWindowTarget(pathAndQuery) is { } target && TakesPassword(target) ? target : null;
+
+    /// <summary>
+    /// The address the "opens in its own window" offer may link to for <paramref name="pathAndQuery"/>: a plain path to one
+    /// of the admin's pages (<see cref="IsAdminPage"/>), keeping only a <c>tab</c> from the query. Null for anything else.
+    /// </summary>
+    public static string? AdminOffer(string? pathAndQuery)
+    {
+        if (OwnWindowTarget(pathAndQuery) is not { } target || !IsAdminPage(target))
         {
             return null;
         }
 
-        var tab = end >= 0 && pathAndQuery[end] == '?'
-            ? pathAndQuery[(end + 1)..].Split('#')[0].Split('&').FirstOrDefault(part =>
+        var end = target.IndexOfAny(['?', '#']);
+        var tab = end >= 0 && target[end] == '?'
+            ? target[(end + 1)..].Split('#')[0].Split('&').FirstOrDefault(part =>
                 part.Length > 4 && part.StartsWith("tab=", StringComparison.Ordinal) && part[4..].All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
             : null;
+        var path = end < 0 ? target : target[..end];
         return tab is null ? path : $"{path}?{tab}";
     }
 
