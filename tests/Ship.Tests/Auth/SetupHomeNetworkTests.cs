@@ -248,6 +248,10 @@ public class SetupHomeNetworkTests
         Assert.Contains("You're on the same network as SHIP", home, StringComparison.Ordinal);
         Assert.Contains("Install the broker", home, StringComparison.Ordinal);
         Assert.DoesNotContain("Setup code", home, StringComparison.Ordinal);
+        // A fresh install starts as Company AD, so nothing about the home view or the built-in directory shows until it's chosen.
+        Assert.Contains("Who is SHIP for?", home, StringComparison.Ordinal);
+        Assert.DoesNotContain("Set up a built-in directory", home, StringComparison.Ordinal);
+        Assert.DoesNotContain("Who is SHIP for?", internet, StringComparison.Ordinal);
         Assert.Contains("You're on the same network as SHIP", nas, StringComparison.Ordinal);
         foreach (var page in new[] { internet, proxied, always })
         {

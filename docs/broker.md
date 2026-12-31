@@ -3554,6 +3554,7 @@ an object's history or activity doesn't name it as a target.
 | 8035 | Information | (Portal) An admin turned on "Show the security phrase inside the portal" for a Dock host in Settings, Docking |
 | 8036 | Information | (Portal) An admin turned it off |
 | 8040 | Warning | A Dock status read couldn't read something for an account (its recovery and authenticator status); that part is left out of the answer |
+| 8050 | Information | (Portal) SHIP's mode changed (Home and homelab or Company AD, and for Home whether the directory is an existing one or the built-in one, and whether that one is a full domain controller): who changed it, from setup or Settings, and the choice before and after |
 | **8100s** | | **Importing settings from PWM** |
 | 8101 | Information | An admin uploaded a PWM configuration in Settings (Import from PWM): how many SHIP settings it can set and how many PWM settings it can't import. Nothing is saved until the admin imports (event 8001) |
 | 8102 | Warning | A PWM import was refused, with the reason (not a PWM configuration, a DTD, sign-in too old) |

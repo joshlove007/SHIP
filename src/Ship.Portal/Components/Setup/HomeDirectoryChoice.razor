@@ -1,0 +1,58 @@
+@* Home mode's second question: use a directory that is already there, or the built-in one. The built-in one has two network
+   profiles; the full domain controller is an opt-in, off by default, and says what it adds and costs. Used by setup and by
+   Settings, so both say the same words. *@
+<div class="@Class">
+    <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mb-1">Where do your people and groups live?</MudText>
+    <MudRadioGroup T="DirectorySource" Value="Source" ValueChanged="SourceChanged" Disabled="Disabled">
+        <div class="ship-wizard-choice">
+            <MudRadio Value="DirectorySource.Existing" Color="Color.Primary"><b>Use my existing AD</b></MudRadio>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary ship-wizard-choice-text">
+                A Windows domain or Samba you already run. SHIP connects to it and manages the people and groups in it.
+            </MudText>
+        </div>
+        <div class="ship-wizard-choice">
+            <MudRadio Value="DirectorySource.BuiltIn" Color="Color.Primary"><b>Set up a built-in directory</b></MudRadio>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary ship-wizard-choice-text">
+                A small directory (Samba AD) that runs as a container next to SHIP, so you don't need Windows Server. Your apps
+                (Jellyfin, Nextcloud, Gitea and so on) sign in against it with LDAP.
+            </MudText>
+        </div>
+    </MudRadioGroup>
+
+    @if (Source == DirectorySource.BuiltIn)
+    {
+        <div class="ship-setting mt-3">
+            <MudSwitch T="bool" Value="FullDomainController" ValueChanged="FullDomainControllerChanged" Color="Color.Primary" Disabled="Disabled" Class="ml-n2"
+                       Label="Also let Windows PCs join (run it as a full domain controller)" />
+            <div class="ship-setting-help">
+                <span>
+                    Off by default. The directory then only answers apps, over LDAP and LDAPS on the usual ports, and nothing else on your
+                    network. Turning this on adds DNS, Kerberos and file-sharing (SMB) so Windows PCs can join and sign in with these
+                    accounts. It costs a little more: the directory needs an IP address of its own on your network (a macvlan network
+                    on the NAS), your PCs must use it for DNS, and there is more to look after. You can switch it on or off later in
+                    Settings.
+                </span>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public DirectorySource Source { get; set; }
+
+    [Parameter]
+    public EventCallback<DirectorySource> SourceChanged { get; set; }
+
+    [Parameter]
+    public bool FullDomainController { get; set; }
+
+    [Parameter]
+    public EventCallback<bool> FullDomainControllerChanged { get; set; }
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    [Parameter]
+    public string? Class { get; set; }
+}

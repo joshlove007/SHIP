@@ -118,6 +118,10 @@
     [Parameter]
     public bool PickedBySearch { get; set; }
 
+    /// <summary>The kind of directory to start with (the built-in one is Samba), or null for Active Directory.</summary>
+    [Parameter]
+    public DirectoryFlavor? InitialFlavor { get; set; }
+
     private Ship.Portal.Discovery.DomainControllerCandidate? _pickedFrom;
     private bool _pickedFromSearch;
 
@@ -159,6 +163,7 @@
     {
         _passwordProblem = DirectLdap.PasswordFile.Problem();
         _refusal = DirectLdap.Refusal;
+        _flavor = InitialFlavor ?? _flavor;
     }
 
     private LdapConnectionSettings Settings() => new()

@@ -3,6 +3,8 @@
 @using Ship.Portal.Broker
 @implements IDisposable
 @inject BrokerHub Hub
+@inject ShipModeStore Modes
+@inject ILogger<Setup> Logger
 @inject BrokerTrustStore Trust
 @inject Ship.Portal.DirectLdap.LdapModeStore LdapMode
 @inject SetupCodeService SetupCode
@@ -80,6 +82,31 @@
             }
 
             <MudPaper Class="pa-6 mb-4" Outlined="true">
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Who is SHIP for?</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                    This only changes what the admin console puts up front. You can switch any time in Settings, with one click.
+                </MudText>
+                <MudRadioGroup T="ShipMode" Value="_shipMode" ValueChanged="ChooseModeAsync">
+                    <div class="ship-wizard-choice">
+                        <MudRadio Value="ShipMode.Home" Color="Color.Primary"><b>@ShipModeStore.Label(ShipMode.Home)</b></MudRadio>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary ship-wizard-choice-text">
+                            People, groups, apps, password resets and 2FA up front, in plain words. The enterprise tools sit under Advanced.
+                        </MudText>
+                    </div>
+                    <div class="ship-wizard-choice">
+                        <MudRadio Value="ShipMode.CompanyAd" Color="Color.Primary"><b>@ShipModeStore.Label(ShipMode.CompanyAd)</b></MudRadio>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary ship-wizard-choice-text">The full directory admin console.</MudText>
+                    </div>
+                </MudRadioGroup>
+                @if (_shipMode == ShipMode.Home)
+                {
+                    <HomeDirectoryChoice Source="_source" SourceChanged="ChooseSourceAsync" FullDomainController="_fullDc" FullDomainControllerChanged="ChooseFullDcAsync" Class="mt-4" />
+                }
+            </MudPaper>
+
+            @if (!BuiltIn)
+            {
+            <MudPaper Class="pa-6 mb-4" Outlined="true">
                 <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Your domain controller</MudText>
                 <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
                     SHIP looks for domain controllers in DNS@(Browser.PrivateClient is null ? null : " and on your network"). Pick yours to fill it in below.
@@ -154,8 +181,21 @@
                     </MudText>
                 </MudRadioGroup>
             </MudPaper>
+            }
+            else
+            {
+                <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4">
+                    The built-in directory is a container you start next to SHIP, from the SHIP directory project's compose file. SHIP then
+                    connects to it over LDAPS with a read and write service account, so enter the server and account its setup guide gives
+                    you below.
+                    @if (_fullDc)
+                    {
+                        <span class="d-block mt-1">You chose the full domain controller: give the directory its own IP address on your network (macvlan) as its guide describes, and enter that address as the server.</span>
+                    }
+                </MudAlert>
+            }
 
-            @if (_mode == SetupMode.DirectLdap)
+            @if (_mode == SetupMode.DirectLdap || BuiltIn)
             {
                 @if (SetupCodeService.IsHomeNetworkUnlock(_unlockedWith))
                 {
@@ -170,7 +210,7 @@
                 }
                 else
                 {
-                    <DirectLdapSetupForm Client="@Client" UnlockedWith="@_unlockedWith" OnConnected="OnLdapConnected" Picked="@_picked" PickedBySearch="_pickedBySearch" />
+                    <DirectLdapSetupForm Client="@Client" UnlockedWith="@_unlockedWith" OnConnected="OnLdapConnected" Picked="@(BuiltIn ? null : _picked)" PickedBySearch="_pickedBySearch" InitialFlavor="@(BuiltIn ? Ship.Ldap.DirectoryFlavor.Samba : null)" />
                 }
             }
             else
@@ -246,7 +286,7 @@
         }    </MudItem>
 
     @* Broker details describe the internal network, so only someone who entered the setup code sees them. *@
-    @if (Unlocked && _mode == SetupMode.Broker)
+    @if (Unlocked && _mode == SetupMode.Broker && !BuiltIn)
     {
         <MudItem xs="12" md="5">
             <MudPaper Class="pa-6" Outlined="true">
@@ -319,6 +359,49 @@
     private string? _channelUrl;
     private string? _token;
     private SetupMode _mode = SetupMode.Broker;
+
+    // Who SHIP is for. Saved as soon as it's chosen, while this page is unlocked (setup open and the code entered), and
+    // never from anywhere else: Settings has its own, admin-only way to change it.
+    private ShipMode _shipMode;
+    private DirectorySource _source;
+    private bool _fullDc;
+
+    private bool BuiltIn => _shipMode == ShipMode.Home && _source == DirectorySource.BuiltIn;
+
+    private Task ChooseModeAsync(ShipMode mode)
+    {
+        _shipMode = mode;
+        return SaveChoiceAsync();
+    }
+
+    private Task ChooseSourceAsync(DirectorySource source)
+    {
+        _source = source;
+        return SaveChoiceAsync();
+    }
+
+    private Task ChooseFullDcAsync(bool on)
+    {
+        _fullDc = on;
+        return SaveChoiceAsync();
+    }
+
+    private Task SaveChoiceAsync()
+    {
+        // Checked again here: the code may have changed, or setup closed, since the page was unlocked.
+        if (Unlocked)
+        {
+            var (before, after) = Modes.Save(new ModeChoice(_shipMode, _source, _fullDc));
+            if (before != after)
+            {
+                ShipModeStore.LogModeChanged(Logger, $"Setup at {Client}", ShipModeStore.Describe(before), ShipModeStore.Describe(after));
+            }
+
+            (_shipMode, _source, _fullDc) = (after.Mode, after.Source, after.FullDomainController);
+        }
+
+        return Task.CompletedTask;
+    }
     private bool _connected;
 
     // "Install it for me" pairs a broker, so direct LDAP can't be chosen while it runs (the service refuses it too).
@@ -451,6 +534,7 @@
         }
 
         _unlockedWith ??= HomeUnlock;
+        (_shipMode, _source, _fullDc) = (Modes.Current.Mode, Modes.Current.Source, Modes.Current.FullDomainController);
 
         _status = Hub.Status;
         Hub.StatusChanged += OnStatusChanged;
