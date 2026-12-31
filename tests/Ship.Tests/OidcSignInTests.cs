@@ -627,7 +627,7 @@ public class OidcSignInTests
     }
 
     [Fact]
-    public async Task The_client_credentials_grant_is_limited_per_app()
+    public async Task Too_many_wrong_secrets_from_one_address_are_limited()
     {
         await using var portal = await StartAsync(extraPolicy: FeedOn);
         using var app = portal.Factory.CreateClient();
@@ -642,6 +642,56 @@ public class OidcSignInTests
         Assert.Equal(HttpStatusCode.TooManyRequests, last!.StatusCode);
         Assert.Equal("60", last.Headers.RetryAfter?.Delta?.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
         last.Dispose();
+    }
+
+    [Fact]
+    public async Task A_flood_of_wrong_secrets_never_stops_the_right_one()
+    {
+        await using var portal = await StartAsync(extraPolicy: FeedOn);
+        using var app = portal.Factory.CreateClient();
+        using var first = await FeedTokenAsync(app);
+
+        // The test server's callers all share one address, as callers behind a proxy would.
+        for (var i = 0; i < Ship.Portal.Oidc.OidcFeedTokenLimiter.PerSource; i++)
+        {
+            (await FeedTokenAsync(app, secret: Secret + "x")).Dispose();
+        }
+
+        using var wrong = await FeedTokenAsync(app, secret: Secret + "x");
+        using var right = await FeedTokenAsync(app);
+
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, wrong.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, right.StatusCode);
+    }
+
+    [Fact]
+    public void Failed_tries_count_by_address_and_in_all_and_never_against_the_app()
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var limiter = new Ship.Portal.Oidc.OidcFeedTokenLimiter(time);
+        static IPAddress Address(int n) => new([10, 0, (byte)(n / 250), (byte)(n % 250 + 1)]);
+        var app = IPAddress.Parse("192.0.2.10");
+
+        // Twenty addresses guessing: each is stopped at its own limit, and together at the total.
+        var taken = 0;
+        for (var i = 0; i < 20 * (Ship.Portal.Oidc.OidcFeedTokenLimiter.PerSource + 5); i++)
+        {
+            taken += limiter.TryTake(Address(i % 20), "homeport", "guess" + i) is null ? 0 : 1;
+        }
+
+        Assert.Equal(Ship.Portal.Oidc.OidcFeedTokenLimiter.InAll, taken);
+        for (var i = 0; i < Ship.Portal.Oidc.OidcFeedTokenLimiter.PerClient; i++)
+        {
+            var attempt = limiter.TryTake(app, "homeport", "secret");
+            Assert.NotNull(attempt);
+            limiter.Succeeded(attempt);
+        }
+
+        // The app's own budget is used by its successes only.
+        Assert.Null(limiter.TryTake(app, "homeport", "secret"));
+        time.Advance(TimeSpan.FromMinutes(1));
+        Assert.NotNull(limiter.TryTake(app, "homeport", "secret"));
     }
 
     [Fact]
