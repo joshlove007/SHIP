@@ -1,12 +1,21 @@
 @* SHIP's events, newest first: when, how it ended, which part of SHIP, who, and what happened. Stacks into cards on phones. *@
 
 <MudTable T="AdminActivityEvent" Items="Events" Hover="true" Outlined="true" Elevation="0" Loading="@(Loading && Events.Count > 0)" Breakpoint="Breakpoint.Sm" Dense="Dense"
-          Class="ship-admin-table ship-activity-table" RowsPerPage="Math.Max(Events.Count, 1)" LoadingProgressColor="Color.Primary">
+          Class="ship-admin-table ship-activity-table ship-grid" RowsPerPage="Math.Max(Events.Count, 1)" LoadingProgressColor="Color.Primary">
     <HeaderContent>
-        <MudTh>When</MudTh>
-        <MudTh>Outcome</MudTh>
-        <MudTh>Event</MudTh>
-        <MudTh>Who</MudTh>
+        <SortHeader T="AdminActivityEvent" Label="When" SortBy="@(e => e.Time)" />
+        @if (Shows("outcome"))
+        {
+            <SortHeader T="AdminActivityEvent" Label="Outcome" SortBy="@(e => e.Outcome)" />
+        }
+        @if (Shows("event"))
+        {
+            <SortHeader T="AdminActivityEvent" Label="Event" SortBy="@(e => AdminActivityFeatures.Find(e.Feature)?.Label ?? "Other")" />
+        }
+        @if (Shows("who"))
+        {
+            <SortHeader T="AdminActivityEvent" Label="Who" SortBy="@(e => e.Actor ?? string.Empty)" />
+        }
         <MudTh>What happened</MudTh>
     </HeaderContent>
     <RowTemplate>
@@ -16,32 +25,41 @@
                 <span class="ship-admin-sub ship-table-time">@ShipText.Time(context.Time)</span>
             </span>
         </MudTd>
-        <MudTd DataLabel="Outcome" Class="ship-nowrap">
-            @if (context.Outcome == AdminActivityOutcome.Succeeded)
-            {
-                <span class="ship-admin-sub">@Ship.Portal.History.ActivityCsv.Outcome(context.Outcome)</span>
-            }
-            else
-            {
-                <StatusBadge Text="@Ship.Portal.History.ActivityCsv.Outcome(context.Outcome)" Tone="@OutcomeTone(context.Outcome)" Icon="@OutcomeIcon(context.Outcome)" />
-            }
-        </MudTd>
-        <MudTd DataLabel="Event">
-            <div>
-                @(AdminActivityFeatures.Find(context.Feature)?.Label ?? "Other")
-                <div class="ship-admin-sub">Event @context.EventId</div>
-            </div>
-        </MudTd>
-        <MudTd DataLabel="Who">
-            @if (context.Actor is { } actor)
-            {
-                <span title="@context.ActorSid">@actor</span>
-            }
-            else
-            {
-                <span class="mud-text-secondary">Not signed in</span>
-            }
-        </MudTd>
+        @if (Shows("outcome"))
+        {
+            <MudTd DataLabel="Outcome" Class="ship-nowrap">
+                @if (context.Outcome == AdminActivityOutcome.Succeeded)
+                {
+                    <span class="ship-admin-sub">@Ship.Portal.History.ActivityCsv.Outcome(context.Outcome)</span>
+                }
+                else
+                {
+                    <StatusBadge Text="@Ship.Portal.History.ActivityCsv.Outcome(context.Outcome)" Tone="@OutcomeTone(context.Outcome)" Icon="@OutcomeIcon(context.Outcome)" />
+                }
+            </MudTd>
+        }
+        @if (Shows("event"))
+        {
+            <MudTd DataLabel="Event">
+                <div>
+                    @(AdminActivityFeatures.Find(context.Feature)?.Label ?? "Other")
+                    <div class="ship-admin-sub">Event @context.EventId</div>
+                </div>
+            </MudTd>
+        }
+        @if (Shows("who"))
+        {
+            <MudTd DataLabel="Who">
+                @if (context.Actor is { } actor)
+                {
+                    <span title="@context.ActorSid">@actor</span>
+                }
+                else
+                {
+                    <span class="mud-text-secondary">Not signed in</span>
+                }
+            </MudTd>
+        }
         <MudTd DataLabel="What happened">
             @{ var plain = Ship.Portal.History.ActivityText.Plain(context.Message); }
             <span class="ship-activity-message" title="@(plain == context.Message ? null : context.Message)">@plain</span>
@@ -68,6 +86,12 @@
 
     [Parameter]
     public bool Dense { get; set; } = true;
+
+    /// <summary>The columns left out (see GridLists.Activity); When and What happened always show.</summary>
+    [Parameter]
+    public IReadOnlySet<string>? Hidden { get; set; }
+
+    private bool Shows(string column) => Hidden?.Contains(column) != true;
 
     [Parameter]
     public string Empty { get; set; } = "Nothing found.";
