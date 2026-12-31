@@ -8,9 +8,11 @@ namespace Ship.Portal.Embedding;
 /// The home portals paired with SHIP (the broker policy's <c>Dock</c> section), as the portal applies them: kept for
 /// <see cref="Fresh"/> and asked for again in the background, one request at a time. An answer that can't be had keeps the
 /// last good list for at most <see cref="MaxStale"/>, then nothing is paired: framing only ever gets narrower when the broker
-/// can't say. Entries that aren't a canonical origin, and capabilities SHIP doesn't know, are dropped.
+/// can't say. Entries that aren't a canonical origin, and capabilities SHIP doesn't know, are dropped. A read that failed is
+/// tried again after a second, then two, four and so on up to <see cref="Fresh"/>, and at once when a broker connects: with
+/// nothing read yet, no portal can show SHIP at all.
 /// </summary>
-internal sealed partial class DockHosts(BrokerClient broker, TimeProvider time, ILogger<DockHosts> logger)
+internal sealed partial class DockHosts
 {
     public static readonly TimeSpan Fresh = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan MaxStale = TimeSpan.FromMinutes(5);
@@ -20,7 +22,32 @@ internal sealed partial class DockHosts(BrokerClient broker, TimeProvider time, 
     private DateTimeOffset _fetched = DateTimeOffset.MinValue;
     private DateTimeOffset _tried = DateTimeOffset.MinValue;
     private Task? _refresh;
-    private bool _failing;
+    private int _failures;
+
+    private readonly BrokerClient broker;
+    private readonly BrokerHub hub;
+    private readonly TimeProvider time;
+    private readonly ILogger<DockHosts> logger;
+
+    public DockHosts(BrokerClient broker, BrokerHub hub, TimeProvider time, ILogger<DockHosts> logger)
+    {
+        this.broker = broker;
+        this.hub = hub;
+        this.time = time;
+        this.logger = logger;
+        hub.StatusChanged += OnBrokerStatus;
+    }
+
+    // How long after the last try the list is asked for again.
+    private TimeSpan RetryAfter => _failures == 0 ? Fresh : TimeSpan.FromSeconds(Math.Min(Fresh.TotalSeconds, 1 << Math.Min(_failures - 1, 5)));
+
+    private void OnBrokerStatus()
+    {
+        if (hub.Status.IsConnected)
+        {
+            _ = RefreshNowAsync();
+        }
+    }
 
     /// <summary>Raised when the list changed.</summary>
     public event Action? Changed;
@@ -33,7 +60,7 @@ internal sealed partial class DockHosts(BrokerClient broker, TimeProvider time, 
             var now = time.GetUtcNow();
             lock (_gate)
             {
-                if (now - _tried >= Fresh)
+                if (now - _tried >= RetryAfter)
                 {
                     StartRefresh();
                 }
@@ -47,9 +74,24 @@ internal sealed partial class DockHosts(BrokerClient broker, TimeProvider time, 
     public DockHostGrant? Find(string? origin) =>
         origin is null ? null : Current.FirstOrDefault(host => string.Equals(host.Origin, origin, StringComparison.Ordinal));
 
-    /// <summary>Waits (at most <paramref name="wait"/>) for a list fetched recently, for a request that needs an answer now.</summary>
+    /// <summary>
+    /// Waits (at most <paramref name="wait"/>) for a list fetched recently, for a request that needs an answer now. Before the
+    /// first list, that includes waiting for a broker to connect, as just after the portal starts.
+    /// </summary>
     public async Task EnsureFreshAsync(TimeSpan wait, CancellationToken cancellationToken)
     {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        if (NeverFetched && !hub.Status.IsConnected)
+        {
+            await WaitForBrokerAsync(wait, cancellationToken);
+        }
+
+        wait -= waited.Elapsed;
+        if (wait < TimeSpan.Zero)
+        {
+            wait = TimeSpan.Zero;
+        }
+
         Task refresh;
         lock (_gate)
         {
@@ -64,10 +106,58 @@ internal sealed partial class DockHosts(BrokerClient broker, TimeProvider time, 
         try
         {
             await refresh.WaitAsync(wait, cancellationToken);
+            // A read begun before the broker connected fails however long it's waited for: one more.
+            if (NeverFetched && hub.Status.IsConnected)
+            {
+                lock (_gate)
+                {
+                    refresh = StartRefresh();
+                }
+
+                await refresh.WaitAsync(wait, cancellationToken);
+            }
         }
         catch (TimeoutException)
         {
             // The request goes ahead with what's known; the refresh carries on.
+        }
+    }
+
+    private bool NeverFetched
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _fetched == DateTimeOffset.MinValue;
+            }
+        }
+    }
+
+    private async Task WaitForBrokerAsync(TimeSpan wait, CancellationToken cancellationToken)
+    {
+        var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Watch()
+        {
+            if (hub.Status.IsConnected)
+            {
+                connected.TrySetResult();
+            }
+        }
+
+        hub.StatusChanged += Watch;
+        try
+        {
+            Watch();
+            await connected.Task.WaitAsync(wait, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            // No broker: the request is answered as with no portal paired.
+        }
+        finally
+        {
+            hub.StatusChanged -= Watch;
         }
     }
 
@@ -113,16 +203,24 @@ internal sealed partial class DockHosts(BrokerClient broker, TimeProvider time, 
             if (result.Value is not { } value)
             {
                 // Once per outage, not every 30 seconds.
-                if (!_failing)
+                bool first;
+                lock (_gate)
                 {
-                    _failing = true;
+                    first = _failures++ == 0;
+                }
+
+                if (first)
+                {
                     LogUnavailable(logger, result.ErrorCode ?? BrokerErrorCodes.BrokerError);
                 }
 
                 return;
             }
 
-            _failing = false;
+            lock (_gate)
+            {
+                _failures = 0;
+            }
 
             IReadOnlyList<DockHostGrant> hosts =
             [

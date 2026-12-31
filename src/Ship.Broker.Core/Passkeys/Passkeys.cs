@@ -46,7 +46,7 @@ public sealed partial class Passkeys(
             return (null, Refuse(request, change, name, "the account's objectGUID isn't known", PasskeyErrorCodes.Unavailable, UnavailableMessage));
         }
 
-        var until = resolved.Ticket.SignedInAt + current.ChangeMaxSignInAge;
+        var until = resolved.Ticket.RecentSignInUntil(ConfirmGroup.AccountSecurity, current.ChangeMaxSignInAge);
         var allowed = until is { } limit && Now <= limit ? until : null;
         if (change is not null && allowed is null)
         {

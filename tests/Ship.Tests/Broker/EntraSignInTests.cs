@@ -79,7 +79,8 @@ public class EntraSignInTests
         Assert.True(profile.Success);
         // The admin console's recent sign-in rule runs from auth_time, not from when the ticket was issued.
         var capabilities = (await Broker.SendAsync(_time, AdminOperations.Capabilities, Session(response))).PayloadAs<AdminCapabilities>()!;
-        Assert.Equal(_time.GetUtcNow().AddMinutes(-5) + TimeSpan.FromMinutes(15), capabilities.RecentSignInUntil);
+        // Counted from auth_time: ordinary changes follow the switch (8 hours), never from when the ticket was issued.
+        Assert.Equal(_time.GetUtcNow().AddMinutes(-5) + TimeSpan.FromHours(8), capabilities.RecentSignInUntil);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1101 && record.Message.Contains("jordan.langley", StringComparison.Ordinal));
     }
 

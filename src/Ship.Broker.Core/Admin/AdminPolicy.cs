@@ -2,6 +2,8 @@ using System.ComponentModel.DataAnnotations;
 using Ship.Core.Directory;
 using Ship.Broker.Core.Settings;
 
+using Ship.Channel;
+
 namespace Ship.Broker.Core.Admin;
 
 /// <summary>
@@ -12,7 +14,7 @@ namespace Ship.Broker.Core.Admin;
 /// <code>
 /// "Admin": {
 ///   "Group": "SHIP Admins",
-///   "RequireFreshSignIn": true,
+///   "ConfirmItsYou": true,
 ///   "ProtectedActionMaxSignInAge": "00:15:00",
 ///   "AllowProtectedAccounts": true,
 ///   "AllowSelfChanges": false,
@@ -40,20 +42,135 @@ public sealed class AdminPolicy : IValidatableObject
     [MaxLength(256)]
     public string? Group { get; set; }
 
+    /// <summary>The switch's old name. Every upgrade starts with the new one on, so this is read by nothing.</summary>
+    [RetiredSetting]
+    public bool? RequireFreshSignIn { get; set; }
+
     /// <summary>
-    /// Whether admin changes ask for a recent sign-in at all (the age is <see cref="ProtectedActionMaxSignInAge"/> and the other
-    /// <c>...MaxSignInAge</c> settings). Off, a signed-in session with the right role is proof enough, except for the few actions
-    /// that always ask (see <see cref="AdminGate.HasStrictRecentSignIn"/>). The sign-in itself, with its second factor, is
-    /// untouched. Default: on, so nothing changes until an admin turns it off.
+    /// "Confirm it's you before sensitive changes", the suite's switch. On, a group that follows it asks once
+    /// <see cref="ConfirmEveryHours"/> have passed since the person last proved who they are; off, it doesn't ask. Groups set to
+    /// Every time or Don't ask ignore it. The sign-in itself, with its second factor, is untouched. Default: on.
     /// </summary>
-    [Display(Name = "Ask for a fresh sign-in before admin changes", Description = "On: password resets, creating users, changing settings and other sensitive changes need a recent sign-in (the age is below), and older sessions are sent through sign-in again first. Off: being signed in with the right role is enough, so admins are not asked to sign in again; the second factor at sign-in itself still applies. Even when off, these still need a fresh sign-in: changes to protected accounts and groups (adminCount=1, such as Domain Admins) to your own account and to accounts in the SHIP admin group or a group inside it, including in bulk actions, imports and password policies (signing yourself out everywhere never needs one); any change to who is delegated control of an OU; adding anyone to the SHIP admin group or a group inside it, including by making a group inside it a security group; every restore from the Recycle Bin; Connect an app and changes to the accounts it made; changes to who SHIP trusts (the Directory admin settings, Sign in with Microsoft, the settings of apps that sign in with SHIP, the direct LDAP connection and rules, audit forwarding, unpairing the broker and pairing or changing portals); saving or resetting the settings that could be used to take over an account (Mail, Emails, Notifications, Push channels, Password recovery, Security questions, Authenticator, Helpdesk, Family, Registration and Profile editing); showing LAPS passwords and BitLocker keys, and OIDC signing keys. Turning this off needs a fresh sign-in; turning it on does not.", Order = 19)]
-    public bool RequireFreshSignIn { get; set; } = true;
+    [Display(Name = "Confirm it's you before sensitive changes", Description = "On: asks again once the hours below have passed since the person last proved who they are (the sign-in counts), for every group set to Follow the setting. Off: those groups don't ask. Each group below can instead ask every time or never. The second factor at sign-in always applies, and the audit log records every sensitive change either way. Making anything here ask less often needs a sign-in just now, and is recorded.", Order = 11)]
+    public bool ConfirmItsYou { get; set; } = true;
+
+    /// <summary>How long a proof counts for a group that follows the setting. Default: 8 hours.</summary>
+    [Display(Name = "Hours between confirmations", Description = "From 1 to 24. It never outlasts the sign-in session.", Order = 12)]
+    [Range(1, 24, ErrorMessage = "Choose between 1 and 24 hours.")]
+    public int ConfirmEveryHours { get; set; } = 8;
+
+    private const string ByGroup = "Confirm it's you, by kind of change";
+
+    [Display(Name = "Password resets", GroupName = ByGroup, Order = 13)]
+    public ConfirmChoice ConfirmPasswordResets { get; set; }
+
+    [Display(Name = "Accounts, groups and other changes", Description = "Creating, moving and deleting, imports, bulk changes, password policies and ordinary settings.", GroupName = ByGroup, Order = 14)]
+    public ConfirmChoice ConfirmAccountChanges { get; set; }
+
+    [Display(Name = "Admins and protected accounts", Description = "Protected accounts and groups, your own account, SHIP admins, adding to the admin group, delegation, app accounts, invite links and Recycle Bin restores.", GroupName = ByGroup, Order = 15)]
+    public ConfirmChoice ConfirmProtectedAccounts { get; set; } = ConfirmChoice.EveryTime;
+
+    [Display(Name = "Who SHIP trusts", Description = "Directory admin (this page), Microsoft sign-in, Dock, connected apps, direct LDAP, audit forwarding, admin alerts and unpairing.", GroupName = ByGroup, Order = 16)]
+    public ConfirmChoice ConfirmTrustSettings { get; set; } = ConfirmChoice.EveryTime;
+
+    [Display(Name = "Settings that could take over an account", Description = "Mail, emails, notifications, recovery, security questions, authenticator, helpdesk, family, registration and profile editing.", GroupName = ByGroup, Order = 17)]
+    public ConfirmChoice ConfirmTakeoverSettings { get; set; } = ConfirmChoice.EveryTime;
+
+    [Display(Name = "LAPS passwords and BitLocker keys", GroupName = ByGroup, Order = 18)]
+    public ConfirmChoice ConfirmSecrets { get; set; } = ConfirmChoice.EveryTime;
+
+    [Display(Name = "App secrets and signing keys", GroupName = ByGroup, Order = 19)]
+    public ConfirmChoice ConfirmAppSecrets { get; set; } = ConfirmChoice.EveryTime;
+
+    [Display(Name = "Helpdesk actions", GroupName = ByGroup, Order = 20)]
+    public ConfirmChoice ConfirmHelpdesk { get; set; }
+
+    [Display(Name = "Family actions", GroupName = ByGroup, Order = 21)]
+    public ConfirmChoice ConfirmFamily { get; set; }
+
+    [Display(Name = "People's own account security", Description = "Changing your own authenticator app, passkeys, security questions, push channel, recovery email or mobile number.", GroupName = ByGroup, Order = 22)]
+    public ConfirmChoice ConfirmAccountSecurity { get; set; } = ConfirmChoice.EveryTime;
+
+    public ConfirmChoice ChoiceFor(ConfirmGroup group) => group switch
+    {
+        ConfirmGroup.PasswordResets => ConfirmPasswordResets,
+        ConfirmGroup.Accounts => ConfirmAccountChanges,
+        ConfirmGroup.ProtectedAccounts => ConfirmProtectedAccounts,
+        ConfirmGroup.TrustSettings => ConfirmTrustSettings,
+        ConfirmGroup.TakeoverSettings => ConfirmTakeoverSettings,
+        ConfirmGroup.Secrets => ConfirmSecrets,
+        ConfirmGroup.AppSecrets => ConfirmAppSecrets,
+        ConfirmGroup.Helpdesk => ConfirmHelpdesk,
+        ConfirmGroup.Family => ConfirmFamily,
+        ConfirmGroup.AccountSecurity => ConfirmAccountSecurity,
+        _ => ConfirmChoice.EveryTime,
+    };
+
+    private void Choose(ConfirmGroup group, ConfirmChoice choice)
+    {
+        switch (group)
+        {
+            case ConfirmGroup.PasswordResets: ConfirmPasswordResets = choice; break;
+            case ConfirmGroup.Accounts: ConfirmAccountChanges = choice; break;
+            case ConfirmGroup.ProtectedAccounts: ConfirmProtectedAccounts = choice; break;
+            case ConfirmGroup.TrustSettings: ConfirmTrustSettings = choice; break;
+            case ConfirmGroup.TakeoverSettings: ConfirmTakeoverSettings = choice; break;
+            case ConfirmGroup.Secrets: ConfirmSecrets = choice; break;
+            case ConfirmGroup.AppSecrets: ConfirmAppSecrets = choice; break;
+            case ConfirmGroup.Helpdesk: ConfirmHelpdesk = choice; break;
+            case ConfirmGroup.Family: ConfirmFamily = choice; break;
+            case ConfirmGroup.AccountSecurity: ConfirmAccountSecurity = choice; break;
+        }
+    }
+
+    private static int Strength(ConfirmChoice choice) => choice switch
+    {
+        ConfirmChoice.EveryTime => 2,
+        ConfirmChoice.Follow => 1,
+        _ => 0,
+    };
+
+    /// <summary>
+    /// Whether <paramref name="now"/> asks less often than <paramref name="was"/> anywhere: the switch, the hours, a group's choice,
+    /// or how old a sign-in still counts for an Every time group.
+    /// </summary>
+    public static bool IsWeaker(AdminPolicy was, AdminPolicy now)
+    {
+        ArgumentNullException.ThrowIfNull(was);
+        ArgumentNullException.ThrowIfNull(now);
+        return (was.ConfirmItsYou && !now.ConfirmItsYou) || now.ConfirmEveryHours > was.ConfirmEveryHours ||
+            now.ProtectedActionMaxSignInAge > was.ProtectedActionMaxSignInAge || now.RevealMaxSignInAge > was.RevealMaxSignInAge ||
+            Enum.GetValues<ConfirmGroup>().Any(group => Strength(now.ChoiceFor(group)) < Strength(was.ChoiceFor(group)));
+    }
+
+    /// <summary>
+    /// For an import: takes back from <paramref name="current"/> whatever it had stronger, for the switch, the hours and each
+    /// group. True when anything was kept.
+    /// </summary>
+    public bool KeepStronger(AdminPolicy current)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        var kept = IsWeaker(current, this);
+        ConfirmItsYou |= current.ConfirmItsYou;
+        ConfirmEveryHours = Math.Min(ConfirmEveryHours, current.ConfirmEveryHours);
+        ProtectedActionMaxSignInAge = TimeSpan.FromTicks(Math.Min(ProtectedActionMaxSignInAge.Ticks, current.ProtectedActionMaxSignInAge.Ticks));
+        RevealMaxSignInAge = TimeSpan.FromTicks(Math.Min(RevealMaxSignInAge.Ticks, current.RevealMaxSignInAge.Ticks));
+        foreach (var group in Enum.GetValues<ConfirmGroup>())
+        {
+            if (Strength(current.ChoiceFor(group)) > Strength(ChoiceFor(group)))
+            {
+                Choose(group, current.ChoiceFor(group));
+            }
+        }
+
+        return kept;
+    }
 
     /// <summary>
     /// Password resets, and any action on a protected account (adminCount=1), need a session that signed in at most this
     /// long ago. Older sessions are sent back through sign-in first. Default: 15 minutes.
     /// </summary>
-    [Display(Name = "Recent sign-in for sensitive changes", Description = "Password resets, changes to protected accounts and changes to these settings need a sign-in at most this old (when fresh sign-ins are asked for above; protected accounts always are). Older sessions are sent through sign-in again first.", Order = 20)]
+    [Display(Name = "How recent counts as every time", Description = "A group set to Every time needs a sign-in at most this old.", Order = 23)]
     [Range(typeof(TimeSpan), "00:01:00", "08:00:00", ErrorMessage = "Choose between 1 minute and 8 hours.")]
     public TimeSpan ProtectedActionMaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
 
@@ -123,7 +240,7 @@ public sealed class AdminPolicy : IValidatableObject
     public bool AllowBitLockerReveal { get; set; } = true;
 
     /// <summary>Showing a LAPS password or a BitLocker recovery key needs a sign-in at most this old. Default: 15 minutes.</summary>
-    [Display(Name = "Recent sign-in to show them", Description = "Showing a LAPS password or a BitLocker recovery key needs a sign-in at most this old. Older sessions are sent through sign-in again first.", GroupName = "LAPS and BitLocker", Order = 90)]
+    [Display(Name = "How recent counts as every time", Description = "While LAPS passwords and BitLocker keys ask every time, showing one needs a sign-in at most this old.", GroupName = "LAPS and BitLocker", Order = 90)]
     [Range(typeof(TimeSpan), "00:01:00", "08:00:00", ErrorMessage = "Choose between 1 minute and 8 hours.")]
     public TimeSpan RevealMaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
 

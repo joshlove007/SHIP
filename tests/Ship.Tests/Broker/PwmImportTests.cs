@@ -14,7 +14,7 @@ public class PwmImportTests
     private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly FakeDirectory _directory = new();
     private readonly FakeLogCollector _logs = new();
-    private readonly InMemoryPolicyFile _file = new("""{ "Admin": { "Group": "SHIP Admins" } }""");
+    private readonly InMemoryPolicyFile _file = new("""{ "Admin": { "Group": "SHIP Admins", "ConfirmAccountChanges": "EveryTime" } }""");
     private IBrokerRequestHandler? _broker;
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, logs: _logs, policyFile: _file);

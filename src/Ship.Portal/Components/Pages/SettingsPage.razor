@@ -150,7 +150,7 @@
                     </div>
                     @if (details.Description is { } description)
                     {
-                        <MudText Class="mud-text-secondary mb-4">@description</MudText>
+                        <MudText HtmlTag="div" Class="mud-text-secondary mb-4"><SettingHelp Text="@description" About="@details.Title" /></MudText>
                     }
 
                     @if (string.Equals(details.Key, DelegationKey, StringComparison.OrdinalIgnoreCase))
@@ -221,6 +221,10 @@
                                         }
                                         else
                                         {
+                                            @if (details.Key == "Admin" && details.CanSave)
+                                            {
+                                                <ConfirmShortcuts Values="_draft" Disabled="_saving" OnApply="ApplyPresetAsync" />
+                                            }
                                             <SettingsFields Fields="details.Fields" Values="_draft" />
                                         }
                                     </MudPaper>
@@ -460,7 +464,7 @@
             entries.Add(Entry(ImportKey, "Import from PWM", ImportDescription));
             entries.Add(Entry(BrokerKey, BrokerTitle, BrokerDescription));
             entries.Add(new MenuEntry(null, SetupWizard.BasePath, "Guided setup", "Step through the choices a new SHIP needs, one at a time.",
-                Icons.Material.Outlined.RocketLaunch, "Advanced", []));
+                Icons.Material.Outlined.RocketLaunch, SettingsMenu.GuidedSetupGroup(Modes.Current.Mode), []));
             return [.. entries.Select((entry, index) => (entry, index)).OrderBy(pair => SettingsMenu.GroupOrder(pair.entry.Group)).ThenBy(pair => pair.index).Select(pair => pair.entry)];
         }
     }
@@ -739,6 +743,27 @@
     {
         _draftFor = null;
         return PrepareSectionAsync();
+    }
+
+    // One click: the preset, then the usual save (its list of changes is the one confirmation). Cancelled or refused, the
+    // draft goes back to how it was.
+    private async Task ApplyPresetAsync(Action<JsonObject> preset)
+    {
+        if (_draft is not { } draft)
+        {
+            return;
+        }
+
+        var before = (JsonObject)draft.DeepClone();
+        preset(draft);
+        await SubmitAsync();
+        if (ReferenceEquals(draft, _draft) && IsDirty)
+        {
+            foreach (var (key, value) in before)
+            {
+                draft[key] = value?.DeepClone();
+            }
+        }
     }
 
     private async Task SubmitAsync()

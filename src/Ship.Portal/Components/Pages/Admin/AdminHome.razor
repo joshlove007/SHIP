@@ -1,5 +1,86 @@
 @page "/admin"
+@using Ship.Portal.History
+@inject OverviewReader Reader
+@inject BrokerHub Hub
+@inject ShipModeStore Modes
+@inject DockHosts DockHosts
+@inject BrandingStore Branding
+
+<ShipPageTitle Text="Overview · Directory admin" />
+
+<ShipPageHeader Title="Overview">
+    @if (Home)
+    {
+        <text>What needs a look today. Choose a figure to see more.</text>
+    }
+    else
+    {
+        <text>What needs attention in the directory. Choose a figure to see more.</text>
+    }
+</ShipPageHeader>
+
+<div class="ship-overview">
+    @if (Offered)
+    {
+        <OverviewTile Title="Locked out" Icon="@Icons.Material.Outlined.Lock" Href="/admin/queries/run/locked-out-users" Load="fresh => ReadAsync(Reader.LockedOutAsync, fresh)" />
+        <OverviewTile Title="@(Home ? "Passwords ending soon" : "Passwords expiring")" Icon="@Icons.Material.Outlined.Schedule"
+                      Href="@($"/admin/queries/run/password-expiring?days={OverviewReader.ExpiryDays}")" Load="fresh => ReadAsync(Reader.ExpiringAsync, fresh)" />
+        <OverviewTile Title="@(Home ? "Without an authenticator app" : "No authenticator app")" Icon="@Icons.Material.Outlined.PhonelinkLock"
+                      Href="/admin/reports" Load="fresh => ReadAsync(Reader.NoAuthenticatorAsync, fresh)" />
+        <OverviewTile Title="@(Home ? "Not used in a while" : "Stale accounts")" Icon="@Icons.Material.Outlined.PersonOff" Href="/admin/stale" Load="fresh => ReadAsync(Reader.StaleAsync, fresh)" />
+    }
+    @if (Home && Capabilities?.FamilyAccountsOn == true)
+    {
+        <OverviewTile Title="Kids" Icon="@Icons.Material.Outlined.FamilyRestroom" Href="/admin/family" Load="fresh => ReadAsync(Reader.KidsAsync, fresh)" />
+    }
+    @if ((Offered || Capabilities?.ObjectsLimited == true) && (DockHosts.Current.Count > 0 || Branding.Current.HomePortal is not null))
+    {
+        <HomeGroupsCard Compact="true" />
+    }
+    <OverviewTile Title="@(Home ? "Connection" : "Broker and domain controller")" Icon="@Icons.Material.Outlined.Lan" Href="/settings/Broker" Load="ConnectionAsync" />
+    <OverviewTile Title="Recent changes" Icon="@Icons.Material.Outlined.History" Href="@ActivityEndpoints.PagePath" Load="fresh => ReadAsync(Reader.RecentAsync, fresh)" />
+</div>
+
+@if (!Offered)
+{
+    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mt-4">
+        Lockouts, expiring passwords, authenticator apps and unused accounts aren't offered with this directory connection.
+    </MudAlert>
+}
 
 @code {
-    protected override void OnInitialized() => Navigation.NavigateTo("/admin/users", replace: true);
+    private bool Home => Modes.IsHome;
+
+    private bool Offered => Capabilities?.DirectoryObjects != false;
+
+    private async Task<OverviewValue> ReadAsync(Func<System.Security.Claims.ClaimsPrincipal, bool, Task<OverviewValue>> read, bool fresh)
+    {
+        var user = await GetUserAsync();
+        var value = await read(user, fresh);
+        return TryHandleSessionError(user, value.ErrorCode) ? OverviewValue.Failed("Sign in again to see this.") : value;
+    }
+
+    private Task<OverviewValue> ConnectionAsync(bool fresh)
+    {
+        var status = Hub.Status;
+        if (!status.IsConnected)
+        {
+            return Task.FromResult(OverviewValue.Failed(Home ? "SHIP can't reach your directory right now." : "The broker isn't connected, so SHIP can't reach the domain controller."));
+        }
+
+        var note = status.IsDirectLdap ? "SHIP talks to the directory itself (direct LDAP)."
+            : Home ? "SHIP can reach your directory." : "The broker is connected.";
+        List<OverviewLine> lines = [];
+        if (status.Hello is { } hello && !status.IsDirectLdap)
+        {
+            lines.Add(new OverviewLine(Home ? $"Running on {hello.MachineName}" : $"{hello.MachineName}, broker {hello.BrokerVersion}"));
+        }
+
+        if (status.ConnectedAt is { } since)
+        {
+            lines.Add(new OverviewLine($"Connected since {ShipText.DateTime(since)}"));
+        }
+
+        return Task.FromResult(new OverviewValue("Connected", note, lines));
+    }
 }

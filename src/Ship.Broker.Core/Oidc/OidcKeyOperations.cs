@@ -57,7 +57,7 @@ public sealed partial class OidcKeyChangeOperation(
         }
 
         var account = admin.Account.SamAccountName;
-        if (!gate.HasStrictRecentSignIn(admin))
+        if (!gate.HasStrictRecentSignIn(admin, ConfirmGroup.AppSecrets))
         {
             LogRefused(logger, account, name, "the sign-in isn't recent enough");
             return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.");

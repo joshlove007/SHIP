@@ -3,6 +3,8 @@ using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
 
+using Ship.Broker.Core.Sessions;
+
 namespace Ship.Broker.Core.Profile;
 
 /// <summary>
@@ -21,7 +23,7 @@ namespace Ship.Broker.Core.Profile;
 /// </code>
 /// </example>
 [SettingsSection("Profile editing", Description = "What signed-in users may change on their own account.", Order = 50)]
-public sealed class ProfilePolicy
+public sealed class ProfilePolicy : IEveryTimeAge
 {
     public const string SectionName = "Profile";
 
@@ -52,6 +54,8 @@ public sealed class ProfilePolicy
     [Display(Name = "Recent sign-in needed to change recovery details", Description = "Changing or removing the recovery email or mobile number needs a sign-in at most this old.", Order = 16)]
     [Range(typeof(TimeSpan), "00:01:00", "1.00:00:00")]
     public TimeSpan SaveMaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
+
+    TimeSpan IEveryTimeAge.EveryTimeAge { get => SaveMaxSignInAge; set => SaveMaxSignInAge = value; }
 
     /// <summary>Lets users set and remove their own photo (jpegPhoto and thumbnailPhoto). Default: on.</summary>
     [Display(Name = "Let users change their photo", Description = "Sets jpegPhoto, plus a 96 by 96 thumbnailPhoto.", Order = 20)]

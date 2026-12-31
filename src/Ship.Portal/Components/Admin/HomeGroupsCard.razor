@@ -5,7 +5,41 @@
 @* The six groups that line up with HomePort's levels, and one button to make the ones that are missing. It lives with the
    portal pairing in Settings; someone who may change settings but isn't a directory admin doesn't see it. *@
 
-@if (!_hidden)
+@if (!_hidden && Compact)
+{
+    <MudPaper Outlined="true" Class="pa-4 ship-overview-tile" aria-busy="@(_status is null && _error is null ? "true" : null)">
+        <h2 class="ship-overview-title">
+            <MudIcon Icon="@Icons.Material.Outlined.Groups" Size="Size.Small" aria-hidden="true" />
+            <a href="/settings/Dock">HomePort groups</a>
+        </h2>
+        @if (_status is null && _error is null)
+        {
+            <MudSkeleton SkeletonType="SkeletonType.Text" Width="90%" />
+            <span class="ship-sr-only">Loading HomePort groups</span>
+        }
+        else if (_status is not null)
+        {
+            var missing = _status.Where(item => item.Existing is null).Select(item => item.Group.Name).ToList();
+            <p class="ship-overview-note">
+                @(missing.Count == 0 ? $"All {_status.Count} HomePort groups are ready." : $"Not made yet: {string.Join(", ", missing)}.")
+            </p>
+            @if (missing.Count > 0)
+            {
+                <MudButton data-guard="admin" Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Disabled="_busy" OnClick="CreateAsync" StartIcon="@Icons.Material.Outlined.GroupAdd">
+                    @(_busy ? "Creating…" : "Create the missing groups")
+                </MudButton>
+            }
+        }
+        @if (_error is not null)
+        {
+            <p class="ship-overview-error" role="alert">
+                <MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" Size="Size.Small" aria-hidden="true" /> @_error
+            </p>
+            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" OnClick="LoadAsync">Try again<span class="ship-sr-only">: HomePort groups</span></MudButton>
+        }
+    </MudPaper>
+}
+else if (!_hidden)
 {
 <MudPaper Class="pa-4 mt-4" Outlined="true">
     <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="mb-1">Groups for HomePort</MudText>
@@ -75,7 +109,19 @@
     private int _generation;
     private bool _hidden;
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    /// <summary>The Overview's small tile: one line, and the button when something is missing.</summary>
+    [Parameter]
+    public bool Compact { get; set; }
+
+    // Only on the live page, so the Overview never waits for these searches.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await LoadAsync();
+            StateHasChanged();
+        }
+    }
 
     private async Task LoadAsync()
     {

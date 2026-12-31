@@ -1100,7 +1100,7 @@ public class DirectLdapTests
     [Fact]
     public async Task With_fresh_sign_ins_off_the_direct_LDAP_rules_still_need_one()
     {
-        var file = new Ship.Broker.Core.Settings.InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins", "RequireFreshSignIn": false } }""");
+        var file = new Ship.Broker.Core.Settings.InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins", "ConfirmItsYou": false } }""");
         var broker = LdapBroker.Create(LdapBroker.Sample(DirectoryFlavor.ActiveDirectory), policyFile: file);
         var admin = await broker.SignInAsync();
         ((Microsoft.Extensions.Time.Testing.FakeTimeProvider)broker.Time).Advance(TimeSpan.FromHours(2));

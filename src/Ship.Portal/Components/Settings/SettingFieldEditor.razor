@@ -7,6 +7,14 @@
         case SettingKind.Toggle:
             <MudSwitch T="bool" Value="@(Node?.GetValue<bool>() == true)" ValueChanged="value => Set(JsonValue.Create(value))"
                        Label="@Field.Label" Color="Color.Primary" Disabled="State.Disabled" Class="ml-n2" />
+            @if (Field.Key == "ConfirmItsYou" && Node?.GetValue<bool>() == false)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-3">
+                    Off means groups that follow this switch never ask again. Anyone who gets hold of a signed-in session, from a
+                    stolen cookie or an unlocked computer, can make those changes until the session ends. Groups set to Every time
+                    still ask.
+                </MudAlert>
+            }
             break;
 
         case SettingKind.WholeNumber:
@@ -47,6 +55,13 @@
                           ReadOnly="true" Error="Error is not null" ErrorText="@Error" Class="ship-setting-readonly" />
             break;
 
+        case SettingKind.Text when Field.Editor == SettingEditorKind.PortalTab:
+            @* Not Immediate: a hash link is turned into the tab's path once it's typed, not while it is. *@
+            <MudTextField T="string" Value="@SettingValueText.Text(Node)" ValueChanged="SetTabAsync"
+                          Label="@Field.Label" Variant="Variant.Outlined" Disabled="State.Disabled" Error="Error is not null" ErrorText="@Error"
+                          MaxLength="@(Field.Rules?.MaxLength ?? 4000)" />
+            break;
+
         case SettingKind.Text when PickerKind is { } kind:
             <DirectoryPicker Kind="kind" Label="@Field.Label" Value="@SettingValueText.Text(Node)" ValueChanged="value => Set(Text(value))" Error="@Error" />
             break;
@@ -67,7 +82,7 @@
                 <legend>@Field.Label</legend>
                 @if (Field.Description is { } groupDescription)
                 {
-                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">@groupDescription</MudText>
+                    <MudText Typo="Typo.body2" HtmlTag="div" Class="mud-text-secondary mb-3"><SettingHelp Text="@groupDescription" About="@Field.Label" /></MudText>
                 }
                 <SettingsFields Fields="Field.Fields ?? []" Values="GroupValues" Path="@Path" />
             </fieldset>
@@ -87,7 +102,7 @@
         <div class="ship-setting-help">
             @if (Field.Description is { } description)
             {
-                <span>@description</span>
+                <SettingHelp Text="@description" About="@Field.Label" />
             }
             @if (Field.DefaultText is { } defaultText)
             {
@@ -157,6 +172,18 @@
             }
 
             return items;
+        }
+    }
+
+    private async Task SetTabAsync(string? typed)
+    {
+        Set(Text(typed));
+        var path = Ship.Core.Dock.DockTab.Normalize(typed);
+        if (path != (typed ?? string.Empty))
+        {
+            // Shown as typed for one render, so the box is redrawn even when the path is the one it held before.
+            await Task.Yield();
+            Set(Text(path));
         }
     }
 

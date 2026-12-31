@@ -90,7 +90,7 @@ internal static class FramePaths
     /// A section this list doesn't know as routine (<see cref="FramableSettings"/>) counts as one of these too.
     /// </summary>
     internal static readonly IReadOnlyList<string> TrustSettings =
-        ["Dock", "Admin", "EntraSignIn", "OidcClients", "Authenticator", "Passkeys", "AuditForwarding", "general", "Notifications", "broker", "DirectLdap", "import", "transfer"];
+        ["Dock", "Admin", "EntraSignIn", "OidcClients", "Authenticator", "Passkeys", "AuditForwarding", "AdminAlerts", "general", "Notifications", "broker", "DirectLdap", "import", "transfer"];
 
     /// <summary>The Settings sections a host allowed both the console and account pages may show: every other known section.</summary>
     internal static readonly IReadOnlyList<string> FramableSettings =

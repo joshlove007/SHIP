@@ -205,10 +205,11 @@
                 <div class="ship-connect-sub ship-connect-tab">
                     <label class="ship-connect-cap-label" for="ship-tab">SHIP's tab in @request.DisplayName</label>
                     <span class="ship-auth-muted" id="ship-tab-hint">
-                        The path of the tab on @request.Origin. Change it if the tab isn't called SHIP.
+                        The tab's path on @request.DisplayName, like /tab/SHIP. If your address bar shows /#SHIP, that's the same tab.
                     </span>
                     <input type="text" id="ship-tab" name="@DockRoutes.TabField" value="@(_current?.Tab ?? DockTab.Default)" aria-describedby="ship-tab-hint"
                            maxlength="@DockTab.MaxLength" pattern="@DockTab.HtmlPattern" spellcheck="false" autocomplete="off" />
+                    <p class="ship-connect-tab-error" id="ship-tab-error" role="alert" hidden>@DockTab.Problem</p>
                 </div>
 
                 <div class="ship-connect-buttons">

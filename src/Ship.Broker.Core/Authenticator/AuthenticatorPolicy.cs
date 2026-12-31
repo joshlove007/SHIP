@@ -2,6 +2,8 @@ using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using Ship.Broker.Core.Settings;
 
+using Ship.Broker.Core.Sessions;
+
 namespace Ship.Broker.Core.Authenticator;
 
 /// <summary>
@@ -20,7 +22,7 @@ namespace Ship.Broker.Core.Authenticator;
 /// </code>
 /// </example>
 [SettingsSection("Authenticator app", Description = "Codes from an authenticator app on the user's phone, for signing in and for resetting a forgotten password.", Order = 42)]
-public sealed class AuthenticatorPolicy : IValidatableObject
+public sealed class AuthenticatorPolicy : IValidatableObject, IEveryTimeAge
 {
     public const string SectionName = "Authenticator";
 
@@ -55,6 +57,8 @@ public sealed class AuthenticatorPolicy : IValidatableObject
     [Display(Name = "Recent sign-in needed for changes", GroupName = "Signing in", Order = 13)]
     [Range(typeof(TimeSpan), "00:01:00", "1.00:00:00")]
     public TimeSpan SaveMaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
+
+    TimeSpan IEveryTimeAge.EveryTimeAge { get => SaveMaxSignInAge; set => SaveMaxSignInAge = value; }
 
     /// <summary>The name the app shows next to the codes. Default: SHIP.</summary>
     [Display(Name = "Name shown in the app", GroupName = "Signing in", Order = 14)]

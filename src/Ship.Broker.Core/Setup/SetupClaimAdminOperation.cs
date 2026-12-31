@@ -50,7 +50,7 @@ public sealed partial class SetupClaimAdminOperation(SessionResolver sessions, S
                 "the Admin section can't be read");
         }
 
-        if (!resolved.Ticket.IsRecentSignIn(policy.ProtectedActionMaxSignInAge, timeProvider.GetUtcNow()))
+        if (!resolved.Ticket.ProvedWithin(policy.ProtectedActionMaxSignInAge, timeProvider.GetUtcNow()))
         {
             return Refuse(request, account, group, AdminErrorCodes.ReauthenticationRequired, "Choosing the admin group needs a recent sign-in. Sign in again to continue.",
                 $"signed in {resolved.Ticket.SignedInAt?.ToString("u", System.Globalization.CultureInfo.InvariantCulture) ?? "at an unknown time"}, longer ago than the policy allows for changes");

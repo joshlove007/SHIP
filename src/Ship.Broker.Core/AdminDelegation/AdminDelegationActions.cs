@@ -490,7 +490,7 @@ public sealed partial class AdminDelegationActions(
     }
 
     /// <summary>
-    /// The shared rule for changes: a recent sign-in, whatever <see cref="AdminPolicy.RequireFreshSignIn"/> says. Permissions on
+    /// The shared rule for changes: a recent sign-in, whatever <see cref="AdminPolicy.ConfirmItsYou"/> says. Permissions on
     /// an OU reach everything under it, which can be the admin group or an admin's account, so every change to them asks.
     /// </summary>
     public BrokerResponse? RecentSignIn(BrokerRequest request, AdminSession admin, AdminObjectState state, string action)

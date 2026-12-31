@@ -424,7 +424,7 @@ public class AdminDelegationTests
     [Fact]
     public async Task With_fresh_sign_ins_off_delegation_changes_still_need_one()
     {
-        _policy["Admin:RequireFreshSignIn"] = "false";
+        _policy["Admin:ConfirmItsYou"] = "false";
         var session = await SignInAsync();
         var request = Delegate(session, GroupsOu, [Id(FakeDirectory.StaffGroupId)], ["manage-users"]);
         var preview = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, request);

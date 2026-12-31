@@ -3,7 +3,7 @@
 @if (_isAdmin)
 {
     <MudTooltip Text="Directory admin">
-        <MudButton Href="/admin/users" Color="Color.Inherit" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AdminPanelSettings"
+        <MudButton Href="/admin" Color="Color.Inherit" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AdminPanelSettings"
                    Class="ship-user-button ship-appnav-link" aria-label="Directory admin" aria-current="@(AppNav.IsCurrent(Path, "admin") ? "page" : null)">
             <span class="ship-appnav-label">Admin</span>
         </MudButton>

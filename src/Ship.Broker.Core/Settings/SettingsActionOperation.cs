@@ -26,7 +26,7 @@ public sealed class SettingsActionOperation(AdminGate gate, SettingsService sett
 
         // Actions use the stored settings and secrets (a test email signs in with the SMTP password), so they need the same
         // recent sign-in as changes.
-        if (!gate.HasRecentSignIn(admin))
+        if (!gate.HasRecentSignIn(admin, ConfirmGroups.ForSection(input.Section)))
         {
             settings.RecordRefusal(admin, input.Section, $"{input.Action}: signed in {admin.Ticket.IssuedAt:u}, longer ago than the policy allows");
             return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.");

@@ -216,12 +216,12 @@
             var done = await SettingsTransfer.ApplyAsync(
                 picked,
                 section => Settings.GetAsync(User, section, CancellationToken.None),
-                (section, version, values) => Settings.UpdateAsync(User, section, version, values, [], CancellationToken.None),
+                (section, version, values, imported) => Settings.UpdateAsync(User, section, version, values, [], CancellationToken.None, imported: imported),
                 Time,
                 () => Embed?.Framed != true || FrameHost.FullApp);
             foreach (var (title, saved, problem) in done.Sections)
             {
-                _outcome.Add(saved ? (Severity.Success, $"{title}: saved.") : (Severity.Warning, $"{title}: nothing was saved. {problem}"));
+                _outcome.Add(saved ? (problem is null ? Severity.Success : Severity.Info, $"{title}: saved. {problem}".TrimEnd()) : (Severity.Warning, $"{title}: nothing was saved. {problem}"));
             }
 
             if (done.Sections.Any(section => section.Saved))

@@ -1,0 +1,127 @@
+using System.Globalization;
+using System.Security.Claims;
+using Ship.Channel;
+using Ship.Portal.Broker;
+using Ship.Portal.Components.Common;
+using Ship.Portal.Favorites;
+using Ship.Portal.History;
+using Ship.Portal.Settings;
+
+namespace Ship.Portal.Components.Admin;
+
+/// <summary>
+/// Reads the console Overview's tiles through the admin's own broker calls. Admin opens on this page, and most reads are
+/// written to the event log, so every answer is remembered per admin for a few minutes: coming back or reloading reads
+/// nothing again until it runs out or the admin asks.
+/// </summary>
+internal sealed class OverviewReader(
+    QueriesClient queries, ReportsClient reports, HygieneClient hygiene, HistoryClient history, FamilyClient family, OverviewCache cache, ShipModeStore modes)
+{
+    public const int ExpiryDays = 14;
+    private const int ChangesShown = 6;
+
+    // Reads and searches, which the log records too: not changes anyone made. What SHIP does on a schedule has no actor.
+    private static readonly HashSet<int> ReadEvents = [7306, 7350, 7500, 7502, 7572, 7620, 7623, 7640, 7656, 7657];
+
+    private static readonly HashSet<string> ChangeFeatures =
+        ["admin", "lifecycle", "secrets", "queries", "recycle-bin", "password-policies", "delegation", "helpdesk", "hygiene", "settings"];
+
+    private bool Home => modes.IsHome;
+
+    public Task<OverviewValue> LockedOutAsync(ClaimsPrincipal user, bool fresh) =>
+        CachedAsync(user, "locked", fresh, OverviewCache.ShortLifetime, () => QueryAsync(user, "locked-out-users", [],
+            total => total == 0 ? "Nobody is locked out." : Home ? "Too many wrong passwords. Unlock them once you know it was them." : "Locked after too many wrong passwords."));
+
+    public Task<OverviewValue> ExpiringAsync(ClaimsPrincipal user, bool fresh) =>
+        CachedAsync(user, "expiring", fresh, OverviewCache.Lifetime, () => QueryAsync(user, "password-expiring",
+            new() { ["days"] = ExpiryDays.ToString(CultureInfo.InvariantCulture) },
+            total => total == 0 ? $"No password ends in the next {ExpiryDays} days." : $"Ending in the next {ExpiryDays} days."));
+
+    public Task<OverviewValue> NoAuthenticatorAsync(ClaimsPrincipal user, bool fresh) =>
+        CachedAsync(user, "authenticator", fresh, OverviewCache.Lifetime, async () =>
+        {
+            var result = await reports.EnrollmentAsync(user, null, CancellationToken.None);
+            if (result.Value is not { } report)
+            {
+                return Failed(result.ErrorCode, result.ErrorMessage);
+            }
+
+            if (report.NotInUse.Contains("Authenticator app"))
+            {
+                return new OverviewValue(string.Empty, "Authenticator apps are turned off here.");
+            }
+
+            var missing = report.Total.Users - report.Total.Authenticator;
+            var note = missing == 0 ? "Everyone has one." : $"Of {Figure(report.Total.Users, false)} who can sign in. The enrollment report has the totals.";
+            return new OverviewValue(Figure(missing, report.Truncated), report.Truncated ? $"{note} Only the first ones were counted." : note);
+        });
+
+    public Task<OverviewValue> StaleAsync(ClaimsPrincipal user, bool fresh) =>
+        CachedAsync(user, "stale", fresh, OverviewCache.Lifetime, async () =>
+        {
+            var result = await hygiene.StaleAsync(user, new StaleFilter(), CancellationToken.None);
+            if (result.Value is not { } stale)
+            {
+                return Failed(result.ErrorCode, result.ErrorMessage);
+            }
+
+            var what = Home ? "people and devices" : "accounts";
+            var note = stale.Accounts.Count == 0
+                ? $"No {what} have gone unused."
+                : $"{char.ToUpperInvariant(what[0])}{what[1..]} not signed in for {stale.InactiveDays} days, or never.";
+            return new OverviewValue(Figure(stale.Accounts.Count, stale.Truncated), note);
+        });
+
+    public Task<OverviewValue> KidsAsync(ClaimsPrincipal user, bool fresh) =>
+        CachedAsync(user, "kids", fresh, OverviewCache.ShortLifetime, async () =>
+        {
+            var result = await family.GetOverviewAsync(user, CancellationToken.None);
+            if (result.Value is not { } overview)
+            {
+                return Failed(result.ErrorCode, result.ErrorMessage);
+            }
+
+            if (overview.Kids.Count == 0)
+            {
+                return new OverviewValue("0", "No kids' accounts yet.");
+            }
+
+            var held = overview.Kids.Count(kid => kid.Paused || kid.AtBedtime || kid.LockedOut);
+            return new OverviewValue(Figure(overview.Kids.Count, overview.Truncated),
+                held == 0 ? "Nobody is paused, past bedtime or locked out." : $"{held} paused, past bedtime or locked out.");
+        });
+
+    public Task<OverviewValue> RecentAsync(ClaimsPrincipal user, bool fresh) =>
+        CachedAsync(user, "recent", fresh, OverviewCache.Lifetime, async () =>
+        {
+            var result = await history.SearchAsync(user, new ActivityFilter(), 0, AdminActivityRequest.MaxPageSize, CancellationToken.None);
+            if (result.Value is not { } page)
+            {
+                return Failed(result.ErrorCode, result.ErrorMessage);
+            }
+
+            var changes = page.Events.Where(IsChange).Take(ChangesShown)
+                .Select(entry => new OverviewLine($"{ShipText.DateTime(entry.Time)}: {ActivityText.Plain(entry.Message)}"))
+                .ToList();
+            return new OverviewValue(string.Empty, changes.Count == 0 ? "No recent changes. Activity has everything." : "The latest changes made in SHIP.", changes);
+        });
+
+    internal static bool IsChange(AdminActivityEvent entry) =>
+        !string.IsNullOrEmpty(entry.Actor) && entry.Feature is { } feature && ChangeFeatures.Contains(feature) && !ReadEvents.Contains(entry.EventId);
+
+    // Wording differs between the modes, so each keeps its own answer.
+    private Task<OverviewValue> CachedAsync(ClaimsPrincipal user, string tile, bool fresh, TimeSpan lifetime, Func<Task<OverviewValue>> read) =>
+        cache.GetAsync(AdminPins.KeyFor(user), Home ? $"home:{tile}" : tile, fresh, lifetime, read);
+
+    private async Task<OverviewValue> QueryAsync(ClaimsPrincipal user, string query, Dictionary<string, string> parameters, Func<int, string> note)
+    {
+        var result = await queries.RunAsync(user, QuerySpec.BuiltIn(query, parameters), 0, CancellationToken.None);
+        return result.Value is { } found
+            ? new OverviewValue(Figure(found.Total, found.Truncated), note(found.Total))
+            : Failed(result.ErrorCode, result.ErrorMessage);
+    }
+
+    private static OverviewValue Failed(string? code, string? message) => OverviewValue.Failed(ShipText.Describe(code, message), code);
+
+    private static string Figure(int count, bool more) => count.ToString("N0", CultureInfo.InvariantCulture) + (more ? "+" : string.Empty);
+}

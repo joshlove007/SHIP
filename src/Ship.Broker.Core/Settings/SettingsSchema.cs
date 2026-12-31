@@ -38,7 +38,7 @@ internal static class SettingsSchema
             var display = property.GetCustomAttribute<DisplayAttribute>();
             var editor = property.GetCustomAttribute<SettingEditorAttribute>()?.Editor ?? SettingEditor.Default;
             var settable = property.SetMethod is { IsPublic: true };
-            if (display?.GetAutoGenerateField() == false || (!settable && editor != SettingEditor.Secret))
+            if (display?.GetAutoGenerateField() == false || property.IsDefined(typeof(RetiredSettingAttribute)) || (!settable && editor != SettingEditor.Secret))
             {
                 continue;
             }
