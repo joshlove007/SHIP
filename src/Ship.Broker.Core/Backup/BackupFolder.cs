@@ -8,7 +8,8 @@ public abstract class BackupFolder(string folder) : IBackupSource
 {
     public const string PolicyName = "policy.json";
 
-    private static readonly string[] CommonFiles = ["answer-pepper.bin", "authenticator-key.bin", "mail-password.bin", "queries.json", "reminders.json", "cleanup.json", "family.json", "offboard.json", "invites.json"];
+    private static readonly string[] CommonFiles = ["answer-pepper.bin", "authenticator-key.bin", "mail-password.bin", "queries.json", "reminders.json", "cleanup.json", "family.json", "offboard.json", "invites.json",
+        "alerts.json", "alert-webhook-secret.bin"];
 
     private static readonly string[] Folders = ["authenticators", "responses", "push"];
 

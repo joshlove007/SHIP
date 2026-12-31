@@ -248,6 +248,11 @@
                                            Trust="Embedding.FramePaths.IsTrustSetting(details.Key)" />
                     }
                 }
+
+                @if (!_loading && IsCurrent(DockPairing.Section) && (Modes.IsHome || DockHosts.Current.Count > 0))
+                {
+                    <Ship.Portal.Components.Admin.HomeGroupsCard />
+                }
             </section>
         </div>
         <UnsavedChangesGuard Dirty="IsDirty" Saving="_saving" OnDiscard="Discard" />

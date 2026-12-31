@@ -146,12 +146,12 @@ public sealed partial class BackupTests : IDisposable
         Assert.True(File.Exists(_folder.In("push-ntfy-token.bin")));
     }
 
-    // The pairing, the signing keys, session and link keys and their used lists (made again), the activity log, and names
+    // The pairing, the signing keys, session and link keys and what's sealed with them (used lists, recovery set-up reminders), the activity log, and names
     // that aren't state: the manifest inside a backup, the lock, a restore's copies and the backups themselves.
     private static readonly string[] LeftOut =
     [
         "broker.json", "identity.pfx", "identity.txt", "oidc-keys.json", "ticket-key.bin", "secure-link-key.bin", "secure-links-used.json",
-        "reset-tokens-used.bin", "registration-proofs-used.bin", "backup.json", "policy.restored.json", "running.lock",
+        "reset-tokens-used.bin", "registration-proofs-used.bin", "recovery-setup.dat", "backup.json", "policy.restored.json", "running.lock",
         "oidc", "activity", "backups",
     ];
 
@@ -180,7 +180,7 @@ public sealed partial class BackupTests : IDisposable
             source.PathOf(name) is null && source.PathOf(name + "/S-1.bin") is null);
     }
 
-    [GeneratedRegex(@"""(?<file>[A-Za-z0-9_][A-Za-z0-9._-]*\.(json|bin|key|pfx|txt|pem|db|jsonl|lock))""|(\bIn\(|BrokerDataDirectory\.Path, )""(?<folder>[A-Za-z0-9_-]+)""\)")]
+    [GeneratedRegex(@"""(?<file>[A-Za-z0-9_][A-Za-z0-9._-]*\.(json|jsonl|bin|key|pfx|p12|pem|cer|crt|pub|txt|log|db|sqlite|dat|data|state|store|cache|xml|csv|yml|yaml|toml|ini|conf|lock|enc|sig|bak))""|(\bIn\(|\bPath\.Combine\((folder\.Path|BrokerDataDirectory\.Path), )""(?<folder>[A-Za-z0-9_.-]+)""\)")]
     private static partial Regex StateName();
 
     private static string RepositoryRoot()
@@ -284,7 +284,7 @@ public sealed partial class BackupTests : IDisposable
     public void A_windows_backup_is_sealed_again_for_the_computer_that_restores_it()
     {
         var first = new WindowsFolder(Path.Combine(_root, "dc1"), 1);
-        string[] sealedNames = ["authenticator-key.bin", "answer-pepper.bin", "mail-password.bin", "push-ntfy-token.bin", "authenticators/S-1.bin", "responses/S-1.bin", "push/S-1.bin"];
+        string[] sealedNames = ["authenticator-key.bin", "answer-pepper.bin", "mail-password.bin", "push-ntfy-token.bin", "alert-webhook-secret.bin", "authenticators/S-1.bin", "responses/S-1.bin", "push/S-1.bin"];
         foreach (var name in sealedNames)
         {
             first.Write(first.PathOf(name)!, first.Seal(name, Encoding.UTF8.GetBytes(name)));

@@ -81,7 +81,7 @@ It makes a security group in the Groups OU if the directory has one, otherwise t
 **Members** tab; a person's own page has a **Member of** tab to add them to groups, the other way round. Groups inside groups
 work the same way (add a group as a member), and removing is the same list with a tick box.
 
-In Home mode, Groups also shows **Groups for HomePort**. HomePort gives each person a level (Admin, Co-Admin, Super User,
+**Settings** > **Dock** (where HomePort is paired) has **Groups for HomePort**, in Home mode or once a portal is paired. HomePort gives each person a level (Admin, Co-Admin, Super User,
 Power User, User or Guest) and links each level to one SHIP group. SHIP suggests the matching groups, named exactly:
 
 | HomePort level | SHIP group |

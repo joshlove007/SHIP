@@ -28,6 +28,8 @@ public abstract class DpapiBackupFolder(string folder) : BackupFolder(folder)
             "answer-pepper.bin" => AnswerPepperEntropy,
             "authenticator-key.bin" => AuthenticatorKeyEntropy,
             "mail-password.bin" => MailPasswordEntropy,
+            // Kept like a push token (MailPassword.OpenPushToken).
+            "alert-webhook-secret.bin" => PushTokenEntropy + name,
             _ when name.StartsWith("authenticators/", StringComparison.Ordinal) => AuthenticatorsEntropy,
             _ when name.StartsWith("responses/", StringComparison.Ordinal) => ResponsesEntropy,
             _ when name.StartsWith("push/", StringComparison.Ordinal) => PushDestinationsEntropy,
