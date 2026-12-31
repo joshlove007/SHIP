@@ -5697,10 +5697,20 @@ html[data-ship-other-person] .ship-surface > :not(.ship-other-person) {
   cursor: pointer;
 }
 
-/* The table's box normally scrolls sideways, which would keep the header inside it. */
-@media (min-width: 961px) {
-  /* Nothing scrolls sideways now, so long names and addresses wrap instead of widening the page. */
-  .ship-grid .mud-table-cell {
+/* The table's box normally scrolls sideways, which would keep the header inside it. Only where there is room for
+   the whole table; narrower windows keep the sideways scroll. */
+@media (min-width: 1280px) {
+  /* Narrower cell padding, so a usual row of names, locations and addresses fits without breaking them. */
+  .ship-grid .mud-table-root .mud-table-row .mud-table-cell {
+    padding-inline: 8px;
+  }
+
+  /* Nothing scrolls sideways now, so addresses, locations and descriptions wrap instead of widening the page. Only those:
+     headings and short values would otherwise break in the middle of a word. */
+  .ship-grid td.ship-admin-sub-cell,
+  .ship-grid td .ship-admin-sub,
+  .ship-grid td[data-label="Username"],
+  .ship-grid td[data-label="Description"] {
     overflow-wrap: anywhere;
   }
 
