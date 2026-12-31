@@ -3,6 +3,8 @@
 **Get started**
 - [How SHIP works](How-SHIP-Works.md)
 - [Installation](Installation.md)
+- [Home and homelab mode](Home-Mode.md)
+- [Connect an app](Connect-an-App.md)
 - [Where to run what](Where-to-run-what.md)
 - [Upgrading](Upgrading.md)
 

@@ -125,6 +125,8 @@ internal sealed class LdapBroker
         return new LdapBroker(server, services.BuildServiceProvider(), clock) { KeysFolder = keys };
     }
 
+    public T Service<T>() where T : notnull => _services.GetRequiredService<T>();
+
     public Task<BrokerResponse> SendAsync(string operation, object? payload) => Handler.SendAsync(Time, operation, payload);
 
     public async Task<SessionRequest> SignInAsync(string username = "josh.lovelace")

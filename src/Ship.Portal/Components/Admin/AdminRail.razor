@@ -4,6 +4,7 @@
 @inject IJSRuntime Browser
 @inject AdminPins Pins
 @inject ISnackbar Snackbar
+@inject ShipModeStore Modes
 
 @* The console's menu: a column beside the page on wide screens, and on narrower ones a drawer opened by the "Admin menu"
    button above the page. When the admin is browsing by location, the OU tree comes with it (beside the menu when there's
@@ -30,23 +31,33 @@
     <div class="ship-admin-rail">
         <div class="ship-admin-rail-head">
             <span class="ship-admin-rail-title" id="ship-admin-side-title">
-                <MudIcon Icon="@Icons.Material.Outlined.AdminPanelSettings" Size="Size.Small" aria-hidden="true" /> Directory admin
+                <MudIcon Icon="@Icons.Material.Outlined.AdminPanelSettings" Size="Size.Small" aria-hidden="true" /> @(Modes.IsHome ? "People and apps" : "Directory admin")
             </span>
             <MudIconButton Class="ship-admin-side-close" Icon="@Icons.Material.Outlined.Close" aria-label="Close the admin menu" OnClick="Close" />
         </div>
         <nav class="ship-admin-nav" aria-label="Directory admin sections">
             @foreach (var group in Sections.GroupBy(section => section.Group))
             {
+                @if (group.Key == AdminShell.AdvancedGroup)
+                {
+                    @* Home mode's tucked-away tools: closed until the admin opens them, or is working in one. *@
+                    <details class="ship-admin-nav-advanced" open="@(group.Any(section => section.Href == Shell.Section))">
+                        <summary class="ship-admin-nav-group">@group.Key</summary>
+                        @foreach (var section in group)
+                        {
+                            @NavLink(section)
+                        }
+                    </details>
+                    continue;
+                }
+
                 @if (Sections.Select(section => section.Group).Distinct().Count() > 1)
                 {
                     <div class="ship-admin-nav-group" aria-hidden="true">@group.Key</div>
                 }
                 @foreach (var section in group)
                 {
-                    var active = section.Href == Shell.Section;
-                    <a href="@section.Href" class="ship-admin-nav-link @(active ? "active" : null)" aria-current="@(active ? "page" : null)">
-                        <MudIcon Icon="@section.Icon" Size="Size.Small" aria-hidden="true" /> @section.Label
-                    </a>
+                    @NavLink(section)
                 }
             }
             @if (_pins.Count > 0)
@@ -82,6 +93,10 @@
 </aside>
 
 @code {
+    private RenderFragment NavLink(AdminSection section) => @<a href="@section.Href" class="ship-admin-nav-link @(section.Href == Shell.Section ? "active" : null)" aria-current="@(section.Href == Shell.Section ? "page" : null)">
+        <MudIcon Icon="@section.Icon" Size="Size.Small" aria-hidden="true" /> @section.Label
+    </a>;
+
     /// <summary>The sections this console offers (users only without the broker).</summary>
     [Parameter, EditorRequired]
     public IReadOnlyList<AdminSection> Sections { get; set; } = [];

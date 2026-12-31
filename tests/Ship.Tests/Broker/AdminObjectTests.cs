@@ -49,6 +49,27 @@ public class AdminObjectTests
     private static List<string> Values(FakeDirectory.FakeObject item, string name) => item.Values.GetValueOrDefault(name) ?? [];
 
     [Fact]
+    public async Task Only_the_app_accounts_can_be_added_to_the_app_readers_group_and_never_yourself()
+    {
+        var (ou, readers, app) = _directory.AddAppReaders();
+        _policy["AppAccounts:Ou"] = Id(ou);
+        _policy["AppAccounts:Group"] = Id(readers);
+        var lookAlike = _directory.AddGroup(970, "SHIP App Readers");
+        var session = await SignInAsync();
+
+        var self = await MembershipAsync(session, readers, FakeDirectory.JoshAsTarget.Summary.Id, add: true);
+        var person = await MembershipAsync(session, readers, FakeDirectory.Ann.Summary.Id, add: true);
+        var account = await MembershipAsync(session, readers, app, add: true);
+
+        Assert.Equal((AdminErrorCodes.SelfAction, AppAccounts.SelfJoinMessage), (self.ErrorCode, self.ErrorMessage));
+        Assert.Equal((AdminErrorCodes.WrongKind, AppAccounts.OutsideJoinMessage), (person.ErrorCode, person.ErrorMessage));
+        Assert.True(account.Success, account.ErrorMessage);
+        Assert.Equal([_directory.Object(app).DistinguishedName], Values(_directory.Object(readers), "member"));
+        // A group of the same name elsewhere is an ordinary group.
+        Assert.True((await MembershipAsync(session, lookAlike, FakeDirectory.Ann.Summary.Id, add: true)).Success);
+    }
+
+    [Fact]
     public async Task The_admin_groups_name_isnt_changed_in_the_attribute_editor_while_the_policy_finds_it_by_that_name()
     {
         var session = await SignInAsync();

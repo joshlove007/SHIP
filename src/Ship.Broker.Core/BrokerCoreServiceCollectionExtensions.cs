@@ -133,6 +133,11 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddPeople(policy);
         services.AddAppTiles(policy);
         services.AddSettings();
+        services.AddBrokerPolicy<AppAccountsPolicy>(policy, AppAccountsPolicy.SectionName);
+        services.AddSingleton<AppAccountRecords>();
+        services.AddSingleton<AppAccountGuard>();
+        services.AddSingleton<AppAccountRegistrar>();
+        services.AddSingleton<Operations.IBrokerOperation, AppAccountGetOperation>();
         services.AddSetup();
         services.AddPwmImport();
         return services;

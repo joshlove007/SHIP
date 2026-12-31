@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json.Nodes;
 using Ship.Channel;
 using Ship.Core.Network;
 
@@ -131,6 +132,19 @@ internal static class SetupWizard
     /// (<c>Enabled</c>) does <c>SignIn</c> count; otherwise it's <c>Off</c> (never), whatever <c>SignIn</c> says.
     /// </summary>
     public static string AuthenticatorChoice(bool enabled, string? signIn) => enabled && signIn is { Length: > 0 } value && value != "Off" ? value : "Off";
+
+    /// <summary>
+    /// What a step starts with in Home mode, for a section policy.json doesn't have yet: authenticator codes on and required
+    /// for admins (so a stolen admin password alone isn't enough). Nothing is written until the admin saves the step; a section
+    /// that is already written is never touched. Other steps keep the settings' own defaults.
+    /// </summary>
+    public static IReadOnlyDictionary<string, JsonNode?> HomeDefaults(SetupStep step, ShipMode mode)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        return mode == ShipMode.Home && step == Authenticator
+            ? new Dictionary<string, JsonNode?> { ["Enabled"] = JsonValue.Create(true), ["SignIn"] = JsonValue.Create("RequiredForAdmins") }
+            : new Dictionary<string, JsonNode?>();
+    }
 
     /// <summary>The summary line for the sign-in step, from both settings.</summary>
     public static string AuthenticatorSummary(bool enabled, string? signIn, string signInLabel) =>
