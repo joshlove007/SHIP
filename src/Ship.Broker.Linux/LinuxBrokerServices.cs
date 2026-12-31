@@ -46,6 +46,9 @@ internal static class LinuxBrokerServices
         services.AddSingleton<Ship.Broker.Core.SecureAccount.ISecureLinkKey>(new SecureLinkKeyFile(folder));
         services.AddSingleton(new Ship.Broker.Core.SecureAccount.SecureLinkStorage(folder.In("secure-links-used.json"), PrivateFiles.Secure));
 
+        // The OpenID Connect provider ("Sign in with SHIP") signs with keys kept in the data folder.
+        services.AddSingleton<Ship.Broker.Core.Oidc.IOidcKeyStore>(new FileOidcKeyStore(folder, sealer));
+
         // Admins' saved queries, password expiry reminders, scheduled cleanup and family accounts: one file each, replaced in one step.
         services.AddSingleton<ISavedQueryStore>(new SavedQueryFile(folder.In("queries.json"), PrivateFiles.Secure));
         services.AddSingleton<IReminderStateStore>(new ReminderStateFile(folder.In("reminders.json"), PrivateFiles.Secure));
