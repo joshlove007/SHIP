@@ -78,7 +78,7 @@ public sealed partial class AdminAccountChangeOperation(
                 var reread = await objects.ReadAsync(admin.Account, AdminTarget.FromGuid(state.Id), cancellationToken);
                 var again = reread is null ? actions.Failed(request, admin, action, state, AdminChangeOutcome.NotFound)
                     : reread.Details.Summary.Kind != AdminObjectKind.User ? actions.Refuse(request, admin, action, reread, AdminErrorCodes.WrongKind, "That isn't a user account.", "not a user")
-                    : actions.Check(request, admin, reread, action, needsRecentSignIn: false, ownAccountTab: true);
+                    : await actions.CheckAsync(request, admin, reread, action, needsRecentSignIn: false, ownAccountTab: true, cancellationToken);
                 if (again is not null)
                 {
                     return permissionsChanged
@@ -121,7 +121,7 @@ public sealed partial class AdminAccountChangeOperation(
             action = $"change account settings ({string.Join(", ", plan.Changes)})";
             // Checked once, before anything is written: what needs it doesn't change between attempts, and a sign-in that
             // grows old during a retry mustn't hide that part of the change was already made.
-            if (attempt == 1 && plan.NeedsRecentSignIn && actions.Check(request, admin, state, action, needsRecentSignIn: true, ownAccountTab: true) is { } stale)
+            if (attempt == 1 && plan.NeedsRecentSignIn && await actions.CheckAsync(request, admin, state, action, needsRecentSignIn: true, ownAccountTab: true, cancellationToken) is { } stale)
             {
                 return stale;
             }

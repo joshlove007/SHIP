@@ -11,6 +11,12 @@ public interface IAdminDirectory
     /// </summary>
     Task<bool> IsMemberOfGroupAsync(DirectoryAccount account, string group, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Whether the account with <paramref name="sid"/> (enabled or not) is in <paramref name="group"/> (sAMAccountName or DN),
+    /// nested groups and the primary group included, as the directory computes it; null when that can't be read.
+    /// </summary>
+    Task<bool?> IsSidInGroupAsync(string sid, string group, CancellationToken cancellationToken);
+
     Task<AdminUserSearchResult> SearchUsersAsync(DirectoryAccount admin, AdminUserSearch search, CancellationToken cancellationToken);
 
     /// <summary>The user's details as <paramref name="admin"/> can read them, or null when there's no such user (or it's hidden).</summary>

@@ -410,13 +410,21 @@ else
 
     private async Task SignOutSessionsAsync()
     {
-        if (User is not { } user || !await EnsureRecentSignInAsync(required: user.Summary.IsProtected) ||
+        if (User is not { } user)
+        {
+            return;
+        }
+
+        // Signing yourself out everywhere secures a compromised account, so it never waits for a sign-in.
+        var own = string.Equals(user.Summary.Sid, _ownSid, StringComparison.OrdinalIgnoreCase);
+        var fresh = user.Summary.IsProtected && !own;
+        if (!await EnsureRecentSignInAsync(required: fresh) ||
             !await GuardedConfirmDialog.AskAsync(Dialogs,
                 "Sign out all sessions?",
-                string.Equals(user.Summary.Sid, _ownSid, StringComparison.OrdinalIgnoreCase)
+                own
                     ? "You'll be signed out of SHIP on every device, this one too, and will need to sign in again. Your password doesn't change."
                     : $"{user.Summary.DisplayName} will be signed out of SHIP on every device and will need to sign in again. Their password doesn't change.",
-                "Sign out all sessions", "account") || !await ConfirmAgainAsync(stepUp: user.Summary.IsProtected))
+                "Sign out all sessions", "account") || !await ConfirmAgainAsync(stepUp: fresh))
         {
             return;
         }

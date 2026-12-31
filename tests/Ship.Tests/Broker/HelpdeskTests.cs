@@ -130,6 +130,20 @@ public partial class HelpdeskTests
     }
 
     [Fact]
+    public async Task The_helpdesk_never_changes_an_app_account()
+    {
+        _directory.Replace((await _directory.FindBySidAsync(FakeDirectory.Ann.Summary.Sid, TestContext.Current.CancellationToken))! with { IsAppAccount = true });
+        var kim = await SignInAsync();
+
+        var card = (await GetAsync(kim, FakeDirectory.Ann)).PayloadAs<HelpdeskUserCard>()!;
+
+        Assert.Equal(HelpdeskTargets.AppAccountMessage, card.Refusal);
+        Assert.Empty(card.Actions);
+        Assert.Equal(HelpdeskErrorCodes.Protected, (await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Generated)).ErrorCode);
+        Assert.Empty(Changes());
+    }
+
+    [Fact]
     public async Task Search_and_cards_stay_inside_the_scope_and_leave_out_protected_accounts()
     {
         var kim = await SignInAsync();
@@ -881,6 +895,19 @@ public partial class HelpdeskTests
 
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired, (await ResetAsync(kim, FakeDirectory.LockedBob, HelpdeskResetMode.Generated)).ErrorCode);
         Assert.True((await UnlockAsync(kim, FakeDirectory.LockedBob)).Success);
+    }
+
+    [Fact]
+    public async Task With_fresh_sign_ins_off_an_old_helpdesk_session_can_reset_passwords()
+    {
+        _policy["Helpdesk:VerificationLifetime"] = "01:00:00";
+        _policy["Admin:RequireFreshSignIn"] = "false";
+        var kim = await SignInAsync();
+        await VerifyByCodeAsync(kim, FakeDirectory.LockedBob);
+
+        _time.Advance(TimeSpan.FromMinutes(40));
+
+        Assert.True((await ResetAsync(kim, FakeDirectory.LockedBob, HelpdeskResetMode.Generated)).Success);
     }
 
     [Fact]

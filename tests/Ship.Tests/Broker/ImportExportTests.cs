@@ -282,6 +282,39 @@ public class ImportExportTests
     }
 
     [Theory]
+    [InlineData("protected account")]
+    [InlineData("protected group")]
+    [InlineData("admin group")]
+    [InlineData("SHIP admin")]
+    public async Task With_fresh_sign_ins_off_imports_still_need_one_to_change_protected_objects(string what)
+    {
+        _policy["Admin:RequireFreshSignIn"] = "false";
+        var session = await SignInAsync();
+        if (what == "protected group")
+        {
+            _directory.Object(FakeDirectory.AllStaffListId).Values["adminCount"] = ["1"];
+        }
+
+        if (what == "SHIP admin")
+        {
+            _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(_directory.Object(FakeDirectory.LockedBob.Summary.Id).DistinguishedName);
+        }
+
+        _time.Advance(TimeSpan.FromHours(2));
+        AdminImportRow[] rows = what == "SHIP admin"
+            ? [Row(2, "bob.locked", ("title", "x"))]
+            : what == "protected account"
+            ? [Row(2, "dana.admin", ("title", "x"))]
+            : [Row(2, "bob.locked") with { AddToGroups = [what == "admin group" ? FakeDirectory.AdminGroup : "All Staff"] }];
+
+        var stale = await PreviewAsync(session, AdminImportMode.Update, rows);
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
+        Assert.Empty(Modifies());
+        Assert.True((await PreviewAsync(await SignInAsync(), AdminImportMode.Update, rows)).Success);
+    }
+
+    [Theory]
     [InlineData("title", "Admin:ReadOnlyAttributes:0", "title")]
     [InlineData("title", "ImportExport:Attributes:0", "department")]
     [InlineData("userPrincipalName", null, null)]

@@ -32,6 +32,8 @@ public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects obje
             objects.IsAvailable,
             access == AdminAccess.OutsideNetwork,
             ObjectsLimited: objects.IsLimited,
-            MicrosoftSignInTimeMissing: isAdmin && signInTime.Missing));
+            MicrosoftSignInTimeMissing: isAdmin && signInTime.Missing,
+            FreshSignInNotAsked: !gate.Policy.RequireFreshSignIn,
+            StrictRecentSignInUntil: isAdmin ? gate.StrictRecentSignInUntil(session!.Ticket) : null));
     }
 }

@@ -16,7 +16,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// broker's rights) and the user added disabled, then its password, then its final flags, removed again if a step fails,
 /// and the groups last. Object templates don't apply: the user being copied is the template.
 /// </summary>
-public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminUserCopies copies, AdminObjectCreation creation) : IDirectoryWriteOperation
+public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminUserCopies copies, AdminObjectCreation creation, AdminGroupRoutes routes, AppAccountGuard appAccounts) : IDirectoryWriteOperation
 {
     private const string Action = "copy user";
 
@@ -47,7 +47,7 @@ public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminU
             return actions.Refuse(request, admin, Action, source, AdminErrorCodes.WrongKind, "Only users can be copied.", "not a user");
         }
 
-        if (actions.Check(request, admin, source, Action, needsRecentSignIn: false) is { } refused)
+        if (await actions.CheckAsync(request, admin, source, Action, needsRecentSignIn: false, cancellationToken) is { } refused)
         {
             return refused;
         }
@@ -85,9 +85,15 @@ public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminU
                 return actions.Refuse(request, admin, Action, group, AdminErrorCodes.WrongKind, $"{group.Details.Summary.Name} isn't a group.", "not a group");
             }
 
-            if (actions.Check(request, admin, group, Action, needsRecentSignIn: false) is { } groupRefused)
+            if (await actions.CheckAsync(request, admin, group, Action, needsRecentSignIn: false, cancellationToken) is { } groupRefused)
             {
                 return groupRefused;
+            }
+
+            if (!actions.Gate.HasStrictRecentSignIn(admin) && await routes.AddsAdminsAsync(admin, group, cancellationToken))
+            {
+                var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
+                return actions.Refuse(request, admin, Action, group, code, message, reason + " (adding to the admin group)");
             }
 
             groups.Add(group);
@@ -109,6 +115,13 @@ public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminU
         {
             var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
             return actions.Refuse(request, admin, Action, source, code, message, reason + " (a copy sets a password)");
+        }
+
+        if (!actions.Gate.HasStrictRecentSignIn(admin) && await appAccounts.MakesAppAccountAsync(
+                AdminNewObjectKind.User, names.Name, container.Entry.DistinguishedName, groups.Select(group => group.Details.Summary.Id), cancellationToken))
+        {
+            var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
+            return actions.Refuse(request, admin, Action, source, code, message, reason + " (the copy would be an app account)");
         }
 
         var what = $"user {names.Name}";

@@ -38,7 +38,7 @@ public sealed class AdminCopyTemplateOperation(AdminLifecycleActions actions, Ad
             return actions.Refuse(request, admin, Action, source, AdminErrorCodes.WrongKind, "Only users can be copied.", "not a user");
         }
 
-        if (actions.Rule(admin, source, needsRecentSignIn: false) is { Code: not AdminErrorCodes.ReauthenticationRequired } refused)
+        if (await actions.RuleAsync(admin, source, needsRecentSignIn: false, cancellationToken) is { Code: not AdminErrorCodes.ReauthenticationRequired } refused)
         {
             return actions.Refuse(request, admin, Action, source, refused.Code, refused.Message, refused.Reason);
         }

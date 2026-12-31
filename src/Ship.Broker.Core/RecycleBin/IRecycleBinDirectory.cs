@@ -27,6 +27,13 @@ public interface IRecycleBinDirectory
     Task<AdminEntry?> ReadDeletedAsync(DirectoryAccount admin, Guid id, IReadOnlyList<string> attributes, CancellationToken cancellationToken);
 
     /// <summary>
+    /// The groups a deleted object was directly in (DN values in extended form), which AD puts back when it's restored: its
+    /// own memberOf and the groups whose member values name it, both read with the Show Deactivated Link control. Null when
+    /// that can't be read in full.
+    /// </summary>
+    Task<IReadOnlyList<string>?> ReadDeletedMemberOfAsync(DirectoryAccount admin, Guid id, string deletedDistinguishedName, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Restores a deleted object as the admin: one modify, with the Show Deleted control, that removes isDeleted and sets its
     /// distinguishedName to <paramref name="newDistinguishedName"/> (an RDN the core escaped, under a container it read as the
     /// admin or has just restored).

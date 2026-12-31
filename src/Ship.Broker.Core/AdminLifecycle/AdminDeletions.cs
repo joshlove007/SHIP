@@ -55,7 +55,7 @@ public sealed class AdminDeletions(AdminLifecycleActions actions, AdminGroupRout
                           await routes.KeepsAdminAsync(admin, [], new HashSet<Guid>(inside.Ids) { state.Id }, cancellationToken) != true;
         }
 
-        var blockers = Blockers(admin, state, policy, protectedFromDeletion, inside, hidden);
+        var blockers = await BlockersAsync(admin, state, policy, protectedFromDeletion, inside, hidden, cancellationToken);
         if (await InOwnGroupAsync(admin, state, inside, cancellationToken) is { } own)
         {
             // Ahead of the protection and what's-inside reasons: clearing those wouldn't help.
@@ -81,7 +81,8 @@ public sealed class AdminDeletions(AdminLifecycleActions actions, AdminGroupRout
             inside.Truncated,
             inside.ProtectedFromDeletion,
             recycleBin,
-            summary.IsProtected || inside.Any || inside.ProtectedAccounts > 0,
+            summary.IsProtected || inside.Any || inside.ProtectedAccounts > 0 ||
+                await actions.Gate.StaleForAdminAccountAsync(admin, summary.Kind, state.Details.Sid, cancellationToken),
             blocker?.Message,
             policy.AllowSubtreeDelete || (inside.Any && !AdminObjectText.IsContainer(summary.Kind)),
             [.. blockers.Select(item => item.Message)],
@@ -95,8 +96,8 @@ public sealed class AdminDeletions(AdminLifecycleActions actions, AdminGroupRout
     /// Every reason SHIP won't delete it, most fundamental first (the first is the refusal the delete gives). All of them, so
     /// the dialog never offers to clear protection from accidental deletion while something else would still stop it.
     /// </summary>
-    private List<(string Code, string Message, string Reason)> Blockers(
-        AdminSession admin, AdminObjectState state, AdminLifecyclePolicy policy, bool? protectedFromDeletion, AdminLifecycleActions.Inside inside, int hidden)
+    private async Task<List<(string Code, string Message, string Reason)>> BlockersAsync(
+        AdminSession admin, AdminObjectState state, AdminLifecyclePolicy policy, bool? protectedFromDeletion, AdminLifecycleActions.Inside inside, int hidden, CancellationToken cancellationToken)
     {
         var dn = state.Entry.DistinguishedName;
         var kind = state.Details.Summary.Kind;
@@ -106,7 +107,7 @@ public sealed class AdminDeletions(AdminLifecycleActions actions, AdminGroupRout
             blockers.Add((AdminLifecycleErrorCodes.DeleteDisabled, "Deleting objects is turned off in the broker policy.", "deleting is turned off"));
         }
 
-        if (actions.Rule(admin, state, needsRecentSignIn: false) is { Code: not AdminErrorCodes.ReauthenticationRequired } refused)
+        if (await actions.RuleAsync(admin, state, needsRecentSignIn: false, cancellationToken) is { Code: not AdminErrorCodes.ReauthenticationRequired } refused)
         {
             blockers.Add(refused);
         }

@@ -60,6 +60,39 @@ internal sealed partial class FakeDirectory : IAdminDirectory
         return GroupMembers.TryGetValue(group, out var members) && members.Contains(account.Sid);
     }
 
+    /// <summary>True: no account's memberships can be read by SID.</summary>
+    public bool SidMembershipsUnreadable { get; set; }
+
+    // Like tokenGroups: up through the groups whose member values name it, and its primary group.
+    public Task<bool?> IsSidInGroupAsync(string sid, string group, CancellationToken cancellationToken)
+    {
+        if (SidMembershipsUnreadable || _objects.FirstOrDefault(item => item.Text("objectSid") == sid) is not { } account)
+        {
+            return Task.FromResult<bool?>(null);
+        }
+
+        var seen = new HashSet<FakeObject>();
+        var queue = new Queue<FakeObject>([account]);
+        while (queue.TryDequeue(out var current))
+        {
+            foreach (var parent in _objects.Where(item => item.Values.GetValueOrDefault("member")?.Contains(current.DistinguishedName, StringComparer.OrdinalIgnoreCase) == true ||
+                (current == account && account.Text("primaryGroupID") is { } rid && item.Text("objectSid") == $"{sid[..sid.LastIndexOf('-')]}-{rid}")))
+            {
+                if (Ship.Broker.Core.Admin.AdminPolicy.Names(group, parent.Text("sAMAccountName"), parent.DistinguishedName))
+                {
+                    return Task.FromResult<bool?>(true);
+                }
+
+                if (seen.Add(parent))
+                {
+                    queue.Enqueue(parent);
+                }
+            }
+        }
+
+        return Task.FromResult<bool?>(false);
+    }
+
     public Task<AdminUserSearchResult> SearchUsersAsync(DirectoryAccount admin, AdminUserSearch search, CancellationToken cancellationToken)
     {
         LastSearch = search;

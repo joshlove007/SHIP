@@ -1,3 +1,4 @@
+using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -58,7 +59,7 @@ public sealed class AdminMembershipChangeOperation(
                     $"{member.Details.Summary.Name} can't be a group member. Members are users, groups, computers and contacts.", "not something that can be a member");
             }
 
-            if (actions.Check(request, admin, member, action, needsRecentSignIn: false) is { } refused)
+            if (await actions.CheckAsync(request, admin, member, action, needsRecentSignIn: false, ownAccountTab: false, cancellationToken) is { } refused)
             {
                 return refused;
             }
@@ -106,9 +107,15 @@ public sealed class AdminMembershipChangeOperation(
                 }
             }
 
-            if (actions.Check(request, admin, group, action, needsRecentSignIn: false) is { } refused)
+            if (await actions.CheckAsync(request, admin, group, action, needsRecentSignIn: false, ownAccountTab: false, cancellationToken) is { } refused)
             {
                 return refused;
+            }
+
+            if (input.Add && !actions.Gate.HasStrictRecentSignIn(admin) && await routes.AddsAdminsAsync(admin, group, cancellationToken))
+            {
+                var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
+                return actions.Refuse(request, admin, action, group, code, message, reason + " (adding to the admin group)");
             }
 
             groups.Add(group);

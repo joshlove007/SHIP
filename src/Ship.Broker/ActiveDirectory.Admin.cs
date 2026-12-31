@@ -44,6 +44,24 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
             return identity.Groups?.Contains(groupSid) == true;
         }, cancellationToken);
 
+    public Task<bool?> IsSidInGroupAsync(string sid, string group, CancellationToken cancellationToken) =>
+        Task.Run<bool?>(() =>
+        {
+            if (NormalizeSid(sid) is not { } normalized || FindGroupSid(group) is not { } groupSid)
+            {
+                return null;
+            }
+
+            // tokenGroups is computed by the DC, for disabled accounts and computers too; only a base read gives it.
+            return AsBroker<bool?>(connection =>
+            {
+                var response = (SearchResponse)connection.SendRequest(new SearchRequest($"<SID={normalized}>", "(objectClass=*)", SearchScope.Base, "tokenGroups"));
+                return response.Entries.Count == 1 && response.Entries[0].Attributes.Contains("tokenGroups")
+                    ? response.Entries[0].Attributes["tokenGroups"].GetValues(typeof(byte[])).Cast<byte[]>().Any(bytes => new SecurityIdentifier(bytes, 0) == groupSid)
+                    : null;
+            });
+        }, cancellationToken);
+
     public Task<AdminUserSearchResult> SearchUsersAsync(DirectoryAccount admin, AdminUserSearch search, CancellationToken cancellationToken) =>
         Task.Run(() => AsUser(admin, connection =>
         {

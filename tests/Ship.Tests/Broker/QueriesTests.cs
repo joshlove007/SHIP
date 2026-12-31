@@ -78,6 +78,62 @@ public class QueriesTests
     private Task<BrokerResponse> ApplyAsync(SessionRequest session, AdminBulkPlan plan, params Guid[] targets) =>
         SendAsync(AdminQueryOperations.BulkApply, new AdminBulkApplyRequest(session, plan.PlanId ?? Guid.Empty, targets));
 
+    [Theory]
+    [InlineData("protected account")]
+    [InlineData("protected group")]
+    [InlineData("own account")]
+    [InlineData("admin group")]
+    [InlineData("SHIP admin")]
+    public async Task With_fresh_sign_ins_off_bulk_actions_still_need_one_for_protected_objects_and_the_admins_own(string what)
+    {
+        _policy["Admin:RequireFreshSignIn"] = "false";
+        var session = await SignInAsync();
+        if (what == "protected group")
+        {
+            _directory.Object(FakeDirectory.AllStaffListId).Values["adminCount"] = ["1"];
+        }
+
+        if (what == "SHIP admin")
+        {
+            _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(_directory.Object(Bob).DistinguishedName);
+        }
+
+        _time.Advance(TimeSpan.FromHours(2));
+        Task<BrokerResponse> Preview(SessionRequest from) => what switch
+        {
+            "SHIP admin" => PreviewAsync(from, AdminBulkAction.Disable, [Bob]),
+            "protected account" => PreviewAsync(from, AdminBulkAction.Disable, [Bob, Dana]),
+            "protected group" => PreviewAsync(from, AdminBulkAction.AddToGroup, [Ann], group: FakeDirectory.AllStaffListId),
+            "admin group" => PreviewAsync(from, AdminBulkAction.AddToGroup, [Ann], group: FakeDirectory.ShipAdminsGroupId),
+            _ => PreviewAsync(from, AdminBulkAction.AddToGroup, [Josh], group: FakeDirectory.AllStaffListId),
+        };
+
+        var stale = await Preview(session);
+        var ordinary = await PreviewAsync(session, AdminBulkAction.Disable, [Ann]);
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
+        Assert.True(ordinary.Success, ordinary.ErrorMessage);
+        Assert.Empty(Modifies());
+        Assert.True((await Preview(await SignInAsync())).Success);
+    }
+
+    [Fact]
+    public async Task With_fresh_sign_ins_off_an_object_protected_after_the_preview_is_left_alone()
+    {
+        _policy["Admin:RequireFreshSignIn"] = "false";
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromHours(2));
+        var plan = await PlanAsync(session, AdminBulkAction.Disable, [Ann]);
+        _directory.Object(Ann).Values["adminCount"] = ["1"];
+
+        var applied = (await ApplyAsync(session, plan, Ann)).PayloadAs<AdminBulkApplyResult>()!;
+
+        var outcome = Assert.Single(applied.Items);
+        Assert.Equal(AdminBulkOutcomeState.Skipped, outcome.State);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, outcome.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
     private static AdminCustomQuery Users(params AdminQueryCondition[] conditions) =>
         new(AdminQueryObjectKind.Users, AdminQueryMatch.All, [new AdminQueryGroup(AdminQueryMatch.All, conditions)]);
 

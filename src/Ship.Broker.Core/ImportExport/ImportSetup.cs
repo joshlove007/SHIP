@@ -30,4 +30,7 @@ internal sealed class ImportSetup(ImportOptions options, IReadOnlySet<AdminObjec
 
     /// <summary>Groups named in this request, each looked up once.</summary>
     public Dictionary<string, (AdminObjectState? Group, string? Problem)> Groups { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Whether joining each of those groups makes someone a SHIP admin and so needs a fresh sign-in.</summary>
+    public Dictionary<Guid, bool> MakesAdmin { get; } = [];
 }

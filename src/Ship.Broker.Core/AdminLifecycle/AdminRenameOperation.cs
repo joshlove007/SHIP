@@ -50,7 +50,7 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions, AppAccou
         var kind = state.Details.Summary.Kind;
         var dn = state.Entry.DistinguishedName;
         var rdnType = AdminLifecycleText.RdnType(dn);
-        if (actions.Rule(admin, state, needsRecentSignIn: false) is { Code: AdminErrorCodes.ProtectedAccount } off)
+        if (await actions.RuleAsync(admin, state, needsRecentSignIn: false, cancellationToken) is { Code: AdminErrorCodes.ProtectedAccount } off)
         {
             return actions.Refuse(request, admin, Action, state, off.Code, off.Message, off.Reason);
         }
@@ -142,7 +142,7 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions, AppAccou
             return actions.Refuse(request, admin, Action, state, insideRefused.Code, insideRefused.Message, insideRefused.Reason);
         }
 
-        if (actions.Check(request, admin, state, Action, needsRecentSignIn: newSam is not null || newUpn is not null || inside.NeedsRecentSignIn) is { } refused)
+        if (await actions.CheckAsync(request, admin, state, Action, needsRecentSignIn: newSam is not null || newUpn is not null || inside.NeedsRecentSignIn, cancellationToken) is { } refused)
         {
             return refused;
         }

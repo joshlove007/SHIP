@@ -136,7 +136,7 @@ public sealed partial class FamilyGate(
     {
         ArgumentNullException.ThrowIfNull(actor);
         ArgumentNullException.ThrowIfNull(current);
-        return actor.Admin is { } admin ? adminGate.HasRecentSignIn(admin) : actor.Ticket.IsRecentSignIn(current.MaxSignInAge, timeProvider.GetUtcNow());
+        return actor.Admin is { } admin ? adminGate.HasRecentSignIn(admin) : adminGate.IsRecentSignIn(actor.Ticket, current.MaxSignInAge);
     }
 
     public static BrokerResponse NotFound(BrokerRequest request)

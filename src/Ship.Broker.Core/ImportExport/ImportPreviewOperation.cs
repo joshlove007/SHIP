@@ -50,6 +50,14 @@ internal sealed partial class ImportPreviewOperation(
             }
         }
 
+        // As a single change would: the whole preview asks for the sign-in, so the page can offer it.
+        if (works.Any(work => work.Code == AdminErrorCodes.ReauthenticationRequired))
+        {
+            return access.Refuse(request, admin!, AdminErrorCodes.ReauthenticationRequired,
+                "Some rows change protected accounts or groups, so this needs a recent sign-in. Sign in again to continue.",
+                "the file changes protected accounts or groups and the sign-in isn't recent");
+        }
+
         works = Distinct(works);
         var answer = new AdminImportPlan(null, options.Mode, [.. works.Select(work => work.ToRow())], null);
         // Measured with a plan's id and expiry in it, before a plan is kept, so a preview too large to send keeps nothing.

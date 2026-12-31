@@ -18,7 +18,7 @@ public static class RecycleBinText
     [
         "objectGUID", "objectClass", "objectSid", "msDS-LastKnownRDN", "lastKnownParent", "whenChanged", "isDeleted", "isRecycled",
         "sAMAccountName", "userPrincipalName", "displayName", "userAccountControl", "adminCount", "isCriticalSystemObject", "dNSHostName",
-        "mail", "groupType",
+        "mail", "groupType", "primaryGroupID",
     ];
 
     /// <summary>What the rules rest on. If one of them couldn't be read, nothing is listed or restored.</summary>

@@ -248,7 +248,7 @@ internal static partial class DockEndpoints
 
         // Asked of the broker now, never from a cache: an admin, signed in recently, from an allowed network. The page says
         // why when it isn't (and offers to sign in again when that's what's missing).
-        var (allowed, errorCode) = await admin.AuthorizeChangeAsync(context.User, context.RequestAborted);
+        var (allowed, errorCode) = await admin.AuthorizeChangeAsync(context.User, context.RequestAborted, alwaysAsks: true);
         if (!allowed)
         {
             LogRefused(logger, request.Origin, account, errorCode ?? BrokerErrorCodes.BrokerError);

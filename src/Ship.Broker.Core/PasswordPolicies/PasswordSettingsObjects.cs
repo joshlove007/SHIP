@@ -199,13 +199,24 @@ public sealed partial class PasswordSettingsObjects(
                 "Changing password policies is turned off in the broker policy.", "changes are turned off (PasswordPolicies:AllowChanges)");
         }
 
-        return gate.HasRecentSignIn(admin)
-            ? null
-            : Refuse(request, admin, action, target, AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.",
-                admin.Ticket.SignedInAt is { } signedIn
-                    ? $"signed in {signedIn:u}, longer ago than the policy allows for this action"
-                    : "the session's sign-in time is unknown, so it doesn't count as recent");
+        return gate.HasRecentSignIn(admin) ? null : RefuseStale(request, admin, action, target);
     }
+
+    /// <summary>
+    /// The refusal when a change reaches protected accounts or the admin's own, which needs a recent sign-in whatever
+    /// <see cref="AdminPolicy.RequireFreshSignIn"/> says; null when the sign-in is recent.
+    /// </summary>
+    public BrokerResponse? CheckFreshSignIn(BrokerRequest request, AdminSession admin, string action, string target)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        return gate.HasStrictRecentSignIn(admin) ? null : RefuseStale(request, admin, action, target);
+    }
+
+    private BrokerResponse RefuseStale(BrokerRequest request, AdminSession admin, string action, string target) =>
+        Refuse(request, admin, action, target, AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.",
+            admin.Ticket.SignedInAt is { } signedIn
+                ? $"signed in {signedIn:u}, longer ago than the policy allows for this action"
+                : "the session's sign-in time is unknown, so it doesn't count as recent");
 
     /// <summary>The refusal when a change would write an attribute the broker policy hides or makes read-only; null when none does.</summary>
     public BrokerResponse? CheckAttributes(BrokerRequest request, AdminSession admin, string action, string target, IEnumerable<string> attributes)
@@ -218,15 +229,23 @@ public sealed partial class PasswordSettingsObjects(
             : null;
     }
 
-    /// <summary>The refusal when a change reaches protected accounts and the broker policy turns those off; null otherwise.</summary>
+    /// <summary>
+    /// The refusal when a change reaches protected accounts and the broker policy turns those off, or the sign-in isn't recent;
+    /// null otherwise.
+    /// </summary>
     public BrokerResponse? CheckProtected(BrokerRequest request, AdminSession admin, string action, PasswordSettingsObject pso, bool reachesProtected)
     {
         ArgumentNullException.ThrowIfNull(pso);
-        return reachesProtected && !gate.Policy.AllowProtectedAccounts
+        if (!reachesProtected)
+        {
+            return null;
+        }
+
+        return !gate.Policy.AllowProtectedAccounts
             ? Refuse(request, admin, action, pso.Label, AdminErrorCodes.ProtectedAccount,
                 "This policy applies to a protected account or group (such as Domain Admins), or to something SHIP couldn't check, and changes to protected accounts are turned off on this broker.",
                 "it applies to a protected account or group, or to one SHIP couldn't check, and the policy doesn't allow changing those")
-            : null;
+            : CheckFreshSignIn(request, admin, action, pso.Label);
     }
 
     public BrokerResponse Refuse(BrokerRequest request, AdminSession admin, string action, string target, string code, string message, string reason)

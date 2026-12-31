@@ -20,7 +20,7 @@ namespace Ship.Broker.Core.ImportExport;
 /// </summary>
 internal sealed class ImportRows(
     AdminGate gate, AdminObjects objects, AdminAttributeSheets sheets, AdminSchemaCache schemaCache, AdminTemplates templates,
-    IAdminCreateDirectory createDirectory, IQueryDirectory directory, AdminPasswordScreen passwords, AdminGroupRoutes routes)
+    IAdminCreateDirectory createDirectory, IQueryDirectory directory, AdminPasswordScreen passwords, AdminGroupRoutes routes, AppAccountGuard appAccounts)
 {
     private const int ShownValueLength = 80;
     private const int MaxKeyLength = 1024;
@@ -197,6 +197,9 @@ internal sealed class ImportRows(
             : null;
     }
 
+    private const string ProtectedSignInProblem =
+        "It changes a protected account or group (adminCount=1) or adds someone to the SHIP admin group, or changes a SHIP admin's account, so it needs a recent sign-in. Sign in again, then preview again.";
+
     /// <summary>What <paramref name="row"/> would do now. Nothing changes.</summary>
     public Task<ImportWork> EvaluateAsync(AdminSession admin, ImportSetup setup, AdminImportRow row, BrokerRequest request, SessionRequest session, CancellationToken cancellationToken)
     {
@@ -279,10 +282,27 @@ internal sealed class ImportRows(
         }
 
         // The template's groups are joined too, so they get the same checks as the row's own (critical, protected, may change members).
-        if (setup.Template is { } chosen &&
-            (await GroupsAsync(admin, setup, [.. chosen.Groups.Select(group => AdminObjects.Id(group)?.ToString("D") ?? string.Empty)], cancellationToken)).Problem is { } templateProblem)
+        var templateGroups = new List<ImportGroup>();
+        if (setup.Template is { } chosen)
         {
-            return ImportWork.Skip(row.Line, display, null, $"The template's groups can't be used: {templateProblem.Message}", templateProblem.Code);
+            var (found, templateProblem) = await GroupsAsync(admin, setup, [.. chosen.Groups.Select(group => AdminObjects.Id(group)?.ToString("D") ?? string.Empty)], cancellationToken);
+            if (templateProblem is { } bad)
+            {
+                return ImportWork.Skip(row.Line, display, null, $"The template's groups can't be used: {bad.Message}", bad.Code);
+            }
+
+            templateGroups = found;
+        }
+
+        if (join.Concat(templateGroups).Any(group => group.IsProtected || group.MakesAdmin) && !gate.HasStrictRecentSignIn(admin))
+        {
+            return ImportWork.Skip(row.Line, display, null, ProtectedSignInProblem, AdminErrorCodes.ReauthenticationRequired);
+        }
+
+        if (!gate.HasStrictRecentSignIn(admin) && await appAccounts.MakesAppAccountAsync(
+                AdminNewObjectKind.User, name, setup.Parent!.DistinguishedName, join.Concat(templateGroups).Select(group => group.Id), cancellationToken))
+        {
+            return ImportWork.Skip(row.Line, display, null, "This would make an app account, which needs a recent sign-in. Sign in again to continue.", AdminErrorCodes.ReauthenticationRequired);
         }
 
         var user = new AdminNewUser(given, initials, surname, display, prefix, suffix!, sam, Value("mail"), string.Empty,
@@ -541,6 +561,12 @@ internal sealed class ImportRows(
             }
         }
 
+        if (changes.Count > 0 && (summary.IsProtected || join.Concat(leave).Any(group => group.IsProtected) || join.Any(group => group.MakesAdmin)) && !gate.HasStrictRecentSignIn(admin) ||
+            changes.Count > 0 && await gate.StaleForAdminAccountAsync(admin, summary.Kind, sid, cancellationToken))
+        {
+            return Skip(ProtectedSignInProblem, AdminErrorCodes.ReauthenticationRequired);
+        }
+
         return changes.Count == 0
             ? new ImportWork(row.Line, AdminImportRowAction.NoChange, summary.Name, summary.Id, ["Already that way."])
             : new ImportWork(row.Line, AdminImportRowAction.Update, summary.Name, summary.Id, changes) { Edits = edits, Join = join, Leave = leave };
@@ -633,7 +659,14 @@ internal sealed class ImportRows(
 
             if (groups.All(group => group.Id != found.Group!.Id))
             {
-                groups.Add(new ImportGroup(found.Group!.Id, found.Group.Details.Summary.Name));
+                // Only matters without a fresh sign-in, so the walk up the group's memberships is skipped with one.
+                if (!setup.MakesAdmin.TryGetValue(found.Group!.Id, out var makesAdmin))
+                {
+                    makesAdmin = !gate.HasStrictRecentSignIn(admin) && await routes.AddsAdminsAsync(admin, found.Group, cancellationToken);
+                    setup.MakesAdmin[found.Group.Id] = makesAdmin;
+                }
+
+                groups.Add(new ImportGroup(found.Group.Id, found.Group.Details.Summary.Name, found.Group.Details.Summary.IsProtected, makesAdmin));
             }
         }
 

@@ -12,6 +12,7 @@ namespace Ship.Broker.Core.Admin;
 /// <code>
 /// "Admin": {
 ///   "Group": "SHIP Admins",
+///   "RequireFreshSignIn": true,
 ///   "ProtectedActionMaxSignInAge": "00:15:00",
 ///   "AllowProtectedAccounts": true,
 ///   "AllowSelfChanges": false,
@@ -40,10 +41,19 @@ public sealed class AdminPolicy : IValidatableObject
     public string? Group { get; set; }
 
     /// <summary>
+    /// Whether admin changes ask for a recent sign-in at all (the age is <see cref="ProtectedActionMaxSignInAge"/> and the other
+    /// <c>...MaxSignInAge</c> settings). Off, a signed-in session with the right role is proof enough, except for the few actions
+    /// that always ask (see <see cref="AdminGate.HasStrictRecentSignIn"/>). The sign-in itself, with its second factor, is
+    /// untouched. Default: on, so nothing changes until an admin turns it off.
+    /// </summary>
+    [Display(Name = "Ask for a fresh sign-in before admin changes", Description = "On: password resets, creating users, changing settings and other sensitive changes need a recent sign-in (the age is below), and older sessions are sent through sign-in again first. Off: being signed in with the right role is enough, so admins are not asked to sign in again; the second factor at sign-in itself still applies. Even when off, these still need a fresh sign-in: changes to protected accounts and groups (adminCount=1, such as Domain Admins) to your own account and to accounts in the SHIP admin group or a group inside it, including in bulk actions, imports and password policies (signing yourself out everywhere never needs one); any change to who is delegated control of an OU; adding anyone to the SHIP admin group or a group inside it, including by making a group inside it a security group; every restore from the Recycle Bin; Connect an app and changes to the accounts it made; changes to who SHIP trusts (the Directory admin settings, Sign in with Microsoft, the settings of apps that sign in with SHIP, the direct LDAP connection and rules, audit forwarding, unpairing the broker and pairing or changing portals); saving or resetting the settings that could be used to take over an account (Mail, Emails, Notifications, Push channels, Password recovery, Security questions, Authenticator, Helpdesk, Family, Registration and Profile editing); showing LAPS passwords and BitLocker keys, and OIDC signing keys. Turning this off needs a fresh sign-in; turning it on does not.", Order = 19)]
+    public bool RequireFreshSignIn { get; set; } = true;
+
+    /// <summary>
     /// Password resets, and any action on a protected account (adminCount=1), need a session that signed in at most this
     /// long ago. Older sessions are sent back through sign-in first. Default: 15 minutes.
     /// </summary>
-    [Display(Name = "Recent sign-in for sensitive changes", Description = "Password resets, changes to protected accounts and changes to these settings need a sign-in at most this old. Older sessions are sent through sign-in again first.", Order = 20)]
+    [Display(Name = "Recent sign-in for sensitive changes", Description = "Password resets, changes to protected accounts and changes to these settings need a sign-in at most this old (when fresh sign-ins are asked for above; protected accounts always are). Older sessions are sent through sign-in again first.", Order = 20)]
     [Range(typeof(TimeSpan), "00:01:00", "08:00:00", ErrorMessage = "Choose between 1 minute and 8 hours.")]
     public TimeSpan ProtectedActionMaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
 

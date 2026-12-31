@@ -138,14 +138,14 @@ public sealed partial class HelpdeskGate(
     public DateTimeOffset? RecentSignInUntil(SessionTicket ticket)
     {
         ArgumentNullException.ThrowIfNull(ticket);
-        return ticket.RecentSignInUntil(Policy.MaxSignInAge);
+        return adminPolicy.CurrentValue.RequireFreshSignIn ? ticket.RecentSignInUntil(Policy.MaxSignInAge) : ticket.ExpiresAt;
     }
 
     public bool HasRecentSignIn(HelpdeskSession helpdesk, HelpdeskPolicy current)
     {
         ArgumentNullException.ThrowIfNull(helpdesk);
         ArgumentNullException.ThrowIfNull(current);
-        return helpdesk.Ticket.IsRecentSignIn(current.MaxSignInAge, timeProvider.GetUtcNow());
+        return !adminPolicy.CurrentValue.RequireFreshSignIn || helpdesk.Ticket.IsRecentSignIn(current.MaxSignInAge, timeProvider.GetUtcNow());
     }
 
     [LoggerMessage(EventId = 7600, Level = LogLevel.Warning, Message = "Helpdesk refused {Account} from {Address} ({Operation}) under Admin:AllowedNetworks: {Reason}.")]
