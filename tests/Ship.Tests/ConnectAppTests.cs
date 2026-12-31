@@ -249,7 +249,7 @@ public class ConnectAppTests
         Assert.Contains("Connect an app", company, StringComparison.Ordinal);
         Assert.Contains("Create read-only account", company, StringComparison.Ordinal);
         Assert.Contains("href=\"/settings/OidcClients\"", company, StringComparison.Ordinal);
-        Assert.DoesNotContain("href=\"/admin/apps/connect\"", companyUsers, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/apps/connect\"", companyUsers, StringComparison.Ordinal);
         Assert.Contains("href=\"/admin/apps/connect\"", home, StringComparison.Ordinal);
         Assert.DoesNotContain("Copy the password now", home, StringComparison.Ordinal);
     }

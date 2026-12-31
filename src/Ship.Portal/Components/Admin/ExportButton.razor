@@ -11,7 +11,7 @@
 @if (_offered)
 {
     <MudButton Variant="Variant.Outlined" Size="@Size" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download" Disabled="@(Disabled || _busy)" OnClick="ExportAsync">
-        Export…
+        @Label
     </MudButton>
 }
 
@@ -30,6 +30,10 @@
 
     [Parameter]
     public bool Disabled { get; set; }
+
+    /// <summary>The button's text; say more where another download sits beside it.</summary>
+    [Parameter]
+    public string Label { get; set; } = "Export…";
 
     [Parameter]
     public Size Size { get; set; } = Size.Medium;
