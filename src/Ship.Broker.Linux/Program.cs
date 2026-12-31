@@ -36,7 +36,7 @@ internal static class BrokerCommandLine
         write.WriteLine("  ship-broker check                 Try the directory connection and say what is wrong, if anything");
         write.WriteLine("  ship-broker sessions rotate-key   Make a new session key; sessions signed before keep working until they expire");
         write.WriteLine("                                    (running it twice signs everyone out)");
-        write.WriteLine("  ship-broker activity verify       Check that nobody changed the activity log");
+        write.WriteLine("  ship-broker activity verify       Check the activity log's hash chain");
         write.WriteLine("  ship-broker version");
         write.WriteLine("  ship-broker [run]                 Run the broker (the container's or the systemd service's main process)");
         write.WriteLine();

@@ -86,7 +86,7 @@ If you can install the broker, prefer it.
   the broker, so user pages have no History tab and the in-process broker refuses it (event 7503).
 - **The activity log is a file, not the Windows event log.** The Activity page reads `/config/activity/`: SHIP's events,
   appended only, each line holding the hash of the one before, in eight files of 8 MB at most. SHIP checks the chain when
-  direct LDAP starts (events 7506 to 7509; see [the Linux broker](linux-broker.md#the-activity-log) for what that does and
+  direct LDAP starts (events 7506 to 7510; see [the Linux broker](linux-broker.md#the-activity-log) for what that does and
   doesn't prove). Whoever can write `/config` can rewrite the log, so forward it to a syslog server if that matters.
 - <a id="authenticator-apps"></a>**Authenticator apps** work, kept in SHIP's own encrypted files: one per user in
   `/config/keys/authenticators/`, each secret encrypted with `/config/keys/authenticator-key.bin` (created on first use).

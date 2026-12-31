@@ -71,8 +71,8 @@ public sealed class FileAuditLog : IAuditLogReader
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Read the end of the log again next time: part of this line may have been written.
-                _head = null;
+                // The head stays: a partly written line isn't an entry, and reading the log again here would mean megabytes per
+                // event, under the lock, for as long as writing keeps failing.
                 var now = DateTime.UtcNow;
                 if (now - _reported < ReportEvery)
                 {
@@ -88,7 +88,10 @@ public sealed class FileAuditLog : IAuditLogReader
         WriteFailed?.Invoke(failure);
     }
 
-    /// <summary>Checks every line against the one before it, oldest first.</summary>
+    /// <summary>
+    /// Checks every entry against the one before it, oldest first. A line that isn't a whole entry is one a crash or a full disk
+    /// cut short: the writer goes on from the last whole entry, so it only matters if the entry after it doesn't follow that one.
+    /// </summary>
     /// <exception cref="AuditLogException">The files can't be read.</exception>
     public AuditLogCheck Verify()
     {
@@ -97,33 +100,36 @@ public sealed class FileAuditLog : IAuditLogReader
         {
             long? first = null;
             (long Id, string Hash)? last = null;
-            string? problem = null;
+            var problems = new List<string>();
+            var cut = new List<string>();
             for (var file = streams.Count - 1; file >= 0; file--)
             {
                 var number = 0;
                 foreach (var line in Lines(streams[file].Stream))
                 {
                     number++;
-                    var entry = Read(line);
-                    var wrong = entry is null ? "isn't a whole entry"
-                        : !string.Equals(entry.Hash, Hash(entry), StringComparison.Ordinal) ? "was changed"
-                        : last is { } before && (entry.Id != before.Id + 1 || !string.Equals(entry.Prev, before.Hash, StringComparison.Ordinal))
-                            ? "doesn't follow the line before it"
-                            : null;
-                    if (wrong is not null)
+                    var where = string.Create(CultureInfo.InvariantCulture, $"Line {number} of {streams[file].File}");
+                    if (Read(line) is not { } entry)
                     {
-                        problem ??= string.Create(CultureInfo.InvariantCulture, $"Line {number} of {streams[file].File} {wrong}.");
+                        cut.Add($"{where} was cut short.");
+                        continue;
                     }
 
-                    if (entry is not null)
+                    if (!string.Equals(entry.Hash, Hash(entry), StringComparison.Ordinal))
                     {
-                        first ??= entry.Id;
-                        last = (entry.Id, entry.Hash);
+                        problems.Add($"{where} was changed.");
                     }
+                    else if (last is { } before && (entry.Id != before.Id + 1 || !string.Equals(entry.Prev, before.Hash, StringComparison.Ordinal)))
+                    {
+                        problems.Add($"{where} doesn't follow the entry before it.");
+                    }
+
+                    first ??= entry.Id;
+                    last = (entry.Id, entry.Hash);
                 }
             }
 
-            return new AuditLogCheck(first, last?.Id, last?.Hash, problem);
+            return new AuditLogCheck(first, last?.Id, last?.Hash, Summary(problems), Summary(cut));
         }
         catch (IOException ex)
         {
@@ -190,6 +196,14 @@ public sealed class FileAuditLog : IAuditLogReader
         }, cancellationToken);
     }
 
+    // The first of them, and how many there are with the last.
+    private static string? Summary(List<string> found) => found.Count switch
+    {
+        0 => null,
+        1 => found[0],
+        _ => string.Create(CultureInfo.InvariantCulture, $"{found[0]} ({found.Count} in all, the last: {found[^1]})"),
+    };
+
     private string FilePath(int index) =>
         Path.Combine(_folder, index == 0 ? Name + ".jsonl" : string.Create(CultureInfo.InvariantCulture, $"{Name}.{index}.jsonl"));
 
@@ -228,6 +242,8 @@ public sealed class FileAuditLog : IAuditLogReader
         }
 
         stream.Write(line);
+        // Before moving the head on, so a line that never reached the file isn't chained to.
+        stream.Flush();
         _head = (entry.Id, entry.Hash);
     }
 
@@ -324,5 +340,7 @@ public sealed class FileAuditLog : IAuditLogReader
     private sealed record Entry(long Id, DateTimeOffset Time, int Event, AuditLogLevel Level, string Text, string Prev, string Hash);
 }
 
-/// <summary>What <see cref="FileAuditLog.Verify"/> found: the records it holds, the newest one's hash, and the first thing wrong, or null.</summary>
-public sealed record AuditLogCheck(long? First, long? Last, string? Head, string? Problem);
+/// <summary>What <see cref="FileAuditLog.Verify"/> found: the records it holds and the newest one's hash.</summary>
+/// <param name="Problem">Entries changed, removed or moved, or null.</param>
+/// <param name="CutShort">Lines a write never finished, or null.</param>
+public sealed record AuditLogCheck(long? First, long? Last, string? Head, string? Problem, string? CutShort = null);

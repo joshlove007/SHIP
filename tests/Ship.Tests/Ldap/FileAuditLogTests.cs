@@ -118,7 +118,37 @@ public sealed class FileAuditLogTests : IDisposable
         var read = await log.ReadAsync(Everything(), TestContext.Current.CancellationToken);
 
         Assert.Equal([3L, 2L, 1L], read.Records.Select(record => record.RecordId));
-        Assert.Equal("Line 3 of activity.jsonl isn't a whole entry.", log.Verify().Problem);
+        Assert.Null(log.Verify().Problem);
+        Assert.Equal("Line 3 of activity.jsonl was cut short.", log.Verify().CutShort);
+    }
+
+    [Fact]
+    public void A_line_cut_short_doesnt_hide_what_was_changed_after_it()
+    {
+        Add(new FileAuditLog(_folder), 2);
+        File.AppendAllText(Current, "{\"Id\":3,\"Ti");
+        Add(new FileAuditLog(_folder), 4, "Later.");
+        var lines = File.ReadAllLines(Current);
+        lines[4] = lines[4].Replace("Later.", "Never.", StringComparison.Ordinal);
+        lines[6] = lines[6].Replace("Later.", "Never.", StringComparison.Ordinal);
+        File.WriteAllLines(Current, lines);
+
+        var check = new FileAuditLog(_folder).Verify();
+
+        Assert.Equal("Line 5 of activity.jsonl was changed. (2 in all, the last: Line 7 of activity.jsonl was changed.)", check.Problem);
+        Assert.Equal("Line 3 of activity.jsonl was cut short.", check.CutShort);
+    }
+
+    [Fact]
+    public void An_entry_replaced_by_rubbish_is_still_missing()
+    {
+        var log = new FileAuditLog(_folder);
+        Add(log, 3);
+        var lines = File.ReadAllLines(Current);
+        lines[1] = "rubbish";
+        File.WriteAllLines(Current, lines);
+
+        Assert.Equal("Line 3 of activity.jsonl doesn't follow the entry before it.", log.Verify().Problem);
     }
 
     [Fact]

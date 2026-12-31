@@ -28,6 +28,11 @@ internal static class ActivityCommand
             output.WriteLine("The activity log is empty.");
         }
 
+        if (check.CutShort is { } cut)
+        {
+            output.WriteLine(cut);
+        }
+
         if (check.Problem is { } problem)
         {
             error.WriteLine(problem);

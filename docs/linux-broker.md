@@ -159,8 +159,8 @@ file and a normal start. SHIP's **audit forwarding** to syslog works as on a DC.
 The broker also keeps every SHIP event (Information and above) in `activity/` in the data folder, which is what the portal's
 **Activity** page reads. It only ever appends; each line holds the hash of the line before it, in eight files of 8 MB at most
 (the oldest is deleted when a new one starts). `ship-broker activity verify` checks the whole chain, and the broker does the same
-at every start: event 7506 names the first line that was changed, removed or cut short, and event 7508 logs the newest record's
-hash.
+at every start: event 7506 names the first entry that was changed, removed or moved (and how many), event 7510 a line a crash or
+a full disk left unfinished, and event 7508 logs the newest record's hash.
 
 The hashes aren't keyed, so this catches edits and damage, not someone who can write the folder and rebuild the chain or cut off
 the newest lines. For that, keep the 7508 lines somewhere the broker can't change (audit forwarding to a syslog server does) and
