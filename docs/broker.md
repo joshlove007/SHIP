@@ -2901,6 +2901,7 @@ Each app:
 | `GroupClaimFilter` | `[]` | The only groups the app may see in the `groups` claim. Required when `groups` is allowed, so no app learns all of someone's groups |
 | `RequireMfa` | `false` | Only sign-ins that proved a second factor may use the app |
 | `HomePortal` | `false` | This app is the home portal (at most one app) |
+| `DirectoryFeed` | `false` | The app may read the read-only [directory feed](directory-feed.md) (the people and groups its sign-in shows it) with its own client secret and the scope `ship.directory.read`, for apps that keep their own user list. One switch in Settings, Apps; off ends access at the next token and the next read. Needs a client secret and a `GroupClaimFilter` |
 | `ClientSecretHash` | none | The SHA-256 (64 lowercase hex digits) of the app's client secret. Only **New secret** sets it: the broker makes 256 random bits, saves their hash, and the portal shows the secret once, then forgets it. Settings refuses any other hash, so a secret is never chosen or typed. A hash of a value that random isn't itself a secret, so it lives here. To change an app's client ID, remove it and add it again with a new secret |
 
 An app without a secret can't sign anyone in. New secret replaces the old secret at once. Events 8410 to 8416 record
@@ -3609,6 +3610,11 @@ an object's history or activity doesn't name it as a target.
 | 8426 | Warning | The claims of an account couldn't be read (the profile, a role or group), so nothing was sent to the app |
 | 8427 | Warning | Recovery readiness or authenticator enrolment couldn't be read, so the app isn't told it |
 | 8428 | Warning | An ID token was too long to come back as `id_token_hint`, so the groups (and if need be the profile and email claims) were left out of it; userinfo has them |
+| 8450 | Warning | The directory feed couldn't read the directory (cut short or unreadable), so it has no answer |
+| 8451 | Warning | An admin turned an app's directory feed on or off (naming the admin and the app) |
+| 8452 | Information | An app was given a token for the directory feed |
+| 8453 | Warning | An app asked for the directory feed with its right secret while the feed is off for it |
+| 8454 | Warning | The token endpoint refused a client secret for an app's directory feed |
 | 8440 | Warning | (Portal) The signing keys couldn't be read from the broker, with why; the last key set read is served for at most an hour. Once per outage |
 | 8441 | Warning | (Portal) The provider (discovery, key set, sign-in, userinfo, sign-out) answers 404, with why (`Ship__Hosting__PublicUrl` not set or not a valid issuer, or the broker's issuer differs from it). Once per reason |
 | **9000s** | | **People search** |
