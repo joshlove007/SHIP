@@ -146,7 +146,7 @@
                     </div>
                     @if (details.Description is { } description)
                     {
-                        <MudText Class="mud-text-secondary mb-4">@description</MudText>
+                        <MudText Class="mud-text-secondary mb-4"><SettingHelp Text="@description" About="@details.Title" /></MudText>
                     }
 
                     @if (string.Equals(details.Key, DelegationKey, StringComparison.OrdinalIgnoreCase))

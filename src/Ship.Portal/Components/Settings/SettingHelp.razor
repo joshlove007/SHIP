@@ -1,0 +1,21 @@
+@* A setting's help: long ones show their first sentence, with the rest behind "Learn more" so the page stays short. *@
+@{
+    var (first, rest) = HelpText.Split(Text);
+}
+<span>@first</span>
+@if (rest is not null)
+{
+    <details class="ship-setting-more">
+        <summary>Learn more<span class="ship-sr-only"> about @About</span></summary>
+        <span>@rest</span>
+    </details>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public string Text { get; set; } = default!;
+
+    /// <summary>The setting's name, so each "Learn more" reads differently to screen readers.</summary>
+    [Parameter, EditorRequired]
+    public string About { get; set; } = default!;
+}
