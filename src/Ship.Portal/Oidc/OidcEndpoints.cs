@@ -37,6 +37,7 @@ internal static partial class OidcEndpoints
         builder.Services.AddSingleton<OidcFeedTokenLimiter>();
         builder.Services.AddSingleton<DirectoryFeedReadLimiter>();
         builder.Services.AddSingleton<OidcReauthentication>();
+        builder.Services.AddSingleton<OidcContinue>();
         builder.Services.AddShipOidcUserInfo();
         builder.Services.AddScoped<ISettingsPanel, OidcSettingsPanel>();
         builder.Services.AddScoped<ISettingsPanel, OidcClientsPanel>();

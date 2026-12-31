@@ -129,6 +129,10 @@
                 {
                     <BrokerConnectionSettings User="_user" />
                 }
+                else if (IsCurrent(TransferKey))
+                {
+                    <SettingsTransferPanel User="_user" />
+                }
                 else if (IsCurrent(ImportKey))
                 {
                     <PwmImportSettings User="_user" PreviewId="@PreviewId" />
@@ -248,6 +252,11 @@
                                            Trust="Embedding.FramePaths.IsTrustSetting(details.Key)" />
                     }
                 }
+
+                @if (!_loading && IsCurrent(DockPairing.Section) && (Modes.IsHome || DockHosts.Current.Count > 0))
+                {
+                    <Ship.Portal.Components.Admin.HomeGroupsCard />
+                }
             </section>
         </div>
         <UnsavedChangesGuard Dirty="IsDirty" Saving="_saving" OnDiscard="Discard" />
@@ -287,6 +296,8 @@
     private const string GeneralKey = SettingsMenu.General;
     private const string BrokerKey = SettingsMenu.Broker;
     private const string ImportKey = SettingsMenu.Import;
+
+    private const string TransferKey = SettingsMenu.Transfer;
     private const string DelegationKey = "AdminDelegation";
 
     /// <summary>A link in the Settings menu. Key is null for a link that isn't a section (the guided setup).</summary>
@@ -434,7 +445,7 @@
     private SettingsSection? Details => View?.Details;
 
     private string? CurrentTitle =>
-        IsCurrent(GeneralKey) ? "General" : IsCurrent(BrokerKey) ? BrokerTitle : IsCurrent(ImportKey) ? "Import from PWM" : View?.Sections.FirstOrDefault(section => IsCurrent(section.Key))?.Title;
+        IsCurrent(GeneralKey) ? "General" : IsCurrent(BrokerKey) ? BrokerTitle : IsCurrent(ImportKey) ? "Import from PWM" : IsCurrent(TransferKey) ? "Export and import" : View?.Sections.FirstOrDefault(section => IsCurrent(section.Key))?.Title;
 
     private string BrokerTitle => LdapMode.IsConfigured ? "Directory connection" : "Broker";
 
@@ -449,6 +460,7 @@
         {
             var entries = new List<MenuEntry> { Entry(GeneralKey, "General", "How the site looks to everyone: name, tagline, accent color and logo.") };
             entries.AddRange((View?.Sections ?? []).Select(section => Entry(section.Key, section.Title, section.Description)));
+            entries.Add(Entry(TransferKey, "Export and import", "Keep a copy of the settings, or bring them over from a file, with a comparison first."));
             entries.Add(Entry(ImportKey, "Import from PWM", ImportDescription));
             entries.Add(Entry(BrokerKey, BrokerTitle, BrokerDescription));
             entries.Add(new MenuEntry(null, SetupWizard.BasePath, "Guided setup", "Step through the choices a new SHIP needs, one at a time.",
@@ -527,7 +539,7 @@
 
     private bool IsCurrent(string key) => string.Equals(Key, key, StringComparison.OrdinalIgnoreCase);
 
-    private bool IsBrokerSection => !IsCurrent(GeneralKey) && !IsCurrent(BrokerKey) && !IsCurrent(ImportKey);
+    private bool IsBrokerSection => !IsCurrent(GeneralKey) && !IsCurrent(BrokerKey) && !IsCurrent(ImportKey) && !IsCurrent(TransferKey);
 
     protected override async Task OnInitializedAsync()
     {

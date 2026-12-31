@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
@@ -5,7 +6,7 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Settings;
 
 /// <summary><see cref="SettingsOperations.Get"/>: the settings and their values, for admins only.</summary>
-public sealed class SettingsGetOperation(AdminGate gate, SettingsService settings) : IBrokerOperation
+public sealed partial class SettingsGetOperation(AdminGate gate, SettingsService settings, ILogger<SettingsGetOperation> logger) : IBrokerOperation
 {
     public string Name => SettingsOperations.Get;
 
@@ -27,8 +28,19 @@ public sealed class SettingsGetOperation(AdminGate gate, SettingsService setting
         var until = SettingsService.AlwaysAsksFreshSignIn(input.Section)
             ? gate.RecentSignInUntil(admin.Ticket, ConfirmGroups.ForSection(input.Section))
             : gate.RecentSignInUntil(admin.Ticket);
-        return settings.Describe(input.Section, until) is { } overview
-            ? BrokerResponse.Ok(request.Id, overview)
-            : BrokerResponse.Fail(request.Id, SettingsErrorCodes.UnknownSection, "This broker doesn't have that settings section. Reload the page.");
+        if (settings.Describe(input.Section, until) is not { } overview)
+        {
+            return BrokerResponse.Fail(request.Id, SettingsErrorCodes.UnknownSection, "This broker doesn't have that settings section. Reload the page.");
+        }
+
+        if (input.Export)
+        {
+            LogExported(logger, admin.Account.SamAccountName);
+        }
+
+        return BrokerResponse.Ok(request.Id, overview);
     }
+
+    [LoggerMessage(EventId = 8012, Level = LogLevel.Information, Message = "{Admin} downloaded SHIP's settings as a file.")]
+    private static partial void LogExported(ILogger logger, string admin);
 }

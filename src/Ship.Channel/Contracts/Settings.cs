@@ -125,7 +125,8 @@ public enum SettingEditorKind
 
 /// <summary>Payload of <see cref="SettingsOperations.Get"/>.</summary>
 /// <param name="Section">Only this section's details (the list of sections always comes back); null for all of them.</param>
-public sealed record SettingsGetRequest(SessionRequest Session, string? Section = null);
+/// <param name="Export">The answer goes into a file the admin downloads; the broker records that.</param>
+public sealed record SettingsGetRequest(SessionRequest Session, string? Section = null, bool Export = false);
 
 /// <summary>The broker's settings as an admin sees them.</summary>
 /// <param name="Sections">Every section, in menu order.</param>
