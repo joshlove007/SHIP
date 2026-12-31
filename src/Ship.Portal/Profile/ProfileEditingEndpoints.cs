@@ -18,7 +18,7 @@ internal static class ProfileEditingEndpoints
     internal const int MaxUploadBytes = ProfilePhotoLimits.MaxPhotoBytes + ProfilePhotoLimits.MaxThumbnailBytes + (16 * 1024);
 
     public static void AddShipProfileEditing(this WebApplicationBuilder builder) =>
-        builder.Services.AddSingleton<ProfileEditingClient>();
+        builder.Services.AddScoped<ProfileEditingClient>();
 
     public static void MapShipProfileEditing(this WebApplication app) =>
         // The form is read with tighter limits than the defaults before the antiforgery check, so that's done by hand.

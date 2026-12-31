@@ -1,7 +1,9 @@
 @inject QueriesClient QueryCalls
 @inject IDialogService Dialogs
 @inject DirectoryChanges DirectoryChanges
+@inject DockChanges Hints
 @using Ship.Portal.Queries
+@using Ship.Portal.Embedding
 @* A bulk action: choose what to do, see a dry run of what changes on each object (and what's skipped and why), then apply
    it a few objects at a time, with progress and each object's result. The broker checks every object again as it applies. *@
 
@@ -453,10 +455,32 @@
         {
             _busy = false;
             _step = Step.Done;
+            if (_changed)
+            {
+                ReportSaved();
+            }
+
             if (_changed && _plan?.Action is AdminBulkAction.Move or AdminBulkAction.Delete)
             {
                 DirectoryChanges.Notify();
             }
+        }
+    }
+
+    // One hint for Dock hosts per bulk action: a membership change names the group, anything else the first object done.
+    private void ReportSaved()
+    {
+        if (_plan?.Action is AdminBulkAction.AddToGroup or AdminBulkAction.RemoveFromGroup)
+        {
+            if (_group is { } group)
+            {
+                Hints.Group(group.Id);
+            }
+        }
+        else if (_plan?.Items.FirstOrDefault(item => item.Kind is AdminObjectKind.User or AdminObjectKind.Group &&
+                     _outcomes.TryGetValue(item.Id, out var outcome) && (outcome.State == AdminBulkOutcomeState.Done || outcome.PartlyDone)) is { } first)
+        {
+            Hints.Object(first.Kind, first.Id);
         }
     }
 

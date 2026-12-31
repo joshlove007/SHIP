@@ -46,8 +46,11 @@ public static class DockProtocol
 
         public const string Status = "status";
 
+        /// <summary><c>dock:changed</c>: a hint that SHIP saved a user or group (§8.2). Since 1.5.</summary>
+        public const string Changes = "changes";
+
         /// <summary>All of them, in the order the approval page lists them.</summary>
-        public static readonly IReadOnlyList<string> All = [Theme, Navigate, Sections, Badge, Search, Shortcuts, Surfaces, Status];
+        public static readonly IReadOnlyList<string> All = [Theme, Navigate, Sections, Badge, Search, Shortcuts, Surfaces, Status, Changes];
     }
 
     /// <summary>The surfaces SHIP offers (§8.3, §17), with the page each one is.</summary>

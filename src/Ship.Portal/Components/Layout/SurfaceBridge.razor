@@ -1,4 +1,5 @@
 @implements IAsyncDisposable
+@inject Ship.Portal.Embedding.DockChanges Changes
 @inject IJSRuntime Browser
 @inject FrameHost FrameHost
 @inject FramedStepUp StepUp
@@ -28,6 +29,7 @@
         {
             _self = DotNetObjectReference.Create(this);
             await Browser.InvokeVoidAsync("shipFrame.connect", _self);
+            Changes.Saved += OnSaved;
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException)
         {
@@ -55,8 +57,22 @@
         return user.Identity?.IsAuthenticated == true && await StepUp.ConfirmGuardedAsync(user, Embed ?? new EmbedStart(true), Dialogs);
     }
 
+    // A save this page made: frame.js hands it to the Dock layer, which tells the host if it was granted `changes`.
+    private void OnSaved(string kind, Guid id) => _ = InvokeAsync(async () =>
+    {
+        try
+        {
+            await Browser.InvokeVoidAsync("shipFrame.changed", kind, id.ToString("D"));
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or ObjectDisposedException)
+        {
+            // The page is going; the host reads again on its own schedule.
+        }
+    });
+
     public async ValueTask DisposeAsync()
     {
+        Changes.Saved -= OnSaved;
         if (_self is not null)
         {
             try

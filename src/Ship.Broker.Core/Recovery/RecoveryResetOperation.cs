@@ -19,7 +19,7 @@ public sealed partial class RecoveryResetOperation(
     RecoveryThrottle throttle,
     PasswordQualityChecker quality,
     PushChannels.PushNotices pushNotices,
-    ILogger<RecoveryResetOperation> logger) : IBrokerOperation
+    ILogger<RecoveryResetOperation> logger) : IDirectoryChangeOperation
 {
     public const string InvalidTokenMessage = RecoveryGrantGate.InvalidTokenMessage;
 

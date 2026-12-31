@@ -535,6 +535,8 @@
     }
   };
 
+  let lastChanged = null;
+
   window.shipFrame = {
     framed,
     localPath,
@@ -685,6 +687,19 @@
       context = { subject: typeof subject === 'string' ? subject : null };
       tellContext();
     },
+
+    // A save the live page made (DockChanges), for the message layer to tell the host. Kept until that layer is there.
+    changed: (kind, id) => {
+      lastChanged = [kind, id];
+      window.shipFrame.takeChanged();
+    },
+    takeChanged: () => {
+      if (window.shipFrame.onChanged && lastChanged) {
+        window.shipFrame.onChanged(...lastChanged);
+        lastChanged = null;
+      }
+    },
+    onChanged: null,
 
     // Set by the message layer: asked on Ctrl+K whether the host's palette takes it ('leave' to do nothing at all).
     onShortcut: null,

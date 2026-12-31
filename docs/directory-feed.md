@@ -145,13 +145,15 @@ All calls are `GET` under `/api/directory/v1` and answer `200` with JSON.
 - **Order.** Within a call a group may come before the people it names, or the other way round. An app resolves `id`
   references after the call, not during it. A change to someone's enabled or locked state is always its own item, so an app can
   end sessions as soon as it reads `enabled: false` or `locked: true`.
-- **Quickly.** SHIP reads the directory when asked (no cache older than 10 seconds), so a disable or lockout shows in the next
+- **Quickly.** SHIP reads the directory when asked (no cache older than 10 seconds, and none older than the last change SHIP
+  itself committed, so the first call after a save in SHIP reads again; an app can't skip the cache any other way), so a disable or lockout shows in the next
   `changes` call after it reached the domain controller SHIP reads. An app that must react within a minute polls every 15 to
   30 seconds. **One app may make 120 feed reads a minute** (snapshot pages and `changes` calls together; 1,200 for all apps),
   then `429` with `Retry-After: 60`.
 - **Size.** The feed reads at most **20,000 person accounts** (every one in the domain, whether the app sees them or not), 5,000
   groups and 5,000 direct members in a group. A directory past any of them gets `503`, never a shortened list.
-- **Cost to the domain controller.** SHIP reads the directory at most once every 10 seconds for each app; a call within that
+- **Cost to the domain controller.** SHIP reads the directory at most once every 10 seconds for each app, plus once after a
+  change SHIP made; a call within that
   answers from memory with no LDAP query. A read is one paged search for people (one query per 500), one for groups (one per 500,
   plus one for each further 1,500 members of a large group) and, when app accounts are set up, two single-object lookups. A small
   domain is about four queries a read, whether or not anything changed.
