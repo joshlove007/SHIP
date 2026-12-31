@@ -28,7 +28,7 @@ public sealed partial class AuthenticatorGate(
             return (null, BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.Disabled, "Authenticator apps aren't turned on here."));
         }
 
-        if (!(RecentSignInUntil(resolved.Ticket) is { } until && timeProvider.GetUtcNow() <= until))
+        if (!resolved.Ticket.IsRecentSignIn(ConfirmGroup.AccountSecurity, authenticators.Policy.SaveMaxSignInAge, timeProvider.GetUtcNow()))
         {
             LogRefused(logger, change, name, "the sign-in is older than the policy allows for this");
             return (null, BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.ReauthenticationRequired, "For your security, sign in again before changing your authenticator app."));

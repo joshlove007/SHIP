@@ -594,12 +594,10 @@ else
         _ => null,
     };
 
-    private async Task SignInAgainAsync()
+    private Task SignInAgainAsync()
     {
-        if (!await Inline.HandleRefusalAsync((await AuthenticationState).User, Dialogs, Embed, Snackbar))
-        {
-            Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
-        }
+        Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+        return Task.CompletedTask;
     }
 
     private string SignInAgainUrl => DockRoutes.ReauthenticationUrl(

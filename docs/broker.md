@@ -1614,13 +1614,14 @@ One switch (Settings, Directory admin) and one choice for each group of sensitiv
 SHIP asks on the page: **Confirm it's you**, with a code from the person's authenticator app (or a recovery code), or their
 password when they have no authenticator app. The broker checks it and records it for that session only; the same limits as
 signing in apply. The window starts at a confirm, or at a sign-in where a second factor was entered. A sign-in without one
-counts for five minutes only. Someone who signs in with Microsoft confirms by signing in there again, and that sign-in starts
+counts for five minutes only. A right password that has expired or must be changed counts as confirmed. When the broker
+refuses a save because a confirm is due, the dialog opens and the save carries on once you confirm. Someone who signs in with Microsoft confirms by signing in there again, and that sign-in starts
 the window. After the broker restarts, people are asked again.
 
 | Choice | What it does |
 |---|---|
 | Follow the setting | On: asks once `ConfirmEveryHours` have passed since the window started, never past the session's end. Off: doesn't ask |
-| Every time | Needs a confirm or sign-in at most `ProtectedActionMaxSignInAge` old (LAPS and BitLocker: `RevealMaxSignInAge`; helpdesk and family actions: their `MaxSignInAge`; your own account security: the section's `SaveMaxSignInAge`) |
+| Every time | One confirm per action: a confirm (or a sign-in) waits at most five minutes, the first action uses it up, and it then covers only the next 60 seconds. A bulk action, an import, or sending a code and entering it asks once. A confirm or sign-in must also be at most `ProtectedActionMaxSignInAge` old (LAPS and BitLocker: `RevealMaxSignInAge`; helpdesk and family actions: their `MaxSignInAge`; your own account security: the section's `SaveMaxSignInAge`) |
 | Don't ask | Never asks |
 
 Those `...MaxSignInAge` settings only matter for a group set to Every time.

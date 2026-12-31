@@ -220,12 +220,10 @@
         return inline == InlineConfirmResult.Confirmed;
     }
 
-    private async Task SignInAgainAsync()
+    private Task SignInAgainAsync()
     {
-        if (!await Inline.HandleRefusalAsync(User, Dialogs, Embed, Snackbar))
-        {
-            Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
-        }
+        Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+        return Task.CompletedTask;
     }
 
     private async Task StartEditing()

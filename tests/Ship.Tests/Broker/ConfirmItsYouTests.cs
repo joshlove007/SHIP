@@ -22,7 +22,7 @@ public class ConfirmItsYouTests
 
     // A password-only sign-in doesn't start the window; this does.
     private async Task ConfirmAsync(SessionRequest session) =>
-        Assert.True((await Broker.SendAsync(_time, AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Password: FakeDirectory.Password))).Success);
+        Assert.True((await Broker.SendAsync(_time, AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Password: FakeDirectory.Password, Record: true))).Success);
 
     private async Task<BrokerResponse> SaveAsync(SessionRequest session, Dictionary<string, object?> values, bool imported = false)
     {
@@ -44,8 +44,8 @@ public class ConfirmItsYouTests
 
         Assert.Equal(signedIn + TimeSpan.FromHours(8), capabilities.RecentSignInUntil);
         Assert.Equal(signedIn + TimeSpan.FromHours(8), capabilities.PasswordResetSignInUntil);
-        Assert.Equal(signedIn + TimeSpan.FromMinutes(15), capabilities.StrictRecentSignInUntil);
-        Assert.Equal(signedIn + TimeSpan.FromMinutes(15), capabilities.TrustRecentSignInUntil);
+        Assert.Equal(signedIn + TimeSpan.FromMinutes(5), capabilities.StrictRecentSignInUntil);
+        Assert.Equal(signedIn + TimeSpan.FromMinutes(5), capabilities.TrustRecentSignInUntil);
     }
 
     [Fact]
@@ -61,7 +61,7 @@ public class ConfirmItsYouTests
 
         Assert.Equal(signedIn + TimeSpan.FromHours(2), capabilities.RecentSignInUntil);
         Assert.Equal(signedIn + TimeSpan.FromHours(2), capabilities.StrictRecentSignInUntil);
-        Assert.Equal(signedIn + TimeSpan.FromMinutes(15), capabilities.PasswordResetSignInUntil);
+        Assert.Equal(signedIn + TimeSpan.FromMinutes(5), capabilities.PasswordResetSignInUntil);
         Assert.True(capabilities.TrustRecentSignInUntil > signedIn + TimeSpan.FromHours(2));
     }
 

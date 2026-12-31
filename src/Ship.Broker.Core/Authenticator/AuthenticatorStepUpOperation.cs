@@ -53,7 +53,7 @@ public sealed partial class AuthenticatorStepUpOperation(
             : await CheckCodeAsync(request, session.Account, input.Code!, cancellationToken);
         // Recorded here, by the broker: the only thing that makes a confirm count for the changes that follow. Someone from
         // Microsoft confirms there for that, so their code only answers the frame's own question.
-        if (response.Success && !microsoft)
+        if (response.Success && !microsoft && input.Record)
         {
             confirmations.Record(session.Account.Sid, input.Session.PortalSessionId);
         }

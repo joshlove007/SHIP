@@ -403,11 +403,6 @@ else
 
     private async Task AskToSignInAgainAsync()
     {
-        if (await Inline.HandleRefusalAsync(User, Dialogs, Embed, Snackbar))
-        {
-            return;
-        }
-
         if (await Dialogs.ShowMessageBoxAsync("Confirm it's you", "For your security, saving settings needs a recent sign-in. Your changes on this step will be lost, so you can make them again after signing in.",
                 yesText: "Sign in again", cancelText: "Cancel") == true)
         {

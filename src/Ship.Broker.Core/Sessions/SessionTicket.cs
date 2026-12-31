@@ -40,7 +40,13 @@ public sealed record SessionTicket(
     /// <summary>When this session last confirmed in SHIP's dialog (<see cref="ConfirmationStore"/>); null when it hasn't.</summary>
     public DateTimeOffset? ConfirmedAt { get; init; }
 
-    /// <summary>How long a sign-in without a second factor counts for a group that follows the setting.</summary>
+    /// <summary>What "Every time" actions have used of the session's proofs (<see cref="SessionResolver"/> sets it too).</summary>
+    public ProofUse? Use { get; init; }
+
+    /// <summary>
+    /// How long a sign-in without a second factor counts for a group that follows the setting, and how long an unused confirm
+    /// or sign-in waits for its one action under "Every time".
+    /// </summary>
     public static readonly TimeSpan JustSignedIn = TimeSpan.FromMinutes(5);
 
     // The newest proof of who they are: the sign-in, or a confirm in the dialog since.
@@ -80,11 +86,36 @@ public sealed record SessionTicket(
         ConfirmChoice.DontAsk => ExpiresAt,
         ConfirmChoice.Follow when !Confirm!.ConfirmItsYou => ExpiresAt,
         ConfirmChoice.Follow => FollowUntil(TimeSpan.FromHours(Confirm!.ConfirmEveryHours)),
-        _ => ProvedAt + maxAge,
+        _ => EveryTimeUntil(maxAge),
     };
 
+    // Every time: a proof is good for one action (ProofUse), and until then only for a few minutes.
+    private DateTimeOffset? EveryTimeUntil(TimeSpan maxAge)
+    {
+        if (ProvedAt is not { } proof)
+        {
+            return null;
+        }
+
+        var until = Use?.Until(proof) ?? proof + (maxAge < JustSignedIn ? maxAge : JustSignedIn);
+        return until > ExpiresAt ? ExpiresAt : until;
+    }
+
     /// <summary>Whether it's confirmed at <paramref name="now"/> (see <see cref="RecentSignInUntil"/>).</summary>
-    public bool IsRecentSignIn(ConfirmGroup group, TimeSpan maxAge, DateTimeOffset now) => RecentSignInUntil(group, maxAge) is { } until && now <= until;
+    public bool IsRecentSignIn(ConfirmGroup group, TimeSpan maxAge, DateTimeOffset now)
+    {
+        if (RecentSignInUntil(group, maxAge) is not { } until || now > until)
+        {
+            return false;
+        }
+
+        if ((Confirm?.ChoiceFor(group) ?? ConfirmChoice.EveryTime) == ConfirmChoice.EveryTime && !ConfirmFlow.Reading && ProvedAt is { } proof)
+        {
+            Use?.Use(proof);
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// Whether the user really proved who they are within <paramref name="maxAge"/>, whatever the choices say: for making them

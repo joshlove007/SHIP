@@ -40,7 +40,10 @@ public static class AuthenticatorOperations
 }
 
 /// <summary>Payload of <see cref="AuthenticatorOperations.StepUp"/>: exactly one of a code or a password.</summary>
-public sealed record AuthenticatorStepUpRequest(SessionRequest Session, string? Code = null, string? Password = null)
+/// <param name="Record">
+/// Count it as the session's "Confirm it's you" confirm: SHIP's own dialog on its own pages. Never for a framed step-up.
+/// </param>
+public sealed record AuthenticatorStepUpRequest(SessionRequest Session, string? Code = null, string? Password = null, bool Record = false)
 {
     public override string ToString() => nameof(AuthenticatorStepUpRequest);
 }

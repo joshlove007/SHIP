@@ -57,7 +57,7 @@ public class AdminSecretTests
         Assert.Equal(Now.AddDays(28), status.WindowsLapsExpires);
         Assert.Equal(AdminRevealState.Allowed, status.Reveal);
         Assert.True(status.CanExpire);
-        Assert.Equal(Now.AddMinutes(15), status.RecentSignInUntil);
+        Assert.Equal(Now.AddMinutes(5), status.RecentSignInUntil);
         Assert.False(SecretsRequested());
         Assert.Equal(AdminErrorCodes.WrongKind, (await SendAsync(AdminSecretOperations.Laps, On(session, FakeDirectory.StaffGroupId))).ErrorCode);
     }

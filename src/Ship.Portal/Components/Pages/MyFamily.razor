@@ -402,10 +402,6 @@
                 _status = success;
                 Snackbar.Add(success, Severity.Success);
             }
-            else if (result.ErrorCode == AdminErrorCodes.ReauthenticationRequired &&
-                await Inline.HandleRefusalAsync((await AuthenticationState).User, Dialogs, Embed, Snackbar))
-            {
-            }
             else if (result.ErrorCode == BrokerErrorCodes.InvalidSession || result.ErrorCode == AdminErrorCodes.ReauthenticationRequired)
             {
                 Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);

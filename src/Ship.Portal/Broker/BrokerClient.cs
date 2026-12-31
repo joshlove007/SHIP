@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Ship.Channel;
+using Ship.Portal.Embedding;
 using Ship.Portal.Auth;
 
 namespace Ship.Portal.Broker;
@@ -81,7 +82,21 @@ internal sealed class BrokerClient(BrokerHub hub, Profile.EnrolledAuthenticators
     {
         try
         {
-            return BrokerResult<T>.From(await hub.SendAsync(operation, payload, cancellationToken, timeout, clientAddress));
+            var response = await hub.SendAsync(operation, payload, cancellationToken, timeout, clientAddress);
+            // Refused for want of a confirm: nothing was done, so ask on the page and send the same request again.
+            if (!response.Success && ConfirmOnRefusal.IsRefusal(response.ErrorCode) && ConfirmOnRefusal.Current is { } circuit)
+            {
+                switch (await circuit.AskAsync())
+                {
+                    case InlineConfirmResult.Confirmed:
+                        response = await hub.SendAsync(operation, payload, cancellationToken, timeout, clientAddress);
+                        break;
+                    case InlineConfirmResult.Cancelled:
+                        return new BrokerResult<T>(null, ConfirmOnRefusal.Cancelled, ConfirmOnRefusal.CancelledMessage);
+                }
+            }
+
+            return BrokerResult<T>.From(response);
         }
         catch (BrokerUnavailableException ex)
         {

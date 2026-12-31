@@ -187,10 +187,6 @@ public abstract partial class AdminPageBase : ComponentBase
             case BrokerErrorCodes.InvalidSession:
                 ShipAuthentication.EndRejectedSession(user, Activity, Navigation);
                 return true;
-            // Confirmed on the page, so nothing typed is lost; the admin does it again.
-            case AdminErrorCodes.ReauthenticationRequired when Inline.CanAsk && Embed?.Framed != true:
-                _ = InvokeAsync(() => Inline.HandleRefusalAsync(user, Dialogs, Embed, Snackbar));
-                return true;
             case AdminErrorCodes.ReauthenticationRequired:
                 keepDraft?.Invoke(user);
                 Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);

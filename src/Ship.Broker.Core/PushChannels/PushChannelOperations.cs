@@ -105,6 +105,8 @@ public sealed partial class PushSendCodeOperation(
             return BrokerResponse.Fail(request.Id, PushChannelErrorCodes.Unavailable, $"{PushChannelText.Name(kind)} can't be used right now. Ask your administrator.");
         }
 
+        // One confirm covers sending the code and entering it.
+        Sessions.ConfirmFlow.Join($"push:{kind}:{input.Address}");
         if (!access.IsRecent(session))
         {
             LogNotSent(logger, account.SamAccountName, kind, "the sign-in is older than the policy allows for this");
@@ -205,6 +207,8 @@ public sealed partial class PushConfirmOperation(
             return BrokerResponse.Fail(request.Id, PushChannelErrorCodes.Unavailable, $"{PushChannelText.Name(kind)} can't be used right now. Ask your administrator.");
         }
 
+        // One confirm covers sending the code and entering it.
+        Sessions.ConfirmFlow.Join($"push:{kind}:{input.Address}");
         if (!access.IsRecent(session))
         {
             LogRefused(logger, account.SamAccountName, kind, "the sign-in is older than the policy allows for this");
@@ -226,6 +230,7 @@ public sealed partial class PushConfirmOperation(
 
         LogConfirmed(logger, account.SamAccountName, kind);
         notices.ByOwner(SecurityEvent.PushChannelChanged, account, request);
+        session.Ticket.Use?.Finish();
         return BrokerResponse.Ok(request.Id, await access.StatusAsync(session, cancellationToken));
     }
 
@@ -266,6 +271,7 @@ public sealed partial class PushRemoveOperation(SessionResolver sessions, PushCh
 
         LogRemoved(logger, account.SamAccountName);
         notices.ByOwner(SecurityEvent.PushChannelChanged, account, request);
+        session.Ticket.Use?.Finish();
         return BrokerResponse.Ok(request.Id, await access.StatusAsync(session, cancellationToken));
     }
 

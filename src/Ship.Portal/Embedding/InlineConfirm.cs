@@ -52,22 +52,6 @@ internal sealed class InlineConfirm(AuthenticatorClient authenticators, AdminCli
         return CanAsk;
     }
 
-    /// <summary>
-    /// After the broker refused a change for want of a confirm: asks, and says to do it again. False when it can't be
-    /// confirmed here, so the caller offers the sign-in.
-    /// </summary>
-    public async Task<bool> HandleRefusalAsync(ClaimsPrincipal user, IDialogService dialogs, EmbedStart? embed, ISnackbar snackbar)
-    {
-        ArgumentNullException.ThrowIfNull(snackbar);
-        var result = await AskAsync(user, dialogs, embed, refused: true);
-        if (result == InlineConfirmResult.Confirmed)
-        {
-            snackbar.Add("Confirmed. Nothing was saved yet, so do that again.", Severity.Info);
-        }
-
-        return result != InlineConfirmResult.Unavailable;
-    }
-
     /// <param name="refused">The broker just refused the change for want of a confirm, so ask even right after one.</param>
     public async Task<InlineConfirmResult> AskAsync(ClaimsPrincipal user, IDialogService dialogs, EmbedStart? embed, bool refused = false)
     {
@@ -86,7 +70,7 @@ internal sealed class InlineConfirm(AuthenticatorClient authenticators, AdminCli
 
         var proof = status is { Enabled: true, IsSet: true } ? StepUpProof.Code : StepUpProof.Password;
         var dialog = await dialogs.ShowAsync<Components.Common.StepUpDialog>("Confirm it's you",
-            new DialogParameters<Components.Common.StepUpDialog> { { x => x.User, user }, { x => x.Proof, proof } },
+            new DialogParameters<Components.Common.StepUpDialog> { { x => x.User, user }, { x => x.Proof, proof }, { x => x.Record, true } },
             new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnEscapeKey = true });
         if (await dialog.Result is not { Canceled: false })
         {

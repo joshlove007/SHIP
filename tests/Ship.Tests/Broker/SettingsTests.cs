@@ -91,7 +91,7 @@ public class SettingsTests
     public async Task Settings_describe_every_annotated_section_in_menu_order_with_values_defaults_and_rules()
     {
         var session = await Broker.SignInAsync(_time);
-        Assert.True((await Broker.SendAsync(_time, AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Password: FakeDirectory.Password))).Success);
+        Assert.True((await Broker.SendAsync(_time, AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Password: FakeDirectory.Password, Record: true))).Success);
 
         var overview = await GetAsync(session);
 

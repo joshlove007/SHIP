@@ -259,11 +259,6 @@
 
     private async Task AskToSignInAgainAsync()
     {
-        if (await Inline.HandleRefusalAsync(User, Dialogs, Embed, Snackbar))
-        {
-            return;
-        }
-
         if (await Dialogs.ShowMessageBoxAsync("Confirm it's you", "For your security, saving these settings needs a recent sign-in.",
                 yesText: "Sign in again", cancelText: "Cancel") == true)
         {

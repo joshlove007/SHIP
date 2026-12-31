@@ -1,3 +1,4 @@
+using Ship.Broker.Core.Sessions;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
 
@@ -16,7 +17,7 @@ public class ConfirmInlineTests
         (await Broker.SendAsync(_time, AdminOperations.Capabilities, session)).PayloadAs<AdminCapabilities>()!.RecentSignInUntil;
 
     private Task<BrokerResponse> ConfirmAsync(SessionRequest session, string password) =>
-        Broker.SendAsync(_time, AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Password: password));
+        Broker.SendAsync(_time, AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Password: password, Record: true));
 
     [Fact]
     public async Task A_password_only_sign_in_does_not_start_the_window_and_a_confirm_does()
@@ -53,5 +54,78 @@ public class ConfirmInlineTests
         var fresh = await Broker.SignInAsync(_time);
         _time.Advance(TimeSpan.FromMinutes(6));
         Assert.True(await UntilAsync(fresh) <= _time.GetUtcNow());
+    }
+
+    [Fact]
+    public async Task A_framed_step_up_records_no_confirm()
+    {
+        var session = await Broker.SignInAsync(_time);
+        _time.Advance(TimeSpan.FromMinutes(6));
+
+        var framed = await Broker.SendAsync(_time, AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Password: FakeDirectory.Password));
+
+        Assert.True(framed.Success, framed.ErrorMessage);
+        Assert.True(await UntilAsync(session) <= _time.GetUtcNow());
+    }
+
+    [Fact]
+    public void Every_time_uses_a_confirm_up_after_a_short_grace()
+    {
+        var (confirmations, ticket) = EveryTimeSession();
+        confirmations.Record(ticket.Sid, "portal");
+        var confirmed = ticket with { ConfirmedAt = _time.GetUtcNow() };
+
+        Assert.True(Allowed(confirmed));
+        _time.Advance(TimeSpan.FromSeconds(59));
+        Assert.True(Allowed(confirmed));
+        _time.Advance(TimeSpan.FromSeconds(2));
+        Assert.False(Allowed(confirmed));
+
+        // The next confirm is good for the next action.
+        confirmations.Record(ticket.Sid, "portal");
+        Assert.True(Allowed(ticket with { ConfirmedAt = _time.GetUtcNow() }));
+    }
+
+    [Fact]
+    public void Every_time_an_unused_proof_only_waits_five_minutes()
+    {
+        var (_, ticket) = EveryTimeSession();
+        _time.Advance(TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(1));
+
+        Assert.False(Allowed(ticket));
+    }
+
+    [Fact]
+    public async Task A_bulk_action_asks_once_however_long_it_runs()
+    {
+        var (_, ticket) = EveryTimeSession();
+        var plan = Guid.NewGuid();
+
+        async Task<bool> PartAsync(Guid id)
+        {
+            await Task.Yield();
+            ConfirmFlow.Join($"plan:{id:N}");
+            return Allowed(ticket);
+        }
+
+        Assert.True(await PartAsync(plan));
+        _time.Advance(TimeSpan.FromMinutes(10));
+        Assert.True(await PartAsync(plan));
+        Assert.False(await PartAsync(Guid.NewGuid()));
+        Assert.False(Allowed(ticket));
+    }
+
+    private bool Allowed(SessionTicket ticket) => ticket.IsRecentSignIn(ConfirmGroup.ProtectedAccounts, TimeSpan.FromMinutes(15), _time.GetUtcNow());
+
+    // No Admin settings at all: every group asks every time.
+    private (ConfirmationStore Confirmations, SessionTicket Ticket) EveryTimeSession()
+    {
+        var confirmations = new ConfirmationStore(_time);
+        var now = _time.GetUtcNow();
+        var ticket = new SessionTicket("S-1-5-21-1", "admin", "password", now, now.AddHours(10), now, ["pwd"])
+        {
+            Use = confirmations.UseFor("S-1-5-21-1", "portal"),
+        };
+        return (confirmations, ticket);
     }
 }

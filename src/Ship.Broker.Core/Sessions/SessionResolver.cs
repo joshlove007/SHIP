@@ -34,6 +34,7 @@ public sealed class SessionResolver(SessionTicketService tickets, IAccountDirect
         {
             Confirm = admin.CurrentOrNull(),
             ConfirmedAt = confirmations.LastFor(ticket.Sid, session.PortalSessionId, ticket.IssuedAt),
+            Use = confirmations.UseFor(ticket.Sid, session.PortalSessionId),
         });
     }
 

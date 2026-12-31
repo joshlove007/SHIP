@@ -292,12 +292,10 @@
 
 
     // Changes need a recent sign-in; ask for it now rather than after the user scanned a code.
-    private async Task SignInAgainAsync()
+    private Task SignInAgainAsync()
     {
-        if (!await Inline.HandleRefusalAsync(User, Dialogs, Embed, Snackbar))
-        {
-            Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
-        }
+        Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+        return Task.CompletedTask;
     }
 
     private async Task<bool> EnsureRecentSignInAsync()

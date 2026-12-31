@@ -173,8 +173,7 @@ else
                 ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
                 break;
             case AdminErrorCodes.ReauthenticationRequired:
-                if (!await Inline.HandleRefusalAsync(User, Dialogs, Embed, Snackbar) &&
-                    await Dialogs.ShowMessageBoxAsync("Confirm it's you",
+                if (await Dialogs.ShowMessageBoxAsync("Confirm it's you",
                         "For your security, this needs a recent sign-in. Sign in again and you'll come straight back here.",
                         yesText: "Sign in again", cancelText: "Cancel") == true)
                 {

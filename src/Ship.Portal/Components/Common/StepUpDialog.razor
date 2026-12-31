@@ -15,7 +15,7 @@
             </MudText>
             @if (Proof == StepUpProof.Code)
             {
-                <MudTextField @bind-Value="_value" Label="Code from your authenticator app" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
+                <MudTextField @bind-Value="_value" Label="Code from your app, or a recovery code" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
                               AutoFocus="true" MaxLength="64" Error="_error is not null" ErrorText="@_error"
                               UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
             }
@@ -45,6 +45,10 @@
     [Parameter]
     public StepUpProof Proof { get; set; }
 
+    /// <summary>SHIP's own confirm on its own page, which counts for "Confirm it's you"; a framed step-up doesn't.</summary>
+    [Parameter]
+    public bool Record { get; set; }
+
     private string? _value;
     private string? _error;
     private bool _busy;
@@ -66,7 +70,7 @@
         _error = null;
         try
         {
-            var result = await StepUp.VerifyAsync(User, Proof, Proof == StepUpProof.Code ? _value.Trim() : _value, CancellationToken.None);
+            var result = await StepUp.VerifyAsync(User, Proof, Proof == StepUpProof.Code ? _value.Trim() : _value, CancellationToken.None, Record);
             _value = null;
             if (result.Value is not null)
             {
