@@ -43,6 +43,13 @@ else
             }
             <MudButton Href="@AdminObjectUi.Href(created.Created.Kind, created.Created.Id)" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true"
                        EndIcon="@Icons.Material.Outlined.ArrowForward" Class="mt-4">Open @created.Created.Name</MudButton>
+            @if (created.Created.Kind == AdminObjectKind.User)
+            {
+                <MudButton data-guard="account" Variant="Variant.Outlined" Color="Color.Primary" FullWidth="true" Class="mt-2"
+                           StartIcon="@Icons.Material.Outlined.QrCode2" OnClick="() => ShowInviteAsync(created.Created.Id, created.Created.Name)">
+                    Invite them: a link to choose their own password
+                </MudButton>
+            }
             <div class="ship-page-footer">
                 <MudButton Variant="Variant.Text" Color="Color.Primary" OnClick="StartOver">Create another @Noun</MudButton>
             </div>

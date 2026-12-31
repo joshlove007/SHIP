@@ -2,9 +2,12 @@
 @using Ship.Portal.Apps
 @inject QuickGroups Groups
 
-@* Home mode: the six groups that line up with HomePort's levels, and one button to make the ones that are missing. *@
+@* The six groups that line up with HomePort's levels, and one button to make the ones that are missing. It lives with the
+   portal pairing in Settings; someone who may change settings but isn't a directory admin doesn't see it. *@
 
-<MudPaper Class="pa-4 mb-4" Outlined="true">
+@if (!_hidden)
+{
+<MudPaper Class="pa-4 mt-4" Outlined="true">
     <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="mb-1">Groups for HomePort</MudText>
     <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
         HomePort gives people a level: Admin, Co-Admin, Super User, Power User, User or Guest. In HomePort, link each level to the SHIP group of the same
@@ -63,12 +66,14 @@
         </MudAlert>
     }
 </MudPaper>
+}
 
 @code {
     private IReadOnlyList<HomeGroupStatus>? _status;
     private string? _error;
     private bool _busy;
     private int _generation;
+    private bool _hidden;
 
     protected override Task OnInitializedAsync() => LoadAsync();
 
@@ -86,6 +91,11 @@
         if (result.Value is { } status)
         {
             _status = status;
+        }
+        else if (result.ErrorCode is AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled or AdminErrorCodes.OutsideAllowedNetworks)
+        {
+            // Never the usual reload for these: Settings would ask again, and again.
+            _hidden = true;
         }
         else if (!TryHandleSessionError(user, result.ErrorCode))
         {

@@ -1,0 +1,39 @@
+@* A session held for recovery set-up (no skips left) that moves to another page without a page load goes back to set-up. *@
+@implements IDisposable
+@inject RecoverySetupGate Gate
+@inject NavigationManager Navigation
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthenticationState { get; set; }
+
+    protected override void OnInitialized()
+    {
+        if (RendererInfo.IsInteractive)
+        {
+            Navigation.LocationChanged += OnLocationChanged;
+        }
+    }
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => _ = InvokeAsync(CheckAsync);
+
+    private async Task CheckAsync()
+    {
+        if (AuthenticationState is null)
+        {
+            return;
+        }
+
+        var user = (await AuthenticationState).User;
+        var path = "/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('#')[0];
+        if (user.Identity?.IsAuthenticated == true && !RecoverySetupGate.IsOpen(path.Split('?')[0]) &&
+            !RecoverySetupGate.IsPopup(new Uri(Navigation.Uri).Query) &&
+            Gate.IsHeld(user.FindFirst(ShipClaims.PortalSession)?.Value) &&
+            (await Gate.StatusAsync(ShipClaims.ToSessionRequest(user), CancellationToken.None)).Due)
+        {
+            Navigation.NavigateTo(RecoverySetupGate.PageFor(path), forceLoad: true);
+        }
+    }
+}

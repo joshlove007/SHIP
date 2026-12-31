@@ -95,6 +95,19 @@ public sealed class RecoveryPolicy : IValidatableObject
     [Display(Name = "Tell the user after a reset or unlock", Description = "So they notice one they didn't make.", GroupName = DefaultProfileName, Order = 27)]
     public bool NotifyOnReset { get; set; } = true;
 
+    /// <summary>For accounts no profile matches: ask them to set up recovery after signing in. Default: off.</summary>
+    [Display(Name = "Ask people to set this up when they sign in", Description = "After signing in, people who couldn't recover their password are asked to set up what's missing.", GroupName = DefaultProfileName, Order = 28)]
+    public bool RequireSetup { get; set; }
+
+    /// <summary>For accounts no profile matches: how many sign-ins may put the set-up off. Default: 3.</summary>
+    [Display(Name = "Times they can skip it", Description = "After that, they set it up before going on. 0 means they can't skip.", GroupName = DefaultProfileName, Order = 29)]
+    [Range(0, 20)]
+    public int SetupSkips { get; set; } = 3;
+
+    /// <summary>For accounts no profile matches: ask once a year whether what's set up is still right. Default: on.</summary>
+    [Display(Name = "Ask once a year if it's still right", Description = "Only used while set-up at sign-in is on.", GroupName = DefaultProfileName, Order = 30)]
+    public bool ReconfirmSetupYearly { get; set; } = true;
+
     /// <summary>The profile for accounts no other profile matches. It never applies to protected accounts.</summary>
     public RecoveryProfile DefaultProfile => new()
     {
@@ -108,6 +121,9 @@ public sealed class RecoveryPolicy : IValidatableObject
         Allows = Allows,
         UnlockOnReset = UnlockOnReset,
         NotifyOnReset = NotifyOnReset,
+        RequireSetup = RequireSetup,
+        SetupSkips = SetupSkips,
+        ReconfirmSetupYearly = ReconfirmSetupYearly,
     };
 
     /// <summary>Every profile, the default one last.</summary>

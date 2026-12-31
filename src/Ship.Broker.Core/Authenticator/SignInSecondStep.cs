@@ -16,6 +16,7 @@ public sealed partial class SignInSecondStep(
     SignInChallenges challenges,
     SessionTicketService tickets,
     TimeProvider timeProvider,
+    InviteEnrollments invited,
     ILogger<SignInSecondStep> logger)
 {
     public const string UnavailableMessage =
@@ -97,7 +98,11 @@ public sealed partial class SignInSecondStep(
             return (Unavailable(request), false);
         }
 
-        if (stored.Record is null)
+        if (stored.Record is not null)
+        {
+            invited.Remove(account.Sid);
+        }
+        else if (!invited.Includes(account.Sid))
         {
             if (!await requirement.IsRequiredAsync(account, cancellationToken))
             {
