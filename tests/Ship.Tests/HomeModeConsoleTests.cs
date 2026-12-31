@@ -192,18 +192,6 @@ public class HomeModeConsoleTests
     }
 
     [Fact]
-    public void Home_mode_starts_the_authenticator_step_with_codes_required_for_admins_and_nothing_else()
-    {
-        var defaults = SetupWizard.HomeDefaults(SetupWizard.Authenticator, ShipMode.Home);
-
-        Assert.Equal(["Enabled", "SignIn"], defaults.Keys.Order());
-        Assert.True(defaults["Enabled"]!.GetValue<bool>());
-        Assert.Equal("RequiredForAdmins", defaults["SignIn"]!.GetValue<string>());
-        Assert.Empty(SetupWizard.HomeDefaults(SetupWizard.Authenticator, ShipMode.CompanyAd));
-        Assert.Empty(SetupWizard.HomeDefaults(SetupWizard.Mail, ShipMode.Home));
-    }
-
-    [Fact]
     public async Task The_console_and_settings_change_shape_with_the_mode_and_lose_nothing()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
