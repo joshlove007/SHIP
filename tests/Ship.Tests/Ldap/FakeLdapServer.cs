@@ -465,6 +465,37 @@ internal sealed class FakeLdapServer : ILdapConnector
             return Search(baseDn, scope, filter, attributes, sizeLimit);
         }
 
+        /// <summary>As Active Directory with the extended DN control: member, memberOf and managedBy values as &lt;GUID=...&gt;;&lt;SID=...&gt;;DN.</summary>
+        public async Task<IReadOnlyList<LdapEntry>> SearchExtendedAsync(
+            string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit, CancellationToken cancellationToken)
+        {
+            var found = await SearchAsync(baseDn, scope, filter, attributes, sizeLimit, cancellationToken);
+            if (!server.IsAd)
+            {
+                return found;
+            }
+
+            lock (server._gate)
+            {
+                // The entry's own DN comes back extended too.
+                return [.. found.Select(entry => new LdapEntry(Encoding.UTF8.GetString(Extended(entry.DistinguishedName)), entry.AttributeNames.ToDictionary(
+                    name => name,
+                    name => (IReadOnlyList<byte[]>)(DnAttributes.Contains(name) ? [.. entry.Bytes(name).Select(value => Extended(Encoding.UTF8.GetString(value)))] : entry.Bytes(name)),
+                    StringComparer.OrdinalIgnoreCase)))];
+            }
+        }
+
+        private byte[] Extended(string dn)
+        {
+            if (!server._entries.TryGetValue(LdapDn.Normalize(dn), out var target) || target.Bytes("objectGUID") is not [var guid, ..])
+            {
+                return Encoding.UTF8.GetBytes(dn);
+            }
+
+            var sid = target.Bytes("objectSid") is [var sidBytes, ..] ? $"<SID={SidText.FromBytes(sidBytes)}>;" : string.Empty;
+            return Encoding.UTF8.GetBytes($"<GUID={new Guid(guid):D}>;{sid}{dn}");
+        }
+
         private IReadOnlyList<LdapEntry> Search(string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit)
         {
             var parsed = LdapFilterParser.Parse(filter);

@@ -15,6 +15,15 @@ internal interface ILdapSession : IDisposable
         string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Like <see cref="SearchAsync"/> with Active Directory's extended DN control, so DN values (<c>member</c>, <c>memberOf</c>) come
+    /// back as <c>&lt;GUID=...&gt;;&lt;SID=...&gt;;CN=...</c>, carrying the objectGUID the console links by. A server that doesn't know
+    /// the control answers with plain DNs, which the console reads too (without the links).
+    /// </summary>
+    Task<IReadOnlyList<LdapEntry>> SearchExtendedAsync(
+        string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit, CancellationToken cancellationToken) =>
+        SearchAsync(baseDn, scope, filter, attributes, sizeLimit, cancellationToken);
+
+    /// <summary>
     /// Like <see cref="SearchAsync"/> without a size limit, handing each entry to <paramref name="onEntry"/> as it arrives
     /// (page by page) instead of collecting them all; stops when it returns false.
     /// </summary>
