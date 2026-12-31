@@ -56,8 +56,8 @@ internal sealed class LdapBroker
     {
         var server = new FakeLdapServer(flavor, serviceDn);
         var ad = server.IsAd;
-        server.Add(Staff, ("objectClass", ["organizationalUnit"]), ("ou", ["Staff"]));
-        server.Add(Other, ("objectClass", ["organizationalUnit"]), ("ou", ["Other"]));
+        server.Add(Staff, ("objectClass", ["organizationalUnit"]), ("ou", ["Staff"]), ("name", ["Staff"]));
+        server.Add(Other, ("objectClass", ["organizationalUnit"]), ("ou", ["Other"]), ("name", ["Other"]));
         server.AddUser("josh.lovelace", "Josh Lovelace", ad ? $"CN=Josh Lovelace,{Staff}" : $"uid=josh.lovelace,{Staff}", Password, 1201, "josh@example.test");
         server.AddUser("jane.doe", "Jane Doe", ad ? $"CN=Jane Doe,{Staff}" : $"uid=jane.doe,{Staff}", Password, 1202, "jane@example.test");
         server.AddUser("ann.other", "Ann Other", ad ? $"CN=Ann Other,{Other}" : $"uid=ann.other,{Other}", Password, 1203, "ann@example.test");
@@ -71,6 +71,7 @@ internal sealed class LdapBroker
 
     public static string Ann(FakeLdapServer server) => server.IsAd ? $"CN=Ann Other,{Other}" : $"uid=ann.other,{Other}";
 
+    /// <param name="limitedObjects">As a broker wires it (the group and object pages in part); false as the portal's direct LDAP mode.</param>
     /// <param name="services">Extra services, for example a <see cref="FakeMailer"/> as the <see cref="IBrokerMailer"/>.</param>
     /// <param name="policyFile">The policy as a file Settings saves to; replaces <paramref name="policy"/>.</param>
     public static LdapBroker Create(
@@ -78,14 +79,15 @@ internal sealed class LdapBroker
         IDictionary<string, string?>? policy = null,
         FakeLogCollector? logs = null,
         Action<IServiceCollection>? services = null,
-        IPolicyFile? policyFile = null)
+        IPolicyFile? policyFile = null,
+        bool limitedObjects = false)
     {
         var collection = new ServiceCollection();
         services?.Invoke(collection);
-        return Build(server, policy, logs, collection, policyFile);
+        return Build(server, policy, logs, collection, policyFile, limitedObjects);
     }
 
-    private static LdapBroker Build(FakeLdapServer server, IDictionary<string, string?>? policy, FakeLogCollector? logs, ServiceCollection services, IPolicyFile? policyFile)
+    private static LdapBroker Build(FakeLdapServer server, IDictionary<string, string?>? policy, FakeLogCollector? logs, ServiceCollection services, IPolicyFile? policyFile, bool limitedObjects)
     {
         if (logs is null)
         {
@@ -114,7 +116,7 @@ internal sealed class LdapBroker
             options.MinimumFailureDuration = TimeSpan.Zero;
             options.AnswerHashIterations = TestBroker.AnswerHashIterations;
         });
-        services.AddDirectLdapDirectory(server.Settings, document.Configuration);
+        services.AddDirectLdapDirectory(server.Settings, document.Configuration, limitedObjects);
         // As the portal keeps them: in files of its own (here under the test's output folder, created on first use).
         var keys = Path.Combine(AppContext.BaseDirectory, "ldap-keys", Guid.NewGuid().ToString("N"));
         services.AddDirectLdapAuthenticatorFiles(Path.Combine(keys, "authenticators"));

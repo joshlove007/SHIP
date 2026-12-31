@@ -83,6 +83,16 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: dotnet publish src/Ship.Broker/Ship.Broker.csproj -c Release -o artifacts/broker -p:Version="$VERSION" -p:SourceRevisionId="$GITHUB_SHA"
+      - name: Publish Linux broker
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          for rid in linux-x64 linux-arm64; do
+            dotnet publish src/Ship.Broker.Linux/Ship.Broker.Linux.csproj -c Release -r "$rid" --self-contained \
+              -o "artifacts/broker-$rid" -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true \
+              -p:Version="$VERSION" -p:SourceRevisionId="$GITHUB_SHA"
+            mv "artifacts/broker-$rid/Ship.Broker.Linux" "artifacts/ship-broker-$rid"
+          done
       # Authenticode signing goes here once SHIP has a code-signing certificate. Sign artifacts/broker/ship-broker.exe
       # before the next step, so SHA256SUMS, the attestation and the hash baked into the portal image all describe the
       # signed file. install-broker.ps1 already reports a valid signature when there is one.
@@ -91,8 +101,9 @@ jobs:
         run: |
           mkdir -p release
           cp artifacts/broker/ship-broker.exe deploy/install-broker.ps1 release/
+          cp artifacts/ship-broker-linux-x64 artifacts/ship-broker-linux-arm64 deploy/linux/ship-broker.service release/
           cd release
-          sha256sum ship-broker.exe install-broker.ps1 > SHA256SUMS
+          sha256sum ship-broker.exe install-broker.ps1 ship-broker-linux-x64 ship-broker-linux-arm64 ship-broker.service > SHA256SUMS
           cat SHA256SUMS
           echo "broker-sha256=$(sha256sum ship-broker.exe | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
           echo "script-sha256=$(sha256sum install-broker.ps1 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
@@ -103,6 +114,8 @@ jobs:
           subject-path: |
             release/ship-broker.exe
             release/install-broker.ps1
+            release/ship-broker-linux-x64
+            release/ship-broker-linux-arm64
       - uses: actions/upload-artifact@v7
         with:
           name: release-files
@@ -186,8 +199,11 @@ jobs:
           To install or update the broker by hand, see [docs/broker.md](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/broker.md).
           \`ship-broker.exe\` has SHA-256 \`$BROKER_SHA256\`. To check where it came from:
           \`gh attestation verify ship-broker.exe -R $GITHUB_REPOSITORY\`
+
+          The Linux broker for Samba AD and other LDAP directories is \`ship-broker-linux-x64\` or \`ship-broker-linux-arm64\`, with a systemd unit, \`ship-broker.service\`. It belongs next to the directory, never on the portal's own host: see [docs/linux-broker.md](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/linux-broker.md).
           EOF
           gh release create "$TAG" release/ship-broker.exe release/install-broker.ps1 release/SHA256SUMS \
+            release/ship-broker-linux-x64 release/ship-broker-linux-arm64 release/ship-broker.service \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "SHIP $VERSION" --prerelease="$PRERELEASE" \
             --notes-file notes.md --generate-notes
 

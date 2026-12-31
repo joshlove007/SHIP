@@ -1,0 +1,125 @@
+@* Home mode's second question: use a directory that is already there, or the built-in one. The built-in one has two network
+   profiles; the full domain controller is an opt-in, off by default, and says what it adds and costs. Used by setup and by
+   Settings, so both say the same words. *@
+<div class="@Class">
+    <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mb-1">Where do your people and groups live?</MudText>
+    <MudRadioGroup T="DirectorySource" Value="Source" ValueChanged="SourceChanged" Disabled="Disabled">
+        <div class="ship-wizard-choice">
+            <MudRadio Value="DirectorySource.Existing" Color="Color.Primary"><b>Use my existing AD</b></MudRadio>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary ship-wizard-choice-text">
+                A Windows domain or Samba you already run. SHIP connects to it and manages the people and groups in it.
+            </MudText>
+        </div>
+        <div class="ship-wizard-choice">
+            <MudRadio Value="DirectorySource.BuiltIn" Color="Color.Primary"><b>Set up a built-in directory</b></MudRadio>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary ship-wizard-choice-text">
+                SHIP Directory: a home directory in one container, with the accounts and groups for your household and the small SHIP broker
+                that lets SHIP manage them. Your apps (HomePort, Jellyfin, Nextcloud and so on) sign in against it over secure LDAP, so you
+                don't need Windows Server.
+            </MudText>
+        </div>
+    </MudRadioGroup>
+
+    @if (Source == DirectorySource.BuiltIn)
+    {
+        <div class="ship-setting mt-3">
+            <MudSwitch T="bool" Value="FullDomainController" ValueChanged="FullDomainControllerChanged" Color="Color.Primary" Disabled="Disabled" Class="ml-n2"
+                       Label="Also let Windows PCs join (run it as a full domain controller)" />
+            <div class="ship-setting-help">
+                <span>
+                    Off by default. The directory then only serves your apps, over LDAP and LDAPS (ports 389 and 636), with no special
+                    network and no address of its own. Turning this on adds DNS, Kerberos sign-in and file shares (SMB), so Windows PCs can
+                    join the domain, people sign in to them with their SHIP password, and Group Policy works. It costs more: the directory
+                    needs an IP address of its own on your network (a Docker macvlan network, plus a small step on your server so it can
+                    still reach the container), your PCs must use the directory's address for DNS, and it is a real domain controller, so
+                    there is more to look after. You can switch it on or off later and your accounts, groups and passwords stay as they are.
+                </span>
+            </div>
+        </div>
+
+        <MudText Typo="Typo.subtitle2" HtmlTag="h4" Class="mt-4 mb-1">What to run</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">
+            SHIP doesn't start or change the directory's container, and these choices don't either. On the machine that runs it, with the
+            files from <MudLink Href="https://github.com/joshlove007/SHIP-Directory" Target="_blank" rel="noopener">SHIP Directory</MudLink>:
+        </MudText>
+        @if (FullDomainController)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">
+                Copy <code>.env.example</code> to <code>.env</code> and fill in <code>SD_IP</code> (a free address for the directory),
+                <code>SD_SUBNET</code> (your network), <code>SD_GATEWAY</code> (your router) and <code>SD_PARENT</code> (the server's network
+                connection), then run:
+            </MudText>
+            <CommandBlock Command="docker compose -f compose.full-dc.yaml up -d" />
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">
+                Then add the shim on your server from <code>docs/full-domain-controller.md</code>, or the server and the directory can't
+                reach each other.
+            </MudText>
+        }
+        else
+        {
+            <CommandBlock Command="docker compose up -d" />
+        }
+        <MudText Typo="Typo.subtitle2" HtmlTag="h4" Class="mt-4 mb-1">Your account in the new directory</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">
+            A new directory is empty: the account you use now isn't in it. On its first start it makes one person, a SHIP admin, named by
+            <code>SD_FIRST_USER</code> (<code>alice</code> in SHIP Directory's files; change it to your name before the first start, and
+            don't leave it empty). Read their password with this, using that name, and keep it: you sign in to SHIP with it and then
+            choose a new one.
+        </MudText>
+        <CommandBlock Command="docker exec ship-directory cat /data/secrets/users/alice.password" />
+        @if (InSettings)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-4 mb-2">
+                <b>If SHIP isn't connected to this directory yet,</b> get that password first, because your current account stops working when
+                you switch. Then
+                @if (!DirectLdap)
+                {
+                    <text>use <b>Unpair</b> under <b>Settings, Broker</b>. On the setup page that opens,</text>
+                }
+                else if (DirectLdapFromEnvironment)
+                {
+                    <text>remove the <code>Ship__Ldap__…</code> variables from SHIP's container and restart it. Open setup with the setup code
+                        from the container log (<code>docker logs ship</code>), and there</text>
+                }
+                else
+                {
+                    <text>use <b>Stop using direct LDAP</b> under <b>Settings, Directory connection</b>. Open setup with the new setup code from
+                        the container log (<code>docker logs ship</code>), and there</text>
+                }
+                choose the built-in directory and run the pairing command it shows, which looks like this:
+            </MudText>
+            <CommandBlock Command="docker exec ship-directory ship-broker enroll <token from SHIP>" />
+        }
+    }
+</div>
+
+@code {
+    [Parameter]
+    public DirectorySource Source { get; set; }
+
+    [Parameter]
+    public EventCallback<DirectorySource> SourceChanged { get; set; }
+
+    [Parameter]
+    public bool FullDomainController { get; set; }
+
+    [Parameter]
+    public EventCallback<bool> FullDomainControllerChanged { get; set; }
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    /// <summary>In Settings the pairing steps are shown too; setup has its own, with a real token.</summary>
+    [Parameter]
+    public bool InSettings { get; set; }
+
+    /// <summary>SHIP is in direct LDAP mode now, so there's no broker to unpair.</summary>
+    [Parameter]
+    public bool DirectLdap { get; set; }
+
+    [Parameter]
+    public bool DirectLdapFromEnvironment { get; set; }
+
+    [Parameter]
+    public string? Class { get; set; }
+}
