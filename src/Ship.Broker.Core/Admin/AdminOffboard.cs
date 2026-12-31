@@ -23,7 +23,7 @@ namespace Ship.Broker.Core.Admin;
 /// </summary>
 public sealed partial class AdminOffboard(
     AdminActions actions, AdminObjects objects, AdminSetEnabledOperation setEnabled, AdminResetPasswordOperation resetPassword,
-    AdminResetAuthenticatorOperation resetAuthenticator, AdminClearQuestionsOperation clearQuestions, AdminMembershipChangeOperation membership,
+    AdminResetAuthenticatorOperation resetAuthenticator, AdminRemovePasskeysOperation removePasskeys, AdminClearQuestionsOperation clearQuestions, AdminMembershipChangeOperation membership,
     AdminMoveOperation move, AdminGate gate, Authenticators authenticators, SecurityQuestions questions, PushDestinations push,
     PushChannelAccess pushAccess, AdminGroupRoutes routes, OffboardStore store, IOptionsMonitor<HelpdeskPolicy> helpdesk, ILogger<AdminOffboard> logger)
 {
@@ -63,7 +63,7 @@ public sealed partial class AdminOffboard(
 
         return BrokerResponse.Ok(request.Id, new AdminOffboardPreview(
             user, Blocker(admin, user), groups, groupsProblem, recorded, objects.IsAvailable,
-            authenticators.PolicyOrNull is { Enabled: true }, questions.PolicyOrNull is { Enabled: true }, pushAccess.Policy.Enabled.Any()));
+            authenticators.PolicyOrNull is { Enabled: true }, questions.PolicyOrNull is { Enabled: true }, pushAccess.Policy.Enabled.Any(), user.HasPasskeys));
     }
 
     public async Task<BrokerResponse> ApplyAsync(BrokerRequest request, AdminOffboardRequest input, CancellationToken cancellationToken)
@@ -105,6 +105,12 @@ public sealed partial class AdminOffboard(
         {
             await TryStepAsync(steps, AdminOffboardSteps.Authenticator, async () => steps.Add(Step(AdminOffboardSteps.Authenticator, "Removed the authenticator app and recovery codes.",
                 await CallAsync(resetAuthenticator, AdminOperations.ResetAuthenticator, new AdminUserRequest(input.Session, id), request, finish))));
+        }
+
+        if (user.HasPasskeys)
+        {
+            await TryStepAsync(steps, AdminOffboardSteps.Passkeys, async () => steps.Add(Step(AdminOffboardSteps.Passkeys, "Removed the passkeys.",
+                await CallAsync(removePasskeys, AdminOperations.RemovePasskeys, new AdminUserRequest(input.Session, id), request, finish))));
         }
 
         if (questions.PolicyOrNull is { Enabled: true })

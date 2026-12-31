@@ -45,6 +45,9 @@ public static class HelpdeskOperations
     /// <summary><see cref="HelpdeskUserRequest"/> → <see cref="HelpdeskUserCard"/>. Needs a recent sign-in and a verified caller.</summary>
     public const string ResetAuthenticator = "helpdesk.users.resetAuthenticator";
 
+    /// <summary><see cref="HelpdeskUserRequest"/>: removes all of the user's passkeys.</summary>
+    public const string RemovePasskeys = "helpdesk.users.removePasskeys";
+
     /// <summary>
     /// <see cref="HelpdeskUserRequest"/> → <see cref="HelpdeskPasswordRules"/>: the rules a new password for this user must meet
     /// (their fine-grained password policy's or the domain's, and SHIP's), for the typed password's checklist.
@@ -102,6 +105,7 @@ public enum HelpdeskAction
     Unlock,
     ClearQuestions,
     ResetAuthenticator,
+    RemovePasskeys,
 }
 
 /// <summary>How the helpdesk checked a caller is who they say.</summary>
@@ -216,6 +220,7 @@ public sealed record HelpdeskResetOptions(bool Link, string? LinkAddress, TimeSp
 /// <param name="SecurityQuestionsSet">Whether the user has security answers; null when security questions are off.</param>
 /// <param name="AuthenticatorSet">Whether the user has an authenticator app; null when authenticator apps are off.</param>
 /// <param name="RecoveryEmailSet">Whether the user has a recovery email on file.</param>
+/// <param name="HasPasskeys">Whether there are passkeys to remove.</param>
 public sealed record HelpdeskUserCard(
     HelpdeskUserSummary Summary,
     IReadOnlyList<HelpdeskField> Fields,
@@ -231,7 +236,8 @@ public sealed record HelpdeskUserCard(
     IReadOnlyList<HelpdeskMethodState> Methods,
     IReadOnlyList<HelpdeskVerification> Verified,
     IReadOnlyList<HelpdeskActionState> Actions,
-    HelpdeskResetOptions? Reset);
+    HelpdeskResetOptions? Reset,
+    bool HasPasskeys = false);
 
 /// <summary>Payload of <see cref="HelpdeskOperations.ResetPassword"/>.</summary>
 /// <param name="NewPassword">Only for <see cref="HelpdeskResetMode.Typed"/>; must be null otherwise.</param>

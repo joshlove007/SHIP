@@ -104,6 +104,7 @@ internal sealed class HelpdeskClient(
             HelpdeskAction.Unlock => HelpdeskOperations.Unlock,
             HelpdeskAction.ClearQuestions => HelpdeskOperations.ClearQuestions,
             HelpdeskAction.ResetAuthenticator => HelpdeskOperations.ResetAuthenticator,
+            HelpdeskAction.RemovePasskeys => HelpdeskOperations.RemovePasskeys,
             _ => throw new ArgumentOutOfRangeException(nameof(action)),
         }, Request(user, id), cancellationToken);
         if (result.Value is not null)

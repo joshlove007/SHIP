@@ -1223,6 +1223,10 @@ them and remove them. **In this version they can't be used to sign in yet**, so 
 - Passkeys are added and removed only in SHIP's own window. Inside a home portal's frame the list is read-only, with
   **Open in SHIP**.
 - The owner gets a security notice when one is added or removed (`Notifications:AuthenticatorChanged`).
+- **Lost a device?** An admin (**Remove passkeys** on the user's page, or offboarding and locking down) or the helpdesk
+  removes all of someone's passkeys. The helpdesk may when `Helpdesk:AllowResetAuthenticator` is on, checks the caller as for an
+  authenticator reset (`ResetAuthenticatorVerification`), and, as the passkeys are in SHIP's files, needs the AD right to write `pwdLastSet` on the user.
+  This works with passkeys turned off too.
 
 ### ProofOfWork: the bot check on public forms
 
@@ -2529,12 +2533,12 @@ set-password links it sends work from anywhere.
 | `ProfileFields` | `title`, `department`, `mail`, `telephoneNumber` | What the user card shows, in order. Only `title`, `department`, `company`, `physicalDeliveryOfficeName`, `mail`, `telephoneNumber`, `mobile` and `description` can be chosen; anything else is refused. Search results and cards carry the email, and a search matches the `mail` attribute, only when `mail` is in the list. The sign-in name (`userPrincipalName`) is always searched, so where it's the same as the email address a search by that address still finds the account |
 | `MaxSignInAge` | `00:15:00` | Password resets, clearing security questions and resetting authenticator apps need a sign-in at most this old (1 minute to 8 hours). Unlocking doesn't |
 | `AllowDirectLdap` | `false` | In direct LDAP mode the helpdesk can't act as the helpdesk user: changes use the service account's rights, only for accounts in `DirectLdap:AdminOus`. The helpdesk is only offered there when this is on |
-| `AllowPasswordReset`, `AllowUnlock`, `AllowClearQuestions`, `AllowResetAuthenticator` | `true` | What the helpdesk may do. At least one has to stay on while the helpdesk is |
+| `AllowPasswordReset`, `AllowUnlock`, `AllowClearQuestions`, `AllowResetAuthenticator` | `true` | What the helpdesk may do (`AllowResetAuthenticator` also covers removing passkeys). At least one has to stay on while the helpdesk is |
 | `VerifyByEmailCode` | `true` | Check callers with a code SHIP emails to their recovery email, which they read back. The code only works for the helpdesk user who sent it |
 | `VerifyByAuthenticator` | `true` | Check callers with a current code from their authenticator app (recovery codes aren't taken). Wrong codes count against the account's recovery budget |
 | `VerifyBySecurityQuestions` | `true` | Check callers with their security questions: the helpdesk sees the questions (the same ones password recovery asks) and types the answers; all of them must be right. Wrong answers count against the account's own limit, shared with recovery |
 | `PasswordResetVerification`, `UnlockVerification` | `AnyMethod` | How the caller must be checked first: `AnyMethod` (any check that's on) or `CodeOrAuthenticator` (a code by email or from the app; answers alone aren't enough). Unlocking alone may also be `NotNeeded`, leaving it to Active Directory's delegation; every other action is refused without a check |
-| `ClearQuestionsVerification`, `ResetAuthenticatorVerification` | `CodeOrAuthenticator` | The same, for clearing security questions and resetting an authenticator app. An action needing a check that's turned off is refused when saving |
+| `ClearQuestionsVerification`, `ResetAuthenticatorVerification` | `CodeOrAuthenticator` | The same, for clearing security questions, and for resetting an authenticator app (which also covers removing passkeys). An action needing a check that's turned off is refused when saving |
 | `VerificationLifetime` | `00:10:00` | How long a passed check counts (1 minute to 1 hour), only for the helpdesk user who did it and only for that caller's account |
 | `AllowSetPasswordLink` | `true` | The helpdesk may email a set-password link. Links point to [`Notifications:PortalAddress`](#notifications-security-notices-and-password-expiry-reminders), the address every email uses; without one there are no links (and a save where links are the only way to reset is refused). `false` also stops links already sent from working |
 | `SetPasswordLinkAddress` | none | **Obsolete.** Links use `Notifications:PortalAddress`. When this is set (`https://`, plain `http://` only for this machine), links point here instead, so older settings keep working. It no longer turns links on or off: `AllowSetPasswordLink` does |
@@ -3255,7 +3259,7 @@ Only in [direct LDAP mode](ldap.md), where the portal reaches the directory itse
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `AdminOus` | `[]` (the console only looks) | Distinguished names of the OUs, sub-OUs included, whose accounts the admin console may change (reset password, unlock, enable, disable, clear security questions, reset authenticator app) with the service account's rights. Changes to anyone else are refused (event 3207) |
+| `AdminOus` | `[]` (the console only looks) | Distinguished names of the OUs, sub-OUs included, whose accounts the admin console may change (reset password, unlock, enable, disable, clear security questions, reset authenticator app, remove passkeys) with the service account's rights. Changes to anyone else are refused (event 3207) |
 | `ProtectedGroups` | `[]` | Groups (sAMAccountName, or cn in OpenLDAP, or distinguished name) whose members, nested ones included, count as protected accounts like `adminCount=1`. Members of the admin group always count. If one can't be found, every account counts as protected until it can (event 3206) |
 | `RecoveryEmailAttribute` | none (`otherMailbox` in Active Directory and Samba, none in OpenLDAP) | The attribute that holds users' recovery email address, wherever SHIP reads or writes `otherMailbox` |
 

@@ -27,6 +27,7 @@ public sealed partial class AdminDelegationActions(
     IOptionsMonitor<SecurityQuestionsPolicy> questions,
     IOptionsMonitor<AuthenticatorPolicy> authenticator,
     IOptionsMonitor<FamilyPolicy> family,
+    IOptionsMonitor<Passkeys.PasskeyPolicy> passkeys,
     AdminGroupRoutes routes,
     ILogger<AdminDelegationActions> logger)
 {
@@ -51,7 +52,7 @@ public sealed partial class AdminDelegationActions(
     /// never with more.
     /// </summary>
     public (DelegationTasks.DelegationTask? Task, string? Unavailable) HelpdeskTask() =>
-        DelegationTasks.Helpdesk(helpdesk.CurrentOrNull(), questions.CurrentOrNull(), authenticator.CurrentOrNull());
+        DelegationTasks.Helpdesk(helpdesk.CurrentOrNull(), questions.CurrentOrNull(), authenticator.CurrentOrNull(), passkeys.CurrentOrNull());
 
     /// <summary>A task by key: one of the common tasks, or the Helpdesk preset; with why it can't be used, when it can't.</summary>
     public (DelegationTasks.DelegationTask? Task, string? Unavailable) Task(string key) => key switch

@@ -30,6 +30,7 @@ internal static class AdminServices
         services.AddSingleton<AdminSetEnabledOperation>();
         services.AddSingleton<AdminResetPasswordOperation>();
         services.AddSingleton<AdminResetAuthenticatorOperation>();
+        services.AddSingleton<AdminRemovePasskeysOperation>();
         services.AddSingleton<AdminClearQuestionsOperation>();
         services.AddSingleton<AdminMembershipChangeOperation>();
         services.AddSingleton<AdminLifecycle.AdminMoveOperation>();
@@ -55,6 +56,7 @@ internal static class AdminServices
         services.AddSingleton<IBrokerOperation, AdminAttributesOperation>();
         services.AddSingleton<IBrokerOperation, AdminAttributeChangeOperation>();
         services.AddSingleton<IBrokerOperation, AdminResetAuthenticatorOperation>();
+        services.AddSingleton<IBrokerOperation, AdminRemovePasskeysOperation>();
         services.AddSingleton<IBrokerOperation, AdminSignOutSessionsOperation>();
         services.AddSingleton<AdminSecretGate>();
         services.AddSingleton<AdminLapsExpiry>();

@@ -86,6 +86,11 @@ else
                 <MudButton data-guard="authenticator" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Autorenew"
                            Disabled="@(!CanAct || _busy)" OnClick="ResetAuthenticatorAsync">Reset authenticator app</MudButton>
             }
+            @if (user.HasPasskeys)
+            {
+                <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Fingerprint"
+                           Disabled="@(!CanAct || _busy)" OnClick="RemovePasskeysAsync">Remove passkeys</MudButton>
+            }
             @if (Full)
             {
                 <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.GppMaybe"
@@ -872,6 +877,21 @@ else
 
         await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.ResetAuthenticatorAsync(principal, user.Summary.Id, CancellationToken.None), $"reset the authenticator app of {user.Summary.SamAccountName}"),
             $"{user.Summary.DisplayName}'s authenticator app was reset.");
+    }
+
+    private async Task RemovePasskeysAsync()
+    {
+        if (User is not { } user || !await EnsureRecentSignInAsync(required: true) ||
+            !await GuardedConfirmDialog.AskAsync(Dialogs,
+                "Remove passkeys?",
+                $"All of {user.Summary.DisplayName}'s passkeys will be removed, for example after a lost or stolen device. They can add them again in My profile.",
+                "Remove", "account") || !await ConfirmAgainAsync(stepUp: true))
+        {
+            return;
+        }
+
+        await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.RemovePasskeysAsync(principal, user.Summary.Id, CancellationToken.None), $"removed the passkeys of {user.Summary.SamAccountName}"),
+            $"{user.Summary.DisplayName}'s passkeys were removed.");
     }
 
     private async Task OffboardAsync(bool lockDown)

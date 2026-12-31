@@ -25,6 +25,7 @@ public static class AdminOffboardSteps
     public const string Disable = "disable";
     public const string Password = "password";
     public const string Authenticator = "authenticator";
+    public const string Passkeys = "passkeys";
     public const string Questions = "questions";
     public const string Push = "push";
     public const string Record = "record";
@@ -57,7 +58,8 @@ public sealed record AdminOffboardPreview(
     bool CanMove,
     bool RemovesAuthenticator,
     bool RemovesQuestions,
-    bool RemovesPush);
+    bool RemovesPush,
+    bool RemovesPasskeys = false);
 
 public sealed record AdminOffboardStep(string Step, bool Done, string Message);
 

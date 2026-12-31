@@ -147,6 +147,57 @@ public sealed partial class Passkeys(
                 : "You can't add another passkey yet: that needs a second step at sign-in, and passkeys can't be used to sign in yet.");
     }
 
+    /// <summary>
+    /// Whether there's anything for an admin or the helpdesk to remove: passkeys, or a file that can't be read (removing it
+    /// repairs that). Stored ones count with passkeys turned off too, since turning them on would bring them back.
+    /// </summary>
+    public async Task<bool> HasAnyAsync(Guid user, string account, CancellationToken cancellationToken)
+    {
+        if (user == Guid.Empty)
+        {
+            return false;
+        }
+
+        try
+        {
+            return (await store.ReadAsync(user, cancellationToken)).Count > 0;
+        }
+#pragma warning disable CA1031 // A store that can't be read is never taken for "no passkeys".
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogStoreFailed(logger, ex, account);
+            return true;
+        }
+    }
+
+    /// <summary>Removes all of someone's passkeys, for an admin or the helpdesk. False (and the reason logged) when it failed.</summary>
+    public async Task<bool> RemoveAllAsync(Guid user, string account, CancellationToken cancellationToken)
+    {
+        if (user == Guid.Empty)
+        {
+            return false;
+        }
+
+        await Gate.WaitAsync(cancellationToken);
+        try
+        {
+            await store.WriteAsync(user, [], cancellationToken);
+            return true;
+        }
+#pragma warning disable CA1031 // Any failure is reported to whoever asked and logged.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogStoreFailed(logger, ex, account);
+            return false;
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
+
     public static PasskeyStatus Status(PasskeyCaller caller, IReadOnlyList<Passkey> passkeys)
     {
         ArgumentNullException.ThrowIfNull(caller);

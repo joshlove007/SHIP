@@ -702,6 +702,10 @@ else
                 $"{card.Summary.DisplayName}'s app and recovery codes stop working. They set up a new app in My profile, or while signing in if it's required.",
                 "Reset it", "helpdesk"):
                 return;
+            case HelpdeskAction.RemovePasskeys when !await GuardedConfirmDialog.AskAsync(Dialogs, "Remove their passkeys?",
+                $"All of {card.Summary.DisplayName}'s passkeys are removed. They can add them again in My profile.",
+                "Remove them", "helpdesk"):
+                return;
         }
 
         // The confirmation may have stayed open past the step-up window: asked again then, for the user still shown.
@@ -740,6 +744,7 @@ else
             {
                 HelpdeskAction.Unlock => "Unlocked. They can sign in again now.",
                 HelpdeskAction.ClearQuestions => "Their security questions were cleared.",
+                HelpdeskAction.RemovePasskeys => "Their passkeys were removed.",
                 _ => "Their authenticator app was reset.",
             }, Severity.Success);
         }
@@ -921,6 +926,7 @@ else
         HelpdeskAction.Unlock => card.Summary.LockedOut,
         HelpdeskAction.ClearQuestions => card.SecurityQuestionsSet == true,
         HelpdeskAction.ResetAuthenticator => card.AuthenticatorSet == true,
+        HelpdeskAction.RemovePasskeys => card.HasPasskeys,
         _ => card.Reset is not null,
     };
 
@@ -937,6 +943,7 @@ else
         HelpdeskAction.ResetPassword => "Reset password",
         HelpdeskAction.Unlock => "Unlock account",
         HelpdeskAction.ClearQuestions => "Clear security questions",
+        HelpdeskAction.RemovePasskeys => "Remove passkeys",
         _ => "Reset authenticator app",
     };
 
@@ -945,6 +952,7 @@ else
         HelpdeskAction.ResetPassword => Icons.Material.Outlined.LockReset,
         HelpdeskAction.Unlock => Icons.Material.Outlined.LockOpen,
         HelpdeskAction.ClearQuestions => Icons.Material.Outlined.Quiz,
+        HelpdeskAction.RemovePasskeys => Icons.Material.Outlined.Fingerprint,
         _ => Icons.Material.Outlined.PhonelinkLock,
     };
 
