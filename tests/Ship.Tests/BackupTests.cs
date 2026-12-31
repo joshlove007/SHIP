@@ -160,6 +160,9 @@ public sealed partial class BackupTests : IDisposable
         "broker.json", "identity.pfx", "identity.txt", "oidc-keys.json", "ticket-key.bin", "secure-link-key.bin", "secure-links-used.json",
         "reset-tokens-used.bin", "registration-proofs-used.bin", "recovery-setup.dat", "backup.json", "policy.restored.json", "running.lock",
         "oidc", "activity", "backups",
+        // A downloaded release's manifest and signature only ever sit in a staging folder for one update: temporary, and a
+        // backup never carries anything downloaded.
+        "broker-manifest.json", "broker-manifest.sig",
     ];
 
     // Read from the source, so a state file added later can't be left out of backups without anyone deciding to.

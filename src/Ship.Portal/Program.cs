@@ -75,6 +75,8 @@ builder.Services.AddSingleton(services => new Ship.Portal.Preferences.LayoutPref
 builder.Services.AddSingleton(services => new Ship.Portal.Favorites.AdminPins(
     hosting.GetDataPath(builder.Environment.ContentRootPath), services.GetRequiredService<ILogger<Ship.Portal.Favorites.AdminPins>>()));
 builder.Services.AddScoped<DockChanges>();
+builder.Services.AddSingleton(services => new Ship.Portal.Preferences.GridColumns(
+    hosting.GetDataPath(builder.Environment.ContentRootPath), services.GetRequiredService<ILogger<Ship.Portal.Preferences.GridColumns>>()));
 builder.Services.AddSingleton<Ship.Portal.Components.Admin.OverviewCache>();
 builder.Services.AddScoped<Ship.Portal.Components.Admin.OverviewReader>();
 builder.Services.AddScoped<AdminClient>();

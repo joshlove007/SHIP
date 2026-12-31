@@ -137,5 +137,13 @@ internal static class AdminObjectUi
     }
 }
 
-/// <summary>A row of <see cref="ObjectSearch"/>: the object, and whether the list shows a Description column.</summary>
-public sealed record ObjectSearchRow(AdminObjectSummary Item, bool Descriptions);
+/// <summary>The columns an <see cref="ObjectSearch"/> list shows now.</summary>
+/// <param name="Descriptions">Whether any row shown has a description and the column wasn't left out.</param>
+/// <param name="Hidden">The columns this person left out.</param>
+public sealed record ObjectSearchColumns(bool Descriptions, IReadOnlySet<string> Hidden)
+{
+    public bool Shows(string column) => !Hidden.Contains(column);
+}
+
+/// <summary>A row of <see cref="ObjectSearch"/>: the object, and the columns the list shows.</summary>
+public sealed record ObjectSearchRow(AdminObjectSummary Item, ObjectSearchColumns Columns);

@@ -391,8 +391,12 @@ The **Release** workflow (`.github/workflows/release.yml`) then:
 3. writes `SHA256SUMS` and creates a GitHub artifact attestation for `ship-broker.exe` and `deploy/install-broker.ps1`,
 4. builds the portal image with the version and both hashes baked in (`/app/broker-release.json`, read by `BrokerRelease`),
    and smoke tests it; that's how the setup page knows which broker belongs to it and can offer the one-paste install,
-5. creates the GitHub release with `ship-broker.exe`, `install-broker.ps1` and `SHA256SUMS`,
-6. pushes `joshlove007/ship:1.2.3` and `latest` (prereleases only get their version tag) when the `DOCKERHUB_TOKEN`
+5. writes `broker-manifest.json` (the version, the commit and the SHA-256 of each broker file) and checks that, signed with
+   a key made for the run and thrown away, it passes the broker's own `ReleaseVerifier`,
+6. signs the manifest with the release key in the **Sign manifest** job (only when `BROKER_SIGNING_KEY` is set, see below),
+7. creates the GitHub release with `ship-broker.exe`, `install-broker.ps1`, the Linux brokers, `SHA256SUMS`,
+   `broker-manifest.json` and, when signed, `broker-manifest.sig`,
+8. pushes `joshlove007/ship:1.2.3` and `latest` (prereleases only get their version tag) when the `DOCKERHUB_TOKEN`
    secret is set. Pushes to `main` publish `joshlove007/ship:main` and `sha-...` tags, never `latest`.
 
 To try it without publishing anything, run the workflow by hand (Actions, Release, Run workflow) on any branch: it builds,
@@ -403,3 +407,42 @@ job rather than tagging again.
 Never move a tag or replace a release's files: every portal image of that version pins their hashes, so its install command
 would refuse them. Fix forward with a new version instead. Releases aren't Authenticode-signed yet; the workflow marks where
 signing goes once there is a code-signing certificate.
+
+### Release signing keys
+
+A broker updates itself from the portal only to a release whose `broker-manifest.json` is signed by a key compiled into the
+broker (`ReleaseKeys.Pinned` in `src/Ship.Broker.Core/Updates/ReleaseKeys.cs`). The portal only asks for a version; the
+broker downloads from the fixed GitHub address, checks the signature over the manifest's exact bytes (ECDSA P-256,
+SHA-256, DER), the product, repository and version, that the version is newer than the one running (a prerelease only for a
+broker that runs one), and the file's SHA-256. Until a key is pinned, brokers say they can't update themselves and the portal
+keeps offering the command to paste.
+
+There are two keys: the **release key**, which the workflow signs with, and a **spare**, kept offline for when the release
+key has to be replaced. Neither private key is ever committed, and only the release key is ever on GitHub.
+
+Setting them up, once:
+
+1. On your own computer, in PowerShell 7: `pwsh ./deploy/new-release-key.ps1 -SetGitHubSecret`. It makes both pairs,
+   writes the private keys to a new folder only you can read (`~/ship-release-keys` unless you pass `-OutputFolder`),
+   stores `release-key.pem` as the `BROKER_SIGNING_KEY` secret of the `release` environment with the GitHub CLI (without
+   it ever showing on screen), and prints only the two public keys. Without `-SetGitHubSecret`, add the secret yourself:
+   Settings, Environments, `release`, Add environment secret, name `BROKER_SIGNING_KEY`, the whole contents of
+   `release-key.pem`.
+2. In Settings, Environments, `release`: under Deployment branches and tags choose "Selected branches and tags" and add the
+   tag rule `v*`, so no branch can use the secret. Keep "Allow administrators to bypass" off.
+3. Put both private keys in the password manager, then delete the folder.
+4. Paste the two public keys the script printed into `ReleaseKeys.Pinned` and merge that like any change. The release key
+   comes first; the order doesn't matter to the check.
+
+The first release built after that is the first one brokers can update to by themselves. Brokers older than it have no
+self-update yet, so each one is upgraded once more with the pasted command.
+
+The Sign manifest job warns when the secret is missing (the release then goes out unsigned) and when the key it signed
+with isn't one the release pins.
+
+**Rotating:** make a new pair with the script (a new `-OutputFolder`), pin the new public key next to the old ones, and ship
+that release signed with the old release key. Once brokers run it, remove the old key from `ReleaseKeys.Pinned`, replace the
+secret and release again. **If the release key leaks,** delete the secret at once, put the spare in its place, and ship a
+release that drops the leaked key; brokers keep accepting the leaked key until they run that release, and an attacker would
+still need the GitHub account to put files at the release address.
+

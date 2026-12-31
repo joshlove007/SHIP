@@ -128,6 +128,20 @@ public static class ImportMapping
         return targets;
     }
 
+    private static readonly HashSet<string> PlaceHeadings = new(StringComparer.Ordinal) { "ou", "organizationalunit", "container", "path", "parentou", "targetou" };
+
+    /// <summary>The headings of the columns that go nowhere.</summary>
+    public static IReadOnlyList<string> LeftOut(IReadOnlyList<string> header, IReadOnlyList<ImportTarget> mapping)
+    {
+        ArgumentNullException.ThrowIfNull(header);
+        ArgumentNullException.ThrowIfNull(mapping);
+        return [.. header.Where((_, column) => column < mapping.Count && mapping[column].Kind == ImportTargetKind.Ignore)];
+    }
+
+    /// <summary>Whether one of these headings looks like it says where an account should go.</summary>
+    public static bool NamesAPlace(IEnumerable<string> headings) =>
+        headings.Any(heading => PlaceHeadings.Contains(new string([.. heading.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant)])));
+
     /// <summary>A first guess for every column, each target used once (the first column that fits gets it).</summary>
     public static List<ImportTarget> Guess(IReadOnlyList<string> header, AdminImportMode mode, AdminImportMatch match, IReadOnlyList<ImportTarget> targets)
     {

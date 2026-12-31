@@ -1,0 +1,31 @@
+@typeparam T
+
+@* A column heading that sorts. MudBlazor's sort label is a clickable span, which a keyboard can't reach; the button inside it
+   can, and its click sorts. The heading tells a screen reader which way the column is sorted. *@
+
+<MudTh Class="@Class" aria-sort="@AriaSort">
+    <MudTableSortLabel @ref="_label" T="T" SortBy="SortBy" SortDirectionChanged="_ => { }">
+        <button type="button" class="ship-sort">@Label</button>
+    </MudTableSortLabel>
+</MudTh>
+
+@code {
+    // Read from the label each render: sorting another column clears this one without telling anyone.
+    private MudTableSortLabel<T>? _label;
+
+    [Parameter, EditorRequired]
+    public string Label { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public Func<T, object> SortBy { get; set; } = default!;
+
+    [Parameter]
+    public string? Class { get; set; }
+
+    private string? AriaSort => _label?.SortDirection switch
+    {
+        SortDirection.Ascending => "ascending",
+        SortDirection.Descending => "descending",
+        _ => null,
+    };
+}
