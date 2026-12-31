@@ -23,6 +23,18 @@ internal static class AdminServices
         services.AddSingleton<IBrokerOperation, AdminResetPasswordOperation>();
         services.AddSingleton<IBrokerOperation, AdminUnlockOperation>();
         services.AddSingleton<IBrokerOperation, AdminSetEnabledOperation>();
+
+        // Offboard and Lock down call these operations themselves.
+        services.AddSingleton<AdminSetEnabledOperation>();
+        services.AddSingleton<AdminResetPasswordOperation>();
+        services.AddSingleton<AdminResetAuthenticatorOperation>();
+        services.AddSingleton<AdminClearQuestionsOperation>();
+        services.AddSingleton<AdminMembershipChangeOperation>();
+        services.AddSingleton<AdminLifecycle.AdminMoveOperation>();
+        services.AddSingleton<AdminOffboard>();
+        services.AddSingleton<IBrokerOperation, AdminOffboardPreviewOperation>();
+        services.AddSingleton<IBrokerOperation, AdminOffboardApplyOperation>();
+        services.AddSingleton<IBrokerOperation, AdminOffboardRestoreOperation>();
         services.AddSingleton<IBrokerOperation, AdminClearQuestionsOperation>();
         services.AddSingleton<AdminReadRules>();
         services.AddSingleton<AdminObjects>();

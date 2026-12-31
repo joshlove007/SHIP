@@ -39,6 +39,15 @@ authenticator app. A locked-out account gets a card with **Unlock**, **Reset and
 
 ![A locked-out user's page](images/admin-user-lockout.png)
 
+**Lock down** (for a compromised account) and **Offboard** (for someone leaving) show what will happen first, then:
+
+- disable the account and set a random password nobody knows;
+- sign them out of SHIP everywhere;
+- remove their authenticator app, security questions and push channel.
+
+**Offboard** also removes their groups (the primary group stays) and can move the account to another OU. The groups are
+recorded on the account, so **Add them back** in the same window restores them. Nothing is deleted.
+
 The tabs:
 
 | Tab | What's there |

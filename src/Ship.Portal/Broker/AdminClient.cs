@@ -185,6 +185,38 @@ internal sealed class AdminClient(
     public Task<BrokerResult<AdminAttributeSheet>> ChangeAttributesAsync(
         ClaimsPrincipal user, Guid id, IReadOnlyList<AdminAttributeEdit> edits, bool confirmSelfLockout, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminAttributeSheet>(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(Session(user), Target(id), edits, confirmSelfLockout), cancellationToken);
+    public Task<BrokerResult<AdminOffboardPreview>> PreviewOffboardAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminOffboardPreview>(AdminOffboardOperations.Preview, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
+
+    /// <summary>
+    /// Offboards or locks down the account, then signs it out of SHIP everywhere. Signed out too when the answer is lost,
+    /// since it may have been done. Each step is a directory change, so this waits longer than one change does.
+    /// </summary>
+    public async Task<BrokerResult<AdminOffboardResult>> OffboardAsync(
+        ClaimsPrincipal user, AdminUserSummary account, bool removeGroups, Guid? moveTo, CancellationToken cancellationToken)
+    {
+        var result = await broker.CallAsync<AdminOffboardResult>(AdminOffboardOperations.Apply,
+            new AdminOffboardRequest(Session(user), Target(account.Id), removeGroups, moveTo?.ToString("D")), cancellationToken, ReplayGuard.MaxRequestLifetime);
+        if (result.Value is { } done)
+        {
+            revocations.SignOutByAdmin(user, done.Sid, done.SamAccountName);
+            if (done.Steps.Any(step => step is { Step: AdminOffboardSteps.Authenticator, Done: true }))
+            {
+                enrolled.Removed(done.Sid);
+            }
+        }
+        else if (result.ErrorCode is BrokerErrorCodes.BrokerError or BrokerErrorCodes.Unavailable)
+        {
+            revocations.SignOutByAdmin(user, account.Sid, account.SamAccountName);
+        }
+
+        return result;
+    }
+
+    public Task<BrokerResult<AdminOffboardResult>> RestoreGroupsAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminOffboardResult>(AdminOffboardOperations.Restore, new AdminUserRequest(Session(user), Target(id)), cancellationToken,
+            ReplayGuard.MaxRequestLifetime);
+
     public async Task<BrokerResult<AdminUserDetails>> ResetAuthenticatorAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken)
     {
         var result = await broker.CallAsync<AdminUserDetails>(AdminOperations.ResetAuthenticator, new AdminUserRequest(Session(user), Target(id)), cancellationToken);

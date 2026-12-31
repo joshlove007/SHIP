@@ -1858,6 +1858,21 @@ Active Directory's permissions decide where each admin may create what; direct L
   the new object; the wizard says which one.
 - Events 7250 to 7258 record every creation and refusal, never a password or an attribute value.
 
+#### Lock down and Offboard
+
+Two actions on a user's page. Each step is one of the console's own changes, run as the admin with that change's checks
+and events: disable (first; if it's refused nothing else happens), a random password that's never shown, reset the
+authenticator app, clear security questions, remove the push channel, then for Offboard the groups and an optional move.
+The portal then signs the account out of SHIP everywhere. They always need a recent sign-in, even with fresh sign-ins
+turned off, and can't be used on your own account. Event 7020 sums up what was done; a step that fails is shown and the
+others still run.
+
+Removed groups are first written to the account's `adminDescription` (`SHIP-groups:` followed by group RIDs, or
+objectGUIDs for groups outside the domain), which users can't write. If that attribute already holds something else, or
+the list doesn't fit, no group is removed. **Add them back** adds them through the same membership change and keeps only
+what couldn't be added. They need the broker on a domain controller; direct LDAP mode and the Linux broker offer neither
+group removal nor the move.
+
 ### AdminTemplates: object templates
 
 Named templates the **New** wizards offer, one list for every kind of object. A template only fills in defaults: the object
