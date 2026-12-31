@@ -1,3 +1,7 @@
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
+using System.Text;
+
 namespace Ship.Broker.Linux;
 
 /// <summary>
@@ -33,9 +37,13 @@ internal sealed class BrokerFolder(string path)
 
     public string LdapSettingsPath => In("ldap.json");
 
+    /// <summary>The user id the broker runs as; tests set another one to stand for someone else's folder.</summary>
+    internal Func<uint>? CurrentUser { get; init; }
+
     /// <summary>
-    /// Makes the folder if it's missing, and makes sure only this user can use it. A folder that other users could read or
-    /// change is tightened to mode 0700 when it's ours to change.
+    /// Makes the folder if it's missing, and makes sure only this user can use it. A folder of ours that other users could read or
+    /// change is tightened to mode 0700. One owned by anybody else is refused, also when the broker runs as root: its owner
+    /// could still change what's in it, or open it up again.
     /// </summary>
     /// <exception cref="InvalidOperationException">The folder is a link, or belongs to someone else.</exception>
     public void Ensure()
@@ -57,6 +65,11 @@ internal sealed class BrokerFolder(string path)
             return;
         }
 
+        if (OperatingSystem.IsLinux() && OwnerOf(Path) != (CurrentUser?.Invoke() ?? GetEffectiveUserId()))
+        {
+            throw NotOurs();
+        }
+
         const UnixFileMode Private = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
         if (File.GetUnixFileMode(Path) != Private)
         {
@@ -66,8 +79,31 @@ internal sealed class BrokerFolder(string path)
             }
             catch (UnauthorizedAccessException)
             {
-                throw new InvalidOperationException($"{Path} isn't owned by the user the broker runs as, so it can't be trusted. Make that user the owner (chown) and run the broker again.");
+                throw NotOurs();
             }
         }
     }
+
+    private InvalidOperationException NotOurs() =>
+        new($"{Path} isn't owned by the user the broker runs as, so it can't be trusted. Run the broker as its owner, or make the broker's user the owner (chown) and run it again.");
+
+    // .NET doesn't say who owns a file. statx does, with the same layout on every architecture (stx_uid at offset 20).
+    private static uint? OwnerOf(string path)
+    {
+        const int CurrentDirectory = -100;
+        const int NoFollow = 0x100;
+        const uint Owner = 0x8;
+        var result = new byte[256];
+        return Statx(CurrentDirectory, Encoding.UTF8.GetBytes(path + '\0'), NoFollow, Owner, result) == 0 && (BinaryPrimitives.ReadUInt32LittleEndian(result) & Owner) != 0
+            ? BinaryPrimitives.ReadUInt32LittleEndian(result.AsSpan(20))
+            : null;
+    }
+
+    [DllImport("libc", EntryPoint = "statx")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int Statx(int directory, byte[] path, int flags, uint mask, [Out] byte[] result);
+
+    [DllImport("libc", EntryPoint = "geteuid")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern uint GetEffectiveUserId();
 }
