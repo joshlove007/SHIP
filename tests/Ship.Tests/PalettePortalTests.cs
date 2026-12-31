@@ -48,10 +48,11 @@ public class PalettePortalTests
     {
         var home = Admin with { Home = true };
 
-        foreach (var query in new[] { "new person", "new user" })
+        foreach (var query in new[] { "add a person", "new person", "new user" })
         {
-            var add = Assert.Single(PaletteCatalog.Build(home, query, [], null), item => item.Href == "/admin/new/user");
-            Assert.Equal(("New person", "People and apps"), (add.Label, add.Detail));
+            var add = Assert.Single(PaletteCatalog.Build(home, query, [], null), item => item.Href == "/admin/users/new");
+            Assert.Equal(("Add a person", "People and apps"), (add.Label, add.Detail));
+            Assert.DoesNotContain(PaletteCatalog.Build(home, query, [], null), item => item.Href == "/admin/new/user");
         }
 
         foreach (var query in new[] { "people", "users" })
