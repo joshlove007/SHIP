@@ -114,7 +114,7 @@ apps, which needs a broker.
 **Operations**
 - One `docker compose` file; a **setup wizard** that finds your DC and **installs the broker for you** over WinRM
 - Hash-pinned broker releases with GitHub attestations, and an update notice when the broker falls behind
-- **Settings** UI with search, **Import from PWM**, editable **email templates**, push via ntfy, Gotify, Pushover,
+- **Settings** UI with search, **Import from PWM**, export and import of SHIP's own settings (without secrets), editable **email templates**, push via ntfy, Gotify, Pushover,
   Telegram or Signal
 - **Prometheus metrics**, light and dark mode, installable as an app, embeddable in Organizr
 

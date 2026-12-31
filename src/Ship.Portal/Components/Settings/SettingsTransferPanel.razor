@@ -1,0 +1,302 @@
+@using System.Security.Claims
+@using System.Text.Json
+@using System.Text.Json.Nodes
+@* Export the broker's settings (never a secret) as a file, or compare a file with what's there now and save the picked
+   differences. Saving is settings.update section by section, so the broker's checks, the recent sign-in and the audit are
+   the same as for any change. *@
+@implements IDisposable
+@inject SettingsClient Settings
+@inject AdminClient Admin
+@inject SessionActivity Activity
+@inject NavigationManager Navigation
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
+@inject FramedStepUp StepUp
+@inject FramedAuditor FramedAudit
+@inject FrameHost FrameHost
+
+<MudText Typo="Typo.h5" HtmlTag="h2">Export and import</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    Keep a copy of SHIP's settings, or bring them to a new SHIP. Passwords, keys and tokens are never in the file, so set those
+    again. For apps that sign in with SHIP it has the hash of each client secret, so they keep working. The General page (name,
+    look, Home mode) and the broker connection aren't in it. Keep the file private: it describes your setup.
+</MudText>
+
+<MudPaper Class="pa-6 mb-4" Outlined="true">
+    <MudText Typo="Typo.h6" HtmlTag="h3" Class="mb-3">Export</MudText>
+    <DownloadButton Url="@SettingsTransferEndpoints.ExportPath">Download settings</DownloadButton>
+</MudPaper>
+
+<MudPaper Class="pa-6" Outlined="true">
+    <MudText Typo="Typo.h6" HtmlTag="h3">Import</MudText>
+    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+        Choosing a file changes nothing. You see each difference first and pick what to save.
+    </MudText>
+    <label for="ship-settings-file" class="ship-sr-only">Settings file</label>
+    <InputFile id="ship-settings-file" OnChange="OnFileAsync" accept=".json,application/json" disabled="@_busy" />
+    @if (_problem is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true" Class="mt-4">@_problem</MudAlert>
+    }
+
+    @if (_preview is { } preview)
+    {
+        @if (preview.Changes.Count == 0)
+        {
+            <MudText Class="mt-4">Nothing to change: SHIP already has these settings.</MudText>
+        }
+
+        @foreach (var section in preview.Changes.GroupBy(change => change.SectionTitle))
+        {
+            <MudText Typo="Typo.subtitle1" HtmlTag="h4" Class="mt-4">@section.Key</MudText>
+            <ul class="ship-import-list">
+                @foreach (var change in section)
+                {
+                    <li class="ship-import-item">
+                        <MudCheckBox T="bool" Value="@_picked.Contains(change.Id)" ValueChanged="@(on => Pick(change.Id, on))" Color="Color.Primary"
+                                     Disabled="@_busy" Label="@change.Label" Class="ml-n2" />
+                        <div class="ship-import-detail">
+                            <span class="ship-import-value">@change.NewText</span>
+                            <span class="ship-import-meta">Now: @change.OldText</span>
+                            @if (change.Detail is { } detail)
+                            {
+                                <details><summary>Show the new value</summary><pre>@detail</pre></details>
+                            }
+                        </div>
+                    </li>
+                }
+            </ul>
+        }
+
+        @if (preview.Notes.Count > 0)
+        {
+            <details class="ship-import-notes">
+                <summary>Left out (@preview.Notes.Count)</summary>
+                <ul>
+                    @foreach (var note in preview.Notes)
+                    {
+                        <li>@note</li>
+                    }
+                </ul>
+            </details>
+        }
+
+        @if (preview.Changes.Count > 0)
+        {
+            <div class="ship-form-actions">
+                <MudButton data-guard="settings" Variant="Variant.Filled" Color="Color.Primary" OnClick="ApplyAsync" Disabled="@(_busy || _picked.Count == 0)">
+                    @(_busy ? "Saving…" : _picked.Count == 1 ? "Save 1 setting" : $"Save {_picked.Count} settings")
+                </MudButton>
+            </div>
+        }
+    }
+
+    @foreach (var (severity, message) in _outcome)
+    {
+        <MudAlert Severity="severity" Variant="Variant.Outlined" Dense="true" Class="mt-3">@message</MudAlert>
+    }
+</MudPaper>
+
+@code {
+    private readonly HashSet<string> _picked = new(StringComparer.Ordinal);
+    private readonly List<(Severity, string)> _outcome = [];
+    private readonly CancellationTokenSource _gone = new();
+    private SettingsTransferPreview? _preview;
+    private byte[]? _file;
+    private string? _problem;
+    private bool _busy;
+
+    [CascadingParameter]
+    private Layout.EmbedStart? Embed { get; set; }
+
+    [Parameter, EditorRequired]
+    public ClaimsPrincipal User { get; set; } = default!;
+
+    private void Pick(string id, bool on)
+    {
+        if (on)
+        {
+            _picked.Add(id);
+        }
+        else
+        {
+            _picked.Remove(id);
+        }
+    }
+
+    private async Task OnFileAsync(InputFileChangeEventArgs e)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _preview = null;
+        _file = null;
+        _problem = null;
+        _outcome.Clear();
+        _picked.Clear();
+        try
+        {
+            if (e.File.Size > SettingsTransfer.MaxBytes)
+            {
+                _problem = "A settings file is never this large. Choose the file SHIP downloaded.";
+                return;
+            }
+
+            var buffer = new MemoryStream();
+            await using (var stream = e.File.OpenReadStream(SettingsTransfer.MaxBytes, _gone.Token))
+            {
+                await stream.CopyToAsync(buffer, _gone.Token);
+            }
+
+            _file = buffer.ToArray();
+            await CompareAsync();
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or JSException)
+        {
+            _problem = "The file couldn't be read. Choose it again.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // Compared with a fresh read each time, so the versions saved with are the ones shown.
+    private async Task CompareAsync()
+    {
+        if (_file is not { } file)
+        {
+            return;
+        }
+
+        var result = await Settings.GetAsync(User, null, _gone.Token);
+        if (result.Value is not { } overview)
+        {
+            if (!Leave(result.ErrorCode))
+            {
+                _problem = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+
+            return;
+        }
+
+        var (preview, problem) = SettingsTransfer.Compare(file, overview);
+        _preview = preview;
+        _problem = problem ?? overview.Problem;
+        _picked.Clear();
+        _picked.UnionWith(preview?.Changes.Select(change => change.Id) ?? []);
+    }
+
+    private async Task ApplyAsync()
+    {
+        if (_preview is not { } preview || _busy || _picked.Count == 0)
+        {
+            return;
+        }
+
+        var picked = preview.Changes.Where(change => _picked.Contains(change.Id)).ToList();
+        var changes = picked.Select(change => new ChangesDialog.Change($"{change.SectionTitle}: {change.Label}", change.OldText, change.NewText)).ToList();
+        var dialog = await Dialogs.ShowAsync<ChangesDialog>($"Save {picked.Count} settings from the file?",
+            new DialogParameters<ChangesDialog> { { x => x.Changes, changes } },
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is not { Canceled: false } || !await StepUp.ConfirmDangerousAsync(User, Embed, Dialogs))
+        {
+            return;
+        }
+
+        _busy = true;
+        _outcome.Clear();
+        var saved = false;
+        try
+        {
+            foreach (var section in SettingsTransfer.InSaveOrder(picked))
+            {
+                var title = section.First().SectionTitle;
+                if (Embed?.Framed == true && !FrameHost.FullApp)
+                {
+                    _outcome.Add((Severity.Warning, "This portal can't do this any more. The rest wasn't saved; open SHIP in its own window to go on."));
+                    break;
+                }
+
+                var values = new JsonObject();
+                foreach (var change in section)
+                {
+                    values[change.Setting] = change.Value?.DeepClone();
+                }
+
+                var result = await Settings.UpdateAsync(User, section.Key, section.First().Version, JsonSerializer.SerializeToElement(values), [], CancellationToken.None);
+                if (result.Value is { Saved: true })
+                {
+                    saved = true;
+                    _outcome.Add((Severity.Success, $"{title}: saved."));
+                }
+                else if (result.Value is { Errors: { Count: > 0 } errors })
+                {
+                    _outcome.Add((Severity.Warning, $"{title}: nothing was saved. {string.Join(" ", errors.Select(error => error.Field.Length == 0 ? error.Message : $"{error.Field}: {error.Message}"))}"));
+                }
+                else if (result.ErrorCode == AdminErrorCodes.ReauthenticationRequired)
+                {
+                    _outcome.Add((Severity.Warning, $"{title} and the rest weren't saved: they need a recent sign-in. Sign in again, then choose the file again."));
+                    await AskToSignInAgainAsync();
+                    break;
+                }
+                else if (Leave(result.ErrorCode))
+                {
+                    return;
+                }
+                else
+                {
+                    _outcome.Add((Severity.Warning, $"{title}: nothing was saved. {ShipText.Describe(result.ErrorCode, result.ErrorMessage)}"));
+                }
+            }
+
+            if (saved)
+            {
+                FramedAudit.Record(Embed, User, "imported settings from a file");
+                Snackbar.Add("Saved. The changes apply right away.", Severity.Success);
+            }
+
+            // What's left, against what the broker has now.
+            await CompareAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task AskToSignInAgainAsync()
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Confirm it's you", "For your security, saving these settings needs a recent sign-in.",
+                yesText: "Sign in again", cancelText: "Cancel") == true)
+        {
+            Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
+        }
+    }
+
+    // True when the answer means this person can't be here any more, and the page is being left.
+    private bool Leave(string? errorCode)
+    {
+        switch (errorCode)
+        {
+            case BrokerErrorCodes.InvalidSession:
+                ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+                return true;
+            case AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled or AdminErrorCodes.OutsideAllowedNetworks:
+                Admin.Forget(User);
+                Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    public void Dispose()
+    {
+        _gone.Cancel();
+        _gone.Dispose();
+    }
+}

@@ -1,0 +1,110 @@
+using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+using Ship.Channel;
+using Ship.Portal.Settings;
+using Ship.Tests.Broker;
+
+namespace Ship.Tests.Hosting;
+
+/// <summary>Settings as a file: export without secrets, and what importing one would change.</summary>
+public class SettingsTransferTests
+{
+    private static readonly Dictionary<string, string?> Policy = new()
+    {
+        ["Admin:Group"] = FakeDirectory.AdminGroup,
+        ["Mail:Host"] = "smtp.example.test",
+    };
+
+    private static SettingsOverview Overview(params SettingsSection[] sections) => new([], sections, null, null);
+
+    private static SettingsSection Section(string key, params SettingField[] fields) => new(key, key + " title", null, 1, "v1", fields, []);
+
+    private static SettingField Field(string key, object? value, SettingKind kind = SettingKind.Text) => new()
+    {
+        Key = key,
+        Label = key + " label",
+        Kind = kind,
+        Value = value is null ? null : System.Text.Json.JsonSerializer.SerializeToElement(value),
+    };
+
+    private static ReadOnlyMemory<byte> File(string sections) =>
+        Encoding.UTF8.GetBytes($$"""{ "format": "ship-settings", "version": 1, "sections": {{sections}} }""");
+
+    [Fact]
+    public void An_exported_file_has_no_secrets_and_changes_nothing_on_the_same_broker()
+    {
+        var overview = Overview(
+            Section("Mail", Field("Server", "smtp.example.test"), Field("Password", "never", SettingKind.Secret)),
+            Section("Admin", Field("Group", "IT")) with { Problem = "can't be read" });
+
+        var file = SettingsTransfer.Export(overview, DateTimeOffset.UnixEpoch);
+        var (preview, problem) = SettingsTransfer.Compare(file, overview);
+
+        var text = Encoding.UTF8.GetString(file);
+        Assert.DoesNotContain("never", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Admin", text, StringComparison.Ordinal);
+        Assert.Null(problem);
+        Assert.Empty(preview!.Changes);
+    }
+
+    [Fact]
+    public void Only_differences_are_offered_with_the_current_version_and_the_admin_section_is_saved_last()
+    {
+        var overview = Overview(
+            Section("Admin", Field("Group", "IT")),
+            Section("Mail", Field("Server", "old.example.test"), Field("Port", 25, SettingKind.WholeNumber), Field("Password", null, SettingKind.Secret)));
+
+        var (preview, problem) = SettingsTransfer.Compare(
+            File("""{ "Admin": { "Group": "Others" }, "Mail": { "Server": "new.example.test", "Port": 25, "Password": "x", "Colour": "blue" }, "Nope": {} }"""), overview);
+
+        Assert.Null(problem);
+        Assert.Equal(["Admin.Group", "Mail.Server"], preview!.Changes.Select(change => change.Id));
+        Assert.All(preview.Changes, change => Assert.Equal("v1", change.Version));
+        Assert.Equal(["Mail", "Admin"], SettingsTransfer.InSaveOrder(preview.Changes).Select(group => group.Key));
+        // The secret, the setting this broker doesn't have, and the section it doesn't have.
+        Assert.Equal(3, preview.Notes.Count);
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("[]")]
+    [InlineData("""{ "format": "other", "version": 1, "sections": {} }""")]
+    [InlineData("""{ "format": 5, "version": 1, "sections": {} }""")]
+    [InlineData("""{ "format": "ship-settings", "version": 2, "sections": {} }""")]
+    [InlineData("""{ "format": "ship-settings", "version": "1", "sections": {} }""")]
+    [InlineData("""{ "format": "ship-settings", "version": 1, "sections": [] }""")]
+    [InlineData("""{ "format": "ship-settings", "version": 1, "sections": { "Mail": {}, "Mail": {} } }""")]
+    [InlineData("""{ "format": "ship-settings", "version": 1, "sections": { "Mail": { "Server": 1, "Server": 2 } } }""")]
+    public void Anything_else_is_refused(string text)
+    {
+        var (preview, problem) = SettingsTransfer.Compare(Encoding.UTF8.GetBytes(text), Overview(Section("Mail", Field("Server", "a"))));
+
+        Assert.Null(preview);
+        Assert.NotNull(problem);
+    }
+
+    [Fact]
+    public async Task An_admin_downloads_the_settings_and_others_get_nothing()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: Policy);
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
+        portal.Directory.Add("1700", "sam.someone", null);
+        using var other = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(other, "sam.someone", FakeDirectory.Password)).Dispose();
+        var ct = TestContext.Current.CancellationToken;
+
+        using var download = await PortalWithBroker.PostDownloadAsync(browser, SettingsTransferEndpoints.ExportPath);
+        using var refused = await PortalWithBroker.PostDownloadAsync(other, SettingsTransferEndpoints.ExportPath);
+        using var forged = await PortalWithBroker.PostDownloadAsync(browser, SettingsTransferEndpoints.ExportPath, token: string.Empty);
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/settings/transfer", UriKind.Relative), ct));
+
+        Assert.Equal(HttpStatusCode.OK, download.StatusCode);
+        var file = JsonNode.Parse(await download.Content.ReadAsStringAsync(ct))!;
+        Assert.Equal("smtp.example.test", file["sections"]!["Mail"]!["Host"]!.GetValue<string>());
+        Assert.Null(file["sections"]!["Mail"]!["Password"]);
+        Assert.Equal((HttpStatusCode.Forbidden, HttpStatusCode.BadRequest), (refused.StatusCode, forged.StatusCode));
+        Assert.Contains("Download settings", page, StringComparison.Ordinal);
+    }
+}
