@@ -29,5 +29,8 @@
     [Parameter]
     public string? Class { get; set; }
 
-    private List<AdminNewObjectKind> Offered => [.. Kinds ?? AdminCreateUi.Kinds];
+    [CascadingParameter]
+    private AdminCapabilities? Capabilities { get; set; }
+
+    private List<AdminNewObjectKind> Offered => [.. AdminCreateUi.Offered(Kinds ?? AdminCreateUi.Kinds, Capabilities)];
 }

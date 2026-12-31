@@ -1,4 +1,5 @@
 @page "/admin/new/{Kind}"
+@using System.Security.Claims
 @using Ship.Core.Naming
 @implements IDisposable
 @inject BrokerClient Broker
@@ -674,6 +675,86 @@ else
         }
     }
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _kind is not { } kind)
+        {
+            return;
+        }
+
+        // Back from a sign-in this form sent the admin to: what they had typed (not the password) comes back, at the step they
+        // were on.
+        if (SavedDrafts.Take<NewObjectDraft>(await GetUserAsync(), DraftPage) is { } draft && draft.Kind == kind)
+        {
+            Restore(draft);
+            Snackbar.Add(kind == AdminNewObjectKind.User
+                ? "Welcome back. What you typed is still here, except the password: type it again."
+                : "Welcome back. What you typed is still here.", Severity.Info);
+            StateHasChanged();
+            return;
+        }
+
+        // Creating a user needs a recent sign-in at the end: ask now, before anything is typed, rather than after the last step.
+        if (kind == AdminNewObjectKind.User)
+        {
+            await EnsureRecentSignInOnOpenAsync();
+        }
+    }
+
+    /// <summary>What the form holds, for a sign-in round trip: everything but the password.</summary>
+    internal sealed record NewObjectDraft(
+        AdminNewObjectKind Kind, int Step, string? Template, string? Given, string? Initials, string? Surname, string? Name, string? DisplayName,
+        string? UpnPrefix, string? UpnSuffix, string? Sam, string? Mail, string? Description, bool NameEdited, bool UpnEdited, bool SamEdited,
+        bool MustChange, bool NeverExpires, bool Disabled, AdminNewGroupScope Scope, bool Security, bool Protect, AdminObjectSummary? ManagedBy,
+        List<AdminObjectSummary> Members, List<AdminObjectSummary> Groups);
+
+    private void KeepDraft(ClaimsPrincipal user)
+    {
+        if (_kind is { } kind && _created is null)
+        {
+            SavedDrafts.Save(user, DraftPage, new NewObjectDraft(
+                kind, _step, _template, _given, _initials, _surname, _name, _displayName, _upnPrefix, _upnSuffix, _sam, _mail, _description,
+                _nameEdited, _upnEdited, _samEdited, _mustChange, _neverExpires, _disabled, _scope, _security, _protect, _managedBy, [.. _members], [.. _groups]));
+        }
+    }
+
+    private void Restore(NewObjectDraft draft)
+    {
+        _formVersion++;
+        _template = draft.Template;
+        _given = draft.Given;
+        _initials = draft.Initials;
+        _surname = draft.Surname;
+        _name = draft.Name;
+        _displayName = draft.DisplayName;
+        _upnPrefix = draft.UpnPrefix;
+        _upnSuffix = draft.UpnSuffix ?? _upnSuffix;
+        _sam = draft.Sam;
+        _mail = draft.Mail;
+        _description = draft.Description;
+        _nameEdited = draft.NameEdited;
+        _upnEdited = draft.UpnEdited;
+        _samEdited = draft.SamEdited;
+        _mustChange = draft.MustChange;
+        _neverExpires = draft.NeverExpires;
+        _disabled = draft.Disabled;
+        _scope = draft.Scope;
+        _security = draft.Security;
+        _protect = draft.Protect;
+        _managedBy = draft.ManagedBy;
+        _password = null;
+        _passwordRefusal = null;
+        _members.Clear();
+        _members.AddRange(draft.Members);
+        _groups.Clear();
+        _groups.AddRange(draft.Groups);
+        // A user can't go further without a password, which isn't kept: back to where it's typed.
+        var last = _kind == AdminNewObjectKind.User ? Steps.IndexOf(Step.Password) : Steps.Count - 1;
+        _step = Math.Clamp(draft.Step, 0, last);
+        _tried = true;
+        ScheduleCheck();
+    }
+
     private Task ReloadOptionsAsync() => _kind is { } kind ? LoadOptionsAsync(kind, OptionsKeyFor(kind, In)) : Task.CompletedTask;
 
     /// <summary>Which options the page needs: for this kind of object, in this destination.</summary>
@@ -1088,7 +1169,7 @@ else
         // The broker also wants a recent sign-in for joining a protected group or adding protected members; in a frame, that's
         // a step-up too.
         var touchesProtected = AllGroups.Any(group => group.IsProtected) || (kind == AdminNewObjectKind.Group && _members.Any(member => member.IsProtected));
-        if (!await EnsureRecentSignInAsync(kind == AdminNewObjectKind.User || touchesProtected) || (kind == AdminNewObjectKind.User && !await StillSetsPasswordsHereAsync()) ||
+        if (!await EnsureRecentSignInAsync(kind == AdminNewObjectKind.User || touchesProtected, KeepDraft) || (kind == AdminNewObjectKind.User && !await StillSetsPasswordsHereAsync()) ||
             !await ConfirmAgainAsync(stepUp: false) ||
             askedVersion != _formVersion || Options?.Parent?.Id != parent.Id || !OptionsAreCurrent(OptionsKey, kind, In))
         {
@@ -1149,7 +1230,7 @@ else
                 return;
             }
 
-            if (TryHandleSessionError(user, result.ErrorCode))
+            if (TryHandleSessionError(user, result.ErrorCode, KeepDraft))
             {
                 return;
             }

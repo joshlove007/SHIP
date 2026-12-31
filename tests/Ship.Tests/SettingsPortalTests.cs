@@ -95,6 +95,7 @@ public class SettingsPortalTests
         Assert.Contains("Send test email", mail, StringComparison.Ordinal);
         Assert.Contains("nowhere to keep it", mail, StringComparison.Ordinal);
         Assert.Contains("Site name", general, StringComparison.Ordinal);
+        Assert.Contains("Home and homelab", general, StringComparison.Ordinal);
     }
 
     [Fact]
