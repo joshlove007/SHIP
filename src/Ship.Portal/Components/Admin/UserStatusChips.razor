@@ -23,6 +23,9 @@
     [Inject]
     private TimeProvider Time { get; set; } = default!;
 
+    [Inject]
+    private Ship.Portal.Settings.ShipModeStore Modes { get; set; } = default!;
+
     private sealed record Chip(string Text, StatusTone Tone, string Icon, string? Hint = null);
 
     private IEnumerable<Chip> Chips
@@ -72,8 +75,10 @@
 
             if (Summary.IsProtected)
             {
-                yield return new("Protected", StatusTone.Warning, Icons.Material.Outlined.VerifiedUser,
-                    "A member, now or before, of an admin group such as Domain Admins (adminCount=1).");
+                yield return Modes.IsHome
+                    ? new("Admin", StatusTone.Warning, Icons.Material.Outlined.VerifiedUser, "Has, or used to have, admin rights.")
+                    : new("Protected", StatusTone.Warning, Icons.Material.Outlined.VerifiedUser,
+                        "A member, now or before, of an admin group such as Domain Admins (adminCount=1).");
             }
         }
     }

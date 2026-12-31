@@ -25,8 +25,9 @@ env:
   PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
 
 jobs:
-  build:
-    name: Build
+  # The private names check, the whole solution with the analyzers (so a warning fails), and that both brokers publish.
+  compile:
+    name: Compile
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -49,17 +50,8 @@ jobs:
           global-json-file: global.json
       - name: Build
         run: dotnet build Ship.slnx -c Release
-      - name: Test
-        run: dotnet test --solution Ship.slnx -c Release --no-build
       - name: Publish broker
         run: dotnet publish src/Ship.Broker/Ship.Broker.csproj -c Release -o artifacts/broker -p:SourceRevisionId=${{ github.sha }}
-      # Only reviewed code from main is offered for download: this exe runs as LocalSystem on a domain controller.
-      - uses: actions/upload-artifact@v7
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        with:
-          name: ship-broker-win-x64
-          path: artifacts/broker/ship-broker.exe
-          if-no-files-found: error
       # The Linux broker (Samba AD, any LDAP directory) as one self-contained file per architecture, so a build that breaks
       # either one fails here. The project's executable is renamed to the name the docs use.
       - name: Publish Linux broker
@@ -69,6 +61,80 @@ jobs:
               -o "artifacts/broker-$rid" -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:SourceRevisionId=${{ github.sha }}
             mv "artifacts/broker-$rid/Ship.Broker.Linux" "artifacts/ship-broker-$rid"
           done
+      # Offered for download only by a run whose tests passed too: Build, below, fails otherwise, and these are uploaded there.
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: unchecked-brokers
+          path: |
+            artifacts/broker/ship-broker.exe
+            artifacts/ship-broker-linux-x64
+            artifacts/ship-broker-linux-arm64
+          if-no-files-found: error
+          retention-days: 1
+
+  # Ship.Tests in four parts on four runners, each building it without the analyzers (Compile runs those). Test classes are
+  # dealt out by their measured times (.github/scripts/test-timings.txt), new ones by a hash of their name; the script
+  # checks that the parts cover every test exactly once.
+  test:
+    name: Test (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Build
+        run: dotnet build tests/Ship.Tests -c Release -p:RunAnalyzers=false
+      # A hung test fails the job after 20 minutes instead of holding the runner until the job limit.
+      - name: Test
+        timeout-minutes: 20
+        run: bash .github/scripts/test-shard.sh ${{ matrix.shard }} 4
+      # Seconds per test class, to refresh .github/scripts/test-timings.txt (see docs/development.md).
+      - name: Upload class times
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-timings-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test-shards/timings-${{ matrix.shard }}.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # The required check: passes only when Compile and every test part passed. It runs even when one of them failed, was
+  # skipped or was cancelled, because a skipped required check would count as passed.
+  build:
+    name: Build
+    needs: [compile, test]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Compile and the tests
+        env:
+          COMPILE: ${{ needs.compile.result }}
+          TEST: ${{ needs.test.result }}
+        run: |
+          echo "Compile: $COMPILE, tests: $TEST"
+          [ "$COMPILE" = "success" ] && [ "$TEST" = "success" ]
+      # Only reviewed code from main whose tests passed is offered for download: the Windows exe runs as LocalSystem on a
+      # domain controller.
+      - uses: actions/download-artifact@v8
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: unchecked-brokers
+          path: artifacts
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: ship-broker-win-x64
+          path: artifacts/broker/ship-broker.exe
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:

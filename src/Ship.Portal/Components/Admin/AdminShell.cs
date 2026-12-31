@@ -333,8 +333,9 @@ public sealed class AdminShell : IDisposable
             return parts is ["admin"] ? PageKind.List : PageKind.Outside;
         }
 
-        // The New, Copy and Delegate control wizards (/admin/new/user, /admin/users/{id}/copy, /admin/objects/{id}/delegate).
-        if (parts[1].Equals("new", StringComparison.OrdinalIgnoreCase) || (parts.Length == 4 && Guid.TryParse(parts[2], out _)))
+        // The New, Copy and Delegate control wizards (/admin/new/user, /admin/users/{id}/copy, /admin/objects/{id}/delegate)
+        // and Home mode's Add a person (/admin/users/new).
+        if (parts[1].Equals("new", StringComparison.OrdinalIgnoreCase) || IsAddPerson(parts) || (parts.Length == 4 && Guid.TryParse(parts[2], out _)))
         {
             return PageKind.Transient;
         }
@@ -344,6 +345,9 @@ public sealed class AdminShell : IDisposable
             ? PageKind.Object
             : PageKind.List;
     }
+
+    private static bool IsAddPerson(string[] parts) =>
+        parts.Length == 3 && parts[1].Equals("users", StringComparison.OrdinalIgnoreCase) && parts[2].Equals("new", StringComparison.OrdinalIgnoreCase);
 
     private static bool SameObject(string a, string b) =>
         Guid.TryParse(a[(a.LastIndexOf('/') + 1)..], out var first) && Guid.TryParse(b[(b.LastIndexOf('/') + 1)..], out var second) && first == second;
@@ -355,6 +359,11 @@ public sealed class AdminShell : IDisposable
     private static string? SectionOfTransient(string path)
     {
         var parts = path.Trim('/').Split('/');
+        if (IsAddPerson(parts))
+        {
+            return "/admin/users";
+        }
+
         if (parts.Length == 4)
         {
             return parts[1].Equals("users", StringComparison.OrdinalIgnoreCase) ? "/admin/users" : BrowseSection;

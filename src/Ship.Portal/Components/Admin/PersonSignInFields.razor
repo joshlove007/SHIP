@@ -1,0 +1,58 @@
+@* How a person being added will sign in. Today that's a password the admin chooses and hands over. When invite links
+   arrive, they're a second choice here: the page only reads Password and MustChange. *@
+
+<MudTextField T="string" Value="Password" ValueChanged="PasswordChanged" Label="Password" Variant="Variant.Outlined" Immediate="true"
+              InputType="@(_shown ? InputType.Text : InputType.Password)" Class="ship-admin-password"
+              Adornment="Adornment.End" AdornmentIcon="@(_shown ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
+              AdornmentAriaLabel="@(_shown ? "Hide the password" : "Show the password")" OnAdornmentClick="() => _shown = !_shown"
+              Error="@(Error is not null)" ErrorText="@Error"
+              UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password", ["spellcheck"] = "false" })" />
+<MudStack Row="true" Spacing="1" Class="mt-1">
+    <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AutoAwesome" OnClick="SuggestAsync">Suggest a passphrase</MudButton>
+    <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ContentCopy" Disabled="@string.IsNullOrEmpty(Password)"
+               OnClick="() => Copy.InvokeAsync()">Copy</MudButton>
+</MudStack>
+<PasswordChecklist Check="Check" Class="mb-2" OnRetry="OnRetry" />
+@if (OfferMustChange)
+{
+    <MudCheckBox T="bool" Value="MustChange" ValueChanged="MustChangeChanged" Color="Color.Primary" Dense="true"
+                 Label="Ask them to choose their own password the first time they sign in" />
+}
+
+@code {
+    [Parameter]
+    public string? Password { get; set; }
+
+    [Parameter]
+    public EventCallback<string?> PasswordChanged { get; set; }
+
+    [Parameter]
+    public bool MustChange { get; set; }
+
+    [Parameter]
+    public EventCallback<bool> MustChangeChanged { get; set; }
+
+    [Parameter]
+    public bool OfferMustChange { get; set; }
+
+    [Parameter, EditorRequired]
+    public PasswordCheck Check { get; set; } = default!;
+
+    [Parameter]
+    public string? Error { get; set; }
+
+    [Parameter]
+    public EventCallback Copy { get; set; }
+
+    [Parameter]
+    public EventCallback OnRetry { get; set; }
+
+    private bool _shown;
+
+    private async Task SuggestAsync()
+    {
+        // Shown, so it can be read out.
+        _shown = true;
+        await PasswordChanged.InvokeAsync(Passphrase.Generate());
+    }
+}
