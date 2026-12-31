@@ -231,9 +231,16 @@ public sealed class ReleaseVerifier
             hash.AppendData(buffer, 0, read);
         }
 
-        var actual = Convert.ToHexStringLower(hash.GetHashAndReset());
-        var expectedBytes = Convert.FromHexString(expected);
-        return (CryptographicOperations.FixedTimeEquals(Convert.FromHexString(actual), expectedBytes), actual);
+        var actual = hash.GetHashAndReset();
+        return (MatchesHash(verified, fileName, actual), Convert.ToHexStringLower(actual));
+    }
+
+    /// <summary>Whether <paramref name="sha256"/> is the hash <paramref name="verified"/> lists for <paramref name="fileName"/>.</summary>
+    public static bool MatchesHash(VerifiedManifest verified, string fileName, ReadOnlySpan<byte> sha256)
+    {
+        ArgumentNullException.ThrowIfNull(verified);
+        return verified.Manifest.Files.TryGetValue(fileName, out var expected) && IsSha256(expected) &&
+            CryptographicOperations.FixedTimeEquals(sha256, Convert.FromHexString(expected));
     }
 
     /// <summary>A short, stable name for a public key: the first 16 hex digits of the SHA-256 of its SubjectPublicKeyInfo.</summary>
