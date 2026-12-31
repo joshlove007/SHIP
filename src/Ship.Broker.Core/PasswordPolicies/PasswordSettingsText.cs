@@ -96,6 +96,17 @@ public static class PasswordSettingsText
         return new PasswordSettings(length, complexity, reversible, history, minimumAge, Never(maximumAge), threshold, Never(duration), window);
     }
 
+    /// <summary>
+    /// How long a lockout lasts under a PSO (<see cref="LockoutDuration"/>) or the domain (<c>lockoutDuration</c>), as
+    /// <paramref name="attribute"/> names it. <c>Read</c> is false when it's missing or isn't an interval, which is never
+    /// taken as a default. A null <c>Duration</c> is the "never" value: the account stays locked until an admin unlocks it.
+    /// </summary>
+    public static (bool Read, TimeSpan? Duration) LockoutDurationOf(AdminEntry entry, string attribute)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return Interval(entry, attribute) is (true, var duration) ? (true, Never(duration)) : (false, null);
+    }
+
     /// <summary>The rules a new password must meet under a PSO; null when any of them can't be read.</summary>
     public static PasswordPolicy? PasswordRules(AdminEntry entry)
     {

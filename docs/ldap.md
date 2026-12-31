@@ -6,6 +6,8 @@ SHIP's normal setup puts a small broker service on a domain controller, so the w
 - you run **Samba AD** or **OpenLDAP**, where there's no Windows to install the broker on, or
 - you can't or won't install a service on your domain controllers.
 
+**Prefer a broker even on Samba or OpenLDAP?** The [Linux broker](linux-broker.md) runs this same code next to the directory and pairs with the portal like the Windows broker, so the portal holds no directory credential.
+
 In this mode the portal runs the same broker logic (Ship.Broker.Core, the code that decides who may do what) inside the
 container, and talks to the directory over LDAPS or StartTLS with a service account. Almost every page and feature works
 the same way ([what works differently](#what-works-differently)); what changes is whose rights the directory sees.
@@ -66,6 +68,14 @@ If you can install the broker, prefer it.
 
 ## What works differently
 
+- **With the [Linux broker](linux-broker.md) over Active Directory or Samba, the admin console also offers groups, OUs and the tree**
+  (users, groups, Browse and Activity), changing group membership and creating objects, all through the service account, so SHIP's policy
+  limits it: objects are created, and groups and accounts changed, only inside `DirectLdap:AdminOus`, and the service account itself is never shown or changed. A group that is,
+  or is nested in, one of `DirectLdap:ProtectedGroups` (or is nested in a group marked `adminCount=1`) keeps its members: change those with
+  the directory's own tools. A new OU isn't protected from accidental deletion (that needs writing permissions), and "User must
+  change password at next sign-in" works only where the service account can read the new account's permissions. The attribute editor,
+  permissions, history, copy, rename, move, delete, queries, import, computers (also creating computer accounts) and stale accounts stay refused. In direct LDAP mode inside
+  the portal, and over OpenLDAP, the console is users only, as below.
 - **The admin console manages users only.** Groups, computers, OUs, the domain tree and the All attributes editor read and
   change things as the admin, through S4U, so Active Directory's own permissions decide what each admin sees and edits.
   Here the service account would decide instead, for any attribute of any object, so they aren't offered: the console

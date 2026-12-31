@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -12,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Oidc;
+using Ship.Channel;
 using Ship.Portal.Auth;
 using Ship.Portal.Oidc;
 using Ship.Tests.Broker;
@@ -33,7 +35,8 @@ public class OidcSignInTests
     private static string ChallengeFor(string verifier) => Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
 
     private static async Task<PortalWithBroker> StartAsync(
-        TimeProvider? time = null, string brokerIssuer = Issuer, Action<IServiceCollection>? brokerServices = null, Dictionary<string, string?>? extraPolicy = null)
+        TimeProvider? time = null, string brokerIssuer = Issuer, Action<IServiceCollection>? brokerServices = null, Dictionary<string, string?>? extraPolicy = null,
+        Func<IBrokerRequestHandler, IBrokerRequestHandler>? wrapBroker = null)
     {
         var policy = new Dictionary<string, string?>
         {
@@ -50,6 +53,7 @@ public class OidcSignInTests
         }
 
         var portal = await PortalWithBroker.StartAsync(
+            wrapBroker: wrapBroker,
             portalTime: time,
             policy: policy,
             brokerServices: services =>
@@ -296,6 +300,60 @@ public class OidcSignInTests
         else
         {
             Assert.Equal("login_required", Query(back)["error"]);
+        }
+    }
+
+    [Theory]
+    [InlineData("&prompt=login", 20L)]
+    [InlineData("&max_age=0", 20L)]
+    [InlineData("&max_age=60", null)]
+    public async Task The_broker_is_told_how_long_ago_a_new_sign_in_was_demanded(string demand, long? signedInWithin)
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var recorder = new SignRequests();
+        await using var portal = await StartAsync(time, wrapBroker: recorder.Wrap);
+        using var browser = await SignedInAsync(portal);
+        time.Advance(TimeSpan.FromMinutes(10));
+
+        using var first = await GetAsync(browser, Authorize(demand));
+        var returnUrl = await SignInToAsync(browser, SignInAgainTo(first));
+        time.Advance(TimeSpan.FromSeconds(20));
+        using var back = await GetAsync(browser, returnUrl);
+
+        Assert.True(Query(back).ContainsKey("code"));
+        var sent = recorder.Last!.SignedInWithin;
+        if (signedInWithin is { } ago)
+        {
+            // Rounded up by up to a second.
+            Assert.InRange(sent.GetValueOrDefault(), ago, ago + 1);
+        }
+        else
+        {
+            Assert.Null(sent);
+        }
+    }
+
+    // Passes everything to the broker, keeping the last request to sign an ID token.
+    private sealed class SignRequests : IBrokerRequestHandler
+    {
+        private IBrokerRequestHandler _broker = null!;
+
+        public OidcIdTokenRequest? Last { get; private set; }
+
+        public SignRequests Wrap(IBrokerRequestHandler broker)
+        {
+            _broker = broker;
+            return this;
+        }
+
+        public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+        {
+            if (request.Operation == OidcOperations.SignIdToken)
+            {
+                Last = request.Payload!.Value.Deserialize<OidcIdTokenRequest>(ChannelProtocol.JsonOptions);
+            }
+
+            return _broker.HandleAsync(request, cancellationToken);
         }
     }
 

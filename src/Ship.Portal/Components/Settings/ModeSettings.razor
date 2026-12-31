@@ -1,0 +1,170 @@
+@using System.Security.Claims
+@* Who SHIP is for: the home and homelab console, or the company one. One choice, saved at once, and nothing is deleted
+   either way: the other tools are only moved under Advanced. Kept on the portal, like the General settings. *@
+@implements IDisposable
+@inject ShipModeStore Modes
+@inject Ship.Portal.DirectLdap.LdapModeStore LdapMode
+@inject AdminClient Admin
+@inject NavigationManager Navigation
+@inject SessionActivity Activity
+@inject ISnackbar Snackbar
+@inject FramedStepUp StepUp
+@inject FramedAuditor FramedAudit
+@inject IDialogService Dialogs
+@inject ILogger<ModeSettings> Logger
+
+<MudPaper Class="pa-6 mt-4" Outlined="true">
+    <MudText Typo="Typo.h6" HtmlTag="h3">Mode</MudText>
+    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+        What the admin console puts up front. Switching deletes nothing and changes nobody's access; the tools a mode leaves out
+        move under "Advanced", and you can switch back with one click.
+    </MudText>
+
+    <MudRadioGroup T="ShipMode" Value="_mode" ValueChanged="mode => _mode = mode" Disabled="_saving">
+        <div class="ship-wizard-choice">
+            <MudRadio Value="ShipMode.Home" Color="Color.Primary"><b>@ShipModeStore.Label(ShipMode.Home)</b></MudRadio>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary ship-wizard-choice-text">
+                People, groups, apps, password resets and 2FA up front, in plain words. Computers, delegation, the OU tree and the other
+                enterprise tools sit under Advanced.
+            </MudText>
+        </div>
+        <div class="ship-wizard-choice">
+            <MudRadio Value="ShipMode.CompanyAd" Color="Color.Primary"><b>@ShipModeStore.Label(ShipMode.CompanyAd)</b></MudRadio>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary ship-wizard-choice-text">
+                The full directory admin console, as SHIP has always shown it.
+            </MudText>
+        </div>
+    </MudRadioGroup>
+
+    @if (_mode == ShipMode.Home)
+    {
+        <HomeDirectoryChoice @bind-Source="_source" @bind-FullDomainController="_full" Disabled="_saving" InSettings="true" DirectLdap="LdapMode.IsConfigured"
+                             DirectLdapFromEnvironment="LdapMode.FromEnvironment" Class="mt-4" />
+    }
+
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Dense="true" Class="mt-4">@_error</MudAlert>
+    }
+
+    <div class="ship-form-actions">
+        <MudButton data-guard="settings" Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="@(_saving || !IsDirty)">
+            @(_saving ? "Saving…" : "Save mode")
+        </MudButton>
+    </div>
+</MudPaper>
+
+@code {
+    private ShipMode _mode;
+    private DirectorySource _source;
+    private bool _full;
+    // What the page was showing when it loaded: what "changed" and "someone else changed it" are measured against.
+    private ModeChoice _loaded = new();
+    private bool _saving;
+    private string? _error;
+
+    [CascadingParameter]
+    private Layout.EmbedStart? Embed { get; set; }
+
+    [Parameter, EditorRequired]
+    public ClaimsPrincipal User { get; set; } = default!;
+
+    private ModeChoice Draft => new ModeChoice(_mode, _source, _full).Normalized();
+
+    private bool IsDirty => Draft != _loaded;
+
+    protected override void OnInitialized()
+    {
+        Load();
+        Modes.Changed += OnChanged;
+    }
+
+    private void Load()
+    {
+        var current = _loaded = Modes.Current;
+        _mode = current.Mode;
+        _source = current.Source;
+        _full = current.FullDomainController;
+        _error = null;
+    }
+
+    // Another admin (or setup) changed it: show that, unless this admin is in the middle of a choice (saving then says so).
+    private void OnChanged() => _ = InvokeAsync(() =>
+    {
+        if (!IsDirty && !_saving)
+        {
+            Load();
+        }
+
+        StateHasChanged();
+    });
+
+    private async Task SaveAsync()
+    {
+        if (_saving)
+        {
+            return;
+        }
+
+        _saving = true;
+        _error = null;
+        try
+        {
+            if (!await StepUp.ConfirmPortalChangeAsync(User, Embed, Dialogs, AuthorizeAsync))
+            {
+                return;
+            }
+
+            if (Modes.SaveIfUnchanged(_loaded, Draft) is not var (before, after))
+            {
+                _error = "Someone else changed the mode since you opened this page. Reload the page and choose again.";
+                return;
+            }
+
+            ShipModeStore.LogModeChanged(Logger, User.Identity?.Name ?? "someone", ShipModeStore.Describe(before), ShipModeStore.Describe(after));
+            FramedAudit.Record(Embed, User, "changed the mode");
+            Load();
+            Snackbar.Add(after.IsHome ? "Saved. The console now shows the home view." : "Saved. The console shows everything, as before.", Severity.Success);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    /// <summary>The broker must still say this is an admin with a recent sign-in.</summary>
+    private async Task<bool> AuthorizeAsync()
+    {
+        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(User, CancellationToken.None);
+        switch (errorCode)
+        {
+            case null when allowed:
+                return true;
+            case BrokerErrorCodes.InvalidSession:
+                ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+                break;
+            case AdminErrorCodes.ReauthenticationRequired:
+                if (await Dialogs.ShowMessageBoxAsync("Confirm it's you",
+                        "For your security, changing settings needs a recent sign-in. Sign in again and you'll come straight back here.",
+                        yesText: "Sign in again", cancelText: "Cancel") == true)
+                {
+                    Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
+                }
+
+                break;
+            case AdminErrorCodes.NotAdmin:
+                _error = "Your account can no longer change settings.";
+                break;
+            case AdminErrorCodes.OutsideAllowedNetworks:
+                _error = ShipText.OutsideAllowedNetworks;
+                break;
+            default:
+                _error = ShipText.Describe(errorCode);
+                break;
+        }
+
+        return false;
+    }
+
+    public void Dispose() => Modes.Changed -= OnChanged;
+}

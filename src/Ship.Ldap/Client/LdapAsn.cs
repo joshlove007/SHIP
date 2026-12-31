@@ -9,6 +9,18 @@ internal static class LdapAsn
     /// <summary>The simple paged results control (RFC 2696).</summary>
     public const string PagedResultsOid = "1.2.840.113556.1.4.319";
 
+    /// <summary>The extended DN control (LDAP_SERVER_EXTENDED_DN_OID), asked for with the value 1: GUIDs and SIDs as text.</summary>
+    public const string ExtendedDnOid = "1.2.840.113556.1.4.529";
+
+    /// <summary>The control's value: <c>SEQUENCE { flag INTEGER 1 }</c>, which asks for the GUID in its text form.</summary>
+    public static byte[] ExtendedDnValue() => [0x30, 0x03, 0x02, 0x01, 0x01];
+
+    /// <summary>The security descriptor flags control (LDAP_SERVER_SD_FLAGS_OID): which parts of nTSecurityDescriptor to return.</summary>
+    public const string SdFlagsOid = "1.2.840.113556.1.4.801";
+
+    /// <summary>The control's value: <c>SEQUENCE { flags INTEGER 4 }</c>, the DACL alone.</summary>
+    public static byte[] DaclOnlyValue() => [0x30, 0x03, 0x02, 0x01, 0x04];
+
     /// <summary>The Password Modify extended operation (RFC 3062).</summary>
     public const string PasswordModifyOid = "1.3.6.1.4.1.4203.1.11.1";
 
