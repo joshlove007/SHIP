@@ -114,6 +114,7 @@ internal sealed partial class BulkActions(
     // Admin:RequireFreshSignIn says, exactly as when they're changed one at a time.
     private async Task<bool> AsksAlwaysAsync(AdminSession admin, BulkTarget target, AdminObjectSummary summary, string? sid, CancellationToken cancellationToken) =>
         summary.IsProtected || target.Group?.Details.Summary.IsProtected == true || AdminSelfChanges.IsSelf(admin, summary.Kind, summary.Id, sid) ||
+        await gate.StaleForAdminAccountAsync(admin, summary.Kind, sid, cancellationToken) ||
         (target.Request.Action == AdminBulkAction.AddToGroup && target.Group is { } group && !gate.HasStrictRecentSignIn(admin) &&
             await routes.AddsAdminsAsync(admin, group, cancellationToken));
 
@@ -121,7 +122,7 @@ internal sealed partial class BulkActions(
         !always || evaluation.State != AdminBulkItemState.Change || gate.HasStrictRecentSignIn(admin)
             ? evaluation
             : new(evaluation.Id, evaluation.Name, evaluation.Kind, evaluation.Location, AdminBulkItemState.Skip,
-                "It's protected (adminCount=1), in a protected group change, your own account, or being made a SHIP admin, so this needs a recent sign-in. Sign in again, then preview again.",
+                "It's protected (adminCount=1), in a protected group change, your own account, a SHIP admin's account, or being made a SHIP admin, so this needs a recent sign-in. Sign in again, then preview again.",
                 AdminErrorCodes.ReauthenticationRequired);
 
     private async Task<BulkEvaluation> EvaluateReadAsync(

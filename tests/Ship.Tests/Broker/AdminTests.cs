@@ -344,6 +344,52 @@ public class AdminTests
     }
 
     [Theory]
+    [InlineData(false, "direct")]
+    [InlineData(true, "direct")]
+    [InlineData(false, "nested")]
+    [InlineData(false, "unreadable")]
+    public async Task Changing_another_SHIP_admins_account_always_needs_a_fresh_sign_in(bool asksForFreshSignIns, string how)
+    {
+        _policy["Admin:RequireFreshSignIn"] = asksForFreshSignIns ? "true" : "false";
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        if (how == "direct")
+        {
+            admins.Add(_directory.Object(FakeDirectory.LockedBob.Summary.Id).DistinguishedName);
+        }
+        else if (how == "nested")
+        {
+            admins.Add(_directory.Object(FakeDirectory.StaffGroupId).DistinguishedName);
+        }
+
+        _directory.SidMembershipsUnreadable = how == "unreadable";
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromHours(2));
+        var bob = FakeDirectory.LockedBob;
+
+        BrokerResponse[] refused =
+        [
+            await ResetAsync(session, bob),
+            await SendAsync(AdminOperations.Unlock, new AdminUserRequest(session, Id(bob))),
+            await SetEnabledAsync(session, bob, false),
+            await SetEnabledAsync(session, bob, true),
+            await SendAsync(AdminOperations.ResetAuthenticator, new AdminUserRequest(session, Id(bob))),
+            await SendAsync(AdminOperations.ClearQuestions, new AdminUserRequest(session, Id(bob))),
+            await SendAsync(AdminObjectOperations.ChangeAttributes,
+                new AdminAttributeChangeRequest(session, Id(bob), [new AdminAttributeEdit("description", [], ["changed"])])),
+            await SendAsync(AdminObjectOperations.ChangeMembership,
+                new AdminMembershipChangeRequest(session, [FakeDirectory.AllStaffListId.ToString("D")], [Id(bob)], Add: true)),
+        ];
+
+        Assert.All(refused, response => Assert.Equal(AdminErrorCodes.ReauthenticationRequired, response.ErrorCode));
+        Assert.Empty(Changes());
+        Assert.False(_directory.ResetPasswords.ContainsKey(bob.Summary.Id));
+        var signedOut = await SendAsync(AdminOperations.SignOutSessions, new AdminUserRequest(session, Id(bob)));
+        Assert.True(signedOut.Success, signedOut.ErrorMessage);
+        var fresh = await ResetAsync(await SignInAsync(), bob);
+        Assert.True(fresh.Success, fresh.ErrorMessage);
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]

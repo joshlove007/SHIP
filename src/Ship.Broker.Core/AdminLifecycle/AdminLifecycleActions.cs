@@ -62,11 +62,12 @@ public sealed partial class AdminLifecycleActions(
     /// follow <see cref="AdminPolicy.AllowProtectedAccounts"/> and need a recent sign-in, and so does anything
     /// <paramref name="needsRecentSignIn"/>. Null when they pass; otherwise the refusal, logged.
     /// </summary>
-    public BrokerResponse? Check(BrokerRequest request, AdminSession admin, AdminObjectState state, string action, bool needsRecentSignIn)
+    public async Task<BrokerResponse?> CheckAsync(
+        BrokerRequest request, AdminSession admin, AdminObjectState state, string action, bool needsRecentSignIn, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(state);
-        if (Rule(admin, state, needsRecentSignIn) is { } refused)
+        if (await RuleAsync(admin, state, needsRecentSignIn, cancellationToken) is { } refused)
         {
             return Refuse(request, admin, action, state, refused.Code, refused.Message, refused.Reason);
         }
@@ -75,7 +76,8 @@ public sealed partial class AdminLifecycleActions(
     }
 
     /// <summary>The shared rules as a refusal (code, message for the admin, reason for the log), without logging it.</summary>
-    public (string Code, string Message, string Reason)? Rule(AdminSession admin, AdminObjectState state, bool needsRecentSignIn)
+    public async Task<(string Code, string Message, string Reason)?> RuleAsync(
+        AdminSession admin, AdminObjectState state, bool needsRecentSignIn, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(state);
@@ -92,7 +94,8 @@ public sealed partial class AdminLifecycleActions(
                 "protected object (adminCount=1) and the policy doesn't allow it");
         }
 
-        var always = isProtected || AdminSelfChanges.IsSelf(admin, state.Details.Summary.Kind, state.Id, state.Details.Sid);
+        var always = isProtected || AdminSelfChanges.IsSelf(admin, state.Details.Summary.Kind, state.Id, state.Details.Sid) ||
+            await gate.StaleForAdminAccountAsync(admin, state.Details.Summary.Kind, state.Details.Sid, cancellationToken);
         return (always ? !gate.HasStrictRecentSignIn(admin) : needsRecentSignIn && !gate.HasRecentSignIn(admin)) ? RecentSignInNeeded(admin) : null;
     }
 

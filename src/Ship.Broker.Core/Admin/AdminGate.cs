@@ -160,8 +160,8 @@ public sealed partial class AdminGate(
 
     /// <summary>
     /// The same check, whatever <see cref="AdminPolicy.RequireFreshSignIn"/> says, for the tier-0 actions that always ask: changes
-    /// to protected accounts and groups (adminCount=1) and to the admin's own account (except signing themselves out everywhere,
-    /// which never asks), adding anyone to the admin group or a group inside it (also by making a group inside it a
+    /// to protected accounts and groups (adminCount=1) to the admin's own account and to accounts in the admin group
+    /// (except signing out everywhere, which never asks for the admin's own and doesn't count group membership), adding anyone to the admin group or a group inside it (also by making a group inside it a
     /// security group), every Recycle Bin restore, changes to who SHIP trusts (the Directory
     /// admin, Sign in with Microsoft, Dock and OidcClients settings; the portal's directory connection, broker pairing and portal pairing), showing LAPS passwords and BitLocker keys (AdminSecretGate), OIDC client secrets and signing keys, and claiming the admin group at setup.
     /// </summary>
@@ -169,6 +169,36 @@ public sealed partial class AdminGate(
     {
         ArgumentNullException.ThrowIfNull(admin);
         return admin.Ticket.IsRecentSignIn(Policy.ProtectedActionMaxSignInAge, timeProvider.GetUtcNow());
+    }
+
+    /// <summary>
+    /// Whether a change to this account has to wait for a fresh sign-in because it's in the admin group, directly or through
+    /// other groups: whoever can reset or re-enrol such an account can sign in as an admin. False with a fresh sign-in, and for
+    /// anything that isn't an account; true when the membership can't be read.
+    /// </summary>
+    public async Task<bool> StaleForAdminAccountAsync(AdminSession admin, AdminObjectKind kind, string? sid, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        if (kind is not (AdminObjectKind.User or AdminObjectKind.Computer or AdminObjectKind.ServiceAccount) || HasStrictRecentSignIn(admin))
+        {
+            return false;
+        }
+
+        if (sid is null || Policy.Group?.Trim() is not { Length: > 0 } group)
+        {
+            return true;
+        }
+
+        try
+        {
+            return await directory.IsSidInGroupAsync(sid, group, cancellationToken) != false;
+        }
+#pragma warning disable CA1031 // Whatever stops the read, the membership isn't known, so the change waits.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            return true;
+        }
     }
 
     /// <summary>Until when the session counts as a recent sign-in for the tier-0 actions (see <see cref="HasStrictRecentSignIn"/>).</summary>

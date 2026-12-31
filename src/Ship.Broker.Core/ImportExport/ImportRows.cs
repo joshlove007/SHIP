@@ -198,7 +198,7 @@ internal sealed class ImportRows(
     }
 
     private const string ProtectedSignInProblem =
-        "It changes a protected account or group (adminCount=1) or adds someone to the SHIP admin group, so it needs a recent sign-in. Sign in again, then preview again.";
+        "It changes a protected account or group (adminCount=1) or adds someone to the SHIP admin group, or changes a SHIP admin's account, so it needs a recent sign-in. Sign in again, then preview again.";
 
     /// <summary>What <paramref name="row"/> would do now. Nothing changes.</summary>
     public Task<ImportWork> EvaluateAsync(AdminSession admin, ImportSetup setup, AdminImportRow row, BrokerRequest request, SessionRequest session, CancellationToken cancellationToken)
@@ -555,7 +555,8 @@ internal sealed class ImportRows(
             }
         }
 
-        if (changes.Count > 0 && (summary.IsProtected || join.Concat(leave).Any(group => group.IsProtected) || join.Any(group => group.MakesAdmin)) && !gate.HasStrictRecentSignIn(admin))
+        if (changes.Count > 0 && (summary.IsProtected || join.Concat(leave).Any(group => group.IsProtected) || join.Any(group => group.MakesAdmin)) && !gate.HasStrictRecentSignIn(admin) ||
+            changes.Count > 0 && await gate.StaleForAdminAccountAsync(admin, summary.Kind, sid, cancellationToken))
         {
             return Skip(ProtectedSignInProblem, AdminErrorCodes.ReauthenticationRequired);
         }

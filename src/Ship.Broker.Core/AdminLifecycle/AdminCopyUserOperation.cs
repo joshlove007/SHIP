@@ -47,7 +47,7 @@ public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminU
             return actions.Refuse(request, admin, Action, source, AdminErrorCodes.WrongKind, "Only users can be copied.", "not a user");
         }
 
-        if (actions.Check(request, admin, source, Action, needsRecentSignIn: false) is { } refused)
+        if (await actions.CheckAsync(request, admin, source, Action, needsRecentSignIn: false, cancellationToken) is { } refused)
         {
             return refused;
         }
@@ -85,7 +85,7 @@ public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminU
                 return actions.Refuse(request, admin, Action, group, AdminErrorCodes.WrongKind, $"{group.Details.Summary.Name} isn't a group.", "not a group");
             }
 
-            if (actions.Check(request, admin, group, Action, needsRecentSignIn: false) is { } groupRefused)
+            if (await actions.CheckAsync(request, admin, group, Action, needsRecentSignIn: false, cancellationToken) is { } groupRefused)
             {
                 return groupRefused;
             }

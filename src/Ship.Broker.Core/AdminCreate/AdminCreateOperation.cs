@@ -127,7 +127,7 @@ public sealed partial class AdminCreateOperation(
                     $"{member.Details.Summary.Name} can't be a group member. Members are users, groups, computers and contacts.", "not something that can be a member");
             }
 
-            if (actions.Check(request, admin, member, $"{action} (add as a member)", needsRecentSignIn: false) is { } refused)
+            if (await actions.CheckAsync(request, admin, member, $"{action} (add as a member)", needsRecentSignIn: false, ownAccountTab: false, cancellationToken) is { } refused)
             {
                 return refused;
             }
@@ -148,7 +148,7 @@ public sealed partial class AdminCreateOperation(
                 return actions.Refuse(request, admin, action, group, AdminErrorCodes.WrongKind, $"{group.Details.Summary.Name} isn't a group.", "not a group");
             }
 
-            if (actions.Check(request, admin, group, $"{action} (join the group)", needsRecentSignIn: false) is { } refused)
+            if (await actions.CheckAsync(request, admin, group, $"{action} (join the group)", needsRecentSignIn: false, ownAccountTab: false, cancellationToken) is { } refused)
             {
                 return refused;
             }

@@ -422,6 +422,24 @@ public class AdminDelegationTests
     }
 
     [Fact]
+    public async Task With_fresh_sign_ins_off_delegation_changes_still_need_one()
+    {
+        _policy["Admin:RequireFreshSignIn"] = "false";
+        var session = await SignInAsync();
+        var request = Delegate(session, GroupsOu, [Id(FakeDirectory.StaffGroupId)], ["manage-users"]);
+        var preview = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, request);
+        _time.Advance(TimeSpan.FromHours(2));
+
+        var apply = await SendAsync(AdminDelegationOperations.Apply, request with { Plan = preview.Plan, ConfirmWarnings = true });
+        var remove = await SendAsync(AdminDelegationOperations.Remove,
+            new AdminDelegationRemoveRequest(session, Id(GroupsOu), [new(StaffSid, true, 0x100, 0x0A)], new string('0', 64)));
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, apply.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, remove.ErrorCode);
+        Assert.Empty(_directory.PermissionWrites);
+    }
+
+    [Fact]
     public async Task Delegated_entries_can_be_taken_back_and_nothing_else()
     {
         var session = await SignInAsync();

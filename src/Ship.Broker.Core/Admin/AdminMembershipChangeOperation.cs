@@ -59,7 +59,7 @@ public sealed class AdminMembershipChangeOperation(
                     $"{member.Details.Summary.Name} can't be a group member. Members are users, groups, computers and contacts.", "not something that can be a member");
             }
 
-            if (actions.Check(request, admin, member, action, needsRecentSignIn: false) is { } refused)
+            if (await actions.CheckAsync(request, admin, member, action, needsRecentSignIn: false, ownAccountTab: false, cancellationToken) is { } refused)
             {
                 return refused;
             }
@@ -91,7 +91,7 @@ public sealed class AdminMembershipChangeOperation(
                     "You can't remove yourself from the group that runs the directory admin console. Ask another admin.", "admin tried to remove themselves from the admin group");
             }
 
-            if (actions.Check(request, admin, group, action, needsRecentSignIn: false) is { } refused)
+            if (await actions.CheckAsync(request, admin, group, action, needsRecentSignIn: false, ownAccountTab: false, cancellationToken) is { } refused)
             {
                 return refused;
             }

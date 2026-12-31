@@ -489,11 +489,14 @@ public sealed partial class AdminDelegationActions(
         return Refuse(request, admin, action, state, refusal.Code, refusal.Message, refusal.Reason);
     }
 
-    /// <summary>The shared rule for changes: a recent sign-in. Null when it passes; otherwise the refusal, logged.</summary>
+    /// <summary>
+    /// The shared rule for changes: a recent sign-in, whatever <see cref="AdminPolicy.RequireFreshSignIn"/> says. Permissions on
+    /// an OU reach everything under it, which can be the admin group or an admin's account, so every change to them asks.
+    /// </summary>
     public BrokerResponse? RecentSignIn(BrokerRequest request, AdminSession admin, AdminObjectState state, string action)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        if (state.Details.Summary.IsProtected ? gate.HasStrictRecentSignIn(admin) : gate.HasRecentSignIn(admin))
+        if (gate.HasStrictRecentSignIn(admin))
         {
             return null;
         }

@@ -83,6 +83,7 @@ public class QueriesTests
     [InlineData("protected group")]
     [InlineData("own account")]
     [InlineData("admin group")]
+    [InlineData("SHIP admin")]
     public async Task With_fresh_sign_ins_off_bulk_actions_still_need_one_for_protected_objects_and_the_admins_own(string what)
     {
         _policy["Admin:RequireFreshSignIn"] = "false";
@@ -92,9 +93,15 @@ public class QueriesTests
             _directory.Object(FakeDirectory.AllStaffListId).Values["adminCount"] = ["1"];
         }
 
+        if (what == "SHIP admin")
+        {
+            _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(_directory.Object(Bob).DistinguishedName);
+        }
+
         _time.Advance(TimeSpan.FromHours(2));
         Task<BrokerResponse> Preview(SessionRequest from) => what switch
         {
+            "SHIP admin" => PreviewAsync(from, AdminBulkAction.Disable, [Bob]),
             "protected account" => PreviewAsync(from, AdminBulkAction.Disable, [Bob, Dana]),
             "protected group" => PreviewAsync(from, AdminBulkAction.AddToGroup, [Ann], group: FakeDirectory.AllStaffListId),
             "admin group" => PreviewAsync(from, AdminBulkAction.AddToGroup, [Ann], group: FakeDirectory.ShipAdminsGroupId),

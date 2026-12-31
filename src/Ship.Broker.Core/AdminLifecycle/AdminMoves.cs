@@ -38,7 +38,7 @@ public sealed class AdminMoves(AdminLifecycleActions actions)
         ArgumentNullException.ThrowIfNull(destination);
         var dn = state.Entry.DistinguishedName;
         var destinationDn = destination.Entry.DistinguishedName;
-        if (actions.Rule(admin, state, needsRecentSignIn: false) is { } refused)
+        if (await actions.RuleAsync(admin, state, needsRecentSignIn: false, cancellationToken) is { } refused)
         {
             return (refused, false);
         }

@@ -38,11 +38,11 @@ public sealed class AdminClearProtectionOperation(AdminLifecycleActions actions,
 
         if (!AdminLifecycleText.IsLifecycleKind(state.Details.Summary.Kind) || AdminLifecycleText.IsInSystemArea(state.Entry.DistinguishedName))
         {
-            return actions.Check(request, admin, state, Action, needsRecentSignIn: false) ??
+            return await actions.CheckAsync(request, admin, state, Action, needsRecentSignIn: false, cancellationToken) ??
                    actions.Refuse(request, admin, Action, state, AdminErrorCodes.WrongKind, "SHIP doesn't change this kind of object.", "not something SHIP moves or deletes");
         }
 
-        if (actions.Check(request, admin, state, Action, needsRecentSignIn: true) is { } refused)
+        if (await actions.CheckAsync(request, admin, state, Action, needsRecentSignIn: true, cancellationToken) is { } refused)
         {
             return refused;
         }
