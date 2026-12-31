@@ -232,7 +232,7 @@ public class DirectoryFeedTests
         Assert.Equal(DirectoryFeedErrorCodes.ResyncRequired, (await ChangesAsync("c1.0000.5")).ErrorCode);
         Assert.Equal(DirectoryFeedErrorCodes.ResyncRequired, (await ChangesAsync(cursor + "9")).ErrorCode);
         // A changed filter ends every cursor made before it, and so does a changed list of who may sign in.
-        Assert.Equal(DirectoryFeedErrorCodes.ResyncRequired, (await ChangesAsync(cursor, other)).ErrorCode);
+        Assert.Equal(DirectoryFeedErrorCodes.FilterChanged, (await ChangesAsync(cursor, other)).ErrorCode);
         Assert.Equal(DirectoryFeedErrorCodes.ResyncRequired, (await ChangesAsync(cursor)).ErrorCode);
         Assert.Equal(DirectoryFeedErrorCodes.ResyncRequired, (await _feed.SnapshotAsync(Scope, "s1.0000.0." + Family.ToString("D"), 10, TestContext.Current.CancellationToken)).ErrorCode);
     }
@@ -266,7 +266,7 @@ public class DirectoryFeedTests
         // A group that says who may use the app and can't be found isn't "nobody".
         _source.Failure = null;
         _time.Advance(TimeSpan.FromSeconds(11));
-        await Assert.ThrowsAsync<DirectoryFeedUnreadableException>(() => _feed.SnapshotAsync(Scope with { AllowedGroups = ["Nonexistent"] }, null, 10, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<DirectoryFeedGroupUnresolvedException>(() => _feed.SnapshotAsync(Scope with { AllowedGroups = ["Nonexistent"] }, null, 10, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -274,7 +274,68 @@ public class DirectoryFeedTests
     {
         _source.Groups = [.. _source.Groups, new FeedSourceGroup(Id(20), "family", "CN=family,OU=Other,DC=example,DC=test", [Cy], Sid(Id(20)))];
 
-        await Assert.ThrowsAsync<DirectoryFeedUnreadableException>(() => _feed.SnapshotAsync(Scope, null, 10, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<DirectoryFeedGroupUnresolvedException>(() => _feed.SnapshotAsync(Scope, null, 10, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task A_listed_group_that_was_renamed_gives_no_answer_rather_than_reading_as_removed()
+    {
+        var (_, cursor) = await SnapshotAsync();
+        var before = _source.Groups;
+        _source.Groups = [.. before.Select(group => group.Id == Admins ? group with { Name = "Bosses", DistinguishedName = "CN=Bosses,DC=example,DC=test" } : group)];
+        _time.Advance(TimeSpan.FromSeconds(11));
+
+        await Assert.ThrowsAsync<DirectoryFeedGroupUnresolvedException>(() => ChangesAsync(cursor));
+        var reads = _source.UserReads;
+        // Within the interval the answer is the same, without reading again.
+        await Assert.ThrowsAsync<DirectoryFeedGroupUnresolvedException>(() => ChangesAsync(cursor));
+        Assert.Equal(reads, _source.UserReads);
+
+        // Put right, the same cursor goes on, and nothing was ever removed.
+        _source.Groups = before;
+        _time.Advance(TimeSpan.FromSeconds(11));
+        Assert.Empty((await ChangesAsync(cursor)).Page!.Items);
+    }
+
+    [Fact]
+    public async Task A_resync_says_when_the_apps_settings_changed_even_after_a_restart()
+    {
+        var (_, cursor) = await SnapshotAsync();
+        var first = await _feed.SnapshotAsync(Scope, null, 1, TestContext.Current.CancellationToken);
+        var other = Scope with { GroupFilter = ["Family"] };
+        var restarted = new DirectoryFeed(_source, _time, NullLogger<DirectoryFeed>.Instance);
+
+        Assert.Equal(DirectoryFeedErrorCodes.ResyncRequired, (await restarted.ChangesAsync(Scope, cursor, 10, TestContext.Current.CancellationToken)).ErrorCode);
+        Assert.Equal(DirectoryFeedErrorCodes.FilterChanged, (await restarted.ChangesAsync(other, cursor, 10, TestContext.Current.CancellationToken)).ErrorCode);
+        Assert.Equal(DirectoryFeedErrorCodes.FilterChanged, (await _feed.SnapshotAsync(other, first.Page!.Next, 1, TestContext.Current.CancellationToken)).ErrorCode);
+    }
+
+    [Fact]
+    public async Task A_page_whose_cursor_the_log_no_longer_reaches_needs_a_new_snapshot()
+    {
+        var first = await _feed.SnapshotAsync(Scope, null, 1, TestContext.Current.CancellationToken);
+        _source.Users = [User(Ann, "ann", enabled: false), .. _source.Users.Skip(1)];
+        _time.Advance(TimeSpan.FromSeconds(11));
+        await SnapshotAsync();
+        _time.Advance(DirectoryFeed.LogRetention + TimeSpan.FromMinutes(1));
+
+        var next = await _feed.SnapshotAsync(Scope, first.Page!.Next, 1, TestContext.Current.CancellationToken);
+
+        Assert.Equal(DirectoryFeedErrorCodes.ResyncRequired, next.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Totals_count_what_the_app_sees_and_disabled_people_stay_while_app_accounts_dont()
+    {
+        _source.Users = [User(Ann, "ann", enabled: false), User(Bob, "bob") with { AppAccount = true }, User(Cy, "cy"), User(Krbtgt, "krbtgt")];
+
+        var page = (await _feed.SnapshotAsync(new DirectoryFeedScope("homeport", true, ["everyone"], ["Family"]), null, 1, TestContext.Current.CancellationToken)).Page!;
+        var (items, _) = await SnapshotAsync(new DirectoryFeedScope("homeport", true, ["everyone"], ["Family"]));
+
+        Assert.Equal(new DirectoryFeedTotals(2, 2), page.Totals);
+        Assert.False(Assert.Single(items, item => item.Id == Ann).Enabled);
+        Assert.DoesNotContain(items, item => item.Id == Bob);
+        Assert.Null((await ChangesAsync(page.Cursor, new DirectoryFeedScope("homeport", true, ["everyone"], ["Family"]))).Page!.Totals);
     }
 
     private sealed class FakeSource : IDirectoryFeedSource

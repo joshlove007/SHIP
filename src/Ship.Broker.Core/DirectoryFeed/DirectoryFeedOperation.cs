@@ -54,6 +54,10 @@ public sealed partial class DirectoryFeedOperation(
                 ? await feed.SnapshotAsync(scope, input.Page, input.Limit, cancellationToken)
                 : await feed.ChangesAsync(scope, input.Cursor!, input.Limit, cancellationToken);
         }
+        catch (DirectoryFeedGroupUnresolvedException)
+        {
+            return BrokerResponse.Fail(request.Id, DirectoryFeedErrorCodes.GroupUnresolved, "A group in the app's settings doesn't resolve to exactly one group.");
+        }
         catch (DirectoryFeedUnreadableException)
         {
             return BrokerResponse.Fail(request.Id, DirectoryFeedErrorCodes.Unreadable, "SHIP couldn't read the directory completely.");

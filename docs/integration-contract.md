@@ -234,14 +234,16 @@ Settings, Apps, and it's off by default. The token (opaque, five minutes, feed o
 
 | Path | What it is | Needs |
 |---|---|---|
-| `/api/directory/v1/snapshot` | `GET ?page=&limit=`: every person and group the app sees, in pages of 1 to 500 (default 200). `{ "items": [...], "next": "…" or null, "cursor": "…" }` | The feed token |
+| `/api/directory/v1/snapshot` | `GET ?page=&limit=`: every person and group the app sees, in pages of 1 to 500 (default 200). `{ "items": [...], "next": "…" or null, "cursor": "…", "totals": { "people": n, "groups": n } }` | The feed token |
 | `/api/directory/v1/changes` | `GET ?cursor=&limit=`: what changed since the cursor, removals included. `{ "items": [...], "cursor": "…", "more": true or false }` | The feed token |
 
 Both answer `application/json` with `Cache-Control: no-store` and no CORS headers (they're for an app's server, not a browser). A token that
 is missing, bad or expired is `401`, an app whose feed was turned off is `403`, a cursor or page SHIP can't vouch for is `410` with
-`{ "error": "resync_required" }` (start with a snapshot), a malformed request `400`, over the limit (120 a minute for one app) `429`
-with `Retry-After`, and `503` when SHIP can't read the directory completely. Both answer `404` while the provider is off, in direct
-LDAP mode and with OpenLDAP.
+`{ "error": "resync_required", "reason": "filter_changed" or "cursor_expired" }` (start with a snapshot), a malformed request `400`,
+over the limit (120 a minute for one app) `429` with `Retry-After`, and `503` when there's no complete answer:
+`{ "error": "group_unresolved" }` when a group the app's settings name doesn't resolve to exactly one group, else
+`temporarily_unavailable`. Both answer `404` while the provider is off and in direct LDAP mode; the Linux broker has no reader for the
+feed yet and answers `503`.
 
 ## Signing in (suite profile)
 

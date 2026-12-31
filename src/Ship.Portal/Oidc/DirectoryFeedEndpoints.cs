@@ -94,7 +94,9 @@ internal static class DirectoryFeedEndpoints
             return answer.ErrorCode switch
             {
                 DirectoryFeedErrorCodes.NotAllowed => Error("forbidden", StatusCodes.Status403Forbidden),
-                DirectoryFeedErrorCodes.ResyncRequired => Error("resync_required", StatusCodes.Status410Gone),
+                DirectoryFeedErrorCodes.ResyncRequired => Resync("cursor_expired"),
+                DirectoryFeedErrorCodes.FilterChanged => Resync("filter_changed"),
+                DirectoryFeedErrorCodes.GroupUnresolved => Error("group_unresolved", StatusCodes.Status503ServiceUnavailable),
                 OidcErrorCodes.NotConfigured or OidcErrorCodes.Unavailable => Results.NotFound(),
                 BrokerErrorCodes.InvalidRequest => Error("invalid_request", StatusCodes.Status400BadRequest),
                 _ => Error("temporarily_unavailable", StatusCodes.Status503ServiceUnavailable),
@@ -106,6 +108,10 @@ internal static class DirectoryFeedEndpoints
         if (snapshot)
         {
             body["next"] = result.Next;
+            if (result.Totals is { } totals)
+            {
+                body["totals"] = new JsonObject { ["people"] = totals.People, ["groups"] = totals.Groups };
+            }
         }
 
         body["cursor"] = result.Cursor;
@@ -176,6 +182,9 @@ internal static class DirectoryFeedEndpoints
         var token = header[7..];
         return token.Length is > 0 and <= MaxTokenLength && token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ? token : null;
     }
+
+    private static IResult Resync(string reason) =>
+        Results.Json(new JsonObject { ["error"] = "resync_required", ["reason"] = reason }, statusCode: StatusCodes.Status410Gone);
 
     private static IResult Error(string error, int status) => Results.Json(new JsonObject { ["error"] = error }, statusCode: status);
 }

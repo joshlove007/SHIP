@@ -25,8 +25,9 @@ public interface IDirectoryFeedSource
 /// <summary>A person account as the directory has it.</summary>
 /// <param name="Id">The account's objectGUID (the feed's key).</param>
 /// <param name="Locked">Locked out now (a lockout that has timed out is not locked).</param>
+/// <param name="AppAccount">One of the bind accounts "Connect an app" makes, which the feed leaves out.</param>
 /// <param name="PrimaryGroupSid">The objectSid of the account's primary group (primaryGroupID), which AD leaves out of <c>member</c>.</param>
-public sealed record FeedSourceUser(Guid Id, string SamAccountName, string? DisplayName, string? Mail, bool Enabled, bool Locked, string PrimaryGroupSid);
+public sealed record FeedSourceUser(Guid Id, string SamAccountName, string? DisplayName, string? Mail, bool Enabled, bool Locked, string PrimaryGroupSid, bool AppAccount = false);
 
 /// <summary>
 /// A group with the members its <c>member</c> attribute lists, by objectGUID (people and groups alike; anything else is left
@@ -50,6 +51,25 @@ public sealed class DirectoryFeedUnreadableException : Exception
         : base(message, innerException)
     {
     }
+}
+
+/// <summary>A group the app's settings name is missing, renamed or shared by two groups, so there is no answer until that's put right.</summary>
+public sealed class DirectoryFeedGroupUnresolvedException : Exception
+{
+    public DirectoryFeedGroupUnresolvedException()
+    {
+    }
+
+    public DirectoryFeedGroupUnresolvedException(string group)
+        : base($"The group '{group}' doesn't resolve to exactly one group.") => Group = group;
+
+    public DirectoryFeedGroupUnresolvedException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+
+    /// <summary>The name as the app's settings have it.</summary>
+    public string Group { get; } = string.Empty;
 }
 
 /// <summary>What the feed reads at most, so one call can't make the broker read without end.</summary>

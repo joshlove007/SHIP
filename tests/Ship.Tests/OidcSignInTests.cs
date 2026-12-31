@@ -694,7 +694,7 @@ public class OidcSignInTests
     private static readonly Guid FeedFamily = new("00000000-0000-0000-0000-000000000010");
     private static readonly Guid FeedKids = new("00000000-0000-0000-0000-000000000011");
 
-    private sealed class FeedSource : Ship.Broker.Core.DirectoryFeed.IDirectoryFeedSource
+    private sealed class FeedSource(string family = "Family") : Ship.Broker.Core.DirectoryFeed.IDirectoryFeedSource
     {
         public Task<IReadOnlyList<Ship.Broker.Core.DirectoryFeed.FeedSourceUser>> ReadUsersAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<Ship.Broker.Core.DirectoryFeed.FeedSourceUser>>(
@@ -702,7 +702,7 @@ public class OidcSignInTests
 
         public Task<IReadOnlyList<Ship.Broker.Core.DirectoryFeed.FeedSourceGroup>> ReadGroupsAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<Ship.Broker.Core.DirectoryFeed.FeedSourceGroup>>(
-                [new(FeedFamily, "Family", "CN=Family,DC=example,DC=test", [FeedAnn, FeedKids], "S-1-5-21-1-2-3-1101"), new(FeedKids, "Kids", "CN=Kids,DC=example,DC=test", [FeedBob], "S-1-5-21-1-2-3-1102"),
+                [new(FeedFamily, family, $"CN={family},DC=example,DC=test", [FeedAnn, FeedKids], "S-1-5-21-1-2-3-1101"), new(FeedKids, "Kids", "CN=Kids,DC=example,DC=test", [FeedBob], "S-1-5-21-1-2-3-1102"),
                     new(new("00000000-0000-0000-0000-000000000012"), "Domain Users", "CN=Domain Users,DC=example,DC=test", [], "S-1-5-21-1-2-3-513")]);
     }
 
@@ -764,11 +764,48 @@ public class OidcSignInTests
         Assert.False(none["more"]!.GetValue<bool>());
         Assert.Equal(HttpStatusCode.Gone, resync.StatusCode);
         Assert.Equal("resync_required", resyncBody!["error"]!.GetValue<string>());
+        Assert.Equal("cursor_expired", resyncBody["reason"]!.GetValue<string>());
+        Assert.NotNull(body["totals"]!["people"]);
+        Assert.NotNull(body["totals"]!["groups"]);
         Assert.Equal(HttpStatusCode.BadRequest, noCursor.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, extra.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, zero.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, twice.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, forged.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_renamed_group_and_a_changed_filter_are_told_apart_and_neither_sends_data()
+    {
+        await using var portal = await StartAsync(
+            extraPolicy: FeedOn,
+            brokerServices: services => services.AddSingleton<Ship.Broker.Core.DirectoryFeed.IDirectoryFeedSource>(new FeedSource("Relations")));
+        using var app = portal.Factory.CreateClient();
+        using var granted = await FeedTokenAsync(app);
+        var token = System.Text.Json.Nodes.JsonNode.Parse(await granted.Content.ReadAsStringAsync(Ct))!["access_token"]!.GetValue<string>();
+
+        var (unresolved, body) = await FeedGetAsync(app, token, "/api/directory/v1/snapshot");
+        var (changed, reason) = await FeedGetAsync(app, token, "/api/directory/v1/changes?cursor=c1.0000000000000000-0000000000000000.1");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unresolved.StatusCode);
+        Assert.Equal("""{"error":"group_unresolved"}""", body!.ToJsonString());
+        // The unresolved group still comes first: there's no answer to start again with yet.
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, changed.StatusCode);
+        Assert.Equal("group_unresolved", reason!["error"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_cursor_from_other_settings_is_410_filter_changed()
+    {
+        await using var portal = await StartAsync(extraPolicy: FeedOn, brokerServices: WithFeedSource);
+        using var app = portal.Factory.CreateClient();
+        using var granted = await FeedTokenAsync(app);
+        var token = System.Text.Json.Nodes.JsonNode.Parse(await granted.Content.ReadAsStringAsync(Ct))!["access_token"]!.GetValue<string>();
+
+        var (response, body) = await FeedGetAsync(app, token, "/api/directory/v1/changes?cursor=c1.0000000000000000-0000000000000000.1");
+
+        Assert.Equal(HttpStatusCode.Gone, response.StatusCode);
+        Assert.Equal("filter_changed", body!["reason"]!.GetValue<string>());
     }
 
     [Fact]

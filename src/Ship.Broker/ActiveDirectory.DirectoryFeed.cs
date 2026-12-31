@@ -15,9 +15,19 @@ internal sealed partial class ActiveDirectory : IDirectoryFeedSource
     public Task<IReadOnlyList<FeedSourceUser>> ReadUsersAsync(CancellationToken cancellationToken) =>
         Task.Run<IReadOnlyList<FeedSourceUser>>(() => AsBroker(connection =>
         {
-            var request = new SearchRequest(_baseDn.Value, AdminDirectoryText.AllUsersFilter, SearchScope.Subtree, [.. AdminSummaryAttributes, "primaryGroupID"]);
+            var request = new SearchRequest(_baseDn.Value, AdminDirectoryText.AllUsersFilter, SearchScope.Subtree, [.. AdminSummaryAttributes, "primaryGroupID", "memberOf"]);
             var paging = new PageResultRequestControl(FeedPageSize);
             request.Controls.Add(paging);
+            // Records that can't be read would make every account an app's, and the feed would tell the app everyone was removed.
+            if (!_appAccounts.Read().Readable)
+            {
+                throw new DirectoryFeedUnreadableException("Which accounts are apps' couldn't be read.");
+            }
+
+            // The app accounts' OU and group are looked up once a read: one that's gone mustn't be looked for again for every person.
+            var appDns = new Dictionary<Guid, string?>();
+            string? AppDn(Guid id) => appDns.TryGetValue(id, out var known) ? known : appDns[id] = DnOf(id);
+
             var users = new List<FeedSourceUser>();
             while (true)
             {
@@ -39,7 +49,7 @@ internal sealed partial class ActiveDirectory : IDirectoryFeedSource
 
                     var summary = ToAdminSummary(entry);
                     users.Add(new FeedSourceUser(summary.Id, summary.SamAccountName, summary.DisplayName, summary.Mail, (control & AccountDisabled) == 0, summary.LockedOut,
-                        $"{domain.Value}-{primaryGroup}"));
+                        $"{domain.Value}-{primaryGroup}", _appAccounts.IsAppAccount(entry.DistinguishedName, Texts(entry, "memberOf"), AppDn)));
                 }
 
                 if (users.Count > DirectoryFeedLimits.MaxUsers)

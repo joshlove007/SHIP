@@ -31,6 +31,12 @@ public static class DirectoryFeedErrorCodes
     /// <summary>The cursor (or page token) is too old, isn't one SHIP made, or belongs to an earlier arrangement: start with a snapshot.</summary>
     public const string ResyncRequired = "directory_feed_resync_required";
 
+    /// <summary>A <see cref="ResyncRequired"/> whose cause is known: who may sign in to the app, or its group filter, changed.</summary>
+    public const string FilterChanged = "directory_feed_filter_changed";
+
+    /// <summary>A group the app's settings name doesn't resolve to exactly one group, so there is no answer.</summary>
+    public const string GroupUnresolved = "directory_feed_group_unresolved";
+
     /// <summary>The directory couldn't be read completely, so there is no answer.</summary>
     public const string Unreadable = "directory_feed_unreadable";
 }
@@ -80,4 +86,7 @@ public sealed record DirectoryFeedItem(
 /// <param name="Next">A snapshot's token for its next page; null on the last one (and always for changes).</param>
 /// <param name="Cursor">Where changes go on from, opaque to the app.</param>
 /// <param name="More">Changes: there are more to read now.</param>
-public sealed record DirectoryFeedPage(IReadOnlyList<DirectoryFeedItem> Items, string? Next, string Cursor, bool More);
+public sealed record DirectoryFeedPage(IReadOnlyList<DirectoryFeedItem> Items, string? Next, string Cursor, bool More, DirectoryFeedTotals? Totals = null);
+
+/// <summary>How many people and groups (hidden ones too) the app sees; with a snapshot's pages only.</summary>
+public sealed record DirectoryFeedTotals(int People, int Groups);
