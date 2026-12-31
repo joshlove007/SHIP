@@ -39,7 +39,9 @@ public class AppAccountTests
     public void Membership_of_the_readers_group_makes_an_app_account_wherever_the_account_is()
     {
         Assert.True(AppAccounts.IsMemberOfReaders(["CN=Domain Users,CN=Users,DC=example,DC=test", "CN=SHIP App Readers,OU=SHIP Apps,DC=example,DC=test"]));
-        Assert.False(AppAccounts.IsMemberOfReaders(["CN=SHIP App Readers,OU=Staff,DC=example,DC=test", "CN=Domain Users,CN=Users,DC=example,DC=test"]));
+        // Still refused if the group was moved, by some other tool.
+        Assert.True(AppAccounts.IsMemberOfReaders(["CN=SHIP App Readers,OU=Staff,DC=example,DC=test"]));
+        Assert.False(AppAccounts.IsMemberOfReaders(["CN=SHIP App Readers 2,OU=SHIP Apps,DC=example,DC=test", "CN=Domain Users,CN=Users,DC=example,DC=test"]));
         Assert.False(AppAccounts.IsMemberOfReaders([]));
         Assert.True(AppAccounts.Is(App("CN=Moved,CN=Users,DC=example,DC=test", reader: true)));
         Assert.True(AppAccounts.Is(App()));

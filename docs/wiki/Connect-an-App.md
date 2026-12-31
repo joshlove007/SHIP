@@ -56,7 +56,7 @@ with SHIP)**. See [Sign in with SHIP](https://github.com/joshlove007/SHIP/blob/m
 
 - **SHIP refuses these accounts everywhere**: signing in with the password or with Microsoft, "Sign in with SHIP", changing the
   password in SHIP and password recovery all behave as if the account didn't exist. That covers an account in the **SHIP Apps** OU
-  and any member of the **SHIP App Readers** group, even one you moved. The account can still bind over LDAP, which is its job.
+  and any member of a **SHIP App Readers** group, wherever the account or group is. SHIP won't rename or move the **SHIP Apps** OU. The account can still bind over LDAP, which is its job.
 - **No people in SHIP App Readers.** Because members can't sign in to SHIP, SHIP only lets what's in the **SHIP Apps** OU join that
   group, never your own account, and won't let you move yourself into that OU. Changes made outside SHIP (ADUC, PowerShell) aren't
   checked.
