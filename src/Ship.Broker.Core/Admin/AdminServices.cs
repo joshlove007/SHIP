@@ -32,6 +32,7 @@ internal static class AdminServices
         services.AddSingleton<IBrokerOperation, AdminChildrenOperation>();
         services.AddSingleton<IBrokerOperation, AdminObjectSearchOperation>();
         services.AddSingleton<IBrokerOperation, AdminGetObjectOperation>();
+        services.AddSingleton<IBrokerOperation, AdminGroupLeadsToAdminsOperation>();
         services.AddSingleton<IBrokerOperation, AdminGroupMembersOperation>();
         services.AddSingleton<IBrokerOperation, AdminMembershipChangeOperation>();
         services.AddSingleton<IBrokerOperation, AdminComputerSetEnabledOperation>();

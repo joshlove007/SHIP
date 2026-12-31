@@ -25,6 +25,12 @@ public static class AdminObjectOperations
     /// </summary>
     public const string ChangeMembership = "admin.groups.changeMembership";
 
+    /// <summary>
+    /// <see cref="AdminObjectRequest"/> → <see cref="AdminGroupRoute"/>: whether joining a group can make someone a SHIP admin,
+    /// for pages that add people to a group without the admin picking it.
+    /// </summary>
+    public const string LeadsToAdmins = "admin.groups.leadsToAdmins";
+
     /// <summary><see cref="AdminSetEnabledRequest"/> (with a computer's objectGUID) → <see cref="AdminObjectDetails"/>.</summary>
     public const string SetComputerEnabled = "admin.computers.setEnabled";
 
@@ -34,6 +40,9 @@ public static class AdminObjectOperations
     /// <summary><see cref="AdminAttributeChangeRequest"/> → <see cref="AdminAttributeSheet"/>, applied as the admin in one change.</summary>
     public const string ChangeAttributes = "admin.attributes.change";
 }
+
+/// <param name="LeadsToAdmins">It's SHIP's admin group or nested in it, or that can't be told.</param>
+public sealed record AdminGroupRoute(bool LeadsToAdmins);
 
 /// <summary>What kind of directory object something is, for icons and the pages that open it.</summary>
 public enum AdminObjectKind

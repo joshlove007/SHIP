@@ -48,7 +48,7 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
 
     /// <summary>
     /// The operations a limited directory connection (<see cref="IAdminObjectDirectory.IsLimited"/>) still offers: looking around
-    /// (the tree, search, one object, a group's members), changing group membership, and creating objects. Everything else that
+    /// (the tree, search, one object, a group's members, whether a group gives admin rights), changing group membership, and creating objects. Everything else that
     /// needs the object side (the attribute editor, history, permissions, copy, rename, move, delete, queries, import, stale accounts,
     /// password policies) is refused.
     /// </summary>
@@ -59,6 +59,7 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
         AdminObjectOperations.Get,
         AdminObjectOperations.Members,
         AdminObjectOperations.ChangeMembership,
+        AdminObjectOperations.LeadsToAdmins,
         AdminCreateOperations.Options,
         AdminCreateOperations.CheckNames,
         AdminCreateOperations.Create,

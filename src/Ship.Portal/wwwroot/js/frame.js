@@ -58,7 +58,7 @@
   const HOST_PASSWORD_AREAS = ['/password'];
   const NEVER_AREAS = ['/connect', '/auth', '/oidc', '/.well-known/openid-configuration'];
   const LINK_AREAS = ['/secure-account'];
-  const FULL_APP_AREAS = ['/settings', '/setup', '/admin/computers/bitlocker', '/admin/new', '/admin/import', '/admin/family'];
+  const FULL_APP_AREAS = ['/settings', '/setup', '/admin/computers/bitlocker', '/admin/new', '/admin/users/new', '/admin/import', '/admin/family'];
   const under = (path, area) => path === area || path.startsWith(`${area}/`);
   const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []);
   const accountOrigins = strings(parse(root.dataset.shipAccountOrigins, []));
