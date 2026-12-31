@@ -140,7 +140,16 @@ public sealed partial class HelpdeskLinkResetOperation(
                 case AdminChangeOutcome.Done or AdminChangeOutcome.PartiallyApplied:
                     links.Spend(link);
                     spent = true;
-                    LogReset(logger, target.Label, helpdesk.SamAccountName, outcome == AdminChangeOutcome.Done ? string.Empty : " Unlocking it didn't work.");
+                    var note = outcome == AdminChangeOutcome.Done ? string.Empty : " Unlocking it didn't work.";
+                    if (link.FromAdmin)
+                    {
+                        LogInvited(logger, target.Label, helpdesk.SamAccountName, note);
+                    }
+                    else
+                    {
+                        LogReset(logger, target.Label, helpdesk.SamAccountName, note);
+                    }
+
                     if (link.FromAdmin)
                     {
                         notices.ByAdmin(SecurityEvent.PasswordReset, target.Sid, user.Summary.SamAccountName, helpdesk);
@@ -229,6 +238,9 @@ public sealed partial class HelpdeskLinkResetOperation(
 
     [LoggerMessage(EventId = 7569, Level = LogLevel.Information, Message = "The password of {Target} was set with a set-password link from helpdesk {Helpdesk}.{Note}")]
     private static partial void LogReset(ILogger logger, string target, string helpdesk, string note);
+
+    [LoggerMessage(EventId = 7026, Level = LogLevel.Information, Message = "The password of {Target} was set with the invite link from admin {Admin}.{Note}")]
+    private static partial void LogInvited(ILogger logger, string target, string admin, string note);
 
     [LoggerMessage(EventId = 7578, Level = LogLevel.Warning, Message = "Setting a password with a set-password link refused for {Account}: {Reason}.")]
     private static partial void LogRefused(ILogger logger, string account, string reason);

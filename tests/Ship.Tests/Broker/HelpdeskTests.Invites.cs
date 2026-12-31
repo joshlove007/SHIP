@@ -1,3 +1,6 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Ship.Broker.Core.Authenticator;
+using Ship.Broker.Core.Notifications;
 using Ship.Channel;
 
 namespace Ship.Tests.Broker;
@@ -58,6 +61,57 @@ public partial class HelpdeskTests
         Assert.True(reset.Success, reset.ErrorMessage);
         Assert.Equal(HelpdeskErrorCodes.LinkInvalid, used.ErrorCode);
         Assert.Equal(AdminErrorCodes.ProtectedAccount, refused.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Admins_helpdesk_members_and_app_accounts_get_no_invite()
+    {
+        _directory.Replace((await _directory.FindBySidAsync(FakeDirectory.LockedBob.Summary.Sid, TestContext.Current.CancellationToken))! with { IsAppAccount = true });
+        var admin = await SignInAsync("jordan.langley");
+        _directory.AddHelpdeskTarget(FakeDirectory.Ann, "ann@personal.example", groups: [FakeDirectory.DomainUsers, FakeDirectory.Helpdesk]);
+
+        var helpdesk = await SendAsync(AdminInviteOperations.Create, new AdminUserRequest(admin, Id(FakeDirectory.Ann)));
+        var app = await SendAsync(AdminInviteOperations.Create, new AdminUserRequest(admin, Id(FakeDirectory.LockedBob)));
+
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, helpdesk.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, app.ErrorCode);
+    }
+
+    [Fact]
+    public async Task An_invite_stops_working_when_the_account_becomes_privileged()
+    {
+        var token = await InviteAsync(FakeDirectory.Ann);
+        _directory.AddHelpdeskTarget(FakeDirectory.Ann, "ann@personal.example", groups: [FakeDirectory.DomainUsers, FakeDirectory.AdminGroupSid]);
+
+        var used = await UseAsync(token);
+
+        Assert.Equal(HelpdeskErrorCodes.LinkInvalid, used.ErrorCode);
+    }
+
+    [Fact]
+    public async Task An_admin_can_cancel_an_invite()
+    {
+        var token = await InviteAsync(FakeDirectory.Ann);
+        var admin = await SignInAsync("jordan.langley");
+
+        var cancelled = await SendAsync(AdminInviteOperations.Cancel, new AdminUserRequest(admin, Id(FakeDirectory.Ann)));
+        var used = await UseAsync(token);
+
+        Assert.True(cancelled.PayloadAs<AdminInviteCancelResult>()!.Ended);
+        Assert.Equal(HelpdeskErrorCodes.LinkInvalid, used.ErrorCode);
+    }
+
+    [Fact]
+    public void Who_has_to_set_up_an_authenticator_survives_a_restart()
+    {
+        var store = new InviteEnrollmentStore(new InMemoryReminderStateStore());
+        InviteEnrollments Start() => new(_time, store, NullLogger<InviteEnrollments>.Instance);
+
+        Start().Add("S-1-5-21-1-2-3-1234");
+
+        Assert.True(Start().Includes("s-1-5-21-1-2-3-1234"));
+        _time.Advance(InviteEnrollments.Lifetime);
+        Assert.False(Start().Includes("S-1-5-21-1-2-3-1234"));
     }
 
     [Fact]

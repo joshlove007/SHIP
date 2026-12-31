@@ -37,6 +37,8 @@ else
                        Disabled="@(!CanAct || _busy)" OnClick="ResetPasswordAsync">Reset password</MudButton>
             <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.QrCode2"
                        Disabled="@(!CanAct || _busy || !user.Summary.Enabled || user.Summary.IsProtected)" OnClick="InviteAsync">Invite link</MudButton>
+            <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LinkOff"
+                       Disabled="@(!CanAct || _busy)" OnClick="CancelInviteAsync">End invite link</MudButton>
             @if (user.Summary.Enabled)
             {
                 <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Block"
@@ -641,6 +643,25 @@ else
         }
 
         await ShowInviteAsync(user.Summary.Id, user.Summary.DisplayName);
+    }
+
+    private async Task CancelInviteAsync()
+    {
+        if (User is not { } user || !await ConfirmAgainAsync(stepUp: false))
+        {
+            return;
+        }
+
+        var principal = await GetUserAsync();
+        var result = await Admin.CancelInviteAsync(principal, user.Summary.Id, CancellationToken.None);
+        if (result.Value is { } done)
+        {
+            Snackbar.Add(done.Ended ? "The link no longer works." : "No set-password link was waiting.", done.Ended ? Severity.Success : Severity.Info);
+        }
+        else if (!TryHandleSessionError(principal, result.ErrorCode))
+        {
+            Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+        }
     }
 
     private async Task RunAsync(Guid target, Func<System.Security.Claims.ClaimsPrincipal, Task<BrokerResult<AdminUserDetails>>> action, string success)

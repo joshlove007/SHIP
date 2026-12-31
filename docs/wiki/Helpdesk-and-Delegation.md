@@ -82,7 +82,7 @@ Admins have the same thing on a user's page and after creating a user: **Invite 
 [broker.md](https://github.com/joshlove007/SHIP/blob/main/docs/broker.md#invite-links).
 
 The user gets a security notice naming the helpdesk user for every change (never the password), and every action is in
-the DC's event log with the check that was used (events 7560 to 7581).
+the DC's event log with the check that was used (events 7560 to 7582).
 
 ## Good to know
 

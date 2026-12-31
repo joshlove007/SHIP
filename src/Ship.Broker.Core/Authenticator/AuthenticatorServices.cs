@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Settings;
 
@@ -25,6 +26,8 @@ internal static class AuthenticatorServices
         services.AddSingleton<AuthenticatorGate>();
         services.AddSingleton<PendingSetups>();
         services.AddSingleton<SignInChallenges>();
+        // The hosts register a file first; without one they last as long as the broker.
+        services.TryAddSingleton(new InviteEnrollmentStore(new InMemoryReminderStateStore()));
         services.AddSingleton<InviteEnrollments>();
         services.AddSingleton<SignInSecondStep>();
         services.AddSingleton<IBrokerOperation, AuthenticatorMineOperation>();

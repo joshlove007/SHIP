@@ -51,15 +51,19 @@ public sealed class HelpdeskLinks(TimeProvider timeProvider)
         }
     }
 
-    /// <summary>Ends the account's link, if it has one: its password was just set another way.</summary>
-    public void EndFor(string targetSid)
+    /// <summary>Ends the account's link, if it has one: its password was just set another way, or an admin cancelled it.</summary>
+    /// <returns>True if there was one that still worked.</returns>
+    public bool EndFor(string targetSid)
     {
         lock (_gate)
         {
-            foreach (var id in _links.Where(entry => string.Equals(entry.Value.Link.TargetSid, targetSid, StringComparison.OrdinalIgnoreCase)).Select(entry => entry.Key).ToList())
+            var found = _links.Where(entry => string.Equals(entry.Value.Link.TargetSid, targetSid, StringComparison.OrdinalIgnoreCase)).ToList();
+            foreach (var entry in found)
             {
-                _links.Remove(id);
+                _links.Remove(entry.Key);
             }
+
+            return found.Any(entry => entry.Value.Link.ExpiresAt > timeProvider.GetUtcNow());
         }
     }
 
