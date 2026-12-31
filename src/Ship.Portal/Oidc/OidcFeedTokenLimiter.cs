@@ -152,3 +152,60 @@ internal sealed class OidcFeedTokenLimiter(TimeProvider time)
         return address.AddressFamily == AddressFamily.InterNetworkV6 ? Convert.ToHexString(address.GetAddressBytes(), 0, 8) : address.ToString();
     }
 }
+
+/// <summary>
+/// How often one app may read the directory feed: 120 a minute (a snapshot of a household is a few pages, and changes are polled every
+/// 15 to 30 seconds) and 1,200 in all. Only a caller holding a feed token gets this far, so every read counts against its app.
+/// </summary>
+internal sealed class DirectoryFeedReadLimiter(TimeProvider time)
+{
+    public const int PerClientReads = 120;
+    public const int InAllReads = 1_200;
+    private const int MaxTracked = 500;
+    private static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
+
+    private readonly Dictionary<string, (DateTimeOffset Start, int Count)> _windows = new(StringComparer.Ordinal);
+    private readonly Lock _gate = new();
+    private (DateTimeOffset Start, int Count) _all;
+
+    /// <summary>Counts one read; false when it's over the limit.</summary>
+    public bool TryTake(string clientId)
+    {
+        var now = time.GetUtcNow();
+        lock (_gate)
+        {
+            if (now - _all.Start >= Window || now < _all.Start)
+            {
+                _all = (now, 0);
+            }
+
+            if (_all.Count >= InAllReads)
+            {
+                return false;
+            }
+
+            if (_windows.Count >= MaxTracked)
+            {
+                foreach (var old in _windows.Where(pair => now - pair.Value.Start >= Window).Select(pair => pair.Key).ToList())
+                {
+                    _windows.Remove(old);
+                }
+            }
+
+            var key = _windows.ContainsKey(clientId) || _windows.Count < MaxTracked ? clientId : "*";
+            if (!_windows.TryGetValue(key, out var window) || now - window.Start >= Window || now < window.Start)
+            {
+                window = (now, 0);
+            }
+
+            if (window.Count >= PerClientReads)
+            {
+                return false;
+            }
+
+            _windows[key] = (window.Start, window.Count + 1);
+            _all = (_all.Start, _all.Count + 1);
+            return true;
+        }
+    }
+}

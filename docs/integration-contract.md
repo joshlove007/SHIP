@@ -1,6 +1,6 @@
 # Integration contract
 
-Contract version 3 (version 2 plus OpenID Connect discovery and keys; nothing was removed or renamed)
+Contract version 4 (version 3 plus the directory feed and the client credentials grant for it; nothing was removed or renamed)
 
 What other apps (a home portal, a dashboard, an uptime monitor, a Prometheus server) may rely on when they work with SHIP.
 SHIP works fully on its own: nothing here needs another app, and SHIP never calls one. Anything not listed here (other
@@ -209,8 +209,27 @@ from the last hour. Neither ever answers an empty key set.
 
 | Path | What it is | Cached |
 |---|---|---|
-| `/.well-known/openid-configuration` | Discovery (OpenID Connect Discovery 1.0): `issuer` is `Ship__Hosting__PublicUrl` exactly; `jwks_uri`; the authorization, token, userinfo and end-session endpoints at `/oidc/authorize`, `/oidc/token`, `/oidc/userinfo` and `/oidc/logout`; `response_types_supported` `["code"]`, `response_modes_supported` `["query"]`, `authorization_response_iss_parameter_supported` `true`, `grant_types_supported` `["authorization_code"]`, `subject_types_supported` `["public"]`, `id_token_signing_alg_values_supported` `["RS256"]`, `code_challenge_methods_supported` `["S256"]`, `token_endpoint_auth_methods_supported` `["client_secret_basic","client_secret_post"]`, `scopes_supported` `["openid","profile","email","groups"]`, `acr_values_supported` `["mfa","pwd"]`, `claims_supported`, `request_parameter_supported` and `request_uri_parameter_supported` `false`, and `backchannel_logout_supported` and `backchannel_logout_session_supported` `false` for now | `max-age=300` |
+| `/.well-known/openid-configuration` | Discovery (OpenID Connect Discovery 1.0): `issuer` is `Ship__Hosting__PublicUrl` exactly; `jwks_uri`; the authorization, token, userinfo and end-session endpoints at `/oidc/authorize`, `/oidc/token`, `/oidc/userinfo` and `/oidc/logout`; `response_types_supported` `["code"]`, `response_modes_supported` `["query"]`, `authorization_response_iss_parameter_supported` `true`, `grant_types_supported` `["authorization_code","client_credentials"]` (the second only for the directory feed), `subject_types_supported` `["public"]`, `id_token_signing_alg_values_supported` `["RS256"]`, `code_challenge_methods_supported` `["S256"]`, `token_endpoint_auth_methods_supported` `["client_secret_basic","client_secret_post"]`, `scopes_supported` `["openid","profile","email","groups"]`, `acr_values_supported` `["mfa","pwd"]`, `claims_supported`, `request_parameter_supported` and `request_uri_parameter_supported` `false`, and `backchannel_logout_supported` and `backchannel_logout_session_supported` `false` for now | `max-age=300` |
 | `/oidc/jwks` | The signing keys (RFC 7517): every published RSA key (`use` `sig`, `alg` `RS256`), the current one first, plus an announced next key and replaced keys still in use. Each `kid` is the key's RFC 7638 thumbprint, which is what an app pins. The portal reads them from the broker at most once a minute | `max-age=60` |
+
+## Directory feed (contract version 4)
+
+A read-only copy of the people and groups an app may see, for an app that keeps its own user and group tables (HomePort first),
+keyed by `objectGUID`, with paging, an opaque change cursor and removals. The full contract is [directory-feed.md](directory-feed.md)
+(suite contract C24); this section pins the paths. An app asks for a token with the **client credentials grant** at
+`POST /oidc/token` (`scope=ship.directory.read`, its own client secret as for the code flow); an admin turns that on per app in
+Settings, Apps, and it's off by default. The token (opaque, five minutes, feed only) goes in `Authorization: Bearer`.
+
+| Path | What it is | Needs |
+|---|---|---|
+| `/api/directory/v1/snapshot` | `GET ?page=&limit=`: every person and group the app sees, in pages of 1 to 500 (default 200). `{ "items": [...], "next": "…" or null, "cursor": "…" }` | The feed token |
+| `/api/directory/v1/changes` | `GET ?cursor=&limit=`: what changed since the cursor, removals included. `{ "items": [...], "cursor": "…", "more": true or false }` | The feed token |
+
+Both answer `application/json` with `Cache-Control: no-store` and no CORS headers (they're for an app's server, not a browser). A token that
+is missing, bad or expired is `401`, an app whose feed was turned off is `403`, a cursor or page SHIP can't vouch for is `410` with
+`{ "error": "resync_required" }` (start with a snapshot), a malformed request `400`, over the limit (120 a minute for one app) `429`
+with `Retry-After`, and `503` when SHIP can't read the directory completely. Both answer `404` while the provider is off, in direct
+LDAP mode and with OpenLDAP.
 
 ## Signing in (suite profile)
 

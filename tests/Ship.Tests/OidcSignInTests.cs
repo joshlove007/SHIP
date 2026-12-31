@@ -689,6 +689,102 @@ public class OidcSignInTests
         Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
     }
 
+    private static readonly Guid FeedAnn = new("00000000-0000-0000-0000-000000000001");
+    private static readonly Guid FeedBob = new("00000000-0000-0000-0000-000000000002");
+    private static readonly Guid FeedFamily = new("00000000-0000-0000-0000-000000000010");
+    private static readonly Guid FeedKids = new("00000000-0000-0000-0000-000000000011");
+
+    private sealed class FeedSource : Ship.Broker.Core.DirectoryFeed.IDirectoryFeedSource
+    {
+        public Task<IReadOnlyList<Ship.Broker.Core.DirectoryFeed.FeedSourceUser>> ReadUsersAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Ship.Broker.Core.DirectoryFeed.FeedSourceUser>>(
+                [new(FeedAnn, "ann", "Ann Example", "ann@example.test", true, false, "S-1-5-21-1-2-3-513"), new(FeedBob, "bob", "Bob Example", null, false, true, "S-1-5-21-1-2-3-513")]);
+
+        public Task<IReadOnlyList<Ship.Broker.Core.DirectoryFeed.FeedSourceGroup>> ReadGroupsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Ship.Broker.Core.DirectoryFeed.FeedSourceGroup>>(
+                [new(FeedFamily, "Family", "CN=Family,DC=example,DC=test", [FeedAnn, FeedKids], "S-1-5-21-1-2-3-1101"), new(FeedKids, "Kids", "CN=Kids,DC=example,DC=test", [FeedBob], "S-1-5-21-1-2-3-1102"),
+                    new(new("00000000-0000-0000-0000-000000000012"), "Domain Users", "CN=Domain Users,DC=example,DC=test", [], "S-1-5-21-1-2-3-513")]);
+    }
+
+    private static async Task<(HttpResponseMessage Response, System.Text.Json.Nodes.JsonObject? Body)> FeedGetAsync(HttpClient app, string token, string path)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(path, UriKind.Relative));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var response = await app.SendAsync(request, Ct);
+        var text = await response.Content.ReadAsStringAsync(Ct);
+        return (response, text.StartsWith('{') ? System.Text.Json.Nodes.JsonNode.Parse(text)!.AsObject() : null);
+    }
+
+    private static Action<IServiceCollection> WithFeedSource => services => services.AddSingleton<Ship.Broker.Core.DirectoryFeed.IDirectoryFeedSource>(new FeedSource());
+
+    [Fact]
+    public async Task The_directory_feed_gives_what_the_app_sees_in_the_contracts_shapes_and_only_to_its_own_token()
+    {
+        await using var portal = await StartAsync(extraPolicy: FeedOn, brokerServices: WithFeedSource);
+        using var app = portal.Factory.CreateClient();
+        using var granted = await FeedTokenAsync(app);
+        var token = System.Text.Json.Nodes.JsonNode.Parse(await granted.Content.ReadAsStringAsync(Ct))!["access_token"]!.GetValue<string>();
+
+        var (snapshot, body) = await FeedGetAsync(app, token, "/api/directory/v1/snapshot?limit=100");
+        var (changes, none) = await FeedGetAsync(app, token, "/api/directory/v1/changes?cursor=" + Uri.EscapeDataString(body!["cursor"]!.GetValue<string>()));
+        var (resync, resyncBody) = await FeedGetAsync(app, token, "/api/directory/v1/changes?cursor=c1.nope.1");
+        var (noCursor, _) = await FeedGetAsync(app, token, "/api/directory/v1/changes");
+        var (extra, _) = await FeedGetAsync(app, token, "/api/directory/v1/snapshot?filter=x");
+        var (zero, _) = await FeedGetAsync(app, token, "/api/directory/v1/snapshot?limit=0");
+        var (twice, _) = await FeedGetAsync(app, token, "/api/directory/v1/snapshot?limit=1&limit=2");
+        var (forged, _) = await FeedGetAsync(app, "not-a-token", "/api/directory/v1/snapshot");
+
+        Assert.Equal(HttpStatusCode.OK, snapshot.StatusCode);
+        Assert.Equal("no-store", snapshot.Headers.CacheControl?.ToString());
+        Assert.False(snapshot.Headers.Contains("Access-Control-Allow-Origin"));
+        Assert.Null(body["next"]);
+        var items = body["items"]!.AsArray().Select(item => item!.AsObject()).ToDictionary(item => item["id"]!.GetValue<string>());
+        var ann = items[FeedAnn.ToString("D")];
+        Assert.Equal("user", ann["type"]!.GetValue<string>());
+        Assert.Equal("ann", ann["username"]!.GetValue<string>());
+        Assert.Equal("Ann Example", ann["displayName"]!.GetValue<string>());
+        Assert.True(ann["enabled"]!.GetValue<bool>());
+        Assert.False(ann["locked"]!.GetValue<bool>());
+        Assert.Matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$", ann["changedAt"]!.GetValue<string>());
+        var bob = items[FeedBob.ToString("D")];
+        Assert.Null(bob["email"]);
+        Assert.False(bob["enabled"]!.GetValue<bool>());
+        Assert.True(bob["locked"]!.GetValue<bool>());
+        var family = items[FeedFamily.ToString("D")];
+        Assert.Equal("Family", family["name"]!.GetValue<string>());
+        Assert.Equal([FeedAnn.ToString("D")], family["members"]!.AsArray().Select(id => id!.GetValue<string>()));
+        Assert.Equal([FeedKids.ToString("D")], family["memberGroups"]!.AsArray().Select(id => id!.GetValue<string>()));
+        Assert.False(family.ContainsKey("hidden"));
+        // Kids isn't in the app's group filter: structure only, with no name.
+        var kids = items[FeedKids.ToString("D")];
+        Assert.Null(kids["name"]);
+        Assert.True(kids["hidden"]!.GetValue<bool>());
+        Assert.Equal(HttpStatusCode.OK, changes.StatusCode);
+        Assert.Empty(none!["items"]!.AsArray());
+        Assert.False(none["more"]!.GetValue<bool>());
+        Assert.Equal(HttpStatusCode.Gone, resync.StatusCode);
+        Assert.Equal("resync_required", resyncBody!["error"]!.GetValue<string>());
+        Assert.Equal(HttpStatusCode.BadRequest, noCursor.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, extra.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, zero.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, twice.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, forged.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_token_for_userinfo_does_not_open_the_directory_feed()
+    {
+        await using var portal = await StartAsync(extraPolicy: FeedOn, brokerServices: WithFeedSource);
+        var (code, _) = await CodeAsync(portal);
+        using var app = portal.Factory.CreateClient();
+        using var exchange = await TokenAsync(app, code, _verifier);
+        var access = System.Text.Json.Nodes.JsonNode.Parse(await exchange.Content.ReadAsStringAsync(Ct))!["access_token"]!.GetValue<string>();
+
+        var (response, _) = await FeedGetAsync(app, access, "/api/directory/v1/snapshot");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
     [Fact]
     public async Task Too_many_wrong_secrets_from_one_address_are_limited()
     {
