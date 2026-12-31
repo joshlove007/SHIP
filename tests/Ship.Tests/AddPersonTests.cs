@@ -6,6 +6,7 @@ using Ship.Portal.Embedding;
 using Ship.Portal.Settings;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
+using Page = Ship.Portal.Components.Pages.Admin.AddPerson;
 
 namespace Ship.Tests;
 
@@ -38,6 +39,85 @@ public class AddPersonTests
     [InlineData(null, "", "Langley", "langley")]
     public void Usernames_follow_the_family_settings(string? scheme, string first, string last, string expected) =>
         Assert.Equal(expected, PersonSetup.SuggestUsername(scheme, first, last));
+
+    [Theory]
+    [InlineData("Søren", "soren")]
+    [InlineData("Łukasz", "lukasz")]
+    [InlineData("Straße", "strasse")]
+    [InlineData("Ælfred", "aelfred")]
+    [InlineData("Đorđe", "dorde")]
+    [InlineData("Þóra", "thora")]
+    [InlineData("José", "jose")]
+    public void Letters_without_an_accent_to_drop_are_spelled_out(string first, string expected) =>
+        Assert.Equal(expected, PersonSetup.SuggestUsername("First", first, null));
+
+    [Theory]
+    [InlineData("jo(e)")]
+    [InlineData(".jo")]
+    [InlineData("jo.")]
+    [InlineData("jo smith")]
+    [InlineData("jo@home")]
+    public void A_username_that_breaks_the_rules_says_so_instead_of_taken(string username) =>
+        Assert.StartsWith("Use letters", Page.UsernameRule(username), StringComparison.Ordinal);
+
+    [Fact]
+    public void A_full_name_over_the_limit_says_so_instead_of_already_used()
+    {
+        Assert.Null(Page.UsernameRule("jo.smith-2"));
+        Assert.Null(Page.NameProblem(new string('a', 64)));
+        Assert.Contains("at most 64 characters", Page.NameProblem(new string('a', 65)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Nobody_can_be_added_while_the_family_settings_cant_be_read()
+    {
+        var policy = new Dictionary<string, string?>
+        {
+            ["Admin:Group"] = FakeDirectory.AdminGroup,
+            ["Family:Enabled"] = "true",
+            ["Family:KidOus:0"] = FakeDirectory.KidsOu,
+        };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
+        portal.Factory.Services.GetRequiredService<ShipModeStore>().Save(new ModeChoice(ShipMode.Home));
+        portal.Directory.FailCleanupSearches = true;
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/admin/users/new", UriKind.Relative), TestContext.Current.CancellationToken));
+
+        Assert.Contains("Try again", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("Is this a child?", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("Add person<", page, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("unrelated")]
+    [InlineData("in the admin group")]
+    [InlineData("two groups down")]
+    public async Task The_household_group_isnt_joined_when_it_gives_admin_rights(string nesting)
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: new Dictionary<string, string?> { ["Admin:Group"] = FakeDirectory.AdminGroup });
+        var household = portal.Directory.Object(portal.Directory.AddGroup(970, "HomePort Users"));
+        var admins = portal.Directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        if (nesting == "in the admin group")
+        {
+            admins.Add(household.DistinguishedName);
+        }
+        else if (nesting == "two groups down")
+        {
+            admins.Add(portal.Directory.Object(portal.Directory.AddGroup(971, "Grown-ups", household.DistinguishedName)).DistinguishedName);
+        }
+
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
+        portal.Factory.Services.GetRequiredService<ShipModeStore>().Save(new ModeChoice(ShipMode.Home));
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/admin/users/new", UriKind.Relative), TestContext.Current.CancellationToken));
+
+        var safe = nesting == "unrelated";
+        Assert.Equal(safe, page.Contains("They'll join HomePort Users", StringComparison.Ordinal));
+        Assert.Equal(!safe, page.Contains("it gives admin rights", StringComparison.Ordinal));
+    }
 
     [Fact]
     public void A_numbered_username_still_fits()

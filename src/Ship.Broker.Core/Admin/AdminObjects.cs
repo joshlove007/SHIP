@@ -59,6 +59,7 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
         AdminObjectOperations.Get,
         AdminObjectOperations.Members,
         AdminObjectOperations.ChangeMembership,
+        AdminObjectOperations.LeadsToAdmins,
         AdminCreateOperations.Options,
         AdminCreateOperations.CheckNames,
         AdminCreateOperations.Create,

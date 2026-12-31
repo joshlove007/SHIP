@@ -3,6 +3,7 @@
 @inject ShipModeStore Modes
 @inject BrokerClient Broker
 @inject FamilyClient Family
+@using Ship.Broker.Core.AdminCreate
 
 @* Home mode's one-screen "Add a person": a name, a username SHIP suggests, a password and whether it's a child. SHIP picks
    where the account goes and which groups it joins (see PersonSetup), and creates it as the admin like the New wizard. *@
@@ -89,7 +90,7 @@
                             {
                                 <MudItem xs="12">
                                     <MudAlert Severity="Severity.Error" Dense="true">
-                                        @(setup.FamilyError ?? "SHIP couldn't read the family settings.")
+                                        SHIP couldn't read the family settings.
                                         <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadAsync">Try again</MudButton>
                                     </MudAlert>
                                 </MudItem>
@@ -144,6 +145,10 @@
                     {
                         <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">This password breaks the password rules, as listed above. You can still use it.</MudAlert>
                     }
+                    @if (KidTemplate is null && setup.EveryoneNote is { } skipped)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@skipped</MudAlert>
+                    }
                     @if (JoinedGroups is { Length: > 0 } joins)
                     {
                         <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">They'll join @joins.</MudText>
@@ -165,7 +170,7 @@
 @code {
     /// <summary>What the broker said about this directory, read once per visit.</summary>
     public sealed record AddPersonSetup(
-        AdminCreateOptions Options, AdminObjectSummary? AdultPlace, AdminObjectSummary? Everyone, FamilyAdminOverview? Family, string? FamilyError)
+        AdminCreateOptions Options, AdminObjectSummary? AdultPlace, AdminObjectSummary? Everyone, string? EveryoneNote, FamilyAdminOverview? Family)
     {
         internal KidPlacement? Kid => Family is null ? null : PersonSetup.PlaceKid(Family, Options);
     }
@@ -230,16 +235,23 @@
     // The broker warned about this very password: adding again uses it anyway.
     private bool Warned => _warnsOnly && _refusal is { } refusal && string.Equals(refusal.Password, _password, StringComparison.Ordinal);
 
-    private string? FirstProblem => _tried && string.IsNullOrWhiteSpace(_first) ? "Enter their first name." : _nameClash;
+    private string? FirstProblem =>
+        _tried && string.IsNullOrWhiteSpace(_first) ? "Enter their first name." : NameProblem(DisplayName) ?? _nameClash;
 
     private string? UsernameProblem =>
-        _usernameClash ??
-        (Malformed(_username) ? "Use letters, numbers, dots and hyphens, without spaces."
-            : _tried && string.IsNullOrWhiteSpace(_username) ? "Enter a username." : null);
+        UsernameRule(_username) ?? _usernameClash ?? (_tried && string.IsNullOrWhiteSpace(_username) ? "Enter a username." : null);
 
-    private static bool Malformed(string? username) =>
-        username?.Trim() is { Length: > 0 } name &&
-        (name.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || "\"/\\[]:;|=,+*?<>@".Contains(c)) || name.EndsWith('.'));
+    // The broker reports a name that breaks a rule the same way as one that's taken, so the rules are checked here first.
+    internal static string? NameProblem(string display) =>
+        display.Length == 0 || AdminNewObjectRules.IsName(display) ? null
+            : $"Their full name can have at most {AdminNewObjectRules.MaxNameLength} characters. Shorten one of the names.";
+
+    internal static string? UsernameRule(string? username) =>
+        username?.Trim() is not { Length: > 0 } name ||
+        (AdminNewObjectRules.IsSamAccountName(name, AdminNewObjectRules.MaxUserSamLength) && AdminNewObjectRules.IsUpnPrefix(name) &&
+         !name.Any(char.IsWhiteSpace))
+            ? null
+            : "Use letters, numbers, dots and hyphens, without spaces or brackets. It can't start or end with a dot.";
 
     protected override async Task OnInitializedAsync()
     {
@@ -285,15 +297,20 @@
         }
 
         FamilyAdminOverview? family = null;
-        string? familyError = null;
         if (FamilyOn)
         {
+            // Without the kids' OUs a grown-up could be put in one and treated as a child, so nobody is added until they're read.
             var overview = await Family.GetOverviewAsync(user, CancellationToken.None);
+            if (overview.Value is null)
+            {
+                Fail(overview.ErrorCode, overview.ErrorMessage);
+                return;
+            }
+
             family = overview.Value;
-            familyError = family is null ? ShipText.Describe(overview.ErrorCode, overview.ErrorMessage) : null;
         }
 
-        // A group that would make everyone added a protected account isn't joined behind the admin's back.
+        // A group that would make everyone added a protected account or a SHIP admin isn't joined behind the admin's back.
         var groups = await Admin.SearchObjectsAsync(user, PersonSetup.EveryoneGroup, AdminObjectFilter.Group, 0, CancellationToken.None, pageSize: 50);
         if (groups.Value is not { } found)
         {
@@ -301,9 +318,22 @@
             return;
         }
 
-        var everyone = found.Items.FirstOrDefault(item => item.Kind == AdminObjectKind.Group && !item.IsProtected &&
+        var everyone = found.Items.FirstOrDefault(item => item.Kind == AdminObjectKind.Group &&
             string.Equals(item.Name, PersonSetup.EveryoneGroup, StringComparison.OrdinalIgnoreCase));
-        Setup = new AddPersonSetup(offered, PersonSetup.AdultPlace(people.Value.Items, containers.Items, root, family?.KidOus ?? []), everyone, family, familyError);
+        string? skipped = null;
+        if (everyone is not null)
+        {
+            var route = everyone.IsProtected ? null : await Admin.LeadsToAdminsAsync(user, everyone.Id, CancellationToken.None);
+            if (route?.Value is not { LeadsToAdmins: false })
+            {
+                skipped = route is { Value: null }
+                    ? $"They won't be added to {everyone.Name}: SHIP couldn't check that it doesn't give admin rights."
+                    : $"They won't be added to {everyone.Name}: it gives admin rights.";
+                everyone = null;
+            }
+        }
+
+        Setup = new AddPersonSetup(offered, PersonSetup.AdultPlace(people.Value.Items, containers.Items, root, family?.KidOus ?? []), everyone, skipped, family);
 
         void Fail(string? code, string? message)
         {
@@ -438,7 +468,8 @@
     /// </summary>
     private async Task<bool> CheckNamesAsync()
     {
-        if (Parent is not { } parent || DisplayName.Length == 0 || string.IsNullOrWhiteSpace(_username) || Malformed(_username))
+        if (Parent is not { } parent || DisplayName.Length == 0 || string.IsNullOrWhiteSpace(_username) ||
+            NameProblem(DisplayName) is not null || UsernameRule(_username) is not null)
         {
             return true;
         }
@@ -492,7 +523,8 @@
 
         _tried = true;
         _error = null;
-        if (string.IsNullOrWhiteSpace(_first) || string.IsNullOrWhiteSpace(_username) || string.IsNullOrEmpty(_password) || UsernameProblem is not null)
+        if (string.IsNullOrWhiteSpace(_first) || string.IsNullOrWhiteSpace(_username) || string.IsNullOrEmpty(_password) || UsernameProblem is not null ||
+            NameProblem(DisplayName) is not null)
         {
             return;
         }
