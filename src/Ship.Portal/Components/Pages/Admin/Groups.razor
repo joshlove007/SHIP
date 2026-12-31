@@ -14,21 +14,33 @@
 
 <ObjectSearch Filter="AdminObjectFilter.Group" Placeholder="Search groups" EmptyIcon="@Icons.Material.Outlined.Groups" Noun="groups">
     <Header>
-        <MudTh>Name</MudTh>
-        <MudTh>Type</MudTh>
-        @if (context)
+        <SortHeader T="AdminObjectSummary" Label="Name" SortBy="@(item => item.Name)" />
+        @if (context.Shows("type"))
         {
-            <MudTh>Description</MudTh>
+            <SortHeader T="AdminObjectSummary" Label="Type" SortBy="@(item => item.Detail)" />
         }
-        <MudTh Class="ship-col-wide">Location</MudTh>
+        @if (context.Descriptions)
+        {
+            <SortHeader T="AdminObjectSummary" Label="Description" SortBy="@(item => item.Description)" />
+        }
+        @if (context.Shows("location"))
+        {
+            <SortHeader T="AdminObjectSummary" Label="Location" SortBy="@(item => item.Location)" Class="ship-col-wide" />
+        }
     </Header>
     <Row>
         <MudTd DataLabel="Name" Class="ship-card-main"><ObjectName Item="context.Item" Sub="@context.Item.SamAccountName" /></MudTd>
-        <MudTd DataLabel="Type" Class="ship-nowrap">@context.Item.Detail</MudTd>
-        @if (context.Descriptions)
+        @if (context.Columns.Shows("type"))
+        {
+            <MudTd DataLabel="Type" Class="ship-nowrap">@context.Item.Detail</MudTd>
+        }
+        @if (context.Columns.Descriptions)
         {
             <MudTd DataLabel="Description" Class="@(context.Item.Description is null ? "ship-card-hide" : null)"><DetailValue Value="@context.Item.Description" /></MudTd>
         }
-        <MudTd DataLabel="Location" Class="ship-col-wide ship-card-hide ship-admin-sub-cell">@context.Item.Location</MudTd>
+        @if (context.Columns.Shows("location"))
+        {
+            <MudTd DataLabel="Location" Class="ship-col-wide ship-card-hide ship-admin-sub-cell">@context.Item.Location</MudTd>
+        }
     </Row>
 </ObjectSearch>
