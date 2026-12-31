@@ -1,4 +1,5 @@
 @inherits AdminPageBase
+@implements IDisposable
 @using Ship.Core.Dock
 @inject Ship.Portal.Profile.EnrolledAuthenticators EnrolledAuthenticators
 @inject FrameAncestors Ancestors
@@ -117,6 +118,18 @@ else
         _ => "Unknown",
     };
 
+    // The dialogs opened on this surface (confirmations, step-up, reset password): each is about the user it was opened on.
+    private readonly List<IDialogReference> _dialogs = [];
+
+    protected override void OnInitialized() => Dialogs.DialogInstanceAddedAsync += TrackDialog;
+
+    private Task TrackDialog(IDialogReference dialog)
+    {
+        _dialogs.RemoveAll(open => open.Result.IsCompleted);
+        _dialogs.Add(dialog);
+        return Task.CompletedTask;
+    }
+
     protected override async Task OnParametersSetAsync()
     {
         // Once per subject, whatever the read found: re-renders never read the directory again.
@@ -125,6 +138,14 @@ else
             return;
         }
 
+        // Another user now (the host's new dock:context): nothing opened for the last one stays on screen over this one. A
+        // dialog closed this way is canceled, so its action never runs (and each also checks the subject again before it does).
+        foreach (var dialog in _dialogs.ToArray())
+        {
+            dialog.Close(DialogResult.Cancel());
+        }
+
+        _dialogs.Clear();
         var id = Id;
         _readId = id;
         _loading = true;
@@ -264,4 +285,6 @@ else
             Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
         }
     }
+
+    public void Dispose() => Dialogs.DialogInstanceAddedAsync -= TrackDialog;
 }

@@ -555,13 +555,22 @@ else
             return;
         }
 
-        if (await LoadProfileAsync())
+        // All at once rather than one after another: each is its own broker round trip, checked against this session by the
+        // broker. The rest are shown only with the profile, as before.
+        var options = Profiles.GetOptionsAsync(_user, CancellationToken.None);
+        var questions = Questions.GetMineAsync(_user, CancellationToken.None);
+        var authenticator = Authenticators.GetMineAsync(_user, CancellationToken.None);
+        var passkeys = Passkeys.GetMineAsync(_user, CancellationToken.None);
+        var push = PushChannels.GetMineAsync(_user, CancellationToken.None);
+        var loaded = await LoadProfileAsync();
+        await Task.WhenAll(options, questions, authenticator, passkeys, push);
+        if (loaded)
         {
-            EditOptions = (await Profiles.GetOptionsAsync(_user, CancellationToken.None)).Value;
-            QuestionsStatus = (await Questions.GetMineAsync(_user, CancellationToken.None)).Value;
-            AuthenticatorStatus = (await Authenticators.GetMineAsync(_user, CancellationToken.None)).Value;
-            PasskeyStatus = (await Passkeys.GetMineAsync(_user, CancellationToken.None)).Value;
-            PushStatus = (await PushChannels.GetMineAsync(_user, CancellationToken.None)).Value;
+            EditOptions = (await options).Value;
+            QuestionsStatus = (await questions).Value;
+            AuthenticatorStatus = (await authenticator).Value;
+            PasskeyStatus = (await passkeys).Value;
+            PushStatus = (await push).Value;
         }
     }
 
