@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Ship.Channel;
 using Ship.Portal.Broker;
 using Ship.Portal.Favorites;
+using Ship.Portal.Settings;
 using Ship.Portal.People;
 
 namespace Ship.Portal.Components.Layout;
@@ -11,7 +12,7 @@ namespace Ship.Portal.Components.Layout;
 /// admin's directory search. Shared by the palette and by a home portal's search (through a framed page), so both always
 /// offer exactly the same thing to the same person.
 /// </summary>
-internal sealed class PaletteSearch(AdminClient admin, HelpdeskClient helpdesk, PeopleClient people, AdminPins pins)
+internal sealed class PaletteSearch(AdminClient admin, HelpdeskClient helpdesk, PeopleClient people, AdminPins pins, ShipModeStore modes)
 {
     /// <summary>What this person may be offered, read fresh (the clients keep their own short caches), and their pins key.</summary>
     public async Task<(PaletteAccess Access, string? PinsKey)> LoadAccessAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
@@ -33,7 +34,8 @@ internal sealed class PaletteSearch(AdminClient admin, HelpdeskClient helpdesk, 
             isAdmin && capabilities!.AllowProtectedAccounts,
             (await helpdeskTask).Value?.IsHelpdesk == true,
             (await peopleTask).Value?.Enabled == true,
-            isAdmin && !capabilities!.DirectoryObjects && capabilities.ObjectsLimited);
+            isAdmin && !capabilities!.DirectoryObjects && capabilities.ObjectsLimited,
+            modes.IsHome);
         return (access, isAdmin ? AdminPins.KeyFor(user) : null);
     }
 

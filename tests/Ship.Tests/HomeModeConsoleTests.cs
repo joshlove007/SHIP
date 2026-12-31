@@ -160,6 +160,24 @@ public class HomeModeConsoleTests
     }
 
     [Fact]
+    public async Task The_people_list_says_Admin_in_home_mode()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
+        var ct = TestContext.Current.CancellationToken;
+        async Task<string> GetAsync() => WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/admin/users", UriKind.Relative), ct));
+
+        var company = await GetAsync();
+        portal.Factory.Services.GetRequiredService<ShipModeStore>().Save(new ModeChoice(ShipMode.Home));
+        var home = await GetAsync();
+
+        Assert.Contains("adminCount=1", company, StringComparison.Ordinal);
+        Assert.DoesNotContain("adminCount", home, StringComparison.Ordinal);
+        Assert.Contains("Has, or used to have, admin rights.", home, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task People_in_home_mode_neither_searches_nor_shows_job_title_or_department()
     {
         var policy = new Dictionary<string, string?>(AdminPolicy) { ["People:Enabled"] = "true" };

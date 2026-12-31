@@ -16,7 +16,7 @@ public sealed record PaletteItem(string Group, string Label, string? Detail, str
 /// get console pages, Settings, the directory search, quick actions and pins.
 /// </summary>
 public sealed record PaletteAccess(
-    bool IsAdmin, bool DirectoryObjects, bool AllowProtectedAccounts, bool IsHelpdesk, bool PeopleEnabled, bool ObjectsLimited = false)
+    bool IsAdmin, bool DirectoryObjects, bool AllowProtectedAccounts, bool IsHelpdesk, bool PeopleEnabled, bool ObjectsLimited = false, bool Home = false)
 {
     public static readonly PaletteAccess None = new(false, false, false, false, false);
 }
@@ -265,7 +265,10 @@ public static class PaletteCatalog
         // Without the object pages (direct LDAP mode) there's no way to create accounts.
         foreach (var page in AdminExtras.Where(page => access.DirectoryObjects || access.ObjectsLimited || page.Href != NewUserPath))
         {
-            yield return page;
+            // Home mode adds people on its own one-screen page.
+            yield return access.Home && page.Href == NewUserPath
+                ? page with { Label = "Add a person", Href = "/admin/users/new", Words = "new user create add account" }
+                : page;
         }
 
         foreach (var (key, title) in SettingsSections)
