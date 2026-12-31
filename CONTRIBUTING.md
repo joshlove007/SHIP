@@ -28,7 +28,7 @@ users, groups, computers and settings:
 dotnet test --project tests/Ship.Tests -- --filter-method "*Serve_the_portal_for_manual_testing" --xunit-info --explicit only
 ```
 
-Open `http://127.0.0.1:5400` (or set `SHIP_DEV_PORT`) and sign in as `josh.lovelace` (an admin) or `jane.doe` with the
+Open `http://127.0.0.1:5400` (or set `SHIP_DEV_PORT`) and sign in as `jordan.langley` (an admin) or `jane.doe` with the
 password in `FakeDirectory.Password`. Admins set up an authenticator app on their first sign-in; any authenticator app,
 or `oathtool --totp -b KEY`, works with the key the page shows. One-time codes and emails are written to
 `%TEMP%\ship-dev-mail.txt`. The comments on `DevHarness` in [tests/Ship.Tests/DevHarness.cs](tests/Ship.Tests/DevHarness.cs)

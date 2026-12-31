@@ -41,15 +41,15 @@ public class AppAccountTests
         Assert.True(Is("CN=x,OU=Sub,OU=Apps,DC=example,DC=test"));
         Assert.True(Is("CN=Moved,CN=Users,DC=example,DC=test", "CN=Readers,OU=Apps,DC=example,DC=test"));
         // Look-alikes elsewhere are nothing to SHIP.
-        Assert.False(Is("CN=Josh,OU=SHIP Apps,DC=example,DC=test"));
-        Assert.False(Is("CN=Josh,OU=Apps,OU=Staff,DC=example,DC=test", "CN=SHIP App Readers,OU=Staff,DC=example,DC=test"));
+        Assert.False(Is("CN=Jordan,OU=SHIP Apps,DC=example,DC=test"));
+        Assert.False(Is("CN=Jordan,OU=Apps,OU=Staff,DC=example,DC=test", "CN=SHIP App Readers,OU=Staff,DC=example,DC=test"));
     }
 
     [Fact]
     public void With_nothing_recorded_no_name_makes_an_app_account_and_an_unreadable_record_refuses_everyone()
     {
         Assert.False(Records(null, null).IsAppAccount(AppDn, ["CN=SHIP App Readers,OU=SHIP Apps,DC=example,DC=test"], _ => null));
-        Assert.True(Records(null, "not a guid").IsAppAccount(FakeDirectory.Josh.DistinguishedName, [], _ => null));
+        Assert.True(Records(null, "not a guid").IsAppAccount(FakeDirectory.Jordan.DistinguishedName, [], _ => null));
     }
 
     private async Task<Guid> CreateAsync(SessionRequest session, AdminNewObjectKind kind, Guid parent, string name, params Guid[] members)
@@ -203,7 +203,7 @@ public class AppAccountTests
     public void Nobody_signs_in_as_an_app_account_by_any_route_that_asks_the_shared_policy()
     {
         Assert.False(AccountPolicy.CanSignIn(App()));
-        Assert.True(AccountPolicy.CanSignIn(FakeDirectory.Josh));
+        Assert.True(AccountPolicy.CanSignIn(FakeDirectory.Jordan));
     }
 
     [Fact]
@@ -238,7 +238,7 @@ public class AppAccountTests
     {
         var policy = new Ship.Broker.Core.Recovery.RecoveryPolicy { Enabled = true };
         var app = new Ship.Broker.Core.Recovery.RecoveryAccount(App(), "app@example.test", 0, []);
-        var person = new Ship.Broker.Core.Recovery.RecoveryAccount(FakeDirectory.Josh, "josh@example.test", 0, []);
+        var person = new Ship.Broker.Core.Recovery.RecoveryAccount(FakeDirectory.Jordan, "jordan@example.test", 0, []);
 
         Assert.Empty(Ship.Broker.Core.Recovery.RecoveryEligibility.PossibleProfiles(app, policy, new Dictionary<string, string?>()));
         Assert.NotEmpty(Ship.Broker.Core.Recovery.RecoveryEligibility.PossibleProfiles(person, policy, new Dictionary<string, string?>()));

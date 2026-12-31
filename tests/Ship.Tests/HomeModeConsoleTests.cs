@@ -79,7 +79,7 @@ public class HomeModeConsoleTests
 
         await using var portal = await PortalWithBroker.StartAsync(policy: policy);
         using var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         var ct = TestContext.Current.CancellationToken;
         var user = $"/admin/users/{FakeDirectory.Ann.Summary.Id:D}";
         async Task<string> GetAsync(string path) => WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(path, UriKind.Relative), ct));
@@ -130,10 +130,10 @@ public class HomeModeConsoleTests
         }
 
         await using var portal = await PortalWithBroker.StartAsync(policy: policy);
-        var (kid, _) = portal.Directory.AddKid(1, "Emma Lovelace", "emma", parentDn: null);
+        var (kid, _) = portal.Directory.AddKid(1, "Emma Langley", "emma", parentDn: null);
         portal.Directory.SetSecretary(kid, FakeDirectory.Ann.DistinguishedName);
         using var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         var ct = TestContext.Current.CancellationToken;
         async Task<string> TabAsync(Guid id) =>
             WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri($"/admin/users/{id:D}?tab=organization", UriKind.Relative), ct));
@@ -147,7 +147,7 @@ public class HomeModeConsoleTests
             Assert.Contains("aria-label=\"Parents\"", kidTab, StringComparison.Ordinal);
             Assert.Contains("Ann Example</a>", kidTab, StringComparison.Ordinal);
             Assert.Contains("aria-label=\"Children\"", parentTab, StringComparison.Ordinal);
-            Assert.Contains("Emma Lovelace</a>", parentTab, StringComparison.Ordinal);
+            Assert.Contains("Emma Langley</a>", parentTab, StringComparison.Ordinal);
             Assert.DoesNotContain("Nothing set.</p><h3", kidTab, StringComparison.Ordinal);
         }
         else
@@ -165,7 +165,7 @@ public class HomeModeConsoleTests
         var policy = new Dictionary<string, string?>(AdminPolicy) { ["People:Enabled"] = "true" };
         await using var portal = await PortalWithBroker.StartAsync(policy: policy);
         using var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         var ct = TestContext.Current.CancellationToken;
         async Task<string> GetAsync(string path) => WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(path, UriKind.Relative), ct));
 
@@ -208,7 +208,7 @@ public class HomeModeConsoleTests
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
         using var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         var ct = TestContext.Current.CancellationToken;
         var modes = portal.Factory.Services.GetRequiredService<ShipModeStore>();
 

@@ -4,25 +4,25 @@ namespace Ship.Tests.Naming;
 
 public class AccountNameGeneratorTests
 {
-    private readonly AccountNameGenerator _generator = new("josh-nas.com");
+    private readonly AccountNameGenerator _generator = new("example.com");
 
     [Fact]
     public void Builds_names_like_the_pwm_registration_script()
     {
-        var names = _generator.Generate("Joshua", "M", "Lovelace");
+        var names = _generator.Generate("Jordan", "M", "Langley");
 
-        Assert.Equal("joshua.lovelace", names.SamAccountName);
-        Assert.Equal("joshua.lovelace@josh-nas.com", names.UserPrincipalName);
-        Assert.Equal("joshua.lovelace@josh-nas.com", names.Mail);
-        Assert.Equal("Joshua M. Lovelace", names.DisplayName);
-        Assert.Equal("Joshua M. Lovelace", names.CommonName);
+        Assert.Equal("jordan.langley", names.SamAccountName);
+        Assert.Equal("jordan.langley@example.com", names.UserPrincipalName);
+        Assert.Equal("jordan.langley@example.com", names.Mail);
+        Assert.Equal("Jordan M. Langley", names.DisplayName);
+        Assert.Equal("Jordan M. Langley", names.CommonName);
     }
 
     [Fact]
     public void Leaves_out_the_middle_initial_when_there_is_none_and_does_not_double_the_period()
     {
-        Assert.Equal("Joshua Lovelace", _generator.Generate("Joshua", "  ", "Lovelace").DisplayName);
-        Assert.Equal("Joshua M. Lovelace", _generator.Generate("Joshua", "M.", "Lovelace").DisplayName);
+        Assert.Equal("Jordan Langley", _generator.Generate("Jordan", "  ", "Langley").DisplayName);
+        Assert.Equal("Jordan M. Langley", _generator.Generate("Jordan", "M.", "Langley").DisplayName);
     }
 
     [Fact]
@@ -31,7 +31,7 @@ public class AccountNameGeneratorTests
         var names = _generator.Generate("Testington", null, "Testerburg");
 
         Assert.Equal("testington.testerbur", names.SamAccountName);
-        Assert.Equal("testington.testerburg@josh-nas.com", names.UserPrincipalName);
+        Assert.Equal("testington.testerburg@example.com", names.UserPrincipalName);
 
         // "abcdefghijklmnopqrs." would end in a period at 20 characters
         Assert.Equal("abcdefghijklmnopqrs", _generator.Generate("Abcdefghijklmnopqrs", null, "Smith").SamAccountName);
@@ -43,7 +43,7 @@ public class AccountNameGeneratorTests
         var names = _generator.Generate("José María", null, "O'Brien-Smith");
 
         Assert.Equal("josemaria.obriensmit", names.SamAccountName);
-        Assert.Equal("josemaria.obriensmith@josh-nas.com", names.UserPrincipalName);
+        Assert.Equal("josemaria.obriensmith@example.com", names.UserPrincipalName);
         Assert.Equal("José María O'Brien-Smith", names.DisplayName);
     }
 
@@ -53,7 +53,7 @@ public class AccountNameGeneratorTests
         var names = _generator.Generate("Testington", null, "Testerburg", uniquenessIndex: 2);
 
         Assert.Equal("testington.testerbu2", names.SamAccountName);
-        Assert.Equal("testington.testerburg2@josh-nas.com", names.UserPrincipalName);
+        Assert.Equal("testington.testerburg2@example.com", names.UserPrincipalName);
         Assert.Equal("Testington Testerburg 2", names.CommonName);
     }
 

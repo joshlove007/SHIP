@@ -55,7 +55,7 @@ public class ProfileTests
     }
 
     [Theory]
-    [InlineData("otherMailbox", "josh@new.example")]
+    [InlineData("otherMailbox", "jordan@new.example")]
     [InlineData("otherMailbox", "")]
     [InlineData("mobile", "+1 555 010 0199")]
     [InlineData("mobile", "")]
@@ -87,14 +87,14 @@ public class ProfileTests
     [Fact]
     public async Task Allowed_attributes_are_validated_and_written_as_the_user_to_their_own_entry()
     {
-        var response = await UpdateAsync(new() { ["otherMailbox"] = "  josh@new.example ", ["mobile"] = "+1  555 010 0199" });
+        var response = await UpdateAsync(new() { ["otherMailbox"] = "  jordan@new.example ", ["mobile"] = "+1  555 010 0199" });
 
         Assert.True(response.Success, response.ErrorMessage);
         Assert.Equal(["otherMailbox", "mobile"], response.PayloadAs<ProfileChangeResult>()!.Changed);
-        Assert.Equal("josh@new.example", _directory.Written(FakeDirectory.Josh, "otherMailbox")!.Text);
-        Assert.Equal("+1 555 010 0199", _directory.Written(FakeDirectory.Josh, "mobile")!.Text);
+        Assert.Equal("jordan@new.example", _directory.Written(FakeDirectory.Jordan, "otherMailbox")!.Text);
+        Assert.Equal("+1 555 010 0199", _directory.Written(FakeDirectory.Jordan, "mobile")!.Text);
         var attempt = Assert.Single(_directory.WriteAttempts);
-        Assert.Equal((FakeDirectory.Josh.DistinguishedName, WriteAs.User), (attempt.DistinguishedName, attempt.WriteAs));
+        Assert.Equal((FakeDirectory.Jordan.DistinguishedName, WriteAs.User), (attempt.DistinguishedName, attempt.WriteAs));
     }
 
     [Fact]
@@ -103,12 +103,12 @@ public class ProfileTests
         var response = await UpdateAsync(new() { ["mobile"] = "  " });
 
         Assert.True(response.Success, response.ErrorMessage);
-        Assert.True(_directory.Written(FakeDirectory.Josh, "mobile")!.Clears);
+        Assert.True(_directory.Written(FakeDirectory.Jordan, "mobile")!.Clears);
     }
 
     [Theory]
-    [InlineData("josh@example.test")]
-    [InlineData("Josh@EXAMPLE.TEST")]
+    [InlineData("jordan@example.test")]
+    [InlineData("Jordan@EXAMPLE.TEST")]
     public async Task A_recovery_email_at_the_users_own_sign_in_domain_is_refused(string email)
     {
         var response = await UpdateAsync(new() { ["otherMailbox"] = email });
@@ -152,7 +152,7 @@ public class ProfileTests
         var session = await SignInAsync();
 
         var options = await SendAsync(ProfileOperations.GetOptions, session);
-        var recovery = await UpdateAsync(new() { ["otherMailbox"] = "josh@new.example" }, session);
+        var recovery = await UpdateAsync(new() { ["otherMailbox"] = "jordan@new.example" }, session);
         var description = await UpdateAsync(new() { ["description"] = "hello" }, session);
 
         Assert.Equal(["mobile"], options.PayloadAs<ProfileEditingOptions>()!.EditableAttributes);
@@ -172,7 +172,7 @@ public class ProfileTests
 
     [Theory]
     [InlineData("otherMailbox", "not-an-email")]
-    [InlineData("otherMailbox", "josh@localhost")]
+    [InlineData("otherMailbox", "jordan@localhost")]
     [InlineData("otherMailbox", "two@at@example.com")]
     [InlineData("otherMailbox", "spaces in@example.com")]
     [InlineData("otherMailbox", "<script>@example.com")]
@@ -202,12 +202,12 @@ public class ProfileTests
     {
         _directory.UserWritable.Remove("otherMailbox");
 
-        var response = await UpdateAsync(new() { ["otherMailbox"] = "josh@new.example" });
+        var response = await UpdateAsync(new() { ["otherMailbox"] = "jordan@new.example" });
 
         Assert.True(response.Success, response.ErrorMessage);
         Assert.Equal([WriteAs.User, WriteAs.Broker], _directory.WriteAttempts.Select(attempt => attempt.WriteAs));
-        Assert.All(_directory.WriteAttempts, attempt => Assert.Equal(FakeDirectory.Josh.DistinguishedName, attempt.DistinguishedName));
-        Assert.Equal("josh@new.example", _directory.Written(FakeDirectory.Josh, "otherMailbox")!.Text);
+        Assert.All(_directory.WriteAttempts, attempt => Assert.Equal(FakeDirectory.Jordan.DistinguishedName, attempt.DistinguishedName));
+        Assert.Equal("jordan@new.example", _directory.Written(FakeDirectory.Jordan, "otherMailbox")!.Text);
     }
 
     [Fact]
@@ -216,7 +216,7 @@ public class ProfileTests
         _policy["Profile:BrokerWritableAttributes:0"] = "jpegPhoto";
         _directory.UserWritable.Remove("otherMailbox");
 
-        var response = await UpdateAsync(new() { ["otherMailbox"] = "josh@new.example" });
+        var response = await UpdateAsync(new() { ["otherMailbox"] = "jordan@new.example" });
 
         Assert.Equal(BrokerErrorCodes.Denied, response.ErrorCode);
         Assert.Equal([WriteAs.User], _directory.WriteAttempts.Select(attempt => attempt.WriteAs));
@@ -240,7 +240,7 @@ public class ProfileTests
         _policy["Profile:BrokerWritableAttributes:0"] = "otherMailbox";
         _directory.UserWritable.Remove("otherMailbox");
 
-        var response = await UpdateAsync(new() { ["otherMailbox"] = "josh@new.example", ["mobile"] = "+1 555 010 0199" });
+        var response = await UpdateAsync(new() { ["otherMailbox"] = "jordan@new.example", ["mobile"] = "+1 555 010 0199" });
 
         Assert.True(response.Success, response.ErrorMessage);
         Assert.Equal(
@@ -254,11 +254,11 @@ public class ProfileTests
         _policy["Profile:BrokerWritableAttributes:0"] = "otherMailbox";
         _directory.UserWritable.Clear();
 
-        var response = await UpdateAsync(new() { ["otherMailbox"] = "josh@new.example", ["mobile"] = "+1 555 010 0199" });
+        var response = await UpdateAsync(new() { ["otherMailbox"] = "jordan@new.example", ["mobile"] = "+1 555 010 0199" });
 
         Assert.Equal(BrokerErrorCodes.Denied, response.ErrorCode);
         Assert.DoesNotContain(_directory.WriteAttempts, attempt => attempt.WriteAs == WriteAs.Broker);
-        Assert.Null(_directory.Written(FakeDirectory.Josh, "otherMailbox"));
+        Assert.Null(_directory.Written(FakeDirectory.Jordan, "otherMailbox"));
     }
 
     [Fact]
@@ -268,11 +268,11 @@ public class ProfileTests
         _directory.UserWritable.Remove("otherMailbox");
         _directory.BrokerLacksRights = true;
 
-        var response = await UpdateAsync(new() { ["otherMailbox"] = "josh@new.example", ["mobile"] = "+1 555 010 0199" });
+        var response = await UpdateAsync(new() { ["otherMailbox"] = "jordan@new.example", ["mobile"] = "+1 555 010 0199" });
 
         Assert.Equal(ProfileErrorCodes.PartlySaved, response.ErrorCode);
-        Assert.NotNull(_directory.Written(FakeDirectory.Josh, "mobile"));
-        Assert.Null(_directory.Written(FakeDirectory.Josh, "otherMailbox"));
+        Assert.NotNull(_directory.Written(FakeDirectory.Jordan, "mobile"));
+        Assert.Null(_directory.Written(FakeDirectory.Jordan, "otherMailbox"));
     }
 
     [Fact]
@@ -294,8 +294,8 @@ public class ProfileTests
         var response = await SetPhotoAsync(photo, thumbnail);
 
         Assert.True(response.Success, response.ErrorMessage);
-        Assert.Equal(photo, _directory.Written(FakeDirectory.Josh, "jpegPhoto")!.Binary);
-        Assert.Equal(thumbnail, _directory.Written(FakeDirectory.Josh, "thumbnailPhoto")!.Binary);
+        Assert.Equal(photo, _directory.Written(FakeDirectory.Jordan, "jpegPhoto")!.Binary);
+        Assert.Equal(thumbnail, _directory.Written(FakeDirectory.Jordan, "thumbnailPhoto")!.Binary);
         Assert.Equal(["jpegPhoto,thumbnailPhoto"], _directory.WriteAttempts.Select(attempt => string.Join(',', attempt.Attributes)));
     }
 
@@ -342,8 +342,8 @@ public class ProfileTests
         var response = await SendAsync(ProfileOperations.RemovePhoto, await SignInAsync());
 
         Assert.True(response.Success, response.ErrorMessage);
-        Assert.True(_directory.Written(FakeDirectory.Josh, "jpegPhoto")!.Clears);
-        Assert.True(_directory.Written(FakeDirectory.Josh, "thumbnailPhoto")!.Clears);
+        Assert.True(_directory.Written(FakeDirectory.Jordan, "jpegPhoto")!.Clears);
+        Assert.True(_directory.Written(FakeDirectory.Jordan, "thumbnailPhoto")!.Clears);
     }
 
     [Fact]

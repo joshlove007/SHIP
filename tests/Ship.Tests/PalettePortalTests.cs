@@ -105,29 +105,29 @@ public class PalettePortalTests
     {
         using var data = new TempDirectory();
         var pins = new AdminPins(data.Path, NullLogger<AdminPins>.Instance);
-        var josh = AdminPins.KeyFor("S-1-5-21-1-2-3-1103")!;
+        var jordan = AdminPins.KeyFor("S-1-5-21-1-2-3-1103")!;
         var dana = AdminPins.KeyFor("S-1-5-21-1-2-3-1105")!;
 
-        Assert.Equal(PinOutcome.Pinned, pins.Pin(josh, Pinned));
-        Assert.Equal(PinOutcome.AlreadyPinned, pins.Pin(josh, Pinned with { Target = Pinned.Target.ToUpperInvariant() }));
+        Assert.Equal(PinOutcome.Pinned, pins.Pin(jordan, Pinned));
+        Assert.Equal(PinOutcome.AlreadyPinned, pins.Pin(jordan, Pinned with { Target = Pinned.Target.ToUpperInvariant() }));
         Assert.Empty(pins.List(dana));
         var file = Assert.Single(Directory.GetFiles(Path.Combine(data.Path, AdminPins.FolderName)));
         Assert.DoesNotContain("1103", file, StringComparison.Ordinal);
-        Assert.Equal(josh, Path.GetFileNameWithoutExtension(file));
+        Assert.Equal(jordan, Path.GetFileNameWithoutExtension(file));
 
         for (var i = 1; i < AdminPins.MaxPins; i++)
         {
-            Assert.Equal(PinOutcome.Pinned, pins.Pin(josh, new AdminPin(PinKind.User, Guid.NewGuid().ToString("D"), new string('x', 500))));
+            Assert.Equal(PinOutcome.Pinned, pins.Pin(jordan, new AdminPin(PinKind.User, Guid.NewGuid().ToString("D"), new string('x', 500))));
         }
 
-        Assert.Equal(PinOutcome.Full, pins.Pin(josh, new AdminPin(PinKind.User, Guid.NewGuid().ToString("D"), "One too many")));
-        Assert.Equal(AdminPins.MaxPins, pins.List(josh).Count);
-        Assert.All(pins.List(josh), pin => Assert.True(pin.Label.Length <= AdminPins.MaxLabelLength));
+        Assert.Equal(PinOutcome.Full, pins.Pin(jordan, new AdminPin(PinKind.User, Guid.NewGuid().ToString("D"), "One too many")));
+        Assert.Equal(AdminPins.MaxPins, pins.List(jordan).Count);
+        Assert.All(pins.List(jordan), pin => Assert.True(pin.Label.Length <= AdminPins.MaxLabelLength));
 
         // A fresh portal reads them back the same.
-        Assert.Equal(pins.List(josh), new AdminPins(data.Path, NullLogger<AdminPins>.Instance).List(josh));
-        Assert.True(pins.Unpin(josh, PinKind.Group, Pinned.Target));
-        Assert.Equal(AdminPins.MaxPins - 1, pins.List(josh).Count);
+        Assert.Equal(pins.List(jordan), new AdminPins(data.Path, NullLogger<AdminPins>.Instance).List(jordan));
+        Assert.True(pins.Unpin(jordan, PinKind.Group, Pinned.Target));
+        Assert.Equal(AdminPins.MaxPins - 1, pins.List(jordan).Count);
     }
 
     [Theory]
@@ -183,11 +183,11 @@ public class PalettePortalTests
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: new Dictionary<string, string?> { ["Admin:Group"] = FakeDirectory.AdminGroup });
         var pins = portal.Factory.Services.GetRequiredService<AdminPins>();
-        var key = AdminPins.KeyFor(FakeDirectory.Josh.Sid)!;
+        var key = AdminPins.KeyFor(FakeDirectory.Jordan.Sid)!;
         Assert.Equal(PinOutcome.Pinned, pins.Pin(key, new AdminPin(PinKind.User, Guid.NewGuid().ToString("D"), "Deleted user", "User")));
         Assert.Equal(PinOutcome.Pinned, pins.Pin(key, new AdminPin(PinKind.SavedQuery, Guid.NewGuid().ToString("D"), "Unshared query")));
         using var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
 
         var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/admin/users", UriKind.Relative), TestContext.Current.CancellationToken));
 

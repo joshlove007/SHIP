@@ -23,7 +23,7 @@ public class SettingsPortalTests
     // The 8-byte PNG signature and a little more, which is all the portal checks before storing it.
     private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52];
 
-    private static async Task<HttpClient> SignInAsync(PortalWithBroker portal, string username = "josh.lovelace")
+    private static async Task<HttpClient> SignInAsync(PortalWithBroker portal, string username = "jordan.langley")
     {
         var browser = portal.CreateBrowser();
         (await PortalWithBroker.PostSignInAsync(browser, username, FakeDirectory.Password)).Dispose();
@@ -265,7 +265,7 @@ public class SettingsPortalTests
         using var scope = portal.Factory.Services.CreateScope();
         var services = scope.ServiceProvider;
         var ct = TestContext.Current.CancellationToken;
-        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
         // The admin check is remembered per user, so the hold below lands on Registration's settings.get.
         Assert.True((await services.GetRequiredService<AdminClient>().GetCapabilitiesAsync(user, ct)).Value?.IsAdmin);
@@ -312,7 +312,7 @@ public class SettingsPortalTests
         using var scope = portal.Factory.Services.CreateScope();
         var services = scope.ServiceProvider;
         var ct = TestContext.Current.CancellationToken;
-        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
         Assert.True((await services.GetRequiredService<AdminClient>().GetCapabilitiesAsync(user, ct)).Value?.IsAdmin);
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -362,7 +362,7 @@ public class SettingsPortalTests
         using var scope = portal.Factory.Services.CreateScope();
         var services = scope.ServiceProvider;
         var ct = TestContext.Current.CancellationToken;
-        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
         Assert.True((await services.GetRequiredService<AdminClient>().GetCapabilitiesAsync(user, ct)).Value?.IsAdmin);
 
@@ -443,7 +443,7 @@ public class SettingsPortalTests
         using var scope = portal.Factory.Services.CreateScope();
         var services = scope.ServiceProvider;
         var ct = TestContext.Current.CancellationToken;
-        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
 
         var page = new SettingsPage();
@@ -487,14 +487,14 @@ public class SettingsPortalTests
         using var scope = portal.Factory.Services.CreateScope();
         var services = scope.ServiceProvider;
         var ct = TestContext.Current.CancellationToken;
-        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
         var admin = services.GetRequiredService<AdminClient>();
         Assert.True((await admin.GetCapabilitiesAsync(user, ct)).Value?.IsAdmin);
         Assert.True((await admin.AuthorizeChangeAsync(user, ct)).Allowed);
 
-        // Josh leaves the admin group; the cached answer still says admin, but a change is checked with the broker.
-        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Remove(FakeDirectory.Josh.Sid);
+        // Jordan leaves the admin group; the cached answer still says admin, but a change is checked with the broker.
+        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Remove(FakeDirectory.Jordan.Sid);
         var checks = 0;
         portal.Directory.BeforeMembershipCheck = () =>
         {
@@ -555,11 +555,11 @@ public class SettingsPortalTests
         using var admin = await SignInAsync(portal);
         portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Clear();
         using var refused = await UploadLogoAsync(admin, Png);
-        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Add(FakeDirectory.Josh.Sid);
+        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Add(FakeDirectory.Jordan.Sid);
 
         using var notAnImage = await UploadLogoAsync(admin, "<svg onload=alert(1)>"u8.ToArray());
         using var saved = await UploadLogoAsync(admin, Png);
-        portal.Factory.Services.GetRequiredService<BrandingStore>().Save("Lovelace Family", "Home network", "#7c3aed");
+        portal.Factory.Services.GetRequiredService<BrandingStore>().Save("Langley Family", "Home network", "#7c3aed");
         using var logo = await anonymous.GetAsync(new Uri(BrandingEndpoints.LogoPath, UriKind.Relative), ct);
         var signIn = WebUtility.HtmlDecode(await anonymous.GetStringAsync(new Uri("/signin", UriKind.Relative), ct));
 
@@ -568,8 +568,8 @@ public class SettingsPortalTests
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
         Assert.Equal("image/png", logo.Content.Headers.ContentType?.MediaType);
         Assert.Equal(Png, await logo.Content.ReadAsByteArrayAsync(ct));
-        Assert.Contains("Lovelace Family", signIn, StringComparison.Ordinal);
-        Assert.Contains("<title>Sign in · Lovelace Family</title>", signIn, StringComparison.Ordinal);
+        Assert.Contains("Langley Family", signIn, StringComparison.Ordinal);
+        Assert.Contains("<title>Sign in · Langley Family</title>", signIn, StringComparison.Ordinal);
         Assert.Contains("/branding/logo?v=", signIn, StringComparison.Ordinal);
     }
 

@@ -45,7 +45,7 @@ public class ImportExportTests
 
     private Task<BrokerResponse> SendAsync(string operation, object payload) => Broker.SendAsync(_time, operation, payload);
 
-    private Task<SessionRequest> SignInAsync(string username = "josh.lovelace") => Broker.SignInAsync(_time, username);
+    private Task<SessionRequest> SignInAsync(string username = "jordan.langley") => Broker.SignInAsync(_time, username);
 
     private async Task<T> OkAsync<T>(string operation, object payload)
         where T : class
@@ -268,7 +268,7 @@ public class ImportExportTests
 
         var plan = await PlanAsync(session, AdminImportMode.Update,
         [
-            Row(2, "josh.lovelace", ("title", "Boss")),
+            Row(2, "jordan.langley", ("title", "Boss")),
             Row(3, "krbtgt", ("description", "x")),
             Row(4, "dana.admin", ("title", "x")),
             Row(5, "DC01$", ("description", "x")),
@@ -559,11 +559,11 @@ public class ImportExportTests
     [Fact]
     public async Task A_group_leaving_the_group_that_is_your_only_route_into_the_console_is_skipped_in_the_preview()
     {
-        // Josh is in SHIP Admins only through IT.
-        var josh = FakeDirectory.JoshAsTarget;
-        var it = _directory.AddGroup(4977, "IT", josh.DistinguishedName);
+        // Jordan is in SHIP Admins only through IT.
+        var jordan = FakeDirectory.JordanAsTarget;
+        var it = _directory.AddGroup(4977, "IT", jordan.DistinguishedName);
         var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
-        admins.Remove(josh.DistinguishedName);
+        admins.Remove(jordan.DistinguishedName);
         admins.Add(_directory.Object(it).DistinguishedName);
         var session = await SignInAsync();
 

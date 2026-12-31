@@ -159,7 +159,7 @@ internal static class TestBroker
     }
 
     /// <summary>Signs in with the right password and returns the session the portal would keep.</summary>
-    public static async Task<SessionRequest> SignInAsync(this IBrokerRequestHandler broker, TimeProvider time, string username = "josh.lovelace")
+    public static async Task<SessionRequest> SignInAsync(this IBrokerRequestHandler broker, TimeProvider time, string username = "jordan.langley")
     {
         var response = await broker.SendAsync(time, BrokerOperations.SignInWithPassword, new PasswordSignInRequest(username, FakeDirectory.Password, PortalSession));
         Assert.True(response.Success, response.ErrorMessage);

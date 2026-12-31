@@ -6,7 +6,7 @@ namespace Ship.Tests.Channel;
 
 public class BrokerHubTests
 {
-    private static readonly BrokerHello Hello = new(ChannelProtocol.Version, "1.2.3", "WIN25VM01", "local.josh-nas.com");
+    private static readonly BrokerHello Hello = new(ChannelProtocol.Version, "1.2.3", "DC01", "local.example.com");
 
     private readonly BrokerHub _hub = new(TimeProvider.System, NullLogger<BrokerHub>.Instance);
 
@@ -36,7 +36,7 @@ public class BrokerHubTests
 
         Assert.All(responses, response => Assert.True(response.Success));
         Assert.NotNull(responses[0].PayloadAs<PingResult>());
-        Assert.Equal("WIN25VM01", _hub.Status.Hello?.MachineName);
+        Assert.Equal("DC01", _hub.Status.Hello?.MachineName);
 
         client.Abort();
         await Task.WhenAll(hubTask, brokerTask.ContinueWith(_ => { }, TaskScheduler.Default));

@@ -11,9 +11,9 @@ public class HostRedirectsTests
 {
     private static readonly (string, string)[] Settings =
     [
-        ("Ship:Hosting:PublicUrl", "https://ship.josh-nas.com"),
-        ("Ship:Hosting:HostRedirects:ad.josh-nas.com", "/admin"),
-        ("Ship:Hosting:HostRedirects:passwordreset.josh-nas.com", "/"),
+        ("Ship:Hosting:PublicUrl", "https://ship.example.com"),
+        ("Ship:Hosting:HostRedirects:ad.example.com", "/admin"),
+        ("Ship:Hosting:HostRedirects:passwordreset.example.com", "/"),
     ];
 
     private static async Task<HttpResponseMessage> GetAsync(PortalFactory factory, string host, string path = "/signin", string? forwardedHost = null)
@@ -34,16 +34,16 @@ public class HostRedirectsTests
     {
         using var factory = new PortalFactory(Settings);
 
-        using var admin = await GetAsync(factory, "AD.josh-nas.com", "/anything/else?q=ann");
-        using var reset = await GetAsync(factory, "passwordreset.josh-nas.com:443", "/");
-        using var health = await GetAsync(factory, "ad.josh-nas.com", "/healthz");
-        using var ready = await GetAsync(factory, "ad.josh-nas.com", "/healthz/ready");
-        using var canonical = await GetAsync(factory, "ship.josh-nas.com");
+        using var admin = await GetAsync(factory, "AD.example.com", "/anything/else?q=ann");
+        using var reset = await GetAsync(factory, "passwordreset.example.com:443", "/");
+        using var health = await GetAsync(factory, "ad.example.com", "/healthz");
+        using var ready = await GetAsync(factory, "ad.example.com", "/healthz/ready");
+        using var canonical = await GetAsync(factory, "ship.example.com");
         using var unknown = await GetAsync(factory, "elsewhere.example.com");
 
         Assert.Equal(HttpStatusCode.Redirect, admin.StatusCode);
-        Assert.Equal("https://ship.josh-nas.com/admin?q=ann", admin.Headers.Location?.OriginalString);
-        Assert.Equal("https://ship.josh-nas.com/", reset.Headers.Location?.OriginalString);
+        Assert.Equal("https://ship.example.com/admin?q=ann", admin.Headers.Location?.OriginalString);
+        Assert.Equal("https://ship.example.com/", reset.Headers.Location?.OriginalString);
         Assert.Equal(HttpStatusCode.OK, health.StatusCode);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, ready.StatusCode);
         Assert.Equal(HttpStatusCode.OK, canonical.StatusCode);
@@ -60,7 +60,7 @@ public class HostRedirectsTests
             TestServices = services => services.AddSingleton<IStartupFilter>(new RemoteAddress(IPAddress.Parse(remote))),
         };
 
-        using var response = await GetAsync(factory, "ship.josh-nas.com", forwardedHost: "ad.josh-nas.com");
+        using var response = await GetAsync(factory, "ship.example.com", forwardedHost: "ad.example.com");
 
         Assert.Equal(redirected ? HttpStatusCode.Redirect : HttpStatusCode.OK, response.StatusCode);
     }

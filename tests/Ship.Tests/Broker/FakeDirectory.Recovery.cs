@@ -6,14 +6,14 @@ namespace Ship.Tests.Broker;
 // Forgotten passwords: recovery emails, admin markers and group membership per account.
 internal sealed partial class FakeDirectory : IRecoveryDirectory
 {
-    public const string JoshRecoveryEmail = "josh@personal.example";
+    public const string JordanRecoveryEmail = "jordan@personal.example";
     public const string DomainUsers = "S-1-5-21-100-200-300-513";
     public const string DomainAdmins = "S-1-5-21-100-200-300-512";
 
     /// <summary>Recovery email, adminCount and groups (null: couldn't be read) per SID. Accounts not listed have none of them.</summary>
     public Dictionary<string, (string? Email, int AdminCount, IReadOnlyList<string>? Groups)> Recovery { get; } = new(StringComparer.Ordinal)
     {
-        [Josh.Sid] = (JoshRecoveryEmail, 0, [DomainUsers]),
+        [Jordan.Sid] = (JordanRecoveryEmail, 0, [DomainUsers]),
     };
 
     public List<string> Unlocked { get; } = [];

@@ -129,7 +129,7 @@ public class PwmImportTests
 
         Assert.Equal(before, _file.Read());
         var log = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 8101);
-        Assert.Contains("josh.lovelace", log.Message, StringComparison.Ordinal);
+        Assert.Contains("jordan.langley", log.Message, StringComparison.Ordinal);
     }
 
     [Fact]

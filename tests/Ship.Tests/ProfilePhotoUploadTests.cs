@@ -11,7 +11,7 @@ public class ProfilePhotoUploadTests
     private static async Task<(HttpClient Browser, string Token)> SignInAsync(PortalWithBroker portal)
     {
         var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         var page = await browser.GetStringAsync(new Uri("/me", UriKind.Relative), TestContext.Current.CancellationToken);
         return (browser, PortalWithBroker.AntiforgeryToken(page));
     }
@@ -63,7 +63,7 @@ public class ProfilePhotoUploadTests
         using (var response = await PostAsync(browser, content))
         {
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            Assert.Equal(photo, portal.Directory.Written(FakeDirectory.Josh, ProfileAttributes.Photo)?.Binary);
+            Assert.Equal(photo, portal.Directory.Written(FakeDirectory.Jordan, ProfileAttributes.Photo)?.Binary);
 
             using var served = await browser.GetAsync(new Uri("/me/photo", UriKind.Relative), TestContext.Current.CancellationToken);
             Assert.Equal("image/jpeg", served.Content.Headers.ContentType?.MediaType);

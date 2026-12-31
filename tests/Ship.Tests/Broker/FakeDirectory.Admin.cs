@@ -18,12 +18,12 @@ internal sealed partial class FakeDirectory : IAdminDirectory
     public static readonly AdminUserDetails Krbtgt = User(4, "-502", "krbtgt", "krbtgt", enabled: false, isProtected: true);
 
     /// <summary>The signed-in admin's own entry, as a target.</summary>
-    public static readonly AdminUserDetails JoshAsTarget = User(5, "-1105", "Josh Lovelace", "josh.lovelace");
+    public static readonly AdminUserDetails JordanAsTarget = User(5, "-1105", "Jordan Langley", "jordan.langley");
 
-    private readonly List<AdminUserDetails> _adminUsers = [Ann, LockedBob, ProtectedDana, Krbtgt, JoshAsTarget];
+    private readonly List<AdminUserDetails> _adminUsers = [Ann, LockedBob, ProtectedDana, Krbtgt, JordanAsTarget];
 
     /// <summary>Group name to member SIDs, nested membership already resolved (as the S4U token does on a DC).</summary>
-    public Dictionary<string, HashSet<string>> GroupMembers { get; } = new(StringComparer.OrdinalIgnoreCase) { [AdminGroup] = [Josh.Sid] };
+    public Dictionary<string, HashSet<string>> GroupMembers { get; } = new(StringComparer.OrdinalIgnoreCase) { [AdminGroup] = [Jordan.Sid] };
 
     /// <summary>Every call made on behalf of an admin: "operation target-or-text by admin-sam".</summary>
     public List<string> AdminCalls { get; } = [];

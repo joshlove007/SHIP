@@ -92,7 +92,7 @@ internal static class ShipText
     public static string Found(int count, bool more, string unit) =>
         count == 0 ? $"No {unit}s found." : $"{Unit(count, unit)} found{(more ? ", and more on the next page" : string.Empty)}.";
 
-    /// <summary>"JL" for "Josh Lovelace".</summary>
+    /// <summary>"JL" for "Jordan Langley".</summary>
     public static string Initials(string? displayName)
     {
         var parts = (displayName ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

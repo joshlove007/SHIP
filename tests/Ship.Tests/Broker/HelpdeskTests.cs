@@ -58,7 +58,7 @@ public partial class HelpdeskTests
         _directory.GroupMembers[FakeDirectory.HelpdeskGroup] = [_kim.Sid, _lee.Sid];
         _directory.AddHelpdeskTarget(FakeDirectory.Ann, "ann@personal.example");
         _directory.AddHelpdeskTarget(FakeDirectory.LockedBob, "bob@personal.example");
-        _directory.AddHelpdeskTarget(FakeDirectory.JoshAsTarget, FakeDirectory.JoshRecoveryEmail, groups: [FakeDirectory.DomainUsers, FakeDirectory.AdminGroupSid]);
+        _directory.AddHelpdeskTarget(FakeDirectory.JordanAsTarget, FakeDirectory.JordanRecoveryEmail, groups: [FakeDirectory.DomainUsers, FakeDirectory.AdminGroupSid]);
     }
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, _floor, policy: _policy, logs: _logs, services: services =>
@@ -116,15 +116,15 @@ public partial class HelpdeskTests
     public async Task Helpdesk_members_get_the_helpdesk_and_everyone_else_is_refused()
     {
         var kim = await SignInAsync();
-        var josh = await SignInAsync("josh.lovelace");
+        var jordan = await SignInAsync("jordan.langley");
 
         Assert.True((await SendAsync(HelpdeskOperations.Capabilities, kim)).PayloadAs<HelpdeskCapabilities>()!.IsHelpdesk);
-        var other = (await SendAsync(HelpdeskOperations.Capabilities, josh)).PayloadAs<HelpdeskCapabilities>()!;
+        var other = (await SendAsync(HelpdeskOperations.Capabilities, jordan)).PayloadAs<HelpdeskCapabilities>()!;
         Assert.False(other.IsHelpdesk);
         Assert.True(other.Enabled);
-        Assert.Equal(HelpdeskErrorCodes.NotHelpdesk, (await SendAsync(HelpdeskOperations.Search, new HelpdeskSearchRequest(josh, "ann"))).ErrorCode);
-        Assert.Equal(HelpdeskErrorCodes.NotHelpdesk, (await GetAsync(josh, FakeDirectory.Ann)).ErrorCode);
-        Assert.Equal(HelpdeskErrorCodes.NotHelpdesk, (await UnlockAsync(josh, FakeDirectory.LockedBob)).ErrorCode);
+        Assert.Equal(HelpdeskErrorCodes.NotHelpdesk, (await SendAsync(HelpdeskOperations.Search, new HelpdeskSearchRequest(jordan, "ann"))).ErrorCode);
+        Assert.Equal(HelpdeskErrorCodes.NotHelpdesk, (await GetAsync(jordan, FakeDirectory.Ann)).ErrorCode);
+        Assert.Equal(HelpdeskErrorCodes.NotHelpdesk, (await UnlockAsync(jordan, FakeDirectory.LockedBob)).ErrorCode);
         Assert.Empty(_directory.HelpdeskSearches);
         Assert.Empty(Changes());
     }
@@ -150,14 +150,14 @@ public partial class HelpdeskTests
 
         var all = (await SendAsync(HelpdeskOperations.Search, new HelpdeskSearchRequest(kim, null))).PayloadAs<HelpdeskSearchResult>()!;
 
-        Assert.Equal(["ann.example", "bob.locked", "josh.lovelace"], all.Users.Select(user => user.SamAccountName).Order(StringComparer.Ordinal));
+        Assert.Equal(["ann.example", "bob.locked", "jordan.langley"], all.Users.Select(user => user.SamAccountName).Order(StringComparer.Ordinal));
         Assert.Equal($"{Staff} by kim.helpdesk", Assert.Single(_directory.HelpdeskSearches));
 
-        // Josh is in the admin group: listed (membership isn't read per result) but never changeable.
-        var josh = (await GetAsync(kim, FakeDirectory.JoshAsTarget)).PayloadAs<HelpdeskUserCard>()!;
-        Assert.NotNull(josh.Refusal);
-        Assert.Empty(josh.Actions);
-        Assert.Equal(HelpdeskErrorCodes.Protected, (await SendAsync(HelpdeskOperations.SendCode, new HelpdeskUserRequest(kim, Id(FakeDirectory.JoshAsTarget)))).ErrorCode);
+        // Jordan is in the admin group: listed (membership isn't read per result) but never changeable.
+        var jordan = (await GetAsync(kim, FakeDirectory.JordanAsTarget)).PayloadAs<HelpdeskUserCard>()!;
+        Assert.NotNull(jordan.Refusal);
+        Assert.Empty(jordan.Actions);
+        Assert.Equal(HelpdeskErrorCodes.Protected, (await SendAsync(HelpdeskOperations.SendCode, new HelpdeskUserRequest(kim, Id(FakeDirectory.JordanAsTarget)))).ErrorCode);
         Assert.NotNull((await GetAsync(kim, FakeDirectory.ProtectedDana)).PayloadAs<HelpdeskUserCard>()!.Refusal);
         Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
 
@@ -415,7 +415,7 @@ public partial class HelpdeskTests
         Assert.True((await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link)).Success);
         var token = LinkToken().Match((await _mailer.NextAsync()).TextBody).Groups[1].Value;
         // Meanwhile an admin resets the password (say after a compromise), and the user must change it.
-        await ((IAdminDirectory)_directory).ResetPasswordAsync(FakeDirectory.Josh, FakeDirectory.Ann.Summary.Id, "Admin-Chosen-Pass-9!", true, false, TestContext.Current.CancellationToken);
+        await ((IAdminDirectory)_directory).ResetPasswordAsync(FakeDirectory.Jordan, FakeDirectory.Ann.Summary.Id, "Admin-Chosen-Pass-9!", true, false, TestContext.Current.CancellationToken);
 
         var used = await SendAsync(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest(token, GoodPassword));
 
@@ -430,7 +430,7 @@ public partial class HelpdeskTests
         // pwdLastSet is 0 then, so a later reset with "must change" would look the same and the link couldn't tell.
         var kim = await SignInAsync();
         Assert.True((await GetAsync(kim, FakeDirectory.Ann)).PayloadAs<HelpdeskUserCard>()!.Reset!.Link);
-        await ((IAdminDirectory)_directory).ResetPasswordAsync(FakeDirectory.Josh, FakeDirectory.Ann.Summary.Id, "Admin-Chosen-Pass-9!", true, false, TestContext.Current.CancellationToken);
+        await ((IAdminDirectory)_directory).ResetPasswordAsync(FakeDirectory.Jordan, FakeDirectory.Ann.Summary.Id, "Admin-Chosen-Pass-9!", true, false, TestContext.Current.CancellationToken);
         var card = await VerifyByCodeAsync(kim, FakeDirectory.Ann);
 
         var link = await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link);
@@ -460,7 +460,7 @@ public partial class HelpdeskTests
 
         Assert.True(reset.Success, reset.ErrorMessage);
         Assert.Equal(GoodPassword, _directory.ResetPasswords[bob.Id]);
-        var after = await ((IAdminDirectory)_directory).GetUserAsync(FakeDirectory.Josh, AdminTarget.FromGuid(bob.Id), TestContext.Current.CancellationToken);
+        var after = await ((IAdminDirectory)_directory).GetUserAsync(FakeDirectory.Jordan, AdminTarget.FromGuid(bob.Id), TestContext.Current.CancellationToken);
         Assert.True(after!.Summary.LockedOut);
         Assert.True(reset.PayloadAs<HelpdeskLinkResetResult>()!.StillLockedOut);
     }
@@ -486,11 +486,11 @@ public partial class HelpdeskTests
     public async Task An_unusable_link_waits_out_the_failure_floor_without_holding_up_other_changes()
     {
         _floor = TimeSpan.FromSeconds(3);
-        var josh = await SignInAsync("josh.lovelace");
+        var jordan = await SignInAsync("jordan.langley");
         var bogus = SendAsync(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest("h1." + new string('A', 43), GoodPassword));
 
         // The refused link is now waiting on the test's clock; an admin's change still goes straight through.
-        var unlock = await SendAsync(AdminOperations.Unlock, new AdminUserRequest(josh, FakeDirectory.LockedBob.Summary.Id.ToString("D")));
+        var unlock = await SendAsync(AdminOperations.Unlock, new AdminUserRequest(jordan, FakeDirectory.LockedBob.Summary.Id.ToString("D")));
 
         Assert.True(unlock.Success, unlock.ErrorMessage);
         Assert.False(bogus.IsCompleted);
@@ -564,11 +564,11 @@ public partial class HelpdeskTests
 
     private async Task<SettingsUpdateResult> SaveSectionAsync(string section, object values)
     {
-        var josh = await SignInAsync("josh.lovelace");
-        var get = await SendAsync(SettingsOperations.Get, new SettingsGetRequest(josh, section));
+        var jordan = await SignInAsync("jordan.langley");
+        var get = await SendAsync(SettingsOperations.Get, new SettingsGetRequest(jordan, section));
         Assert.True(get.Success, get.ErrorMessage);
         var version = Assert.Single(get.PayloadAs<SettingsOverview>()!.Details).Version;
-        var saved = await SendAsync(SettingsOperations.Update, new SettingsUpdateRequest(josh, section, version, System.Text.Json.JsonSerializer.SerializeToElement(values)));
+        var saved = await SendAsync(SettingsOperations.Update, new SettingsUpdateRequest(jordan, section, version, System.Text.Json.JsonSerializer.SerializeToElement(values)));
         Assert.True(saved.Success, saved.ErrorMessage);
         return saved.PayloadAs<SettingsUpdateResult>()!;
     }
@@ -641,10 +641,10 @@ public partial class HelpdeskTests
 
     private async Task<SettingsUpdateResult> ResetSectionAsync(string section)
     {
-        var josh = await SignInAsync("josh.lovelace");
-        var get = await SendAsync(SettingsOperations.Get, new SettingsGetRequest(josh, section));
+        var jordan = await SignInAsync("jordan.langley");
+        var get = await SendAsync(SettingsOperations.Get, new SettingsGetRequest(jordan, section));
         var version = Assert.Single(get.PayloadAs<SettingsOverview>()!.Details).Version;
-        var reset = await SendAsync(SettingsOperations.Reset, new SettingsResetRequest(josh, section, version));
+        var reset = await SendAsync(SettingsOperations.Reset, new SettingsResetRequest(jordan, section, version));
         Assert.True(reset.Success, reset.ErrorMessage);
         return reset.PayloadAs<SettingsUpdateResult>()!;
     }
@@ -861,11 +861,11 @@ public partial class HelpdeskTests
 
         var annRules = (await SendAsync(HelpdeskOperations.PasswordRules, new HelpdeskUserRequest(kim, Id(FakeDirectory.Ann)))).PayloadAs<HelpdeskPasswordRules>()!;
         var bobRules = (await SendAsync(HelpdeskOperations.PasswordRules, new HelpdeskUserRequest(kim, Id(FakeDirectory.LockedBob)))).PayloadAs<HelpdeskPasswordRules>()!;
-        var joshRules = await SendAsync(HelpdeskOperations.PasswordRules, new HelpdeskUserRequest(kim, Id(FakeDirectory.JoshAsTarget)));
+        var jordanRules = await SendAsync(HelpdeskOperations.PasswordRules, new HelpdeskUserRequest(kim, Id(FakeDirectory.JordanAsTarget)));
 
         Assert.Equal((24, true), (annRules.Policy.MinimumLength, annRules.FineGrained));
         Assert.False(bobRules.FineGrained);
-        Assert.Equal(HelpdeskErrorCodes.Protected, joshRules.ErrorCode);
+        Assert.Equal(HelpdeskErrorCodes.Protected, jordanRules.ErrorCode);
         await VerifyByCodeAsync(kim, FakeDirectory.Ann);
 
         // The set-password page checks a link's new password against the same rules.

@@ -231,7 +231,7 @@ public class AdminDelegationTests
         Assert.Equal((AccessEntry.AccessAllowedObject, Descendants, FakeDirectory.ResetPasswordRight, FakeDirectory.UserClass),
             (dacl[2].Type, dacl[2].Flags, dacl[2].ObjectType, dacl[2].InheritedObjectType));
         Assert.Equal("Reset user passwords and force password change at next sign-in", applied.Entries[2].Task);
-        Assert.Equal([$"permissions {GroupsOu} by josh.lovelace"], _directory.PermissionWrites);
+        Assert.Equal([$"permissions {GroupsOu} by jordan.langley"], _directory.PermissionWrites);
         Assert.Contains(Events(7530), message => message.Contains("Staff (" + StaffSid + "): Reset Password; Descendant user objects", StringComparison.Ordinal));
 
         // Everything is there already: nothing to write.
@@ -511,7 +511,7 @@ public class AdminDelegationTests
     public async Task Entries_SHIP_would_not_take_back_are_not_offered()
     {
         var gone = AccessEntry.Allow(DomainSid + "-4999", AccessRights.ReadProperty, AccessEntry.ContainerInherit);
-        var own = AccessEntry.Allow(FakeDirectory.Josh.Sid, AccessRights.ReadProperty, AccessEntry.ContainerInherit);
+        var own = AccessEntry.Allow(FakeDirectory.Jordan.Sid, AccessRights.ReadProperty, AccessEntry.ContainerInherit);
         var ann = AccessEntry.Allow(FakeDirectory.Ann.Summary.Sid, AccessRights.ReadProperty, AccessEntry.ContainerInherit);
         _directory.SetPermissions(GroupsOu, DomainAdminsSid, gone, own, ann);
         var session = await SignInAsync();

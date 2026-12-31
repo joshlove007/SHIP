@@ -111,7 +111,7 @@ public class AdminCreateTests
 
         var id = result.Created.Id;
         var dn = "CN=New Person," + StaffDn;
-        Assert.Equal([$"add {dn} by josh.lovelace", $"password {id} by josh.lovelace", $"finish {id} by josh.lovelace"], _directory.CreateCalls);
+        Assert.Equal([$"add {dn} by jordan.langley", $"password {id} by jordan.langley", $"finish {id} by jordan.langley"], _directory.CreateCalls);
         Assert.Equal("user", _directory.LastAdded!.ObjectClass);
         Assert.Equal(["514"], Added(_directory.LastAdded, "userAccountControl"));
         Assert.Equal(["new.person@example.test"], Added(_directory.LastAdded, "userPrincipalName"));
@@ -281,7 +281,7 @@ public class AdminCreateTests
         Assert.Equal(AdminCreateErrorCodes.InvalidFields, foreign.ErrorCode);
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
         Assert.True(group.Success, group.ErrorMessage);
-        Assert.Equal([$"add CN=Late Group,OU=Groups,{FakeDirectory.DomainDn} by josh.lovelace"], _directory.CreateCalls);
+        Assert.Equal([$"add CN=Late Group,OU=Groups,{FakeDirectory.DomainDn} by jordan.langley"], _directory.CreateCalls);
     }
 
     [Fact]
@@ -329,12 +329,12 @@ public class AdminCreateTests
         var session = await SignInAsync();
 
         var result = await CreateAsync(new AdminCreateRequest(session, AdminNewObjectKind.Group, Id(FakeDirectory.GroupsOuId), "Project X",
-            Description: "The project team", ManagedBy: Id(FakeDirectory.JoshAsTarget.Summary.Id),
+            Description: "The project team", ManagedBy: Id(FakeDirectory.JordanAsTarget.Summary.Id),
             Group: new AdminNewGroup("ProjectX", scope, security, "project-x@example.test"), Members: [Id(FakeDirectory.Ann.Summary.Id)]));
 
         Assert.Equal(groupType.ToString(CultureInfo.InvariantCulture), Value(result.Created.Id, "groupType"));
         Assert.Equal([FakeDirectory.Ann.DistinguishedName], Added(_directory.LastAdded, "member"));
-        Assert.Equal([FakeDirectory.JoshAsTarget.DistinguishedName], Added(_directory.LastAdded, "managedBy"));
+        Assert.Equal([FakeDirectory.JordanAsTarget.DistinguishedName], Added(_directory.LastAdded, "managedBy"));
         Assert.Equal("ProjectX", Value(result.Created.Id, "sAMAccountName"));
         Assert.Single(_directory.CreateCalls);
     }
@@ -392,7 +392,7 @@ public class AdminCreateTests
         _directory.FailSteps["protect-parent"] = AdminChangeOutcome.AccessDenied;
         var partly = await CreateAsync(Ou("Team B"));
 
-        Assert.Contains($"protect-parent {FakeDirectory.StaffOuId} by josh.lovelace", _directory.CreateCalls);
+        Assert.Contains($"protect-parent {FakeDirectory.StaffOuId} by jordan.langley", _directory.CreateCalls);
         Assert.Equal(["Everyone"], _directory.Object(FakeDirectory.StaffOuId).Values["denyDeleteChild"]);
         Assert.Empty(inStaff.Notes);
         Assert.True(_directory.Object(partly.Created.Id).ProtectedFromDeletion);

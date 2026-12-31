@@ -330,11 +330,11 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
             var held = found.Values.GetValueOrDefault("member")?.Contains(edge.MemberDn, StringComparer.OrdinalIgnoreCase) == true;
             if (held)
             {
-                admins.Add(Josh.Sid);
+                admins.Add(Jordan.Sid);
             }
             else
             {
-                admins.Remove(Josh.Sid);
+                admins.Remove(Jordan.Sid);
             }
         }
 
@@ -347,7 +347,7 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
     /// <summary>A group whose entry is the only allow of changing a password: a user it loses can't change theirs, one it gains can.</summary>
     public Guid? GroupAllowsChangePassword { get; set; }
 
-    /// <summary>A group and a member of it through which Josh is in the admin group: removing that membership takes him out.</summary>
+    /// <summary>A group and a member of it through which Jordan is in the admin group: removing that membership takes him out.</summary>
     public (Guid Group, string MemberDn)? AdminAccessThrough { get; set; }
 
     /// <summary>A value as this fake keeps it: binary (octet string) values as hex, everything else as text.</summary>
@@ -510,7 +510,7 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
             Make(VendorContactId, "CN=Vendor Contact," + staff, ["top", "person", "organizationalPerson", "contact"], ("displayName", "Vendor Contact"), ("mail", "vendor@partner.example")),
         };
 
-        foreach (var user in new[] { Ann, LockedBob, ProtectedDana, Krbtgt, JoshAsTarget })
+        foreach (var user in new[] { Ann, LockedBob, ProtectedDana, Krbtgt, JordanAsTarget })
         {
             var summary = user.Summary;
             objects.Add(UserObject(summary.Id, user.DistinguishedName, summary.DisplayName, summary.SamAccountName, summary.Sid[DomainSid.Length..], summary.IsProtected, summary.Enabled));
@@ -520,9 +520,9 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
         objects.Single(item => item.Id == GroupsOuId).ProtectedFromDeletion = false;
         Add(objects.Single(item => item.Id == StaffGroupId), "member", Ann.DistinguishedName);
         Add(objects.Single(item => item.Id == StaffGroupId), "member", LockedBob.DistinguishedName);
-        Add(objects.Single(item => item.Id == StaffGroupId), "member", JoshAsTarget.DistinguishedName);
-        Add(objects.Single(item => item.Id == StaffGroupId), "managedBy", JoshAsTarget.DistinguishedName);
-        Add(objects.Single(item => item.Id == ShipAdminsGroupId), "member", JoshAsTarget.DistinguishedName);
+        Add(objects.Single(item => item.Id == StaffGroupId), "member", JordanAsTarget.DistinguishedName);
+        Add(objects.Single(item => item.Id == StaffGroupId), "managedBy", JordanAsTarget.DistinguishedName);
+        Add(objects.Single(item => item.Id == ShipAdminsGroupId), "member", JordanAsTarget.DistinguishedName);
         Add(objects.Single(item => item.Id == DomainAdminsGroupId), "member", ProtectedDana.DistinguishedName);
         Add(objects.Single(item => item.Id == AllStaffListId), "member", StaffGroupDn);
         Add(objects.Single(item => item.Id == AllStaffListId), "mail", "all-staff@example.test");

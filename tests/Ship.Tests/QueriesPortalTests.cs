@@ -16,7 +16,7 @@ public class QueriesPortalTests
     private static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
     {
         var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         return browser;
     }
 
@@ -99,7 +99,7 @@ public class QueriesPortalTests
 
         using var response = await PortalWithBroker.PostDownloadAsync(browser, "/admin/queries/export?query=kerberoastable");
         var csv = await response.Content.ReadAsStringAsync(ct);
-        var custom = Link(portal, FakeDirectory.Josh.Sid, new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("sAMAccountName", AdminQueryOperator.Is, "svc.evil")]));
+        var custom = Link(portal, FakeDirectory.Jordan.Sid, new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("sAMAccountName", AdminQueryOperator.Is, "svc.evil")]));
         var customCsv = await PortalWithBroker.DownloadStringAsync(browser, custom);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -130,8 +130,8 @@ public class QueriesPortalTests
                 new AdminQueryCondition("description", AdminQueryOperator.IsNot, new string((char)('a' + i), 200) + group.ToString(CultureInfo.InvariantCulture)))]))
             .Append(new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("sAMAccountName", AdminQueryOperator.Is, "svc.long")]))
             .ToArray();
-        var mine = Link(portal, FakeDirectory.Josh.Sid, conditions);
-        var again = Link(portal, FakeDirectory.Josh.Sid, conditions);
+        var mine = Link(portal, FakeDirectory.Jordan.Sid, conditions);
+        var again = Link(portal, FakeDirectory.Jordan.Sid, conditions);
         var theirs = Link(portal, "S-1-5-21-100-200-300-9999", conditions);
 
         var csv = await PortalWithBroker.DownloadStringAsync(browser, mine);
@@ -152,20 +152,20 @@ public class QueriesPortalTests
         // The results page asks for the link each time Export is clicked, so a query run again an hour later still downloads.
         var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.Parse("2026-12-18T12:00:00Z", CultureInfo.InvariantCulture));
         var links = new QueryExportLinks(time);
-        var josh = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
-            [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.PrimarySid, FakeDirectory.Josh.Sid)], "test"));
+        var jordan = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.PrimarySid, FakeDirectory.Jordan.Sid)], "test"));
         QuerySpec Spec(string sam) => QuerySpec.Builder(new AdminCustomQuery(AdminQueryObjectKind.Users, AdminQueryMatch.All,
             [new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("sAMAccountName", AdminQueryOperator.Is, sam)])]));
         static string Token(string url) => url[(url.IndexOf("link=", StringComparison.Ordinal) + "link=".Length)..];
 
-        var renewed = links.UrlFor(josh, Spec("ann.example"));
-        var once = links.UrlFor(josh, Spec("bob.locked"));
+        var renewed = links.UrlFor(jordan, Spec("ann.example"));
+        var once = links.UrlFor(jordan, Spec("bob.locked"));
         time.Advance(QueryExportLinks.Lifetime - TimeSpan.FromMinutes(1));
-        Assert.Equal(renewed, links.UrlFor(josh, Spec("ann.example")));
+        Assert.Equal(renewed, links.UrlFor(jordan, Spec("ann.example")));
         time.Advance(TimeSpan.FromMinutes(2));
 
-        Assert.NotNull(links.Find(josh, Token(renewed)));
-        Assert.Null(links.Find(josh, Token(once)));
+        Assert.NotNull(links.Find(jordan, Token(renewed)));
+        Assert.Null(links.Find(jordan, Token(once)));
     }
 
     [Fact]
@@ -174,7 +174,7 @@ public class QueriesPortalTests
         var store = new Ship.Broker.Core.Queries.InMemorySavedQueryStore();
         using (var saved = new Ship.Broker.Core.Queries.SavedQueries(store, TimeProvider.System))
         {
-            await saved.SaveAsync(FakeDirectory.Josh, null, "Night shift", null, false, new AdminCustomQuery(AdminQueryObjectKind.Users, AdminQueryMatch.All,
+            await saved.SaveAsync(FakeDirectory.Jordan, null, "Night shift", null, false, new AdminCustomQuery(AdminQueryObjectKind.Users, AdminQueryMatch.All,
                 [new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("description", AdminQueryOperator.Contains, "night-shift-marker")])]), TestContext.Current.CancellationToken);
         }
 
@@ -213,8 +213,8 @@ public class QueriesPortalTests
         await using var portal = await PortalWithBroker.StartAsync(policy: new Dictionary<string, string?>(AdminPolicy) { ["Queries:MaxResults"] = "100" });
         portal.Directory.AddBigGroup(150);
         using var browser = await SignInAsync(portal);
-        var members = Link(portal, FakeDirectory.Josh.Sid, new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("name", AdminQueryOperator.StartsWith, "Member")]));
-        var some = Link(portal, FakeDirectory.Josh.Sid, new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("name", AdminQueryOperator.StartsWith, "Member 1")]));
+        var members = Link(portal, FakeDirectory.Jordan.Sid, new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("name", AdminQueryOperator.StartsWith, "Member")]));
+        var some = Link(portal, FakeDirectory.Jordan.Sid, new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("name", AdminQueryOperator.StartsWith, "Member 1")]));
 
         using var cut = await PortalWithBroker.PostDownloadAsync(browser, members);
         using var whole = await PortalWithBroker.PostDownloadAsync(browser, some);

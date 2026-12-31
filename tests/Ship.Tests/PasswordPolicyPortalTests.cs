@@ -17,7 +17,7 @@ public class PasswordPolicyPortalTests
     private static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
     {
         var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         return browser;
     }
 
@@ -104,7 +104,7 @@ public class PasswordPolicyPortalTests
     public async Task Changing_your_password_shows_the_rules_of_your_own_policy()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
-        portal.Directory.Object(FakeDirectory.JoshAsTarget.Summary.Id).Values[PasswordSettingsText.Resultant] = ["CN=Admins," + FakeDirectory.PasswordSettingsContainerDn];
+        portal.Directory.Object(FakeDirectory.JordanAsTarget.Summary.Id).Values[PasswordSettingsText.Resultant] = ["CN=Admins," + FakeDirectory.PasswordSettingsContainerDn];
         using var anonymous = portal.CreateBrowser();
         using var browser = await SignInAsync(portal);
 

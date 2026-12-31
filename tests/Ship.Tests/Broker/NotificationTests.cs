@@ -110,13 +110,13 @@ public sealed class NotificationTests : IDisposable
     {
         StartWorker();
 
-        var changed = await SendFromAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest("josh.lovelace", FakeDirectory.Password, NewPassword));
+        var changed = await SendFromAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest("jordan.langley", FakeDirectory.Password, NewPassword));
         var mail = await _mailer.NextAsync();
 
         Assert.True(changed.Success, changed.ErrorMessage);
-        Assert.Equal(FakeDirectory.JoshRecoveryEmail, mail.To);
+        Assert.Equal(FakeDirectory.JordanRecoveryEmail, mail.To);
         Assert.Equal("Your password was changed", mail.Subject);
-        Assert.Contains("josh.lovelace was changed on 2026-12-17 12:00 UTC from 203.0.113.7.", mail.TextBody, StringComparison.Ordinal);
+        Assert.Contains("jordan.langley was changed on 2026-12-17 12:00 UTC from 203.0.113.7.", mail.TextBody, StringComparison.Ordinal);
         Assert.Contains($"{Portal}/forgot", mail.TextBody, StringComparison.Ordinal);
         Assert.Contains($"{Portal}/secure-account?t=w1.", mail.TextBody, StringComparison.Ordinal);
         Assert.Contains($"href=\"{Portal}/secure-account?t=w1.", mail.HtmlBody, StringComparison.Ordinal);
@@ -132,7 +132,7 @@ public sealed class NotificationTests : IDisposable
         _policy["Notifications:" + setting] = value;
         StartWorker();
 
-        var changed = await SendFromAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest("josh.lovelace", FakeDirectory.Password, NewPassword));
+        var changed = await SendFromAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest("jordan.langley", FakeDirectory.Password, NewPassword));
 
         Assert.True(changed.Success, changed.ErrorMessage);
         Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
@@ -157,7 +157,7 @@ public sealed class NotificationTests : IDisposable
         Assert.True(unlocked.Success, unlocked.ErrorMessage);
         Assert.Equal("bob@personal.example", mail.To);
         Assert.Equal("Your account was unlocked", mail.Subject);
-        Assert.Contains("by an administrator (Josh Lovelace)", mail.TextBody, StringComparison.Ordinal);
+        Assert.Contains("by an administrator (Jordan Langley)", mail.TextBody, StringComparison.Ordinal);
         Assert.DoesNotContain(Ip, mail.TextBody, StringComparison.Ordinal);
     }
 
@@ -167,17 +167,17 @@ public sealed class NotificationTests : IDisposable
         var at = _time.GetUtcNow();
 
         await Service<SecurityNoticeSender>().SendAsync(
-            new SecurityNotice(SecurityEvent.PasswordReset, FakeDirectory.Josh.Sid, "josh.lovelace", at, Admin: "Kim Helpdesk", ByHelpdesk: true), TestContext.Current.CancellationToken);
+            new SecurityNotice(SecurityEvent.PasswordReset, FakeDirectory.Jordan.Sid, "jordan.langley", at, Admin: "Kim Helpdesk", ByHelpdesk: true), TestContext.Current.CancellationToken);
         await Service<SecurityNoticeSender>().SendAsync(
-            new SecurityNotice(SecurityEvent.PasswordSetWithLink, FakeDirectory.Josh.Sid, "josh.lovelace", at, Ip, "Kim Helpdesk", ByHelpdesk: true), TestContext.Current.CancellationToken);
+            new SecurityNotice(SecurityEvent.PasswordSetWithLink, FakeDirectory.Jordan.Sid, "jordan.langley", at, Ip, "Kim Helpdesk", ByHelpdesk: true), TestContext.Current.CancellationToken);
 
         var sent = _mailer.Sent.ToList();
         var (reset, linked) = (sent[0], sent[1]);
         Assert.Equal("Your password was reset", reset.Subject);
-        Assert.Contains("josh.lovelace was reset on 2026-12-17 12:00 UTC by the helpdesk (Kim Helpdesk).", reset.TextBody, StringComparison.Ordinal);
+        Assert.Contains("jordan.langley was reset on 2026-12-17 12:00 UTC by the helpdesk (Kim Helpdesk).", reset.TextBody, StringComparison.Ordinal);
         Assert.Contains("contact your administrator", reset.TextBody, StringComparison.Ordinal);
         Assert.Equal("Your password was set", linked.Subject);
-        Assert.Contains($"josh.lovelace was set on 2026-12-17 12:00 UTC from {Ip} with a set-password link the helpdesk (Kim Helpdesk) sent.", linked.TextBody, StringComparison.Ordinal);
+        Assert.Contains($"jordan.langley was set on 2026-12-17 12:00 UTC from {Ip} with a set-password link the helpdesk (Kim Helpdesk) sent.", linked.TextBody, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -209,7 +209,7 @@ public sealed class NotificationTests : IDisposable
     [InlineData("203.0.113.7\nBcc: someone")]
     public async Task A_request_whose_client_address_isnt_one_is_refused_before_anything_else(string address)
     {
-        var refused = await SendFromAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest("josh.lovelace", FakeDirectory.Password, NewPassword), address);
+        var refused = await SendFromAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest("jordan.langley", FakeDirectory.Password, NewPassword), address);
         var fine = await SendFromAsync(BrokerOperations.Ping, new { }, "2001:db8::1");
 
         Assert.Equal(BrokerErrorCodes.InvalidRequest, refused.ErrorCode);
@@ -222,18 +222,18 @@ public sealed class NotificationTests : IDisposable
     {
         _policy["Notifications:SendTo"] = "Both";
         _policy["Profile:NotifyPreviousRecoveryEmail"] = "false";
-        _directory.Mail[FakeDirectory.Josh.Sid] = "josh@work.example";
+        _directory.Mail[FakeDirectory.Jordan.Sid] = "jordan@work.example";
         StartWorker();
         var session = await Broker.SignInAsync(_time);
 
-        var email = await SendFromAsync(ProfileOperations.Update, new ProfileUpdateRequest(session, new Dictionary<string, string?> { [ProfileAttributes.RecoveryEmail] = "josh@new.example" }));
+        var email = await SendFromAsync(ProfileOperations.Update, new ProfileUpdateRequest(session, new Dictionary<string, string?> { [ProfileAttributes.RecoveryEmail] = "jordan@new.example" }));
         var first = await _mailer.NextAsync();
         var phone = await SendFromAsync(ProfileOperations.Update, new ProfileUpdateRequest(session, new Dictionary<string, string?> { [ProfileAttributes.Mobile] = "+1 555 0199" }));
         var phoneMails = new[] { await _mailer.NextAsync(), await _mailer.NextAsync() };
 
         Assert.True(email.Success && phone.Success);
-        Assert.Equal(("josh@work.example", "Your recovery email was changed"), (first.To, first.Subject));
-        Assert.Equal(["josh@new.example", "josh@work.example"], phoneMails.Select(mail => mail.To).Order());
+        Assert.Equal(("jordan@work.example", "Your recovery email was changed"), (first.To, first.Subject));
+        Assert.Equal(["jordan@new.example", "jordan@work.example"], phoneMails.Select(mail => mail.To).Order());
         Assert.All(phoneMails, mail => Assert.DoesNotContain("0199", mail.TextBody, StringComparison.Ordinal));
         Assert.Equal(3, await _mailer.CountAfterSettlingAsync(3));
     }
@@ -244,11 +244,11 @@ public sealed class NotificationTests : IDisposable
         _policy["Notifications:ReminderDays:0"] = "ninety";
         var session = await Broker.SignInAsync(_time);
 
-        var changed = await SendFromAsync(ProfileOperations.Update, new ProfileUpdateRequest(session, new Dictionary<string, string?> { [ProfileAttributes.RecoveryEmail] = "josh@new.example" }));
+        var changed = await SendFromAsync(ProfileOperations.Update, new ProfileUpdateRequest(session, new Dictionary<string, string?> { [ProfileAttributes.RecoveryEmail] = "jordan@new.example" }));
         var mail = await _mailer.NextAsync();
 
         Assert.True(changed.Success, changed.ErrorMessage);
-        Assert.Equal((FakeDirectory.JoshRecoveryEmail, "Your recovery email was changed"), (mail.To, mail.Subject));
+        Assert.Equal((FakeDirectory.JordanRecoveryEmail, "Your recovery email was changed"), (mail.To, mail.Subject));
         Assert.Contains($"{Portal}/secure-account?t=w1.", mail.TextBody, StringComparison.Ordinal);
     }
 
@@ -263,7 +263,7 @@ public sealed class NotificationTests : IDisposable
 
         var changed = await SendFromAsync(ProfileOperations.Update, new ProfileUpdateRequest(session, new Dictionary<string, string?>
         {
-            [ProfileAttributes.RecoveryEmail] = "josh@new.example",
+            [ProfileAttributes.RecoveryEmail] = "jordan@new.example",
             [ProfileAttributes.Mobile] = "+1 555 0199",
         }));
         var mail = await _mailer.NextAsync();
@@ -277,12 +277,12 @@ public sealed class NotificationTests : IDisposable
     public async Task A_changed_recovery_email_goes_to_the_accounts_email_when_that_is_the_fallback()
     {
         _policy["Notifications:SendTo"] = "RecoveryEmailOrMail";
-        _directory.Mail[FakeDirectory.Josh.Sid] = "josh@work.example";
-        var notice = new SecurityNotice(SecurityEvent.RecoveryEmailChanged, FakeDirectory.Josh.Sid, "josh.lovelace", _time.GetUtcNow(), Ip);
+        _directory.Mail[FakeDirectory.Jordan.Sid] = "jordan@work.example";
+        var notice = new SecurityNotice(SecurityEvent.RecoveryEmailChanged, FakeDirectory.Jordan.Sid, "jordan.langley", _time.GetUtcNow(), Ip);
 
         await Service<SecurityNoticeSender>().SendAsync(notice, TestContext.Current.CancellationToken);
 
-        Assert.Equal("josh@work.example", Assert.Single(_mailer.Sent).To);
+        Assert.Equal("jordan@work.example", Assert.Single(_mailer.Sent).To);
     }
 
     [Fact]
@@ -291,7 +291,7 @@ public sealed class NotificationTests : IDisposable
         var attempts = 0;
         _mailer.SignIn = () => attempts++;
         _mailer.Failure = new IOException("The mail server said no.");
-        var notice = new SecurityNotice(SecurityEvent.PasswordChanged, FakeDirectory.Josh.Sid, "josh.lovelace", _time.GetUtcNow());
+        var notice = new SecurityNotice(SecurityEvent.PasswordChanged, FakeDirectory.Jordan.Sid, "jordan.langley", _time.GetUtcNow());
 
         await WhileAdvancingAsync(Service<SecurityNoticeSender>().SendAsync(notice, TestContext.Current.CancellationToken));
 
@@ -303,7 +303,7 @@ public sealed class NotificationTests : IDisposable
     public async Task One_account_gets_a_limited_number_of_notices_an_hour()
     {
         var sender = Service<SecurityNoticeSender>();
-        var notice = new SecurityNotice(SecurityEvent.SecurityQuestionsSaved, FakeDirectory.Josh.Sid, "josh.lovelace", _time.GetUtcNow());
+        var notice = new SecurityNotice(SecurityEvent.SecurityQuestionsSaved, FakeDirectory.Jordan.Sid, "jordan.langley", _time.GetUtcNow());
 
         for (var i = 0; i <= SecurityNoticeSender.PerAccount; i++)
         {

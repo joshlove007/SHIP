@@ -41,7 +41,7 @@ public sealed class PasswordQualityTests : IDisposable
 
     private Task<BrokerResponse> SendAsync(string operation, object? payload) => Broker.SendAsync(_time, operation, payload);
 
-    private Task<BrokerResponse> ChangeAsync(string next, string username = "josh.lovelace", string current = FakeDirectory.Password) =>
+    private Task<BrokerResponse> ChangeAsync(string next, string username = "jordan.langley", string current = FakeDirectory.Password) =>
         SendAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest(username, current, next));
 
     private static IReadOnlyList<string> Codes(BrokerResponse response) =>
@@ -61,7 +61,7 @@ public sealed class PasswordQualityTests : IDisposable
         Assert.Empty(_pwned.Prefixes);
 
         var banned = await ChangeAsync(Banned);
-        var named = await ChangeAsync("J0sh-Is-Here-2026x");
+        var named = await ChangeAsync("J0rd4n-Is-Here-2026x");
         var shortOne = await ChangeAsync("Ab1-xyz");
 
         Assert.Equal(PasswordQualityErrorCodes.NotAllowed, banned.ErrorCode);
@@ -81,7 +81,7 @@ public sealed class PasswordQualityTests : IDisposable
         var afterRefused = _directory.PasswordChecks;
         var changed = await ChangeAsync(Good);
         var afterChanged = _directory.PasswordChecks;
-        _directory.ExpiredNoChange.Add(FakeDirectory.Josh.Sid);
+        _directory.ExpiredNoChange.Add(FakeDirectory.Jordan.Sid);
         var expired = await ChangeAsync("Another-Quiet-River-8", current: Good);
 
         Assert.Equal(PasswordQualityErrorCodes.NotAllowed, refused.ErrorCode);
@@ -90,7 +90,7 @@ public sealed class PasswordQualityTests : IDisposable
         Assert.Equal(1, afterChanged - afterRefused);
         Assert.Equal(BrokerErrorCodes.PasswordExpiredNoChange, expired.ErrorCode);
         Assert.Equal(1, _directory.PasswordChecks - afterChanged);
-        Assert.Equal(Good, _directory.ChangedPasswords[FakeDirectory.Josh.Sid]);
+        Assert.Equal(Good, _directory.ChangedPasswords[FakeDirectory.Jordan.Sid]);
     }
 
     [Fact]
@@ -151,31 +151,31 @@ public sealed class PasswordQualityTests : IDisposable
     {
         _policy["Recovery:Enabled"] = "true";
         _policy["Recovery:AllowedOus:0"] = "CN=Users,DC=example,DC=test";
-        Assert.True((await SendAsync(RecoveryOperations.Start, new RecoveryStartRequest("josh.lovelace", TestBroker.PortalSession))).Success);
+        Assert.True((await SendAsync(RecoveryOperations.Start, new RecoveryStartRequest("jordan.langley", TestBroker.PortalSession))).Success);
         var code = FakeMailer.CodeIn(await _mailer.NextAsync());
-        var verified = (await SendAsync(RecoveryOperations.Verify, new RecoveryVerifyRequest("josh.lovelace", code, TestBroker.PortalSession))).PayloadAs<RecoveryVerifyResult>()!;
+        var verified = (await SendAsync(RecoveryOperations.Verify, new RecoveryVerifyRequest("jordan.langley", code, TestBroker.PortalSession))).PayloadAs<RecoveryVerifyResult>()!;
 
-        var refused = await SendAsync(RecoveryOperations.Reset, new RecoveryResetRequest(verified.ResetToken!, TestBroker.PortalSession, "L0vel@ce-Forever-1"));
+        var refused = await SendAsync(RecoveryOperations.Reset, new RecoveryResetRequest(verified.ResetToken!, TestBroker.PortalSession, "L@ngl3y-Forever-1"));
         var reset = await SendAsync(RecoveryOperations.Reset, new RecoveryResetRequest(verified.ResetToken!, TestBroker.PortalSession, Good));
 
         Assert.Equal([PasswordProblemCodes.AccountName], Codes(refused));
         Assert.True(reset.Success, reset.ErrorMessage);
-        Assert.Equal(Good, _directory.ChangedPasswords[FakeDirectory.Josh.Sid]);
+        Assert.Equal(Good, _directory.ChangedPasswords[FakeDirectory.Jordan.Sid]);
     }
 
     [Fact]
     public async Task A_change_or_a_recovery_keeps_the_accounts_first_name_and_surname_out_of_the_password_too()
     {
-        // Neither name is part of the username or the display name ("Josh Lovelace").
-        _directory.Names[FakeDirectory.Josh.Sid] = new PersonNames("Montgomery", "Fairweather");
+        // Neither name is part of the username or the display name ("Jordan Langley").
+        _directory.Names[FakeDirectory.Jordan.Sid] = new PersonNames("Montgomery", "Fairweather");
         _policy["Recovery:Enabled"] = "true";
         _policy["Recovery:AllowedOus:0"] = "CN=Users,DC=example,DC=test";
 
         var given = await ChangeAsync("M0ntg0mery-Quiet-River-7");
         var surname = await ChangeAsync("Quiet-Fairweather-River-7");
-        Assert.True((await SendAsync(RecoveryOperations.Start, new RecoveryStartRequest("josh.lovelace", TestBroker.PortalSession))).Success);
+        Assert.True((await SendAsync(RecoveryOperations.Start, new RecoveryStartRequest("jordan.langley", TestBroker.PortalSession))).Success);
         var code = FakeMailer.CodeIn(await _mailer.NextAsync());
-        var verified = (await SendAsync(RecoveryOperations.Verify, new RecoveryVerifyRequest("josh.lovelace", code, TestBroker.PortalSession))).PayloadAs<RecoveryVerifyResult>()!;
+        var verified = (await SendAsync(RecoveryOperations.Verify, new RecoveryVerifyRequest("jordan.langley", code, TestBroker.PortalSession))).PayloadAs<RecoveryVerifyResult>()!;
         var recovered = await SendAsync(RecoveryOperations.Reset, new RecoveryResetRequest(verified.ResetToken!, TestBroker.PortalSession, "Fairweather-Quiet-Glow-7"));
 
         Assert.Equal([PasswordProblemCodes.AccountName], Codes(given));
@@ -315,7 +315,7 @@ public sealed class PasswordQualityTests : IDisposable
         var known = await ChangeAsync(Good);
         var unknown = await ChangeAsync(Good, username: "nobody.here");
         var checks = _directory.PasswordChecks;
-        var signIn = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession));
+        var signIn = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jordan.langley", FakeDirectory.Password, TestBroker.PortalSession));
 
         Assert.Equal(PasswordQualityErrorCodes.RulesUnavailable, policy.ErrorCode);
         Assert.Equal(PasswordQualityErrorCodes.RulesUnavailable, known.ErrorCode);

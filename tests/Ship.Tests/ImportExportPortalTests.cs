@@ -182,15 +182,15 @@ public class ImportExportPortalTests
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
         portal.Directory.AddQueryUser(1, "Evil Example", "svc.evil", values: [("title", "=HYPERLINK(\"http://evil\")")]);
         var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         var ct = TestContext.Current.CancellationToken;
         var links = portal.Factory.Services.GetRequiredService<ExportLinks>();
-        var josh = Principal(FakeDirectory.Josh.Sid);
+        var jordan = Principal(FakeDirectory.Jordan.Sid);
 
-        using var csv = await PortalWithBroker.PostDownloadAsync(browser, links.UrlFor(josh, new ExportSpec(AdminObjectFilter.User, null, null, ["sAMAccountName", "title"], AdminExportFormat.Csv)));
+        using var csv = await PortalWithBroker.PostDownloadAsync(browser, links.UrlFor(jordan, new ExportSpec(AdminObjectFilter.User, null, null, ["sAMAccountName", "title"], AdminExportFormat.Csv)));
         var csvText = await csv.Content.ReadAsStringAsync(ct);
-        var ldif = await PortalWithBroker.DownloadStringAsync(browser, links.UrlFor(josh, new ExportSpec(AdminObjectFilter.User, "bob", null, ["title"], AdminExportFormat.Ldif)));
-        using var secret = await PortalWithBroker.PostDownloadAsync(browser, links.UrlFor(josh, new ExportSpec(AdminObjectFilter.User, null, null, ["unicodePwd"], AdminExportFormat.Csv)));
+        var ldif = await PortalWithBroker.DownloadStringAsync(browser, links.UrlFor(jordan, new ExportSpec(AdminObjectFilter.User, "bob", null, ["title"], AdminExportFormat.Ldif)));
+        using var secret = await PortalWithBroker.PostDownloadAsync(browser, links.UrlFor(jordan, new ExportSpec(AdminObjectFilter.User, null, null, ["unicodePwd"], AdminExportFormat.Csv)));
         using var others = await PortalWithBroker.PostDownloadAsync(browser, links.UrlFor(Principal("S-1-5-21-1-2-3-4444"), new ExportSpec(AdminObjectFilter.User, null, null, ["title"], AdminExportFormat.Csv)));
 
         Assert.Equal(HttpStatusCode.OK, csv.StatusCode);

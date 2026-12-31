@@ -103,10 +103,10 @@ public sealed class LinuxBrokerPairingTests
             Assert.Equal(BrokerInfo.Version, hub.Status.Hello.BrokerVersion);
 
             var response = await hub.SendAsync(
-                BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", LdapBroker.Password, "portal-session-0123456789"), ct);
+                BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jordan.langley", LdapBroker.Password, "portal-session-0123456789"), ct);
 
             Assert.True(response.Success, response.ErrorMessage);
-            Assert.Equal("josh.lovelace", response.PayloadAs<SignInResult>()!.Account.SamAccountName);
+            Assert.Equal("jordan.langley", response.PayloadAs<SignInResult>()!.Account.SamAccountName);
         }
         finally
         {

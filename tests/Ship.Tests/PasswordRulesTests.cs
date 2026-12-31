@@ -22,9 +22,9 @@ public class PasswordRulesTests
     }
 
     [Theory]
-    [InlineData("Josh.Lovelace-2026!", "josh.lovelace", "Josh M. Lovelace", false)]
-    [InlineData("Lovelace#Rules99", "jl", "Josh M. Lovelace", false)]
-    [InlineData("M-is-for-Mango-77", "jl", "Josh M. Lovelace", true)]
+    [InlineData("Jordan.Langley-2026!", "jordan.langley", "Jordan M. Langley", false)]
+    [InlineData("Langley#Rules99", "jl", "Jordan M. Langley", false)]
+    [InlineData("M-is-for-Mango-77", "jl", "Jordan M. Langley", true)]
     [InlineData("JLrocks-2026-yes", "jl", null, true)]
     public void Passwords_containing_the_username_or_name_parts_fail(string password, string sam, string? displayName, bool expected)
     {
@@ -58,7 +58,7 @@ public class PasswordRulesTests
     [Fact]
     public void The_name_rule_is_left_to_the_domain_controller_when_the_account_is_not_known()
     {
-        var results = PasswordRules.Evaluate(Policy, "Josh.Lovelace-2026!", null, null);
+        var results = PasswordRules.Evaluate(Policy, "Jordan.Langley-2026!", null, null);
 
         Assert.DoesNotContain(results, result => result.Description.Contains("name", StringComparison.Ordinal));
     }
@@ -69,24 +69,24 @@ public class PasswordRulesTests
 
     [Theory]
     [InlineData("Short-Pass-77", PasswordProblemCodes.TooShort)]
-    [InlineData("L0v3lace-Garden-Party", PasswordProblemCodes.AccountName)]
+    [InlineData("L@ngl3y-Garden-Party", PasswordProblemCodes.AccountName)]
     [InlineData("Quiet-Rivers-1234-x", PasswordProblemCodes.CharacterRun)]
     [InlineData("Quiet-Rivers-Summer2025", PasswordProblemCodes.SeasonAndYear)]
     [InlineData("P@ssw0rd!P@ssw0rd!", PasswordProblemCodes.TooWeak)]
     public void SHIPs_own_rules_are_checked_live_with_their_codes(string password, string failing)
     {
-        var results = PasswordRules.Evaluate(Policy with { Quality = Quality }, password, "josh.lovelace", "Josh Lovelace");
+        var results = PasswordRules.Evaluate(Policy with { Quality = Quality }, password, "jordan.langley", "Jordan Langley");
 
         Assert.Equal([failing], results.Where(result => !result.IsMet).Select(result => result.Code));
-        Assert.True(PasswordRules.AllMet(PasswordRules.Evaluate(Policy with { Quality = Quality }, "Quiet-Rivers-Glow-7x", "josh.lovelace", "Josh Lovelace")));
+        Assert.True(PasswordRules.AllMet(PasswordRules.Evaluate(Policy with { Quality = Quality }, "Quiet-Rivers-Glow-7x", "jordan.langley", "Jordan Langley")));
     }
 
     [Fact]
     public void A_longer_minimum_replaces_the_domains_and_when_it_only_warns_the_domains_still_blocks()
     {
-        var enforced = PasswordRules.Evaluate(Policy with { Quality = Quality }, "Quiet-Rivers", "josh.lovelace", "Josh Lovelace");
-        var warned = PasswordRules.Evaluate(Policy with { Quality = Quality }, "Quiet-Rivers", "josh.lovelace", "Josh Lovelace", qualityWarnsOnly: true);
-        var tooShort = PasswordRules.Evaluate(Policy with { Quality = Quality }, "Quiet-Riv", "josh.lovelace", "Josh Lovelace", qualityWarnsOnly: true);
+        var enforced = PasswordRules.Evaluate(Policy with { Quality = Quality }, "Quiet-Rivers", "jordan.langley", "Jordan Langley");
+        var warned = PasswordRules.Evaluate(Policy with { Quality = Quality }, "Quiet-Rivers", "jordan.langley", "Jordan Langley", qualityWarnsOnly: true);
+        var tooShort = PasswordRules.Evaluate(Policy with { Quality = Quality }, "Quiet-Riv", "jordan.langley", "Jordan Langley", qualityWarnsOnly: true);
 
         Assert.Equal(["At least 14 characters"], enforced.Where(result => result.Description.StartsWith("At least 1", StringComparison.Ordinal)).Select(result => result.Description));
         Assert.Equal(["At least 14 characters (10 required)"], warned.Where(result => result.Description.StartsWith("At least 1", StringComparison.Ordinal)).Select(result => result.Description));
@@ -97,11 +97,11 @@ public class PasswordRulesTests
 
     [Theory]
     [InlineData("Quiet-Rivers-Glow-7x", true)]
-    [InlineData("L0v3lace-Garden-Party", true)]
-    [InlineData("Lovelace-Garden-Party", false)]
+    [InlineData("L@ngl3y-Garden-Party", true)]
+    [InlineData("Langley-Garden-Party", false)]
     public void When_SHIPs_names_rule_only_warns_one_names_rule_still_blocks_what_the_domain_refuses(string password, bool canSubmit)
     {
-        var warned = PasswordRules.Evaluate(Policy with { Quality = Quality }, password, "josh.lovelace", "Josh Lovelace", qualityWarnsOnly: true);
+        var warned = PasswordRules.Evaluate(Policy with { Quality = Quality }, password, "jordan.langley", "Jordan Langley", qualityWarnsOnly: true);
 
         Assert.Single(warned, result => result.Description.Contains("name", StringComparison.Ordinal));
         Assert.Equal(canSubmit, PasswordRules.AllMet(warned));

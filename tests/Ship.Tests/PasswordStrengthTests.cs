@@ -4,7 +4,7 @@ namespace Ship.Tests.Passwords;
 
 public class PasswordStrengthTests
 {
-    private static readonly string[] Josh = ["josh.lovelace", "Josh Lovelace"];
+    private static readonly string[] Jordan = ["jordan.langley", "Jordan Langley"];
 
     [Theory]
     [InlineData("password")]
@@ -40,8 +40,8 @@ public class PasswordStrengthTests
     [Fact]
     public void The_persons_own_names_count_as_easy_words()
     {
-        var stranger = PasswordStrength.Estimate("Lovelace!2", referenceYear: 2026);
-        var own = PasswordStrength.Estimate("Lovelace!2", Josh, 2026);
+        var stranger = PasswordStrength.Estimate("Langley!2", referenceYear: 2026);
+        var own = PasswordStrength.Estimate("Langley!2", Jordan, 2026);
 
         Assert.True(own.Log10Guesses < stranger.Log10Guesses - 3, $"{own.Log10Guesses} vs {stranger.Log10Guesses}");
         Assert.Equal("Names and usernames are easy to guess.", own.Warning);
@@ -92,7 +92,7 @@ public class PasswordStrengthTests
     [InlineData("C0nt0s0-rocks", "contoso", true)]
     [InlineData("I like WIDGET-pro", "widget pro", false)]
     [InlineData("IlikeWidg3tPr0", "widget pro", true)]
-    [InlineData("L0v3la(3!", "lovelace", true)]
+    [InlineData("L@ngl3y!", "langley", true)]
     [InlineData("Con-toso", "contoso", false)]
     [InlineData("anything", "ab", false)]
     public void Words_are_found_ignoring_case_spaces_in_the_word_and_look_alikes(string password, string word, bool expected)
@@ -129,9 +129,9 @@ public class PasswordStrengthTests
     [Fact]
     public void Name_parts_split_like_windows_and_skip_short_ones()
     {
-        var parts = PasswordWords.NameParts("jo.lo", "Jo M. Lovelace-Smith", null);
+        var parts = PasswordWords.NameParts("jo.lo", "Jo M. Langley-Smith", null);
 
-        Assert.Equal(["jo.lo", "jom.lovelace-smith", "lovelace", "smith"], parts.Order(StringComparer.Ordinal));
+        Assert.Equal(["jo.lo", "jom.langley-smith", "langley", "smith"], parts.Order(StringComparer.Ordinal));
     }
 
     [Fact]

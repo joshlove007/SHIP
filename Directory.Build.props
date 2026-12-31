@@ -9,9 +9,9 @@
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <InvariantGlobalization>false</InvariantGlobalization>
-    <Authors>Josh Lovelace</Authors>
+    <Authors>SHIP contributors</Authors>
     <Product>SHIP (Self-Hosted Identity Portal)</Product>
-    <Copyright>Copyright (c) Josh Lovelace</Copyright>
+    <Copyright>Copyright (c) SHIP contributors</Copyright>
     <RepositoryUrl>https://github.com/joshlove007/SHIP</RepositoryUrl>
   </PropertyGroup>
 </Project>

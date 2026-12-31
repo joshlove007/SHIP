@@ -51,21 +51,21 @@ internal sealed class LdapBroker
 
     public string ResponsesFolder => Path.Combine(KeysFolder, "responses");
 
-    /// <summary>Josh (an admin) and Jane in Staff, Ann in Other, the admin group; AD names or OpenLDAP ones as the flavor has them.</summary>
+    /// <summary>Jordan (an admin) and Jane in Staff, Ann in Other, the admin group; AD names or OpenLDAP ones as the flavor has them.</summary>
     public static FakeLdapServer Sample(DirectoryFlavor flavor, string? serviceDn = null)
     {
         var server = new FakeLdapServer(flavor, serviceDn);
         var ad = server.IsAd;
         server.Add(Staff, ("objectClass", ["organizationalUnit"]), ("ou", ["Staff"]), ("name", ["Staff"]));
         server.Add(Other, ("objectClass", ["organizationalUnit"]), ("ou", ["Other"]), ("name", ["Other"]));
-        server.AddUser("josh.lovelace", "Josh Lovelace", ad ? $"CN=Josh Lovelace,{Staff}" : $"uid=josh.lovelace,{Staff}", Password, 1201, "josh@example.test");
+        server.AddUser("jordan.langley", "Jordan Langley", ad ? $"CN=Jordan Langley,{Staff}" : $"uid=jordan.langley,{Staff}", Password, 1201, "jordan@example.test");
         server.AddUser("jane.doe", "Jane Doe", ad ? $"CN=Jane Doe,{Staff}" : $"uid=jane.doe,{Staff}", Password, 1202, "jane@example.test");
         server.AddUser("ann.other", "Ann Other", ad ? $"CN=Ann Other,{Other}" : $"uid=ann.other,{Other}", Password, 1203, "ann@example.test");
-        server.AddGroup(AdminGroup, $"CN={AdminGroup},{Other}", 1300, Josh(server));
+        server.AddGroup(AdminGroup, $"CN={AdminGroup},{Other}", 1300, Jordan(server));
         return server;
     }
 
-    public static string Josh(FakeLdapServer server) => server.IsAd ? $"CN=Josh Lovelace,{Staff}" : $"uid=josh.lovelace,{Staff}";
+    public static string Jordan(FakeLdapServer server) => server.IsAd ? $"CN=Jordan Langley,{Staff}" : $"uid=jordan.langley,{Staff}";
 
     public static string Jane(FakeLdapServer server) => server.IsAd ? $"CN=Jane Doe,{Staff}" : $"uid=jane.doe,{Staff}";
 
@@ -129,7 +129,7 @@ internal sealed class LdapBroker
 
     public Task<BrokerResponse> SendAsync(string operation, object? payload) => Handler.SendAsync(Time, operation, payload);
 
-    public async Task<SessionRequest> SignInAsync(string username = "josh.lovelace")
+    public async Task<SessionRequest> SignInAsync(string username = "jordan.langley")
     {
         var response = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest(username, Password, TestBroker.PortalSession));
         Assert.True(response.Success, response.ErrorMessage);

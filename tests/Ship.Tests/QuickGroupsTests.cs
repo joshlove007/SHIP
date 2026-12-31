@@ -56,8 +56,8 @@ public class QuickGroupsTests
         var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
         using var scope = portal.Factory.Services.CreateScope();
         var groups = scope.ServiceProvider.GetRequiredService<QuickGroups>();
-        var josh = (await broker.SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, AdminSession, ct)).Value!;
-        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, josh.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
+        var jordan = (await broker.SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, AdminSession, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, jordan.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
 
         var before = await groups.HomeGroupsAsync(principal, ct);
         var quick = await groups.CreateAsync(principal, "  Movie Night  ", "Who may use the projector", ct);
@@ -109,7 +109,7 @@ public class QuickGroupsTests
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
         using var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         var ct = TestContext.Current.CancellationToken;
         var modes = portal.Factory.Services.GetRequiredService<ShipModeStore>();
 

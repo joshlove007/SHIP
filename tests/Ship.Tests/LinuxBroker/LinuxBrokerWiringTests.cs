@@ -129,7 +129,7 @@ public sealed class LinuxBrokerWiringTests
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
         var handler = provider.GetRequiredService<IBrokerRequestHandler>();
 
-        var response = await handler.SendAsync(clock, BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", LdapBroker.Password, TestBroker.PortalSession));
+        var response = await handler.SendAsync(clock, BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jordan.langley", LdapBroker.Password, TestBroker.PortalSession));
 
         Assert.True(response.Success, response.ErrorMessage);
         Assert.True(File.Exists(folder.In("ticket-key.bin")));

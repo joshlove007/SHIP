@@ -25,9 +25,9 @@ public class OidcUserInfoTests
     private const string Secret = "oidc-test-secret-only-not-for-production";
 
     private static readonly CancellationToken Ct = TestContext.Current.CancellationToken;
-    private static readonly Guid JoshGuid = Guid.Parse("6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11");
+    private static readonly Guid JordanGuid = Guid.Parse("6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11");
     private static readonly Guid OtherGuid = Guid.Parse("0b7c4a52-3d1e-4c55-8f4a-2a9d7e1c6b30");
-    private static readonly string Josh = JoshGuid.ToString("D");
+    private static readonly string Jordan = JordanGuid.ToString("D");
     private static readonly string[] AllScopes = ["openid", "profile", "email", "groups"];
 
     private readonly FakeDirectory _directory = new();
@@ -66,8 +66,8 @@ public class OidcUserInfoTests
 
     private static void SetUp(FakeDirectory directory)
     {
-        directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid });
-        directory.GroupMembers["Visible"] = [FakeDirectory.Josh.Sid];
+        directory.Replace(FakeDirectory.Jordan with { ObjectGuid = JordanGuid });
+        directory.GroupMembers["Visible"] = [FakeDirectory.Jordan.Sid];
         directory.GroupSids["Visible"] = "S-1-5-21-100-200-300-3001";
         directory.GroupSids["Other"] = "S-1-5-21-100-200-300-3002";
         directory.GroupSids[FakeDirectory.AdminGroup] = FakeDirectory.AdminGroupSid;
@@ -88,7 +88,7 @@ public class OidcUserInfoTests
 
     private Task<BrokerResponse> UserInfoAsync(
         IBrokerRequestHandler broker, string? proof, string client = "homeport", string? subject = null, string[]? scopes = null) =>
-        broker.SendAsync(_time, OidcUserInfoOperations.UserInfo, new OidcUserInfoRequest(client, subject ?? Josh, scopes ?? AllScopes, proof));
+        broker.SendAsync(_time, OidcUserInfoOperations.UserInfo, new OidcUserInfoRequest(client, subject ?? Jordan, scopes ?? AllScopes, proof));
 
     // A sign-in that worked, and the proof the broker issued for it.
     private async Task<(IBrokerRequestHandler Broker, SessionRequest Session, string Proof)> SignedAsync(
@@ -115,7 +115,7 @@ public class OidcUserInfoTests
     public async Task Userinfo_reads_nothing_without_the_brokers_proof_for_that_person_app_and_scopes()
     {
         var (broker, _, proof) = await SignedAsync(scopes: ["openid", "profile"]);
-        _directory.Replace(FakeDirectory.Josh with { Sid = "S-1-5-21-100-200-300-1200", SamAccountName = "someone.else", ObjectGuid = OtherGuid });
+        _directory.Replace(FakeDirectory.Jordan with { Sid = "S-1-5-21-100-200-300-1200", SamAccountName = "someone.else", ObjectGuid = OtherGuid });
         Assert.True((await UserInfoAsync(broker, proof, scopes: ["openid", "profile"])).Success);
         // Any directory read would now answer temporarily_unavailable instead.
         _directory.FailObjectGuidLookups = true;
@@ -145,7 +145,7 @@ public class OidcUserInfoTests
     {
         _directory.GroupSids["Family"] = "S-1-5-21-100-200-300-2001";
         _directory.GroupSids["Friends"] = "S-1-5-21-100-200-300-2002";
-        _directory.GroupMembers["Family"] = [FakeDirectory.Josh.Sid];
+        _directory.GroupMembers["Family"] = [FakeDirectory.Jordan.Sid];
         var (broker, _, proof) = await SignedAsync(Policy(allowed: ["Friends", "Family"]));
 
         if (trouble == "missing")
@@ -176,9 +176,9 @@ public class OidcUserInfoTests
         Assert.Equal(OidcErrorCodes.TemporarilyUnavailable, (await UserInfoAsync(broker, proof)).ErrorCode);
         _directory.FailObjectGuidLookups = false;
 
-        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid, IsEnabled = false, StatusUnreadable = true });
+        _directory.Replace(FakeDirectory.Jordan with { ObjectGuid = JordanGuid, IsEnabled = false, StatusUnreadable = true });
         await BothAsync(broker, session, proof, OidcErrorCodes.TemporarilyUnavailable);
-        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid, IsEnabled = false });
+        _directory.Replace(FakeDirectory.Jordan with { ObjectGuid = JordanGuid, IsEnabled = false });
         await BothAsync(broker, session, proof, OidcErrorCodes.AccessDenied);
     }
 
@@ -241,8 +241,8 @@ public class OidcUserInfoTests
 
         Assert.False(await RecoveryReadyAsync(broker, proof));
 
-        _directory.Responses[FakeDirectory.Josh.Sid] = "not an answer set";
-        files.Files[FakeDirectory.Josh.Sid] = "not an authenticator";
+        _directory.Responses[FakeDirectory.Jordan.Sid] = "not an answer set";
+        files.Files[FakeDirectory.Jordan.Sid] = "not an authenticator";
         Assert.Null(await RecoveryReadyAsync(broker, proof));
 
         _directory.Responses.Clear();
@@ -262,12 +262,12 @@ public class OidcUserInfoTests
         var full = ClaimsOf((await SignAsync(broker, session)).PayloadAs<OidcIdTokenResult>()!.IdToken);
 
         Assert.All(["name", "preferred_username", "email", "email_verified", "groups", "ship_roles"], name => Assert.False(bare.ContainsKey(name), name));
-        Assert.Equal(("Josh Lovelace", "josh.lovelace", "josh.lovelace@example.test"),
+        Assert.Equal(("Jordan Langley", "jordan.langley", "jordan.langley@example.test"),
             (full["name"]!.GetValue<string>(), full["preferred_username"]!.GetValue<string>(), full["email"]!.GetValue<string>()));
         Assert.False(full["email_verified"]!.GetValue<bool>());
         Assert.Equal(["Visible"], Strings(full["groups"]!));
         Assert.Equal(["admin"], Strings(full["ship_roles"]!));
-        Assert.Equal(Josh, full["sub"]!.GetValue<string>());
+        Assert.Equal(Jordan, full["sub"]!.GetValue<string>());
         Assert.False(full.ContainsKey("picture"));
     }
 
@@ -277,7 +277,7 @@ public class OidcUserInfoTests
         var groups = Enumerable.Range(0, 50).Select(index => $"Group-{index:00}-{new string('x', 120)}").ToArray();
         foreach (var group in groups)
         {
-            _directory.GroupMembers[group] = [FakeDirectory.Josh.Sid];
+            _directory.GroupMembers[group] = [FakeDirectory.Jordan.Sid];
         }
 
         var broker = Broker(Policy(claimGroups: groups));
@@ -289,7 +289,7 @@ public class OidcUserInfoTests
         var token = ClaimsOf(signed.IdToken);
         Assert.Empty(token["groups"]!.AsArray());
         Assert.True(token["_ship_groups_truncated"]!.GetValue<bool>());
-        Assert.Equal("Josh Lovelace", token["name"]!.GetValue<string>());
+        Assert.Equal("Jordan Langley", token["name"]!.GetValue<string>());
         Assert.InRange(signed.IdToken.Length, 1, OidcIdTokenRequest.MaxHintLength - 2048);
         Assert.Equal(groups, Strings(userInfo["groups"]!));
         Assert.False(userInfo.ContainsKey("_ship_groups_truncated"));
@@ -304,7 +304,7 @@ public class OidcUserInfoTests
         var broker = Broker();
         var session = await broker.SignInAsync(_time);
         var name = new string('é', 256);
-        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = JoshGuid, DisplayName = name, UserPrincipalName = new string('é', 1000) + "@example.test" });
+        _directory.Replace(FakeDirectory.Jordan with { ObjectGuid = JordanGuid, DisplayName = name, UserPrincipalName = new string('é', 1000) + "@example.test" });
         var nonce = new string('€', OidcIdTokenRequest.MaxNonceLength);
         Task<BrokerResponse> Sign(string? hint) => broker.SendAsync(_time, OidcOperations.SignIdToken,
             new OidcIdTokenRequest(session, "homeport", Callback, scopes, nonce, IdTokenHint: hint));
@@ -315,7 +315,7 @@ public class OidcUserInfoTests
 
         var token = ClaimsOf(signed.IdToken);
         Assert.InRange(signed.IdToken.Length, 1, OidcIdTokenRequest.MaxHintLength - 2048);
-        Assert.Equal((nonce, Josh), (token["nonce"]!.GetValue<string>(), token["sub"]!.GetValue<string>()));
+        Assert.Equal((nonce, Jordan), (token["nonce"]!.GetValue<string>(), token["sub"]!.GetValue<string>()));
         Assert.All(["name", "upn", "email", "email_verified", "ship_roles"], claim => Assert.False(token.ContainsKey(claim), claim));
         Assert.Equal(groups, token.ContainsKey("_ship_groups_truncated"));
         Assert.True(renewed.Success, renewed.ErrorMessage);
@@ -362,8 +362,8 @@ public class OidcUserInfoTests
         OidcUserInfoCache.Cached Put(string token, string person, string? picture, int later = 0) =>
             cache.Put(token, expires.AddSeconds(later), new OidcUserInfoResult(new JsonObject { ["sub"] = person }, picture));
 
-        var first = Put("token-1", "josh", photo);
-        var second = Put("token-2", "josh", photo);
+        var first = Put("token-1", "jordan", photo);
+        var second = Put("token-2", "jordan", photo);
 
         Assert.Equal(size, cache.PhotoBytes);
         Assert.NotNull(cache.PhotoFor(first));
@@ -377,7 +377,7 @@ public class OidcUserInfoTests
         Assert.All(others, entry => Assert.NotNull(cache.PhotoFor(entry)));
 
         _time.Advance(TimeSpan.FromMinutes(10));
-        Put("after", "josh", null);
+        Put("after", "jordan", null);
         Assert.Equal(0, cache.PhotoBytes);
     }
 
@@ -394,7 +394,7 @@ public class OidcUserInfoTests
     private static async Task<HttpClient> SignedInAsync(PortalWithBroker portal)
     {
         var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         return browser;
     }
 
@@ -458,7 +458,7 @@ public class OidcUserInfoTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
         Assert.Equal("same-origin", Assert.Single(response.Headers.GetValues("Cross-Origin-Resource-Policy")));
-        Assert.Equal(Josh, claims["sub"]!.GetValue<string>());
+        Assert.Equal(Jordan, claims["sub"]!.GetValue<string>());
         Assert.Equal(["Visible"], Strings(claims["groups"]!));
         Assert.False(claims["ship_recovery_ready"]!.GetValue<bool>());
         Assert.False(claims["ship_mfa_enrolled"]!.GetValue<bool>());
@@ -482,7 +482,7 @@ public class OidcUserInfoTests
         var token = (await TokensAsync(portal, browser))["access_token"]!.GetValue<string>();
         var grants = portal.Factory.Services.GetRequiredService<OidcGrants>();
         // What a restarted broker, or a portal making up a grant, looks like.
-        var unproven = grants.IssueAccessToken(expires => new OidcAccessGrant("homeport", Josh, ["openid"], expires, new string('a', 43)))!;
+        var unproven = grants.IssueAccessToken(expires => new OidcAccessGrant("homeport", Jordan, ["openid"], expires, new string('a', 43)))!;
         using var app = portal.Factory.CreateClient();
 
         using var first = await BearerAsync(app, token);
@@ -585,7 +585,7 @@ public class OidcUserInfoTests
         Assert.True(await IsSignedInAsync(browser));
 
         // Someone else signs in to SHIP in this browser: the hint doesn't name them.
-        portal.Directory.Replace(FakeDirectory.Josh with { ObjectGuid = OtherGuid });
+        portal.Directory.Replace(FakeDirectory.Jordan with { ObjectGuid = OtherGuid });
         using var other = await SignedInAsync(portal);
         using var mismatch = await other.GetAsync(new Uri(SignOutRequest(hint), UriKind.Relative), Ct);
 

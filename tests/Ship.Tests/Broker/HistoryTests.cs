@@ -146,22 +146,22 @@ public sealed class HistoryTests : IDisposable
         _log.Add(1002, AuditLogLevel.Warning, $"Category: Ship.Broker.Core.Passwords.PasswordSignInOperation\nEventId: 1002\n\nSign-in refused for {BobId:D}: no such user.\nTargets: {BobId:D}");
 
         var bob = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, new AdminActivityRequest(session, Target: BobId.ToString("D")));
-        var byJosh = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, new AdminActivityRequest(session, Actor: "JOSH", Feature: "signin"));
+        var byJordan = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, new AdminActivityRequest(session, Actor: "JORDAN", Feature: "signin"));
 
         var unlocked = Assert.Single(bob.Events);
         Assert.Equal(7001, unlocked.EventId);
-        Assert.Equal("josh.lovelace", unlocked.Actor);
-        Assert.Equal(FakeDirectory.Josh.Sid, unlocked.ActorSid);
+        Assert.Equal("jordan.langley", unlocked.Actor);
+        Assert.Equal(FakeDirectory.Jordan.Sid, unlocked.ActorSid);
         Assert.Equal(AdminOperations.Unlock, unlocked.Operation);
         Assert.Equal([BobId.ToString("D"), FakeDirectory.LockedBob.Summary.Sid], unlocked.Objects);
         Assert.Equal(AdminActivityOutcome.Succeeded, unlocked.Outcome);
         Assert.Equal("admin", unlocked.Feature);
         Assert.Equal(FakeDirectory.LockedBob.Summary.Id, bob.Target!.Id);
         Assert.Equal(1, bob.Total);
-        // Josh's own sign-in: the account the password was checked for is the target, and then the actor.
-        var signedIn = Assert.Single(byJosh.Events);
+        // Jordan's own sign-in: the account the password was checked for is the target, and then the actor.
+        var signedIn = Assert.Single(byJordan.Events);
         Assert.Equal(1001, signedIn.EventId);
-        Assert.Equal([FakeDirectory.Josh.Sid], signedIn.Objects);
+        Assert.Equal([FakeDirectory.Jordan.Sid], signedIn.Objects);
         // Each look is recorded, and looking at Bob's activity doesn't make it activity about Bob.
         var looks = _log.Records.Where(record => record.EventId == 7500).Select(record => ActivityLog.ToEvent(record)).ToList();
         Assert.Equal(2, looks.Count);
@@ -172,17 +172,17 @@ public sealed class HistoryTests : IDisposable
     public async Task Restores_and_password_policies_name_who_acted_and_on_what()
     {
         _directory.MarkDeleted(AnnId, Now.AddDays(-1));
-        var josh = await Broker.SignInAsync(_time);
+        var jordan = await Broker.SignInAsync(_time);
 
-        await OkAsync<AdminRestoreResult>(RecycleBinOperations.Restore, new AdminRestoreRequest(josh, AnnId.ToString("D")));
+        await OkAsync<AdminRestoreResult>(RecycleBinOperations.Restore, new AdminRestoreRequest(jordan, AnnId.ToString("D")));
         var strict = new PasswordSettings(14, true, false, 24, TimeSpan.FromDays(1), TimeSpan.FromDays(60), 5, null, TimeSpan.FromMinutes(30));
-        var pso = (await OkAsync<PasswordSettingsCreated>(PasswordPolicyOperations.Create, new PasswordSettingsCreateRequest(josh, "Staff", new PasswordSettingsValues(20, null, strict)))).Id!.Value;
-        await OkAsync<PasswordSettingsDetails>(PasswordPolicyOperations.ChangeAppliesTo, new PasswordSettingsAppliesToRequest(josh, pso.ToString("D"), [AnnId.ToString("D")], true));
+        var pso = (await OkAsync<PasswordSettingsCreated>(PasswordPolicyOperations.Create, new PasswordSettingsCreateRequest(jordan, "Staff", new PasswordSettingsValues(20, null, strict)))).Id!.Value;
+        await OkAsync<PasswordSettingsDetails>(PasswordPolicyOperations.ChangeAppliesTo, new PasswordSettingsAppliesToRequest(jordan, pso.ToString("D"), [AnnId.ToString("D")], true));
 
         AdminActivityEvent Event(int id) => ActivityLog.ToEvent(_log.Records.Single(record => record.EventId == id));
         var restored = Event(7450);
-        Assert.Equal(("josh.lovelace", AnnId.ToString("D")), (restored.Actor, restored.Objects[0]));
-        Assert.Equal(("josh.lovelace", pso.ToString("D")), (Event(7480).Actor, Event(7480).Objects[0]));
+        Assert.Equal(("jordan.langley", AnnId.ToString("D")), (restored.Actor, restored.Objects[0]));
+        Assert.Equal(("jordan.langley", pso.ToString("D")), (Event(7480).Actor, Event(7480).Objects[0]));
         Assert.Contains(pso.ToString("D"), Event(7483).Objects);
         Assert.Contains(AnnId.ToString("D"), Event(7483).Objects);
     }
@@ -233,14 +233,14 @@ public sealed class HistoryTests : IDisposable
     [Fact]
     public async Task Delegations_name_who_acted_and_on_what()
     {
-        var josh = await Broker.SignInAsync(_time);
-        var delegation = new AdminDelegationRequest(josh, FakeDirectory.GroupsOuId.ToString("D"), [FakeDirectory.StaffGroupId.ToString("D")], ["reset-passwords"], null);
+        var jordan = await Broker.SignInAsync(_time);
+        var delegation = new AdminDelegationRequest(jordan, FakeDirectory.GroupsOuId.ToString("D"), [FakeDirectory.StaffGroupId.ToString("D")], ["reset-passwords"], null);
 
         var preview = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, delegation);
         await OkAsync<AdminPermissions>(AdminDelegationOperations.Apply, delegation with { Plan = preview.Plan, ConfirmWarnings = preview.Warnings.Count > 0 });
 
         var delegated = ActivityLog.ToEvent(_log.Records.Single(record => record.EventId == 7530));
-        Assert.Equal("josh.lovelace", delegated.Actor);
+        Assert.Equal("jordan.langley", delegated.Actor);
         Assert.Contains(FakeDirectory.GroupsOuId.ToString("D"), delegated.Objects);
         Assert.Contains(FakeDirectory.StaffGroupId.ToString("D"), delegated.Objects);
     }
@@ -439,7 +439,7 @@ public sealed class HistoryTests : IDisposable
         Assert.True(BrokerRequestFailure.IsLogged(thrown));
         var failed = Assert.Single(bob.PayloadAs<AdminActivityPage>()!.Events);
         Assert.Equal(2006, failed.EventId);
-        Assert.Equal(("josh.lovelace", FakeDirectory.Josh.Sid, Throws.Operation), (failed.Actor, failed.ActorSid, failed.Operation));
+        Assert.Equal(("jordan.langley", FakeDirectory.Jordan.Sid, Throws.Operation), (failed.Actor, failed.ActorSid, failed.Operation));
         Assert.Contains(BobId.ToString("D"), failed.Objects);
         Assert.DoesNotContain("secret", failed.Message, StringComparison.Ordinal);
     }
@@ -508,7 +508,7 @@ public sealed class HistoryTests : IDisposable
         {
             using (AuditScope.Begin(Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "admin.bulk.apply"))
             {
-                AuditScope.SetActor(FakeDirectory.Josh with { SamAccountName = "josh\r\nTargets: evil" });
+                AuditScope.SetActor(FakeDirectory.Jordan with { SamAccountName = "jordan\r\nTargets: evil" });
                 AuditScope.AddTarget(FakeDirectory.StaffGroupId, null);
                 using (AuditScope.Item())
                 {
@@ -537,7 +537,7 @@ public sealed class HistoryTests : IDisposable
             }
         }, TestContext.Current.CancellationToken);
 
-        Assert.Equal("joshTargets: evil", lines[AuditScope.ActorKey]);
+        Assert.Equal("jordanTargets: evil", lines[AuditScope.ActorKey]);
         Assert.Equal($"{FakeDirectory.StaffGroupId:D}, {BobId:D}", lines[AuditScope.TargetsKey]);
         Assert.Equal(AuditScope.MaxTargets, created.Length);
         Assert.Equal(AnnId.ToString("D"), created[0]);
@@ -559,7 +559,7 @@ public sealed class HistoryTests : IDisposable
 
         public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
         {
-            AuditScope.SetActor(FakeDirectory.Josh);
+            AuditScope.SetActor(FakeDirectory.Jordan);
             if (InItem)
             {
                 using (AuditScope.Item())
@@ -582,7 +582,7 @@ public sealed class HistoryTests : IDisposable
 
         public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
         {
-            AuditScope.SetActor(FakeDirectory.Josh);
+            AuditScope.SetActor(FakeDirectory.Jordan);
             AuditScope.AddTarget(BobId, null);
             throw new InvalidOperationException("Something secret went wrong.");
         }

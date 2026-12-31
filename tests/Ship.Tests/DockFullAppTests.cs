@@ -517,7 +517,7 @@ public class DockFullAppTests
             brokerServices: services => services.AddSingleton<ISecureLinkKey>(new FixedSecureLinkKey(3)), brokerBuilt: provider => brokerServices = provider);
         var hosts = portal.Factory.Services.GetRequiredService<DockHosts>();
         await hosts.RefreshNowAsync();
-        var token = brokerServices!.GetRequiredService<SecureAccountLinks>().CreateToken(FakeDirectory.Josh, TimeSpan.FromDays(7));
+        var token = brokerServices!.GetRequiredService<SecureAccountLinks>().CreateToken(FakeDirectory.Jordan, TimeSpan.FromDays(7));
         using var visitor = portal.CreateBrowser();
 
         async Task<string> OpenAsync()
@@ -673,7 +673,7 @@ public class DockFullAppTests
             brokerServices: services => services.AddSingleton<ISecureLinkKey>(new FixedSecureLinkKey(3)), brokerBuilt: provider => brokerServices = provider);
         await portal.Factory.Services.GetRequiredService<DockHosts>().RefreshNowAsync();
         Assert.Equal([Full, Both], portal.Factory.Services.GetRequiredService<FrameAncestors>().FullAppOrigins);
-        var token = brokerServices!.GetRequiredService<SecureAccountLinks>().CreateToken(FakeDirectory.Josh, TimeSpan.FromDays(7));
+        var token = brokerServices!.GetRequiredService<SecureAccountLinks>().CreateToken(FakeDirectory.Jordan, TimeSpan.FromDays(7));
         using var visitor = portal.CreateBrowser();
 
         async Task<string> OpenAsync(string? hint)

@@ -58,7 +58,7 @@ public class RegistrationTests
         var broker = TestBroker.Create(_directory, _time, policy: halfSetUp);
 
         var signIn = await broker.SendAsync(_time, BrokerOperations.SignInWithPassword,
-            new PasswordSignInRequest("josh.lovelace@example.test", FakeDirectory.Password, TestBroker.PortalSession));
+            new PasswordSignInRequest("jordan.langley@example.test", FakeDirectory.Password, TestBroker.PortalSession));
         var settings = (await broker.SendAsync(_time, RegistrationOperations.GetSettings, null)).PayloadAs<RegistrationSettings>();
 
         Assert.True(signIn.Success, signIn.ErrorMessage);
@@ -69,7 +69,7 @@ public class RegistrationTests
         Assert.Throws<InvalidOperationException>(() => refused.CurrentValue);
         var suffixes = DirectorySuffixes.Known("example.test", refused, ["corp.example"]);
         Assert.Equal(["example.test", "corp.example"], suffixes);
-        Assert.Equal("josh.lovelace", LoginName.LookupKey("josh.lovelace@corp.example", suffixes));
+        Assert.Equal("jordan.langley", LoginName.LookupKey("jordan.langley@corp.example", suffixes));
         Assert.Equal(["example.test", "reg.example", "corp.example"],
             DirectorySuffixes.Known("example.test", Monitor(new(_policy) { ["Registration:UpnSuffix"] = "@Reg.Example" }), ["corp.example"]));
 
@@ -91,7 +91,7 @@ public class RegistrationTests
         var account = signIn.PayloadAs<SignInResult>()!.Account;
         Assert.Equal("ann.smith", account.SamAccountName);
         Assert.StartsWith("S-1-5-21-", account.Sid, StringComparison.Ordinal);
-        Assert.NotEqual(FakeDirectory.Josh.Sid, account.Sid);
+        Assert.NotEqual(FakeDirectory.Jordan.Sid, account.Sid);
         Assert.Equal(BrokerErrorCodes.InvalidCredentials, wrong.ErrorCode);
         Assert.True(profile.Success, profile.ErrorMessage);
     }
@@ -154,18 +154,18 @@ public class RegistrationTests
     [Fact]
     public async Task Taken_names_get_the_next_free_number()
     {
-        _directory.OtherNames.Add("josh.lovelace1@example.test");
-        _directory.TakenDuringCreate.Add("josh.lovelace2");
-        var josh = Ann with { GivenName = "Josh", Initials = null, Surname = "Lovelace" };
+        _directory.OtherNames.Add("jordan.langley1@example.test");
+        _directory.TakenDuringCreate.Add("jordan.langley2");
+        var jordan = Ann with { GivenName = "Jordan", Initials = null, Surname = "Langley" };
 
-        // josh.lovelace is an existing account, josh.lovelace1 a mail address in use, josh.lovelace2 taken during the create.
-        var first = await RegisterAsync(josh);
-        var second = await RegisterAsync(josh);
+        // jordan.langley is an existing account, jordan.langley1 a mail address in use, jordan.langley2 taken during the create.
+        var first = await RegisterAsync(jordan);
+        var second = await RegisterAsync(jordan);
 
-        Assert.Equal("josh.lovelace3", first.PayloadAs<RegistrationResult>()?.SamAccountName);
-        Assert.Equal("josh.lovelace4", second.PayloadAs<RegistrationResult>()?.SamAccountName);
-        Assert.Contains($"CN=Josh Lovelace 3,{Ou}", _directory.Registered.Keys);
-        Assert.Equal("josh.lovelace4@example.test", _directory.Registered[$"CN=Josh Lovelace 4,{Ou}"].User.Names.UserPrincipalName);
+        Assert.Equal("jordan.langley3", first.PayloadAs<RegistrationResult>()?.SamAccountName);
+        Assert.Equal("jordan.langley4", second.PayloadAs<RegistrationResult>()?.SamAccountName);
+        Assert.Contains($"CN=Jordan Langley 3,{Ou}", _directory.Registered.Keys);
+        Assert.Equal("jordan.langley4@example.test", _directory.Registered[$"CN=Jordan Langley 4,{Ou}"].User.Names.UserPrincipalName);
     }
 
     [Fact]

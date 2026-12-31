@@ -55,7 +55,7 @@ public class SecureAccountTests
     [Fact]
     public async Task A_link_secures_the_account_it_was_made_for_once_and_says_so_loudly()
     {
-        var link = Links.LinkFor(FakeDirectory.Josh)!;
+        var link = Links.LinkFor(FakeDirectory.Jordan)!;
 
         var first = await SecureAsync(TokenOf(link));
         // Moments later (its answer may never have reached the browser) the same link repeats its success; then it's used up.
@@ -65,19 +65,19 @@ public class SecureAccountTests
         var second = await SecureAsync(TokenOf(link));
 
         Assert.Equal($"{PortalAddress}/secure-account", link.GetLeftPart(UriPartial.Path));
-        Assert.DoesNotContain("josh", link.AbsoluteUri, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(FakeDirectory.Josh.Sid, link.AbsoluteUri, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("jordan", link.AbsoluteUri, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(FakeDirectory.Jordan.Sid, link.AbsoluteUri, StringComparison.OrdinalIgnoreCase);
         Assert.True(first.Success, first.ErrorMessage);
-        Assert.Equal(new SecureAccountResult(FakeDirectory.Josh.Sid, FakeDirectory.Josh.SamAccountName), first.PayloadAs<SecureAccountResult>());
+        Assert.Equal(new SecureAccountResult(FakeDirectory.Jordan.Sid, FakeDirectory.Jordan.SamAccountName), first.PayloadAs<SecureAccountResult>());
         Assert.Equal(first.PayloadAs<SecureAccountResult>(), repeated.PayloadAs<SecureAccountResult>());
         Assert.Equal(SessionErrorCodes.InvalidLink, second.ErrorCode);
         var logs = _logs.GetSnapshot();
         var secured = Assert.Single(logs, record => record.Id.Id == 5201);
         Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Critical, secured.Level);
-        Assert.Contains("josh.lovelace", secured.Message, StringComparison.Ordinal);
+        Assert.Contains("jordan.langley", secured.Message, StringComparison.Ordinal);
         // The account is a target, so the event shows in its own activity.
-        Assert.Contains(secured.Scopes.OfType<Ship.Broker.Core.Operations.AuditScope>(), scope => scope.ToString().Contains(FakeDirectory.Josh.Sid, StringComparison.Ordinal));
-        Assert.Contains(logs, record => record.Id.Id == 5207 && record.Message.Contains("josh.lovelace", StringComparison.Ordinal));
+        Assert.Contains(secured.Scopes.OfType<Ship.Broker.Core.Operations.AuditScope>(), scope => scope.ToString().Contains(FakeDirectory.Jordan.Sid, StringComparison.Ordinal));
+        Assert.Contains(logs, record => record.Id.Id == 5207 && record.Message.Contains("jordan.langley", StringComparison.Ordinal));
         Assert.Contains(logs, record => record.Id.Id == 5202 && record.Message.Contains("used already", StringComparison.Ordinal));
         Assert.DoesNotContain(logs, record => record.Message.Contains(TokenOf(link), StringComparison.Ordinal));
     }
@@ -85,11 +85,11 @@ public class SecureAccountTests
     [Fact]
     public async Task Expired_tampered_foreign_and_switched_off_links_all_get_the_same_answer()
     {
-        var expired = TokenOf(Links.LinkFor(FakeDirectory.Josh)!);
-        var valid = TokenOf(Links.LinkFor(FakeDirectory.Josh)!);
+        var expired = TokenOf(Links.LinkFor(FakeDirectory.Jordan)!);
+        var valid = TokenOf(Links.LinkFor(FakeDirectory.Jordan)!);
         var tampered = valid[..^3] + (valid[^3] == 'A' ? 'B' : 'A') + valid[^2..];
         var foreignLinks = (SecureAccountLinks)ActivatorUtilities.CreateInstance(_services!, typeof(SecureAccountLinks), new FixedSecureLinkKey(8));
-        var foreign = foreignLinks.CreateToken(FakeDirectory.Josh, TimeSpan.FromDays(7));
+        var foreign = foreignLinks.CreateToken(FakeDirectory.Jordan, TimeSpan.FromDays(7));
 
         _time.Advance(TimeSpan.FromDays(7));
         var answers = new List<BrokerResponse> { await SecureAsync(expired), await SecureAsync(tampered), await SecureAsync(foreign), await SecureAsync("w1.garbage"), await SecureAsync(new string('a', 2000)) };
@@ -102,8 +102,8 @@ public class SecureAccountTests
     [Fact]
     public async Task A_lifetime_shortened_in_settings_applies_to_links_already_sent_and_turning_links_off_stops_them()
     {
-        var token = TokenOf(Links.LinkFor(FakeDirectory.Josh)!);
-        var another = TokenOf(Links.LinkFor(FakeDirectory.Josh)!);
+        var token = TokenOf(Links.LinkFor(FakeDirectory.Jordan)!);
+        var another = TokenOf(Links.LinkFor(FakeDirectory.Jordan)!);
         _time.Advance(TimeSpan.FromDays(2));
 
         await using var shortened = await PolicyBrokerAsync(new() { ["SecureAccount:LinkLifetime"] = "1.00:00:00" });
@@ -112,8 +112,8 @@ public class SecureAccountTests
 
         Assert.Equal(SessionErrorCodes.InvalidLink, (await shortened.SendAsync(token)).ErrorCode);
         Assert.Equal(SessionErrorCodes.InvalidLink, (await off.SendAsync(another)).ErrorCode);
-        Assert.Null(off.Links.LinkFor(FakeDirectory.Josh));
-        Assert.Null(noAddress.Links.LinkFor(FakeDirectory.Josh));
+        Assert.Null(off.Links.LinkFor(FakeDirectory.Jordan));
+        Assert.Null(noAddress.Links.LinkFor(FakeDirectory.Jordan));
         Assert.True((await SecureAsync(another)).Success);
     }
 
@@ -179,7 +179,7 @@ public class SecureAccountTests
         Assert.Equal(FakeDirectory.Ann.Summary.Sid, allowed.PayloadAs<AdminUserDetails>()!.Summary.Sid);
         Assert.Equal(AdminErrorCodes.NotAdmin, refused.ErrorCode);
         var audit = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 5200);
-        Assert.Contains("josh.lovelace", audit.Message, StringComparison.Ordinal);
+        Assert.Contains("jordan.langley", audit.Message, StringComparison.Ordinal);
         Assert.Contains(FakeDirectory.Ann.Summary.SamAccountName, audit.Message, StringComparison.Ordinal);
     }
 

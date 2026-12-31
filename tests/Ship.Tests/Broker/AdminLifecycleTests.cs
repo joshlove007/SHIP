@@ -49,7 +49,7 @@ public class AdminLifecycleTests
         AnnObject.Values["l"] = ["Springfield"];
         AnnObject.Values["profilePath"] = [@"\\files\profiles\ann.example"];
         AnnObject.Values["homeDirectory"] = [@"\\ann.example-files\home\ann.example\"];
-        AnnObject.Values["manager"] = [FakeDirectory.JoshAsTarget.DistinguishedName];
+        AnnObject.Values["manager"] = [FakeDirectory.JordanAsTarget.DistinguishedName];
         AnnObject.Values["mail"] = ["ann@example.test"];
         AnnObject.Values["otherMailbox"] = ["ann@personal.example"];
         AnnObject.Values["mobile"] = ["+1 555 0101"];
@@ -114,7 +114,7 @@ public class AdminLifecycleTests
         Assert.Equal(@"\\files\profiles\%username%", Assert.Single(attributes["profilePath"].Values).Text);
         var manager = Assert.Single(attributes["manager"].Values);
         Assert.True(attributes["manager"].IsLink);
-        Assert.Equal((FakeDirectory.JoshAsTarget.Summary.Id, "Josh Lovelace"), (manager.Link!.Value, manager.Text));
+        Assert.Equal((FakeDirectory.JordanAsTarget.Summary.Id, "Jordan Langley"), (manager.Link!.Value, manager.Text));
         Assert.Equal(FakeDirectory.StaffOuId, template.Container!.Id);
         Assert.Equal([FakeDirectory.StaffGroupId], template.Groups.Select(group => group.Id));
         Assert.Equal("example.test", template.UpnSuffix);
@@ -146,7 +146,7 @@ public class AdminLifecycleTests
         Assert.Equal(created.Id, result.Id);
         Assert.True(result.Enabled);
         Assert.Null(result.Warning);
-        Assert.Equal([$"add {dn} by josh.lovelace", $"password {result.Id} by josh.lovelace", $"finish {result.Id} by josh.lovelace"],
+        Assert.Equal([$"add {dn} by jordan.langley", $"password {result.Id} by jordan.langley", $"finish {result.Id} by jordan.langley"],
             _directory.CreateCalls);
         Assert.Equal(["514"], _directory.LastAdded!.Attributes.Single(attribute => attribute.Key == "userAccountControl").Value);
         Assert.Equal("512", created.Text("userAccountControl"));
@@ -155,7 +155,7 @@ public class AdminLifecycleTests
         Assert.Equal("carl.copy@example.test", created.Text("userPrincipalName"));
         Assert.Equal(@"\\files\profiles\carl.copy", created.Text("profilePath"));
         Assert.Equal(@"\\ann.example-files\home\carl.copy\", created.Text("homeDirectory"));
-        Assert.Equal(FakeDirectory.JoshAsTarget.DistinguishedName, created.Text("manager"));
+        Assert.Equal(FakeDirectory.JordanAsTarget.DistinguishedName, created.Text("manager"));
         Assert.Equal("Engineer", created.Text("title"));
         Assert.Null(created.Text("mail"));
         Assert.Null(created.Text("otherMailbox"));
@@ -172,7 +172,7 @@ public class AdminLifecycleTests
     [Theory]
     [InlineData("ann.example", null)]
     [InlineData("bob.copy", "bob.locked@example.test")]
-    [InlineData("josh.lovelace", "carl@example.test")]
+    [InlineData("jordan.langley", "carl@example.test")]
     // bob.locked answers to bob.locked@corp.example.test at sign-in, so it can't be someone else's UPN.
     [InlineData("carl.copy", "bob.locked@corp.example.test")]
     public async Task A_copy_refuses_names_another_account_uses_or_answers_to(string sam, string? upn)
@@ -303,7 +303,7 @@ public class AdminLifecycleTests
         Assert.Equal("ann.example", Encoding.UTF8.GetString(Assert.Single(sam.Remove)));
         Assert.Equal("ann.renamed", Encoding.UTF8.GetString(Assert.Single(sam.Add)));
         Assert.Empty(_directory.LastModifications!.Single(modification => modification.Name == "sn").Remove);
-        Assert.Equal($"rename {Ann} to CN=Ann Renamed by josh.lovelace", Assert.Single(_directory.LifecycleCalls));
+        Assert.Equal($"rename {Ann} to CN=Ann Renamed by jordan.langley", Assert.Single(_directory.LifecycleCalls));
         Assert.Contains($"{Ann:D}", Assert.Single(Events(7201)), StringComparison.Ordinal);
     }
 
@@ -438,14 +438,14 @@ public class AdminLifecycleTests
     public async Task Admins_can_rename_their_own_account_and_the_rest_of_the_rename_acts_as_the_new_name()
     {
         var session = await SignInAsync();
-        var josh = FakeDirectory.JoshAsTarget.Summary.Id;
+        var jordan = FakeDirectory.JordanAsTarget.Summary.Id;
 
         var renamed = await OkAsync<AdminObjectDetails>(AdminLifecycleOperations.Rename,
-            new AdminRenameRequest(session, Id(josh), "Josh L", SamAccountName: "josh.l", UserPrincipalName: "josh.l@example.test"));
+            new AdminRenameRequest(session, Id(jordan), "Jordan L", SamAccountName: "jordan.l", UserPrincipalName: "jordan.l@example.test"));
 
-        Assert.Equal($"CN=Josh L,OU=Staff,{Domain}", renamed.Summary.DistinguishedName);
-        Assert.Equal("josh.l", _directory.Object(josh).Text("sAMAccountName"));
-        Assert.Equal($"rename {josh} to CN=Josh L by josh.l", Assert.Single(_directory.LifecycleCalls));
+        Assert.Equal($"CN=Jordan L,OU=Staff,{Domain}", renamed.Summary.DistinguishedName);
+        Assert.Equal("jordan.l", _directory.Object(jordan).Text("sAMAccountName"));
+        Assert.Equal($"rename {jordan} to CN=Jordan L by jordan.l", Assert.Single(_directory.LifecycleCalls));
         Assert.Single(Events(7201));
     }
 
@@ -476,7 +476,7 @@ public class AdminLifecycleTests
         Assert.Equal(AdminErrorCodes.SelfAction, admins.ErrorCode);
 
         _policy["Admin:Group"] = $"CN=SHIP Admins,OU=Teams,{Domain}";
-        _directory.GroupMembers[_policy["Admin:Group"]!] = [FakeDirectory.Josh.Sid];
+        _directory.GroupMembers[_policy["Admin:Group"]!] = [FakeDirectory.Jordan.Sid];
         _broker = null;
         var moved = await OkAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move,
             new AdminMoveRequest(await SignInAsync(), [Id(FakeDirectory.ShipAdminsGroupId)], Id(FakeDirectory.StaffOuId)));
@@ -498,7 +498,7 @@ public class AdminLifecycleTests
         var (ou, _) = RecordAppAccounts();
         var session = await SignInAsync();
 
-        var moved = await OkAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move, new AdminMoveRequest(session, [Id(FakeDirectory.JoshAsTarget.Summary.Id)], Id(ou), ConfirmSelf: true));
+        var moved = await OkAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move, new AdminMoveRequest(session, [Id(FakeDirectory.JordanAsTarget.Summary.Id)], Id(ou), ConfirmSelf: true));
 
         Assert.Equal(AppAccounts.SelfMoveMessage, Assert.Single(moved.Objects).ErrorMessage);
         Assert.Empty(_directory.LifecycleCalls);
@@ -541,7 +541,7 @@ public class AdminLifecycleTests
         // The same DN with its space escaped, other case and spaces around the RDNs.
         var written = "cn=SHIP\\20Admins , " + actual[(actual.IndexOf(',', StringComparison.Ordinal) + 1)..].ToLowerInvariant();
         _policy["Admin:Group"] = written;
-        _directory.GroupMembers[written] = [FakeDirectory.Josh.Sid];
+        _directory.GroupMembers[written] = [FakeDirectory.Jordan.Sid];
         var session = await SignInAsync();
 
         var preview = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(FakeDirectory.ShipAdminsGroupId)));
@@ -613,7 +613,7 @@ public class AdminLifecycleTests
         var dana = _directory.AddObjectUser($"CN=Dana Two,OU=Admins Here,{Domain}", "dana.two", isProtected: true);
         _directory.HiddenFromAdmins.Add(dana);
         var mine = _directory.AddOu($"OU=Mine,{Domain}");
-        _directory.Object(_directory.AddObjectUser($"CN=Josh Again,OU=Mine,{Domain}", "josh.again")).Values["objectSid"] = [FakeDirectory.Josh.Sid];
+        _directory.Object(_directory.AddObjectUser($"CN=Jordan Again,OU=Mine,{Domain}", "jordan.again")).Values["objectSid"] = [FakeDirectory.Jordan.Sid];
         var session = await SignInAsync();
 
         // Staff holds krbtgt, which SHIP never moves, so the OU doesn't move or get renamed either.
@@ -625,7 +625,7 @@ public class AdminLifecycleTests
         Assert.Equal(AdminErrorCodes.ProtectedAccount, staff.ErrorCode);
         Assert.Equal(AdminLifecycleErrorCodes.SelfMoveUnconfirmed, self.ErrorCode);
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
-        Assert.Contains(_directory.SubtreeFilters, filter => filter.Contains("(adminCount=1)", StringComparison.Ordinal) && filter.Contains(FakeDirectory.Josh.Sid, StringComparison.Ordinal));
+        Assert.Contains(_directory.SubtreeFilters, filter => filter.Contains("(adminCount=1)", StringComparison.Ordinal) && filter.Contains(FakeDirectory.Jordan.Sid, StringComparison.Ordinal));
         Assert.Empty(Changes());
 
         _policy["Admin:AllowProtectedAccounts"] = "false";
@@ -669,11 +669,11 @@ public class AdminLifecycleTests
         Assert.Empty(Changes());
         Assert.True((await MoveAsync([Id(Ann), Id(Ann), FakeDirectory.Ann.Summary.Sid], FakeDirectory.UsersContainerId)).Success);
 
-        var self = await MoveAsync([Id(FakeDirectory.JoshAsTarget.Summary.Id)], FakeDirectory.GroupsOuId);
+        var self = await MoveAsync([Id(FakeDirectory.JordanAsTarget.Summary.Id)], FakeDirectory.GroupsOuId);
         Assert.Equal(AdminLifecycleErrorCodes.SelfMoveUnconfirmed, self.ErrorCode);
         Assert.Contains("your own account", self.ErrorMessage, StringComparison.Ordinal);
         var confirmed = await OkAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move,
-            new AdminMoveRequest(session, [Id(FakeDirectory.JoshAsTarget.Summary.Id)], Id(FakeDirectory.GroupsOuId), ConfirmSelf: true));
+            new AdminMoveRequest(session, [Id(FakeDirectory.JordanAsTarget.Summary.Id)], Id(FakeDirectory.GroupsOuId), ConfirmSelf: true));
         Assert.True(Assert.Single(confirmed.Objects).Done);
     }
 
@@ -696,7 +696,7 @@ public class AdminLifecycleTests
         var session = await SignInAsync();
         _policy["AdminLifecycle:AllowSubtreeDelete"] = "true";
         var staff = _directory.Object(FakeDirectory.StaffGroupId).DistinguishedName;
-        _directory.GroupMembers[staff] = [FakeDirectory.Josh.Sid];
+        _directory.GroupMembers[staff] = [FakeDirectory.Jordan.Sid];
 
         var group = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(FakeDirectory.StaffGroupId)));
         var ou = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(FakeDirectory.GroupsOuId)));
@@ -756,7 +756,7 @@ public class AdminLifecycleTests
 
         Assert.Contains("critical", await BlockerAsync(FakeDirectory.DomainControllerId), StringComparison.Ordinal);
         Assert.Contains("critical", await BlockerAsync(FakeDirectory.Krbtgt.Summary.Id), StringComparison.Ordinal);
-        Assert.Contains("your own account", await BlockerAsync(FakeDirectory.JoshAsTarget.Summary.Id), StringComparison.Ordinal);
+        Assert.Contains("your own account", await BlockerAsync(FakeDirectory.JordanAsTarget.Summary.Id), StringComparison.Ordinal);
         // The OU holds the admin's account (found by SID, wherever the admin signed in from).
         Assert.Contains("your own account", await BlockerAsync(FakeDirectory.StaffOuId), StringComparison.Ordinal);
         Assert.Contains("admin console", await BlockerAsync(FakeDirectory.ShipAdminsGroupId), StringComparison.Ordinal);
@@ -892,7 +892,7 @@ public class AdminLifecycleTests
         Assert.Empty(Changes());
 
         Assert.True((await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(ou), "Old", Subtree: true, ConfirmChildCount: 2))).Success);
-        Assert.Equal($"tree delete {ou} by josh.lovelace", Assert.Single(_directory.LifecycleCalls));
+        Assert.Equal($"tree delete {ou} by jordan.langley", Assert.Single(_directory.LifecycleCalls));
         Assert.Throws<InvalidOperationException>(() => _directory.Object(inner));
         Assert.Contains("with 2 objects inside", Assert.Single(Events(7201)), StringComparison.Ordinal);
     }
@@ -904,22 +904,22 @@ public class AdminLifecycleTests
         var ou = _directory.AddOu($"OU=Old,{Domain}");
         _directory.AddObjectUser($"CN=Old User,OU=Old,{Domain}", "old.user");
         var session = await SignInAsync();
-        // Someone moves Josh's own account into the OU (outside SHIP) after the delete checked what's inside; Active
+        // Someone moves Jordan's own account into the OU (outside SHIP) after the delete checked what's inside; Active
         // Directory updates the links to it.
-        var josh = _directory.Object(FakeDirectory.JoshAsTarget.Summary.Id);
+        var jordan = _directory.Object(FakeDirectory.JordanAsTarget.Summary.Id);
         var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
         _directory.AfterSubtreeRead = () =>
         {
-            var moved = $"CN=Josh Lovelace,OU=Old,{Domain}";
-            admins[admins.IndexOf(josh.DistinguishedName)] = moved;
-            josh.DistinguishedName = moved;
+            var moved = $"CN=Jordan Langley,OU=Old,{Domain}";
+            admins[admins.IndexOf(jordan.DistinguishedName)] = moved;
+            jordan.DistinguishedName = moved;
         };
 
         var response = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(ou), "Old", Subtree: true, ConfirmChildCount: 1));
 
         Assert.Equal(AdminLifecycleErrorCodes.ConfirmationMismatch, response.ErrorCode);
         Assert.Empty(_directory.LifecycleCalls);
-        Assert.Same(josh, _directory.Object(FakeDirectory.JoshAsTarget.Summary.Id));
+        Assert.Same(jordan, _directory.Object(FakeDirectory.JordanAsTarget.Summary.Id));
     }
 
     [Fact]
@@ -938,7 +938,7 @@ public class AdminLifecycleTests
 
         Assert.True(delete.Success, delete.ErrorMessage);
         Assert.False(copied.Success);
-        Assert.Equal($"tree delete {ou} by josh.lovelace", Assert.Single(_directory.LifecycleCalls));
+        Assert.Equal($"tree delete {ou} by jordan.langley", Assert.Single(_directory.LifecycleCalls));
     }
 
     [Fact]
@@ -949,17 +949,17 @@ public class AdminLifecycleTests
         _directory.AddObjectUser($"CN=Old User,OU=Old,{Domain}", "old.user");
         var session = await SignInAsync();
         Task<BrokerResponse>? move = null;
-        // Josh moves his own account into the OU after the delete checked what's inside.
+        // Jordan moves his own account into the OU after the delete checked what's inside.
         _directory.AfterSubtreeRead = () => move = SendAsync(AdminLifecycleOperations.Move,
-            new AdminMoveRequest(session, [Id(FakeDirectory.JoshAsTarget.Summary.Id)], Id(ou), ConfirmSelf: true));
+            new AdminMoveRequest(session, [Id(FakeDirectory.JordanAsTarget.Summary.Id)], Id(ou), ConfirmSelf: true));
 
         var delete = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(ou), "Old", Subtree: true, ConfirmChildCount: 1));
         var moved = await move!;
 
         Assert.True(delete.Success);
         Assert.Equal(AdminErrorCodes.NotFound, moved.ErrorCode);
-        Assert.Equal($"tree delete {ou} by josh.lovelace", Assert.Single(_directory.LifecycleCalls));
-        Assert.Equal(FakeDirectory.JoshAsTarget.DistinguishedName, _directory.Object(FakeDirectory.JoshAsTarget.Summary.Id).DistinguishedName);
+        Assert.Equal($"tree delete {ou} by jordan.langley", Assert.Single(_directory.LifecycleCalls));
+        Assert.Equal(FakeDirectory.JordanAsTarget.DistinguishedName, _directory.Object(FakeDirectory.JordanAsTarget.Summary.Id).DistinguishedName);
     }
 
     [Fact]
@@ -1031,7 +1031,7 @@ public class AdminLifecycleTests
         Assert.Null(preview.Blocker);
         Assert.Equal(AdminLifecycleErrorCodes.NotEmpty, plain.ErrorCode);
         Assert.True(confirmed.Success, confirmed.ErrorMessage);
-        Assert.Equal($"tree delete {FakeDirectory.WorkstationId} by josh.lovelace", Assert.Single(_directory.LifecycleCalls));
+        Assert.Equal($"tree delete {FakeDirectory.WorkstationId} by jordan.langley", Assert.Single(_directory.LifecycleCalls));
     }
 
     [Fact]

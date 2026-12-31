@@ -34,7 +34,7 @@ public class HelpdeskPortalTests
         var kim = portal.Directory.Add("1500", "kim.helpdesk", "kim@personal.example", groups: [FakeDirectory.DomainUsers, FakeDirectory.Helpdesk], container: "OU=IT,DC=example,DC=test");
         portal.Directory.GroupMembers[FakeDirectory.HelpdeskGroup] = [kim.Sid];
         portal.Directory.AddHelpdeskTarget(FakeDirectory.Ann, "ann@personal.example");
-        portal.Directory.AddHelpdeskTarget(FakeDirectory.JoshAsTarget, FakeDirectory.JoshRecoveryEmail, groups: [FakeDirectory.DomainUsers, FakeDirectory.AdminGroupSid]);
+        portal.Directory.AddHelpdeskTarget(FakeDirectory.JordanAsTarget, FakeDirectory.JordanRecoveryEmail, groups: [FakeDirectory.DomainUsers, FakeDirectory.AdminGroupSid]);
         return portal;
     }
 
@@ -49,7 +49,7 @@ public class HelpdeskPortalTests
     public async Task People_outside_the_helpdesk_are_refused_and_see_no_directory_data()
     {
         await using var portal = await StartAsync();
-        using var browser = await SignInAsync(portal, "josh.lovelace");
+        using var browser = await SignInAsync(portal, "jordan.langley");
         var ct = TestContext.Current.CancellationToken;
 
         using var response = await browser.GetAsync(new Uri($"/helpdesk/users/{FakeDirectory.Ann.Summary.Id:D}", UriKind.Relative), ct);
@@ -109,7 +109,7 @@ public class HelpdeskPortalTests
             portal, "kim.helpdesk", $"/helpdesk/users/{id:D}", new() { [nameof(HelpdeskUser.Id)] = id });
 
         var ann = await OpenAsync(FakeDirectory.Ann.Summary.Id);
-        var josh = await OpenAsync(FakeDirectory.JoshAsTarget.Summary.Id);
+        var jordan = await OpenAsync(FakeDirectory.JordanAsTarget.Summary.Id);
 
         Assert.Contains("Engineer", ann, StringComparison.Ordinal);
         Assert.DoesNotContain("Test account", ann, StringComparison.Ordinal);
@@ -117,8 +117,8 @@ public class HelpdeskPortalTests
         Assert.Contains("Send a code", ann, StringComparison.Ordinal);
         Assert.Contains("Check it's them first with a code by email", ann, StringComparison.Ordinal);
         Assert.DoesNotContain("ann@personal.example", ann, StringComparison.Ordinal);
-        Assert.Contains("The helpdesk can't change this account", josh, StringComparison.Ordinal);
-        Assert.DoesNotContain("Send a code", josh, StringComparison.Ordinal);
+        Assert.Contains("The helpdesk can't change this account", jordan, StringComparison.Ordinal);
+        Assert.DoesNotContain("Send a code", jordan, StringComparison.Ordinal);
         Assert.Equal(2, logs.GetSnapshot().Count(log => log.Id.Id == 7572));
     }
 

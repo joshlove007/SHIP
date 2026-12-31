@@ -21,7 +21,7 @@ public class PwmImportPortalTests
     private static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
     {
         var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         return browser;
     }
 
@@ -48,9 +48,9 @@ public class PwmImportPortalTests
     {
         var session = "pwm-import-test-session-" + Guid.NewGuid().ToString("N");
         var signIn = await portal.Factory.Services.GetRequiredService<BrokerClient>()
-            .SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, session, TestContext.Current.CancellationToken);
+            .SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, session, TestContext.Current.CancellationToken);
         return new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ShipClaims.Ticket, signIn.Value!.Ticket), new Claim(ShipClaims.PortalSession, session), new Claim(ClaimTypes.Name, "josh.lovelace")], "test"));
+            [new Claim(ShipClaims.Ticket, signIn.Value!.Ticket), new Claim(ShipClaims.PortalSession, session), new Claim(ClaimTypes.Name, "jordan.langley")], "test"));
     }
 
     [Fact]

@@ -182,9 +182,9 @@ public sealed class FileOidcKeyStoreTests
             """);
         var server = LdapBroker.Sample(DirectoryFlavor.Samba);
         // What Samba keeps on every account, and Sign in with an app reads before it signs anyone in.
-        var josh = server[LdapBroker.Josh(server)];
-        josh.Set("msDS-User-Account-Control-Computed", "0");
-        josh.Set("accountExpires", "9223372036854775807");
+        var jordan = server[LdapBroker.Jordan(server)];
+        jordan.Set("msDS-User-Account-Control-Computed", "0");
+        jordan.Set("accountExpires", "9223372036854775807");
         var clock = TestBroker.Clock();
         var services = new ServiceCollection();
         services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
@@ -195,7 +195,7 @@ public sealed class FileOidcKeyStoreTests
         services.AddLinuxBroker(folder, server.Settings, new BindPasswordFile(Path.Combine(temp.Path, "none")), new BrokerPolicyDocument(policyFile));
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
         var broker = provider.GetRequiredService<IBrokerRequestHandler>();
-        var signIn = await broker.SendAsync(clock, BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", LdapBroker.Password, TestBroker.PortalSession));
+        var signIn = await broker.SendAsync(clock, BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jordan.langley", LdapBroker.Password, TestBroker.PortalSession));
         var session = new SessionRequest(signIn.PayloadAs<SignInResult>()!.Ticket, TestBroker.PortalSession);
 
         // Registered the way an admin does it: saved in Settings, with a client secret made for it.

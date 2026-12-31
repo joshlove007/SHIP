@@ -17,10 +17,10 @@ public enum FamilyParentLink
 /// <summary>How the New kid wizard suggests a username.</summary>
 public enum FamilyUsernameScheme
 {
-    /// <summary>emma.lovelace</summary>
+    /// <summary>emma.langley</summary>
     FirstDotLast,
 
-    /// <summary>emmalovelace</summary>
+    /// <summary>emmalangley</summary>
     FirstLast,
 
     /// <summary>emma</summary>

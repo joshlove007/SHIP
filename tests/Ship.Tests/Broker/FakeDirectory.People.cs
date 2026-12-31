@@ -22,18 +22,18 @@ internal sealed partial class FakeDirectory : IPeopleDirectory
 
     public static readonly PersonEntry Grace = Person(102, "Grace Hopper", "grace.hopper", "Director of Engineering", "Engineering", StaffOu, manager: Ada);
 
-    /// <summary>The signed-in user (<see cref="Josh"/>) as a person, in CN=Users rather than the staff OU.</summary>
-    public static readonly PersonEntry JoshPerson = Person(103, "Josh Lovelace", "josh.lovelace", "IT Manager", "IT", "CN=Users,DC=example,DC=test", manager: Grace);
+    /// <summary>The signed-in user (<see cref="Jordan"/>) as a person, in CN=Users rather than the staff OU.</summary>
+    public static readonly PersonEntry JordanPerson = Person(103, "Jordan Langley", "jordan.langley", "IT Manager", "IT", "CN=Users,DC=example,DC=test", manager: Grace);
 
-    public static readonly PersonEntry Alan = Person(104, "Alan Turing", "alan.turing", "Engineer", "IT", StaffOu, manager: JoshPerson);
+    public static readonly PersonEntry Alan = Person(104, "Alan Turing", "alan.turing", "Engineer", "IT", StaffOu, manager: JordanPerson);
 
-    public static readonly PersonEntry Katherine = Person(105, "Katherine Johnson", "katherine.johnson", "Engineer", "IT", StaffOu, manager: JoshPerson);
+    public static readonly PersonEntry Katherine = Person(105, "Katherine Johnson", "katherine.johnson", "Engineer", "IT", StaffOu, manager: JordanPerson);
 
-    public static readonly PersonEntry Retired = Person(106, "Rita Retired", "rita.retired", "Engineer", "IT", StaffOu, manager: JoshPerson, enabled: false);
+    public static readonly PersonEntry Retired = Person(106, "Rita Retired", "rita.retired", "Engineer", "IT", StaffOu, manager: JordanPerson, enabled: false);
 
     public static readonly PersonEntry BackupService = Person(107, "Backup Service", "svc.backup", null, null, ServiceAccountsOu, manager: null, groups: [ServiceAccountsGroupDn]);
 
-    private readonly List<PersonEntry> _people = [Ada, Grace, JoshPerson, Alan, Katherine, Retired, BackupService];
+    private readonly List<PersonEntry> _people = [Ada, Grace, JordanPerson, Alan, Katherine, Retired, BackupService];
 
     public IReadOnlyList<PersonEntry> People => _people;
 

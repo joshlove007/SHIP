@@ -448,8 +448,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] `Admin:AllowedNetworks` behind the Synology reverse proxy, with the port published on 127.0.0.1 and
       TrustedProxyNetworks set to the proxy's exact address from event 7603: the address the portal sees (IPv4 and IPv6), the console from the LAN and refused from outside (7600) while My profile works, a Blazor reconnect
       after changing networks
-- [ ] Extra host names on the NAS: ad.josh-nas.com and passwordreset.josh-nas.com as reverse proxy rules to the same
-      container, redirecting to ship.josh-nas.com; the env names with dots accepted by Container Manager
+- [ ] Extra host names on the NAS: ad.example.com and passwordreset.example.com as reverse proxy rules to the same
+      container, redirecting to ship.example.com; the env names with dots accepted by Container Manager
 - [ ] Nested admin routes as the admin: memberOf with extended DNs and the primary group read by SID, removing yourself
       from a group nested in SHIP Admins refused, a second route allowing it; a self reset with must-change while the
       change-password deny is set; ReadCannotChangePasswordAsync for your own account as a delegated admin
@@ -460,7 +460,7 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [x] Issue #5: circuit idle test, ranged memberOf on My profile (still to check on a DC: an account in 1,500+ groups)
 - [ ] Issue #12: retire PWM (confidential flag on pwm* attributes, remove pwm account and container, rotate noreply)
 - [ ] Re-enter the SMTP password on the demo broker after Settings lands (new endpoint binding)
-- [ ] Tear down the live demo on WIN25VM01 when Josh is done
+- [ ] Tear down the live demo on DC01 when the owner is done with it
 - [x] Stop reading `t1.` session tickets in the release after S2 (SessionTicketService.PrefixV1)
 - [x] Forgot password reset tokens and registration email proofs still end at a broker restart: their used lists are now
       kept on disk (#348)

@@ -19,10 +19,10 @@ public class DirectLdapTests
     private const string NewPassword = "Brand-New-Pa55word";
 
     [Theory]
-    [InlineData(DirectoryFlavor.ActiveDirectory, "josh.lovelace")]
-    [InlineData(DirectoryFlavor.ActiveDirectory, "josh.lovelace@example.test")]
-    [InlineData(DirectoryFlavor.OpenLdap, "josh.lovelace")]
-    [InlineData(DirectoryFlavor.OpenLdap, "josh@example.test")]
+    [InlineData(DirectoryFlavor.ActiveDirectory, "jordan.langley")]
+    [InlineData(DirectoryFlavor.ActiveDirectory, "jordan.langley@example.test")]
+    [InlineData(DirectoryFlavor.OpenLdap, "jordan.langley")]
+    [InlineData(DirectoryFlavor.OpenLdap, "jordan@example.test")]
     public async Task Signing_in_binds_as_the_user_and_issues_a_session(DirectoryFlavor flavor, string username)
     {
         var broker = LdapBroker.Create(LdapBroker.Sample(flavor));
@@ -31,8 +31,8 @@ public class DirectLdapTests
         var profile = await broker.SendAsync(BrokerOperations.GetMyProfile, session);
 
         Assert.True(profile.Success, profile.ErrorMessage);
-        Assert.Equal("Josh Lovelace", profile.PayloadAs<UserProfile>()!.Account.DisplayName);
-        Assert.Contains(LdapBroker.Josh(broker.Server), broker.Server.BoundAs);
+        Assert.Equal("Jordan Langley", profile.PayloadAs<UserProfile>()!.Account.DisplayName);
+        Assert.Contains(LdapBroker.Jordan(broker.Server), broker.Server.BoundAs);
     }
 
     [Theory]
@@ -234,11 +234,11 @@ public class DirectLdapTests
         var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:ProtectedGroups:0"] = "Family Admins" });
         var ct = TestContext.Current.CancellationToken;
 
-        var josh = await broker.Directory.FindRecoveryAccountAsync("josh.lovelace", ct);
+        var jordan = await broker.Directory.FindRecoveryAccountAsync("jordan.langley", ct);
         var jane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
         var ann = await broker.Directory.FindRecoveryAccountAsync("ann.other", ct);
 
-        Assert.Equal(1, josh!.AdminCount);
+        Assert.Equal(1, jordan!.AdminCount);
         Assert.Equal(1, jane!.AdminCount);
         Assert.Equal(0, ann!.AdminCount);
         Assert.Contains(server.SidOf($"CN=Family Admins,{LdapBroker.Other}"), jane.GroupSids!);
@@ -392,11 +392,11 @@ public class DirectLdapTests
         var ct = TestContext.Current.CancellationToken;
 
         var jane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
-        var josh = await broker.Directory.FindRecoveryAccountAsync("josh.lovelace", ct);
+        var jordan = await broker.Directory.FindRecoveryAccountAsync("jordan.langley", ct);
 
         Assert.Equal(1, jane!.AdminCount);
         Assert.Contains(server.SidOf($"cn=Team 1999,{LdapBroker.Other}"), jane.GroupSids!);
-        Assert.NotNull(josh!.GroupSids);
+        Assert.NotNull(jordan!.GroupSids);
     }
 
     [Fact]
@@ -409,18 +409,18 @@ public class DirectLdapTests
         server.AddGroup("Strong Recovery", $"CN=Strong Recovery,{LdapBroker.Other}", 1311, $"CN=Staff Users,{LdapBroker.Other}");
         server[LdapBroker.Jane(server)].Set("primaryGroupID", "1310");
         server[LdapBroker.Ann(server)].Set("primaryGroupID", "1399");
-        server[LdapBroker.Josh(server)].Set("primaryGroupID");
+        server[LdapBroker.Jordan(server)].Set("primaryGroupID");
         var logs = new FakeLogCollector();
         var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:ProtectedGroups:0"] = "Strong Recovery" }, logs);
         var ct = TestContext.Current.CancellationToken;
 
         var jane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
         var ann = await broker.Directory.FindRecoveryAccountAsync("ann.other", ct);
-        // Josh has no primaryGroupID at all (or it can't be read): as unknown as a missing group.
-        var josh = await broker.Directory.FindRecoveryAccountAsync("josh.lovelace", ct);
+        // Jordan has no primaryGroupID at all (or it can't be read): as unknown as a missing group.
+        var jordan = await broker.Directory.FindRecoveryAccountAsync("jordan.langley", ct);
 
-        Assert.Null(josh!.GroupSids);
-        Assert.Equal(0, josh.AdminCount);
+        Assert.Null(jordan!.GroupSids);
+        Assert.Equal(0, jordan.AdminCount);
         Assert.Equal(1, jane!.AdminCount);
         Assert.Contains(server.SidOf($"CN=Staff Users,{LdapBroker.Other}"), jane.GroupSids!);
         Assert.Contains(server.SidOf($"CN=Strong Recovery,{LdapBroker.Other}"), jane.GroupSids!);
@@ -470,7 +470,7 @@ public class DirectLdapTests
         var jane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
         var profile = await broker.Directory.ReadProfileAsUserAsync((await broker.Directory.FindByLoginAsync("jane.doe", ct))!, ct);
         var ann = await broker.Directory.FindRecoveryAccountAsync("ann.other", ct);
-        var josh = await broker.Directory.FindRecoveryAccountAsync("josh.lovelace", ct);
+        var jordan = await broker.Directory.FindRecoveryAccountAsync("jordan.langley", ct);
 
         Assert.Equal(1, jane!.AdminCount);
         Assert.Contains(server.SidOf($"cn=Wardens,{LdapBroker.Other}"), jane.GroupSids!);
@@ -478,7 +478,7 @@ public class DirectLdapTests
         Assert.Contains("Wardens", profile.Groups);
         // A gidNumber that can't be read makes the groups unknown; no gidNumber at all is just no POSIX primary group.
         Assert.Null(ann!.GroupSids);
-        Assert.NotNull(josh!.GroupSids);
+        Assert.NotNull(jordan!.GroupSids);
     }
 
     [Fact]
@@ -609,27 +609,27 @@ public class DirectLdapTests
         var server = LdapBroker.Sample(flavor);
         var now = TestBroker.Clock().GetUtcNow();
         var jane = server[LdapBroker.Jane(server)];
-        var josh = server[LdapBroker.Josh(server)];
+        var jordan = server[LdapBroker.Jordan(server)];
         var ann = server[LdapBroker.Ann(server)];
         if (server.IsAd)
         {
             // msDS-UserPasswordExpiryTimeComputed, so fine-grained policies count.
             jane.Set("msDS-UserPasswordExpiryTimeComputed", now.AddDays(2).ToFileTime().ToString(System.Globalization.CultureInfo.InvariantCulture));
             jane.Set("otherMailbox", "jane@personal.example");
-            josh.Set("msDS-UserPasswordExpiryTimeComputed", now.AddDays(30).ToFileTime().ToString(System.Globalization.CultureInfo.InvariantCulture));
+            jordan.Set("msDS-UserPasswordExpiryTimeComputed", now.AddDays(30).ToFileTime().ToString(System.Globalization.CultureInfo.InvariantCulture));
             ann.Set("msDS-UserPasswordExpiryTimeComputed", now.AddDays(1).ToFileTime().ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
         else
         {
-            // ppolicy: three-day passwords; Josh's was never changed under it (no pwdChangedTime), which never expires.
+            // ppolicy: three-day passwords; Jordan's was never changed under it (no pwdChangedTime), which never expires.
             server.Add($"cn=Strict,{LdapBroker.Other}", ("objectClass", ["top", "device", "pwdPolicy"]), ("cn", ["Strict"]), ("pwdMaxAge", ["259200"]));
-            foreach (var entry in new[] { jane, josh, ann })
+            foreach (var entry in new[] { jane, jordan, ann })
             {
                 entry.Set("pwdPolicySubentry", $"cn=Strict,{LdapBroker.Other}");
             }
 
             jane.Set("pwdChangedTime", "20261216120000Z");
-            josh.Set("pwdChangedTime");
+            jordan.Set("pwdChangedTime");
             ann.Set("pwdChangedTime", "20261216120000Z");
         }
 
@@ -705,7 +705,7 @@ public class DirectLdapTests
 
         var noGid = await ldapBroker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
         var badGid = await ldapBroker.Directory.FindRecoveryAccountAsync("ann.other", ct);
-        var notPosix = await ldapBroker.Directory.FindRecoveryAccountAsync("josh.lovelace", ct);
+        var notPosix = await ldapBroker.Directory.FindRecoveryAccountAsync("jordan.langley", ct);
 
         // Active Directory without tokenGroups: a group in the chain whose objectSid can't be read isn't left out quietly.
         var ad = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
@@ -777,16 +777,16 @@ public class DirectLdapTests
         var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
         server.TokenGroupsReadable = false;
         server.AddGroup("Nested", $"CN=Nested,{LdapBroker.Other}", 1302, $"CN={LdapBroker.AdminGroup},{LdapBroker.Other}");
-        server[LdapBroker.Josh(server)].Set("primaryGroupID", "513");
+        server[LdapBroker.Jordan(server)].Set("primaryGroupID", "513");
         var broker = LdapBroker.Create(server);
         var admin = await broker.SignInAsync();
 
         var capabilities = await broker.SendAsync(AdminOperations.Capabilities, admin);
-        var josh = await broker.Directory.FindRecoveryAccountAsync("josh.lovelace", TestContext.Current.CancellationToken);
+        var jordan = await broker.Directory.FindRecoveryAccountAsync("jordan.langley", TestContext.Current.CancellationToken);
 
         Assert.True(capabilities.PayloadAs<AdminCapabilities>()!.IsAdmin);
-        Assert.Contains(server.SidOf($"CN=Nested,{LdapBroker.Other}"), josh!.GroupSids!);
-        Assert.Contains($"{FakeLdapServer.DomainSid}-513", josh.GroupSids!);
+        Assert.Contains(server.SidOf($"CN=Nested,{LdapBroker.Other}"), jordan!.GroupSids!);
+        Assert.Contains($"{FakeLdapServer.DomainSid}-513", jordan.GroupSids!);
     }
 
     [Fact]
@@ -827,11 +827,11 @@ public class DirectLdapTests
         var session = await broker.SignInAsync("jane.doe");
 
         var everyone = await broker.SendAsync(PeopleOperations.Search, new PeopleSearchRequest(session, "example"));
-        var byName = await broker.SendAsync(PeopleOperations.Search, new PeopleSearchRequest(session, "josh"));
+        var byName = await broker.SendAsync(PeopleOperations.Search, new PeopleSearchRequest(session, "jordan"));
 
         Assert.True(everyone.Success, everyone.ErrorMessage);
-        Assert.Equal(["Ann Other", "Jane Doe", "Josh Lovelace"], everyone.PayloadAs<PeopleSearchResult>()!.People.Select(person => person.Name).Order());
-        Assert.Equal(["Josh Lovelace"], byName.PayloadAs<PeopleSearchResult>()!.People.Select(person => person.Name));
+        Assert.Equal(["Ann Other", "Jane Doe", "Jordan Langley"], everyone.PayloadAs<PeopleSearchResult>()!.People.Select(person => person.Name).Order());
+        Assert.Equal(["Jordan Langley"], byName.PayloadAs<PeopleSearchResult>()!.People.Select(person => person.Name));
     }
 
     [Fact]
@@ -888,11 +888,11 @@ public class DirectLdapTests
         var broker = LdapBroker.Create(server);
         var ct = TestContext.Current.CancellationToken;
         var jane = (await broker.Directory.FindByLoginAsync("jane.doe", ct))!;
-        var josh = (await broker.Directory.FindByLoginAsync("josh.lovelace", ct))!;
+        var jordan = (await broker.Directory.FindByLoginAsync("jordan.langley", ct))!;
 
         var asUser = await broker.Directory.WriteResponsesAsync(jane, "pwmResponseSet", "answers", jane, WriteAs.User, ct);
         var asBroker = await broker.Directory.WriteResponsesAsync(jane, "pwmResponseSet", "answers", jane, WriteAs.Broker, ct);
-        var adminOutsideOus = await broker.Directory.WriteResponsesAsync(jane, "pwmResponseSet", null, josh, WriteAs.User, ct);
+        var adminOutsideOus = await broker.Directory.WriteResponsesAsync(jane, "pwmResponseSet", null, jordan, WriteAs.User, ct);
 
         Assert.Equal(DirectoryWriteOutcome.InsufficientRights, asUser);
         Assert.Equal(DirectoryWriteOutcome.Written, asBroker);
@@ -969,7 +969,7 @@ public class DirectLdapTests
         var everyone = await broker.SendAsync(PeopleOperations.Search, new PeopleSearchRequest(session, "example"));
 
         Assert.True(everyone.Success, everyone.ErrorMessage);
-        Assert.Equal(["Josh Lovelace"], everyone.PayloadAs<PeopleSearchResult>()!.People.Select(person => person.Name));
+        Assert.Equal(["Jordan Langley"], everyone.PayloadAs<PeopleSearchResult>()!.People.Select(person => person.Name));
     }
 
     [Fact]

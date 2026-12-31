@@ -2,7 +2,7 @@
 
 **Version 1.2, 2026-12-30.** Apache-2.0, like the Dock protocol.
 
-This is the shared rulebook for how the apps in Josh's suite sign people in: SHIP, HomePort, Rigging, and any app that
+This is the shared rulebook for how the apps in the suite sign people in: SHIP, HomePort, Rigging, and any app that
 wants to join. Each app keeps its own sign-in code; this document and [`sign-in-vectors.json`](sign-in-vectors.json)
 are what they share. Every app SHOULD run the vectors in its own tests, so the apps agree on what "valid" means without
 sharing a library.

@@ -67,13 +67,13 @@ public class ClientAddressTests
             return context;
         }
 
-        var accessor = new HttpContextAccessor { HttpContext = Request("192.168.0.20") };
+        var accessor = new HttpContextAccessor { HttpContext = Request("192.168.1.20") };
         var address = new ClientAddress(accessor, new ProxyTrust(new PortalHostingOptions()));
-        Assert.Equal("192.168.0.20", address.PrivateClient);
+        Assert.Equal("192.168.1.20", address.PrivateClient);
 
         address.Capture();
         accessor.HttpContext = null;
-        Assert.Equal("192.168.0.20", address.PrivateClient);
+        Assert.Equal("192.168.1.20", address.PrivateClient);
 
         // The circuit reconnects from the internet: its old home network is no longer the browser's.
         accessor.HttpContext = Request("203.0.113.5");

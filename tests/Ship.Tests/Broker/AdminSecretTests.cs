@@ -73,7 +73,7 @@ public class AdminSecretTests
         Assert.Equal(new AdminLapsPassword(Workstation, AdminLapsSource.WindowsLaps, "LocalAdmin", LapsPassword, Now.AddDays(-2), Now.AddDays(28)), shown);
         Assert.DoesNotContain(LapsPassword, shown.ToString(), StringComparison.Ordinal);
         var audit = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 7300);
-        Assert.Contains("josh.lovelace", audit.Message, StringComparison.Ordinal);
+        Assert.Contains("jordan.langley", audit.Message, StringComparison.Ordinal);
         Assert.Contains("WS-ANN$", audit.Message, StringComparison.Ordinal);
         AssertNoSecretLogged(LapsPassword);
     }
@@ -91,7 +91,7 @@ public class AdminSecretTests
         Assert.Equal(AdminLapsSource.WindowsLapsEncrypted, shown.Source);
         Assert.Equal(LapsPassword, shown.Password);
         Assert.Equal("Administrator", shown.Account);
-        Assert.Equal(2, _directory.AdminCalls.Count(call => call == "decrypt LAPS by josh.lovelace"));
+        Assert.Equal(2, _directory.AdminCalls.Count(call => call == "decrypt LAPS by jordan.langley"));
         Assert.Equal(AdminSecretErrorCodes.Encrypted, refused.ErrorCode);
         Assert.Contains("Get-LapsADPassword -Identity WS-ANN -AsPlainText", refused.ErrorMessage, StringComparison.Ordinal);
         Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 7300);

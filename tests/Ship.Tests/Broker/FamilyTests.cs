@@ -68,7 +68,7 @@ public class FamilyTests
 
     private async Task<FamilyKid> ApplyScheduleAsync(Guid kid, bool bedtime = false)
     {
-        var admin = await SignInAsync("josh.lovelace");
+        var admin = await SignInAsync("jordan.langley");
         var response = await SendAsync(FamilyOperations.SetSchedule, new FamilyScheduleRequest(admin, kid.ToString("D"), FamilyHoursMode.Schedule, ["School nights", "Weekends"], Bedtime: bedtime));
         Assert.True(response.Success, $"{response.ErrorCode}: {response.ErrorMessage}");
         return response.PayloadAs<FamilyKid>()!;
@@ -266,7 +266,7 @@ public class FamilyTests
         _directory.AdminCalls.Clear();
         await Scheduler.TickAsync(TestContext.Current.CancellationToken);
         Assert.NotEqual(before, LogonHours(_emma));
-        Assert.Equal([$"modify {_emma} logonHours by josh.lovelace"], _directory.AdminCalls.Where(call => call.StartsWith("modify", StringComparison.Ordinal)));
+        Assert.Equal([$"modify {_emma} logonHours by jordan.langley"], _directory.AdminCalls.Where(call => call.StartsWith("modify", StringComparison.Ordinal)));
 
         // Someone changes the hours in ADUC: the next week's rewrite leaves them alone and the admin sees why.
         _directory.Object(_emma).Values["logonHours"] = [new string('F', 42)[..40] + "00"];
@@ -368,7 +368,7 @@ public class FamilyTests
     public async Task Bedtime_needs_the_setting_and_direct_LDAP_mode_offers_nothing()
     {
         _policy["Family:Bedtime"] = "false";
-        var admin = await SignInAsync("josh.lovelace");
+        var admin = await SignInAsync("jordan.langley");
         var refused = await SendAsync(FamilyOperations.SetSchedule, new FamilyScheduleRequest(admin, _emma.ToString("D"), FamilyHoursMode.Schedule, ["School nights"], Bedtime: true));
         Assert.Equal(FamilyErrorCodes.Disabled, refused.ErrorCode);
         Assert.Null(LogonHours(_emma));
@@ -418,7 +418,7 @@ public class FamilyTests
 
         // Nothing to remember (any time), so it's saved, but Active Directory refuses: what's put back is the state as read.
         _directory.Object(_emma).DenyWrite.Add("logonHours");
-        var admin = await SignInAsync("josh.lovelace");
+        var admin = await SignInAsync("jordan.langley");
         var denied = await SendAsync(FamilyOperations.SetSchedule, new FamilyScheduleRequest(admin, _emma.ToString("D"), FamilyHoursMode.NotManaged, null));
         Assert.Equal(AdminErrorCodes.AccessDenied, denied.ErrorCode);
         Assert.Equal(FamilyState.MaxKids, FamilyState.Parse(_store.Read()).Kids.Count);
@@ -491,7 +491,7 @@ public class FamilyTests
         _time.SetUtcNow(new DateTimeOffset(2027, 3, 14, 12, 0, 0, TimeSpan.Zero));
         _directory.AdminCalls.Clear();
         await Scheduler.TickAsync(TestContext.Current.CancellationToken);
-        Assert.Equal([$"modify {_emma} logonHours by josh.lovelace"], _directory.AdminCalls.Where(call => call.StartsWith("modify", StringComparison.Ordinal)));
+        Assert.Equal([$"modify {_emma} logonHours by jordan.langley"], _directory.AdminCalls.Where(call => call.StartsWith("modify", StringComparison.Ordinal)));
         Assert.Null(FamilyState.Parse(_store.Read()).Kids[_emma].Problem);
     }
 
@@ -574,7 +574,7 @@ public class FamilyTests
         await Scheduler.TickAsync(TestContext.Current.CancellationToken);
         Assert.Empty(_directory.BedtimeCalls);
         Assert.True(Disabled(_emma));
-        var admin = await SignInAsync("josh.lovelace");
+        var admin = await SignInAsync("jordan.langley");
         var overview = (await SendAsync(FamilyOperations.AdminOverview, admin)).PayloadAs<FamilyAdminOverview>()!;
         Assert.Equal(FamilyScheduler.ScheduleGoneProblem, Assert.Single(overview.Kids).Problem);
     }
@@ -639,7 +639,7 @@ public class FamilyTests
         Assert.True((await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, ann.ToString("D"), true))).Success);
         Assert.True(Disabled(ann));
 
-        var admin = await SignInAsync("josh.lovelace");
+        var admin = await SignInAsync("jordan.langley");
         var overview = (await SendAsync(FamilyOperations.AdminOverview, admin)).PayloadAs<FamilyAdminOverview>()!;
         Assert.Equal(["ann", "bo"], overview.Kids.Select(kid => kid.SamAccountName).Order());
         Assert.All(overview.Kids, kid => Assert.Null(kid.Problem));
@@ -671,10 +671,10 @@ public class FamilyTests
     {
         _policy["PasswordRules:RejectAccountNames"] = "true";
         _directory.Object(_emma).Values["givenName"] = ["Emmaline"];
-        _directory.Object(_emma).Values["sn"] = ["Lovelace"];
+        _directory.Object(_emma).Values["sn"] = ["Langley"];
         var session = await SignInAsync();
 
-        var refused = await SendAsync(FamilyOperations.ResetPassword, new FamilyPasswordRequest(session, _emma.ToString("D"), "Lovelace-Otter-Lamp-47"));
+        var refused = await SendAsync(FamilyOperations.ResetPassword, new FamilyPasswordRequest(session, _emma.ToString("D"), "Langley-Otter-Lamp-47"));
         Assert.Equal(PasswordQualityErrorCodes.NotAllowed, refused.ErrorCode);
         Assert.Empty(_directory.ResetPasswords);
     }
@@ -691,7 +691,7 @@ public class FamilyTests
             _policy[$"Family:Schedules:{i}:To"] = $"{i + 1:00}:00";
         }
 
-        var admin = await SignInAsync("josh.lovelace");
+        var admin = await SignInAsync("jordan.langley");
         var response = await SendAsync(FamilyOperations.SetSchedule,
             new FamilyScheduleRequest(admin, _emma.ToString("D"), FamilyHoursMode.Schedule, [.. Enumerable.Range(0, 20).Select(i => $"Hour {i}")]));
         Assert.True(response.Success, $"{response.ErrorCode}: {response.ErrorMessage}");

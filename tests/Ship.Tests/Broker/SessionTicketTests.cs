@@ -27,11 +27,11 @@ public class SessionTicketTests
     public void A_ticket_validates_until_it_expires()
     {
         var service = new SessionTicketService(_key, _time);
-        var (ticket, expires, _) = service.Issue(FakeDirectory.Josh, PortalSession, "password");
+        var (ticket, expires, _) = service.Issue(FakeDirectory.Jordan, PortalSession, "password");
 
         var session = service.Validate(ticket, PortalSession);
         Assert.NotNull(session);
-        Assert.Equal(FakeDirectory.Josh.Sid, session.Sid);
+        Assert.Equal(FakeDirectory.Jordan.Sid, session.Sid);
         Assert.Equal(expires, session.ExpiresAt);
 
         _time.Advance(SessionTicketService.Lifetime);
@@ -42,7 +42,7 @@ public class SessionTicketTests
     public void Tickets_from_another_key_or_with_a_changed_payload_are_rejected()
     {
         var service = new SessionTicketService(_key, _time);
-        var (ticket, _, _) = service.Issue(FakeDirectory.Josh, PortalSession, "password");
+        var (ticket, _, _) = service.Issue(FakeDirectory.Jordan, PortalSession, "password");
         var parts = ticket.Split('.');
         var forgedPayload = parts[1][..^2] + (parts[1][^2] == 'A' ? "B" : "A") + parts[1][^1];
 
@@ -69,7 +69,7 @@ public class SessionTicketTests
     public void A_t2_ticket_records_how_the_user_signed_in_the_account_guid_and_when_the_second_factor_was_proven()
     {
         var service = new SessionTicketService(_key, _time);
-        var account = FakeDirectory.Josh with { ObjectGuid = Guid.Parse("6f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b") };
+        var account = FakeDirectory.Jordan with { ObjectGuid = Guid.Parse("6f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b") };
         var signedIn = _time.GetUtcNow();
         _time.Advance(TimeSpan.FromSeconds(40));
 
@@ -103,8 +103,8 @@ public class SessionTicketTests
         var now = _time.GetUtcNow().ToUnixTimeSeconds();
         var payload = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            sid = FakeDirectory.Josh.Sid,
-            sam = FakeDirectory.Josh.SamAccountName,
+            sid = FakeDirectory.Jordan.Sid,
+            sam = FakeDirectory.Jordan.SamAccountName,
             m = "password",
             iat = now,
             exp = now + 3600,
@@ -143,7 +143,7 @@ public sealed class TicketKeyFileTests : IDisposable
     [Fact]
     public void Sessions_survive_a_restart()
     {
-        var (ticket, _, _) = Tickets(NewFile()).Issue(FakeDirectory.Josh, PortalSession, "password");
+        var (ticket, _, _) = Tickets(NewFile()).Issue(FakeDirectory.Jordan, PortalSession, "password");
 
         // A second broker process (or the same one after a restart) on the same file.
         Assert.NotNull(Tickets(NewFile()).Validate(ticket, PortalSession));
@@ -155,12 +155,12 @@ public sealed class TicketKeyFileTests : IDisposable
     public void After_a_rotation_the_previous_key_still_verifies_and_a_second_rotation_ends_it()
     {
         var running = NewFile();
-        var (before, _, _) = Tickets(running).Issue(FakeDirectory.Josh, PortalSession, "password");
+        var (before, _, _) = Tickets(running).Issue(FakeDirectory.Jordan, PortalSession, "password");
 
         // ship-broker sessions rotate-key, from another process.
         Assert.True(NewFile().Rotate());
         Assert.NotNull(Tickets(NewFile()).Validate(before, PortalSession));
-        var (after, _, _) = Tickets(NewFile()).Issue(FakeDirectory.Josh, PortalSession, "password");
+        var (after, _, _) = Tickets(NewFile()).Issue(FakeDirectory.Jordan, PortalSession, "password");
 
         // The running broker picks the new key up on its next look at the file.
         Assert.Null(Tickets(running).Validate(after, PortalSession));
@@ -179,7 +179,7 @@ public sealed class TicketKeyFileTests : IDisposable
     public void Without_a_used_list_on_disk_reset_tokens_and_email_proofs_still_end_at_a_restart()
     {
         // Which ones were used is only remembered in memory, so the key file mustn't let them outlive it.
-        var (token, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+        var (token, _) = Resets().Issue(FakeDirectory.Jordan, PortalSession, emailProven: true, correctAnswers: 0);
         var (proof, _) = Proofs().Issue(PortalSession, "ann@example.test");
 
         Assert.Null(Resets().Claim(token, PortalSession));
@@ -206,7 +206,7 @@ public sealed class TicketKeyFileTests : IDisposable
     [Fact]
     public void A_damaged_file_is_set_aside_not_overwritten_and_a_new_key_signs_everyone_out()
     {
-        var (ticket, _, _) = Tickets(NewFile()).Issue(FakeDirectory.Josh, PortalSession, "password");
+        var (ticket, _, _) = Tickets(NewFile()).Issue(FakeDirectory.Jordan, PortalSession, "password");
         byte[] garbage = [1, 2, 3, 4];
         File.WriteAllBytes(KeyPath, garbage);
 
@@ -216,21 +216,21 @@ public sealed class TicketKeyFileTests : IDisposable
         var backup = Assert.Single(Directory.GetFiles(_folder.Path, "ticket-key.bin.bad-*"));
         Assert.Equal(garbage, File.ReadAllBytes(backup));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 5232 && record.Message.Contains(backup, StringComparison.Ordinal));
-        var (fresh, _, _) = Tickets(replaced).Issue(FakeDirectory.Josh, PortalSession, "password");
+        var (fresh, _, _) = Tickets(replaced).Issue(FakeDirectory.Jordan, PortalSession, "password");
         Assert.NotNull(Tickets(NewFile()).Validate(fresh, PortalSession));
     }
 
     [Fact]
     public void A_file_that_cant_be_opened_is_left_alone_and_nothing_is_signed_until_it_can()
     {
-        var (ticket, _, _) = Tickets(NewFile()).Issue(FakeDirectory.Josh, PortalSession, "password");
+        var (ticket, _, _) = Tickets(NewFile()).Issue(FakeDirectory.Jordan, PortalSession, "password");
         var stored = File.ReadAllBytes(KeyPath);
         var starting = NewFile();
 
         using (new FileStream(KeyPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
             Assert.Throws<InvalidOperationException>(() => starting.Keys);
-            Assert.Throws<InvalidOperationException>(() => Tickets(starting).Issue(FakeDirectory.Josh, PortalSession, "password"));
+            Assert.Throws<InvalidOperationException>(() => Tickets(starting).Issue(FakeDirectory.Jordan, PortalSession, "password"));
         }
 
         Assert.Equal(stored, File.ReadAllBytes(KeyPath));
@@ -337,7 +337,7 @@ public sealed class UsedTokenListTests : IDisposable
     [Fact]
     public void Reset_tokens_and_email_proofs_survive_a_restart_and_still_work_once()
     {
-        var (token, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: false, correctAnswers: 2, usedPwmAnswers: true);
+        var (token, _) = Resets().Issue(FakeDirectory.Jordan, PortalSession, emailProven: false, correctAnswers: 2, usedPwmAnswers: true);
         var (proof, _) = Proofs().Issue(PortalSession, Email);
 
         var resets = Resets();
@@ -371,10 +371,10 @@ public sealed class UsedTokenListTests : IDisposable
     [Fact]
     public void A_list_lost_after_tokens_were_issued_refuses_them_and_new_ones_still_work()
     {
-        var (token, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+        var (token, _) = Resets().Issue(FakeDirectory.Jordan, PortalSession, emailProven: true, correctAnswers: 0);
         var resets = Resets();
         resets.Spend(resets.Claim(token, PortalSession)!);
-        var (unused, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+        var (unused, _) = Resets().Issue(FakeDirectory.Jordan, PortalSession, emailProven: true, correctAnswers: 0);
 
         File.Delete(Path.Combine(_folder.Path, ResetTokenService.UsedListFileName));
         _time.Advance(TimeSpan.FromSeconds(1));
@@ -384,13 +384,13 @@ public sealed class UsedTokenListTests : IDisposable
         Assert.Null(Resets().Claim(unused, PortalSession));
         Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 5239);
         _time.Advance(TimeSpan.FromSeconds(1));
-        var (fresh, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+        var (fresh, _) = Resets().Issue(FakeDirectory.Jordan, PortalSession, emailProven: true, correctAnswers: 0);
         Assert.NotNull(Resets().Claim(fresh, PortalSession));
 
         // Lost again, and this time a new token is issued first: the list is made then, still refusing what came before.
         File.Delete(Path.Combine(_folder.Path, ResetTokenService.UsedListFileName));
         _time.Advance(TimeSpan.FromSeconds(1));
-        var (after, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+        var (after, _) = Resets().Issue(FakeDirectory.Jordan, PortalSession, emailProven: true, correctAnswers: 0);
         Assert.Null(Resets().Claim(fresh, PortalSession));
         Assert.NotNull(Resets().Claim(after, PortalSession));
         Assert.Equal(2, _logs.GetSnapshot().Count(record => record.Id.Id == 5240));
@@ -399,7 +399,7 @@ public sealed class UsedTokenListTests : IDisposable
     [Fact]
     public async Task Two_uses_of_the_same_token_at_once_never_both_pass()
     {
-        var (token, _) = Resets().Issue(FakeDirectory.Josh, PortalSession, emailProven: true, correctAnswers: 0);
+        var (token, _) = Resets().Issue(FakeDirectory.Jordan, PortalSession, emailProven: true, correctAnswers: 0);
         var brokers = Enumerable.Range(0, 4).Select(_ => Resets()).ToList();
         var attempts = brokers.Concat(brokers).Concat(brokers).ToList();
         using var start = new Barrier(attempts.Count);
@@ -473,9 +473,9 @@ public sealed class UsedTokenListTests : IDisposable
 public class DirectoryTextTests
 {
     [Theory]
-    [InlineData("josh", "josh")]
-    [InlineData("  LOCAL\\josh ", "josh")]
-    [InlineData("josh@example.com", "josh@example.com")]
+    [InlineData("jordan", "jordan")]
+    [InlineData("  LOCAL\\jordan ", "jordan")]
+    [InlineData("jordan@example.com", "jordan@example.com")]
     [InlineData("", null)]
     [InlineData("LOCAL\\", null)]
     [InlineData("a\\b\\c", null)]

@@ -98,7 +98,7 @@ public class SurfaceFollowupTests
         var query = $"?returnUrl={Uri.EscapeDataString(target)}";
         await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(Policy(account: true)));
         using var browser = portal.CreateBrowser();
-        using var signed = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password);
+        using var signed = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password);
         var cookie = string.Join("; ", signed.Headers.GetValues("Set-Cookie").Select(value => value.Split(';')[0]));
 
         foreach (var path in new[] { "/signin", "/signin/code", "/signin/setup", "/signin/recovery-codes" })
@@ -164,7 +164,7 @@ public class SurfaceFollowupTests
         Assert.False(profile.Profile.PasswordMustChange);
         Assert.NotNull(profile.Profile.PasswordExpires);
         Assert.Equal(1, notified);
-        Assert.Equal("Fresh-Surface-77", portal.Directory.ChangedPasswords[FakeDirectory.Josh.Sid]);
+        Assert.Equal("Fresh-Surface-77", portal.Directory.ChangedPasswords[FakeDirectory.Jordan.Sid]);
         Assert.Null(Get(password, "_current"));
         Assert.True((bool)Get(password, "_changed")!);
     }

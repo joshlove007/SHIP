@@ -104,7 +104,7 @@ public partial class IntegrationContractTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
 
         using var anonymous = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         using var signedIn = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
 
         Assert.Equal(HttpStatusCode.Redirect, anonymous.StatusCode);

@@ -476,7 +476,7 @@ public class AdminAccountTests
     public async Task Admins_cant_change_their_own_account_settings()
     {
         var session = await SignInAsync();
-        var self = FakeDirectory.JoshAsTarget.Summary.Id;
+        var self = FakeDirectory.JordanAsTarget.Summary.Id;
         var tab = await TabAsync(session, self);
 
         var response = await ChangeAsync(session, self, tab.State, tab.State with { LogonHours = WorkdayHours });
@@ -486,7 +486,7 @@ public class AdminAccountTests
         Assert.Empty(Modifies());
     }
 
-    private static readonly Guid Self = FakeDirectory.JoshAsTarget.Summary.Id;
+    private static readonly Guid Self = FakeDirectory.JordanAsTarget.Summary.Id;
 
     private Task<BrokerResponse> EditAsync(SessionRequest session, Guid target, bool confirm, params AdminAttributeEdit[] edits) =>
         SendAsync(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(session, Id(target), edits, confirm));
@@ -636,7 +636,7 @@ public class AdminAccountTests
 
         var hours = await ChangeAsync(session, Self, tab.State, never);
         var expiry = await EditAsync(session, Self, false, new AdminAttributeEdit("accountExpires", [], ["1"]));
-        var workstations = await EditAsync(session, Self, false, new AdminAttributeEdit("userWorkstations", [], ["WS-JOSH"]));
+        var workstations = await EditAsync(session, Self, false, new AdminAttributeEdit("userWorkstations", [], ["WS-JORDAN"]));
         Assert.Empty(Modifies());
         var confirmed = await SendAsync(AdminAccountOperations.Change, new AdminAccountChangeRequest(session, Id(Self), tab.State, never, ConfirmSelfLockout: true));
 
@@ -661,10 +661,10 @@ public class AdminAccountTests
         _directory.NextPermissionsOutcome = AdminChangeOutcome.AccessDenied;
 
         var response = await SendAsync(AdminAccountOperations.Change,
-            new AdminAccountChangeRequest(session, Id(Self), seen, seen with { Workstations = ["WS-JOSH"], CannotChangePassword = true }, ConfirmSelfLockout: true));
+            new AdminAccountChangeRequest(session, Id(Self), seen, seen with { Workstations = ["WS-JORDAN"], CannotChangePassword = true }, ConfirmSelfLockout: true));
 
         Assert.Equal(AdminErrorCodes.PartiallyApplied, response.ErrorCode);
-        Assert.Equal("WS-JOSH", Value(Self, "userWorkstations"));
+        Assert.Equal("WS-JORDAN", Value(Self, "userWorkstations"));
         var audit = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 7602);
         Assert.Contains("only partly applied", audit.Message, StringComparison.Ordinal);
         Assert.Contains("log on to limited to some computers", audit.Message, StringComparison.Ordinal);
@@ -677,10 +677,10 @@ public class AdminAccountTests
         var session = await SignInAsync();
         var sam = Value(Self, "sAMAccountName")!;
 
-        var edited = await EditAsync(session, Self, true, new AdminAttributeEdit("sAMAccountName", [sam], ["josh$"]));
+        var edited = await EditAsync(session, Self, true, new AdminAttributeEdit("sAMAccountName", [sam], ["jordan$"]));
         var renamed = await SendAsync(AdminLifecycleOperations.Rename,
-            new AdminRenameRequest(session, Id(Self), FakeDirectory.JoshAsTarget.Summary.DisplayName, SamAccountName: "josh$"));
-        var fine = await EditAsync(session, Self, true, new AdminAttributeEdit("sAMAccountName", [sam], ["josh.l"]));
+            new AdminRenameRequest(session, Id(Self), FakeDirectory.JordanAsTarget.Summary.DisplayName, SamAccountName: "jordan$"));
+        var fine = await EditAsync(session, Self, true, new AdminAttributeEdit("sAMAccountName", [sam], ["jordan.l"]));
 
         Assert.Equal(AdminErrorCodes.SelfAction, edited.ErrorCode);
         Assert.Equal(AdminErrorCodes.SelfAction, renamed.ErrorCode);
@@ -702,7 +702,7 @@ public class AdminAccountTests
         var unknown = await ChangeAsync(session, Self, seen, cannot);
         Set(Self, "msDS-UserPasswordExpiryTimeComputed", InDays(-1));
         var expired = await ChangeAsync(session, Self, seen, cannot);
-        // Expiring tomorrow isn't proof: once it does, Josh couldn't change it.
+        // Expiring tomorrow isn't proof: once it does, Jordan couldn't change it.
         Set(Self, "msDS-UserPasswordExpiryTimeComputed", InDays(1));
         var tomorrow = await ChangeAsync(session, Self, seen, cannot);
         // Later than a date can hold is still a date: only AD's own "never" counts.
@@ -804,13 +804,13 @@ public class AdminAccountTests
         var session = await SignInAsync();
         var sam = Value(Self, "sAMAccountName")!;
 
-        // boss@example.test is Ann's sign-in name, so "boss" would sign in as her (and S4U wouldn't find Josh).
+        // boss@example.test is Ann's sign-in name, so "boss" would sign in as her (and S4U wouldn't find Jordan).
         var taken = await EditAsync(session, Self, true, new AdminAttributeEdit("sAMAccountName", [sam], ["boss"]));
-        var renamed = await EditAsync(session, Self, true, new AdminAttributeEdit("sAMAccountName", [sam], ["josh.l"]));
+        var renamed = await EditAsync(session, Self, true, new AdminAttributeEdit("sAMAccountName", [sam], ["jordan.l"]));
 
         Assert.Equal(AdminLifecycleErrorCodes.NameTaken, taken.ErrorCode);
         Assert.True(renamed.Success, renamed.ErrorMessage);
-        Assert.Equal("josh.l", renamed.PayloadAs<AdminAttributeSheet>()!.Attributes.Single(row => row.Name == "sAMAccountName").Values.Single().Text);
+        Assert.Equal("jordan.l", renamed.PayloadAs<AdminAttributeSheet>()!.Attributes.Single(row => row.Name == "sAMAccountName").Values.Single().Text);
         Assert.Single(Modifies());
     }
 
@@ -820,11 +820,11 @@ public class AdminAccountTests
         _policy["Admin:AllowSelfChanges"] = "true";
         _policy["Admin:AllowProtectedAccounts"] = "false";
         Set(Self, "adminCount", "1");
-        // Josh can't read his own objectSid, so reading himself as himself fails as it does in AD; the session's lookup (with
+        // Jordan can't read his own objectSid, so reading himself as himself fails as it does in AD; the session's lookup (with
         // the broker's rights, by <SID=...>) still says which object he is.
         _directory.Object(Self).Values.Remove("objectSid");
         _directory.SidUnreadable.Add(Self);
-        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = Self });
+        _directory.Replace(FakeDirectory.Jordan with { ObjectGuid = Self });
         var session = await SignInAsync();
 
         var title = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Self), [new AdminAttributeEdit("title", [], ["Owner"])]));
@@ -968,18 +968,18 @@ public class AdminAccountTests
         var response = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Bob),
         [
             new AdminAttributeEdit("title", ["Support Engineer"], ["Support Lead"]),
-            new AdminAttributeEdit("manager", [FakeDirectory.Ann.DistinguishedName], [Id(FakeDirectory.JoshAsTarget.Summary.Id)]),
+            new AdminAttributeEdit("manager", [FakeDirectory.Ann.DistinguishedName], [Id(FakeDirectory.JordanAsTarget.Summary.Id)]),
             new AdminAttributeEdit("otherTelephone", [], ["+1 555 0199"]),
         ]));
         var description = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Bob), [new AdminAttributeEdit("description", [], ["x"])]));
         var country = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Bob), [new AdminAttributeEdit("c", [], ["NL"])]));
         var managerByDn = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Ann),
-            [new AdminAttributeEdit("manager", [], [FakeDirectory.JoshAsTarget.DistinguishedName])]));
+            [new AdminAttributeEdit("manager", [], [FakeDirectory.JordanAsTarget.DistinguishedName])]));
 
         Assert.True(response.Success, response.ErrorMessage);
         Assert.Equal("Support Lead", Value(Bob, "title"));
-        Assert.Equal(FakeDirectory.JoshAsTarget.DistinguishedName, Value(Bob, "manager"));
-        Assert.Equal(FakeDirectory.JoshAsTarget.Summary.Id, response.PayloadAs<AdminOrganizationTab>()!.Fields.Single(field => field.Name == "manager").Values.Single().Link);
+        Assert.Equal(FakeDirectory.JordanAsTarget.DistinguishedName, Value(Bob, "manager"));
+        Assert.Equal(FakeDirectory.JordanAsTarget.Summary.Id, response.PayloadAs<AdminOrganizationTab>()!.Fields.Single(field => field.Name == "manager").Values.Single().Link);
         Assert.Equal(BrokerErrorCodes.InvalidRequest, description.ErrorCode);
         Assert.Equal(BrokerErrorCodes.InvalidRequest, country.ErrorCode);
         Assert.Equal(AdminErrorCodes.InvalidValue, managerByDn.ErrorCode);
@@ -1093,7 +1093,7 @@ public class AdminAccountTests
 
         Assert.True(response.Success, response.ErrorMessage);
         Assert.Equal("ann@personal.example", mail.To);
-        Assert.Contains("Josh Lovelace", mail.TextBody, StringComparison.Ordinal);
+        Assert.Contains("Jordan Langley", mail.TextBody, StringComparison.Ordinal);
         Assert.Contains("choose your own", mail.TextBody, StringComparison.Ordinal);
         Assert.DoesNotContain("Brand-New-Passw0rd", mail.TextBody, StringComparison.Ordinal);
         Assert.DoesNotContain("Brand-New-Passw0rd", mail.HtmlBody, StringComparison.Ordinal);

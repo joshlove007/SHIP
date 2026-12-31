@@ -199,7 +199,7 @@ public class RecycleBinTests
         Assert.Equal((FakeDirectory.StaffOuId, false, (string?)null, (string?)null), (preview.Parent!.Id, preview.NameTaken, preview.ParentProblem, preview.Blocker));
         Assert.Empty(preview.DeletedParents);
         Assert.Equal((true, false), (preview.NeedsRecentSignIn, preview.ProtectedOrAdmin));
-        Assert.Equal([$"restore {Ann} to {FakeDirectory.Ann.DistinguishedName} by josh.lovelace"], Restores());
+        Assert.Equal([$"restore {Ann} to {FakeDirectory.Ann.DistinguishedName} by jordan.langley"], Restores());
         Assert.Equal((Ann, true), (Assert.Single(result.Objects).Id, result.Objects[0].Done));
         Assert.Equal((Ann, true, "example.test/Staff"), (result.Restored!.Id, result.Restored.Enabled, result.Restored.Location));
         Assert.Contains(FakeDirectory.Ann.DistinguishedName, _directory.Object(FakeDirectory.StaffGroupId).Values["member"]);
@@ -228,9 +228,9 @@ public class RecycleBinTests
         Assert.Contains("Restore Old projects, then Archive first", refused.ErrorMessage, StringComparison.Ordinal);
         Assert.Equal(
         [
-            $"restore {outer} to OU=Old projects,{Domain} by josh.lovelace",
-            $"restore {inner} to OU=Archive,OU=Old projects,{Domain} by josh.lovelace",
-            $"restore {account} to CN=Old Account,OU=Archive,OU=Old projects,{Domain} by josh.lovelace",
+            $"restore {outer} to OU=Old projects,{Domain} by jordan.langley",
+            $"restore {inner} to OU=Archive,OU=Old projects,{Domain} by jordan.langley",
+            $"restore {account} to CN=Old Account,OU=Archive,OU=Old projects,{Domain} by jordan.langley",
         ], Restores());
         Assert.Equal([outer, inner, account], result.Objects.Select(item => item.Id));
         Assert.Equal(3, Events(7450).Count());

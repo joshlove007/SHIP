@@ -259,7 +259,7 @@ public class DockPortalTests
             Content = new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(html),
-                ["username"] = "josh.lovelace",
+                ["username"] = "jordan.langley",
                 ["password"] = FakeDirectory.Password,
             }),
         };
@@ -394,7 +394,7 @@ public class DockPortalTests
     internal static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
     {
         var browser = portal.CreateBrowser();
-        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
         return browser;
     }
 
@@ -454,7 +454,7 @@ public class DockPortalTests
         Assert.Equal("""["theme","badge","search"]""", host["Capabilities"]!.ToJsonString());
         Assert.Equal("PagesAndDirectory", (string?)host["Search"]);
         Assert.True((bool)host["AllowConsole"]!);
-        Assert.Equal("josh.lovelace", (string?)host["PairedBy"]);
+        Assert.Equal("jordan.langley", (string?)host["PairedBy"]);
         using var framed = await GetAsync(browser, "/me", framed: true);
         Assert.Contains(Host, FrameAncestorsOf(framed), StringComparison.Ordinal);
 
@@ -473,13 +473,13 @@ public class DockPortalTests
     internal static async Task<System.Security.Claims.ClaimsPrincipal> SignedInUserAsync(PortalWithBroker portal, IServiceScope scope)
     {
         var signIn = (await scope.ServiceProvider.GetRequiredService<Ship.Portal.Broker.BrokerClient>()
-            .SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, Ct)).Value!;
+            .SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, TestBroker.PortalSession, Ct)).Value!;
         _ = portal;
         return new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
         [
             new System.Security.Claims.Claim(Ship.Portal.Auth.ShipClaims.Ticket, signIn.Ticket),
             new System.Security.Claims.Claim(Ship.Portal.Auth.ShipClaims.PortalSession, TestBroker.PortalSession),
-            new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, "josh.lovelace"),
+            new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, "jordan.langley"),
         ], "test"));
     }
 
@@ -619,7 +619,7 @@ public class DockPortalTests
         Assert.StartsWith(DockRoutes.PairingPath, answer.Headers.Location?.OriginalString, StringComparison.Ordinal);
         Assert.DoesNotContain("Dock", file.Read(), StringComparison.Ordinal);
 
-        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Remove(FakeDirectory.Josh.Sid);
+        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Remove(FakeDirectory.Jordan.Sid);
         using var fresh = await SignInAsync(portal);
         var notAdmin = WebUtility.HtmlDecode(await fresh.GetStringAsync(new Uri(PairingQuery(), UriKind.Relative), Ct));
         Assert.Contains("Only SHIP admins can connect a home portal", notAdmin, StringComparison.Ordinal);
@@ -822,7 +822,7 @@ public class DockPortalTests
         var search = scope.ServiceProvider.GetRequiredService<PaletteSearch>();
 
         var admin = await search.FindForHostAsync(user, "ann", includeDirectory: true, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
-        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Remove(FakeDirectory.Josh.Sid);
+        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Remove(FakeDirectory.Jordan.Sid);
         using var later = portal.Factory.Services.CreateScope();
         var notAdmin = await later.ServiceProvider.GetRequiredService<PaletteSearch>()
             .FindForHostAsync(await SignedInUserAsync(portal, later), "ann", includeDirectory: true, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
@@ -999,7 +999,7 @@ public class DockPortalTests
         AssertCors(response, Host);
         var user = Assert.Single(await UsersAsync(response))!.AsObject();
 
-        Assert.Equal(FakeDirectory.JoshAsTarget.Summary.Id.ToString("D"), user["id"]!.GetValue<string>());
+        Assert.Equal(FakeDirectory.JordanAsTarget.Summary.Id.ToString("D"), user["id"]!.GetValue<string>());
         string[] allowed = ["id", "locked", "lockedUntil", "disabled", "passwordExpiresAt", "mustChangePassword", "recoveryReady", "mfaEnrolled", "lastSignIn", "protected"];
         Assert.All(user.Select(field => field.Key), key => Assert.Contains(key, allowed));
         Assert.False(user["locked"]!.GetValue<bool>());
@@ -1115,14 +1115,14 @@ public class DockPortalTests
         var admin = directory.Add("1502", "alex.admin", "alex@personal.example");
         var kim = directory.Add("1500", "kim.helpdesk", "kim@personal.example");
         directory.GroupMembers[FakeDirectory.AdminGroup] = [admin.Sid];
-        directory.GroupMembers[FakeDirectory.HelpdeskGroup] = [kim.Sid, FakeDirectory.Josh.Sid];
+        directory.GroupMembers[FakeDirectory.HelpdeskGroup] = [kim.Sid, FakeDirectory.Jordan.Sid];
 
         directory.AddHelpdeskTarget(FakeDirectory.Ann, "ann@personal.example");
         var bob = FakeDirectory.LockedBob with { DistinguishedName = "CN=Bob Locked,OU=Elsewhere,DC=example,DC=test" };
         directory.UpdateAdminUser(bob.Summary.Id, _ => bob);
         directory.AddHelpdeskTarget(bob, "bob@personal.example");
         directory.AddHelpdeskTarget(FakeDirectory.ProtectedDana, "dana@personal.example");
-        directory.AddHelpdeskTarget(FakeDirectory.JoshAsTarget, FakeDirectory.JoshRecoveryEmail, groups: [FakeDirectory.DomainUsers, FakeDirectory.Helpdesk]);
+        directory.AddHelpdeskTarget(FakeDirectory.JordanAsTarget, FakeDirectory.JordanRecoveryEmail, groups: [FakeDirectory.DomainUsers, FakeDirectory.Helpdesk]);
         // Reuse the fixture ID for an ordinary account whose membership can't be read.
         var unreadable = FakeDirectory.Krbtgt with
         {
@@ -1150,13 +1150,13 @@ public class DockPortalTests
         Assert.Equal(HttpStatusCode.Redirect, helpdeskSignIn.StatusCode);
         var ann = FakeDirectory.Ann.Summary.Id;
         var dana = FakeDirectory.ProtectedDana.Summary.Id;
-        var josh = FakeDirectory.JoshAsTarget.Summary.Id;
-        var query = $"ids={unreadable.Summary.Id:D},{ann:D},{dana:D},{bob.Summary.Id:D},{josh:D},{Guid.NewGuid():D}";
+        var jordan = FakeDirectory.JordanAsTarget.Summary.Id;
+        var query = $"ids={unreadable.Summary.Id:D},{ann:D},{dana:D},{bob.Summary.Id:D},{jordan:D},{Guid.NewGuid():D}";
 
         // The same IDs are readable to an admin, including the two whose protection is known or can't be checked.
         using var adminResponse = await StatusAsync(adminBrowser, Console, query);
         var adminUsers = await UsersAsync(adminResponse);
-        Assert.Equal(new[] { ann, bob.Summary.Id, dana, unreadable.Summary.Id, josh }.Select(id => id.ToString("D")).Order(StringComparer.Ordinal),
+        Assert.Equal(new[] { ann, bob.Summary.Id, dana, unreadable.Summary.Id, jordan }.Select(id => id.ToString("D")).Order(StringComparer.Ordinal),
             adminUsers.Select(user => user!["id"]!.GetValue<string>()).Order(StringComparer.Ordinal));
         Assert.True(adminUsers.Single(user => user!["id"]!.GetValue<string>() == bob.Summary.Id.ToString("D"))!["locked"]!.GetValue<bool>());
         Assert.True(adminUsers.Single(user => user!["id"]!.GetValue<string>() == dana.ToString("D"))!["protected"]!.GetValue<bool>());

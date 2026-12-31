@@ -108,7 +108,7 @@ it needs the code.
 Anything else needs the code: forwarding headers from anything but an explicitly trusted proxy, any proxied request while
 no proxy is trusted explicitly, a trusted proxy that doesn't say who it's for, and every internet address. For example, a
 NAS whose reverse proxy is `172.16.91.1/32` in `TrustedProxyNetworks` and whose LAN clients arrive (through hairpin NAT) as
-`192.168.0.1` gets no code from home, while internet visitors through the same proxy do. Event 3410 records each page
+`192.168.1.1` gets no code from home, while internet visitors through the same proxy do. Event 3410 records each page
 opened without the code.
 
 Two things to know:
@@ -728,7 +728,7 @@ set it.
 | Setting | Default | Meaning |
 |---|---|---|
 | `MinimumLength` | `0` | At least this many characters. Only counts when it's more than the domain's own minimum |
-| `RejectAccountNames` | `false` | Refuses passwords containing the username, given name, surname or any part of the display name of 3 or more characters, ignoring case and look-alikes (`L0v3l@ce` contains `lovelace`). Stricter than the domain's own check, which only looks at the username and display name as typed. For an existing account (a change or a forgotten password) the broker reads `givenName` and `sn` with its own rights; a name it can't read just isn't checked |
+| `RejectAccountNames` | `false` | Refuses passwords containing the username, given name, surname or any part of the display name of 3 or more characters, ignoring case and look-alikes (`L@ngl3y` contains `langley`). Stricter than the domain's own check, which only looks at the username and display name as typed. For an existing account (a change or a forgotten password) the broker reads `givenName` and `sn` with its own rights; a name it can't read just isn't checked |
 | `MaxCharacterRun` | `0` (off) | The longest run of repeated or consecutive characters allowed: `3` allows `aaa` and `123` but not `aaaa`, `1234` or `dcba`. 1 is refused (every password has runs of 1) |
 | `MinimumStrength` | `Off` | `Weak`, `Fair`, `Good` or `Strong`: the weakest score on the strength meter the broker accepts (see below). `Good` is a sensible choice |
 | `BannedWords` | `[]` | Words no password may contain, ignoring case, spaces in the word and look-alikes (`C0nt0s0` contains `contoso`): your organization's name, products, the town. Each needs 3 or more letters; at most 1,000 |
@@ -1271,7 +1271,7 @@ and is tried once more after 2 seconds when there was no answer, a 5xx or a 429.
 retried. The service's answer is never read beyond its status.
 
 **Destinations** work like passwords in some services (anyone who knows an ntfy.sh topic can read it), so SHIP never shows
-one in full (My profile shows `jos…` or `…a1b2`), never logs it, and stores it encrypted (AES-GCM with a key derived from
+one in full (My profile shows `jor…` or `…a1b2`), never logs it, and stores it encrypted (AES-GCM with a key derived from
 the broker's authenticator key) and tied to the account's SID: a value copied from another account, changed, or written
 under another key counts as no destination (event 6406), so a user who can write the attribute can't plant one, only put
 back one they once confirmed. A destination (and a confirmation code on its way) is also tied to the server it was confirmed on: after `NtfyServer`, `GotifyServer` or `SignalServer` changes, it isn't used and users confirm it again, so a Gotify token or an ntfy topic never goes to a server its owner didn't confirm. A destination that can't be read never counts: recovery treats the account like one without
@@ -2553,7 +2553,7 @@ own kids. None of it is offered in direct LDAP mode (parents' changes run as the
 | `MaxSignInAge` | `00:15:00` | A parent setting a kid's password must have signed in at most this long ago (1 minute to 8 hours) |
 | `MaxExtension` | `03:00:00` | The most time a parent (or admin) may add at once (15 minutes to 12 hours) |
 | `Template` | none | A user template from `AdminTemplates` the New kid form uses (its OU, groups and values). Its OU is only offered when it's inside `KidOus`; otherwise the form says so and offers the kids' OUs |
-| `UsernameScheme` | `FirstDotLast` | How the New kid form suggests a username: `FirstDotLast` (emma.lovelace), `FirstLast` or `First` |
+| `UsernameScheme` | `FirstDotLast` | How the New kid form suggests a username: `FirstDotLast` (emma.langley), `FirstLast` or `First` |
 | `PasswordPolicy` | `Kids` | The kids' fine-grained password policy, by name. With one applied to the kids (for example a minimum length of 8 and no complexity), simple passphrases work; the Family page offers to create it |
 | `Schedules` | School nights (`Sun-Thu`, `07:00` to `21:00`) and Weekends (`Fri,Sat`, `08:00` to `22:00`) | Named windows of whole hours: `Name`, `Days` (three-letter names, single days or ranges, such as `Sun-Thu` or `Fri,Sat`), `From` and `To` (`HH:00`, `To` up to `24:00`). A kid can have several; the hours add up. A window can't run past midnight: use a second one for the next day |
 | `TimeZone` | the DC's | The time zone schedules are written in, as a Windows or IANA name (`Central Standard Time`, `America/Chicago`) |

@@ -32,6 +32,18 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          # Every commit of a pull request is checked for private names, not only the result
+          fetch-depth: 0
+      - name: Check for private names
+        env:
+          PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_BRANCH: ${{ github.head_ref }}
+        run: bash .github/scripts/check-private-names.sh
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json

@@ -42,11 +42,11 @@ public class QueriesTests
 
     private static Guid Dana => FakeDirectory.ProtectedDana.Summary.Id;
 
-    private static Guid Josh => FakeDirectory.JoshAsTarget.Summary.Id;
+    private static Guid Jordan => FakeDirectory.JordanAsTarget.Summary.Id;
 
     private Task<BrokerResponse> SendAsync(string operation, object payload) => Broker.SendAsync(_time, operation, payload);
 
-    private Task<SessionRequest> SignInAsync(string username = "josh.lovelace") => Broker.SignInAsync(_time, username);
+    private Task<SessionRequest> SignInAsync(string username = "jordan.langley") => Broker.SignInAsync(_time, username);
 
     private async Task<T> OkAsync<T>(string operation, object payload)
         where T : class
@@ -105,7 +105,7 @@ public class QueriesTests
             "protected account" => PreviewAsync(from, AdminBulkAction.Disable, [Bob, Dana]),
             "protected group" => PreviewAsync(from, AdminBulkAction.AddToGroup, [Ann], group: FakeDirectory.AllStaffListId),
             "admin group" => PreviewAsync(from, AdminBulkAction.AddToGroup, [Ann], group: FakeDirectory.ShipAdminsGroupId),
-            _ => PreviewAsync(from, AdminBulkAction.AddToGroup, [Josh], group: FakeDirectory.AllStaffListId),
+            _ => PreviewAsync(from, AdminBulkAction.AddToGroup, [Jordan], group: FakeDirectory.AllStaffListId),
         };
 
         var stale = await Preview(session);
@@ -223,9 +223,9 @@ public class QueriesTests
         _policy["AppAccounts:Group"] = readers.ToString("D");
         var session = await SignInAsync();
 
-        var plan = await PlanAsync(session, AdminBulkAction.AddToGroup, [FakeDirectory.JoshAsTarget.Summary.Id, Ann, app], group: readers);
+        var plan = await PlanAsync(session, AdminBulkAction.AddToGroup, [FakeDirectory.JordanAsTarget.Summary.Id, Ann, app], group: readers);
 
-        Assert.Equal((AdminBulkItemState.Skip, AppAccounts.SelfJoinMessage), State(plan, FakeDirectory.JoshAsTarget.Summary.Id));
+        Assert.Equal((AdminBulkItemState.Skip, AppAccounts.SelfJoinMessage), State(plan, FakeDirectory.JordanAsTarget.Summary.Id));
         Assert.Equal((AdminBulkItemState.Skip, AppAccounts.OutsideJoinMessage), State(plan, Ann));
         Assert.Equal(AdminBulkItemState.Change, State(plan, app).Item1);
 
@@ -294,7 +294,7 @@ public class QueriesTests
         Assert.Equal(BrokerErrorCodes.InvalidRequest,
             (await SendAsync(AdminQueryOperations.Run, new AdminQueryRunRequest(session, "disabled-users", Custom: Users(new AdminQueryCondition("title", AdminQueryOperator.Present))))).ErrorCode);
         Assert.Empty(_directory.QuerySearches);
-        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7352 && record.Message.Contains("josh.lovelace", StringComparison.Ordinal));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7352 && record.Message.Contains("jordan.langley", StringComparison.Ordinal));
 
         var escaped = await RunAsync(session, "computers-by-os", ("os", "*)(objectClass=*"));
         Assert.Empty(escaped.Rows);
@@ -338,7 +338,7 @@ public class QueriesTests
         Assert.True(response.Success, response.ErrorMessage);
         var result = response.PayloadAs<AdminQueryResult>()!;
 
-        Assert.Equal(["Ann Example", "Bob Locked", "Josh Lovelace"], Names(result));
+        Assert.Equal(["Ann Example", "Bob Locked", "Jordan Langley"], Names(result));
         Assert.Equal("Department", Assert.Single(result.Columns).Label);
         Assert.Equal(
             @"(&(&(objectCategory=person)(objectClass=user))(|(&(department=IT\2a\29\28x)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))" +
@@ -472,16 +472,16 @@ public class QueriesTests
     [Fact]
     public async Task The_catalog_lists_saved_queries_without_definitions_and_the_editor_gets_one_at_a_time()
     {
-        var josh = await SignInAsync();
+        var jordan = await SignInAsync();
         var kim = await SignInKimAsync();
         // The largest definition the builder allows: 10 groups of 10 conditions with 256-character values.
         var largest = new AdminCustomQuery(AdminQueryObjectKind.Users, AdminQueryMatch.All,
             [.. Enumerable.Range(0, AdminCustomQuery.MaxGroups).Select(group => new AdminQueryGroup(AdminQueryMatch.All,
                 [.. Enumerable.Range(0, AdminCustomQuery.MaxConditions).Select(i => new AdminQueryCondition("description", AdminQueryOperator.IsNot, new string('é', AdminCustomQuery.MaxValueLength)))]))]);
-        var mine = await OkAsync<AdminSavedQuery>(AdminQueryOperations.Save, new AdminQuerySaveRequest(josh, null, "Mine", null, false, largest));
+        var mine = await OkAsync<AdminSavedQuery>(AdminQueryOperations.Save, new AdminQuerySaveRequest(jordan, null, "Mine", null, false, largest));
 
-        var catalog = await OkAsync<AdminQueryCatalog>(AdminQueryOperations.Catalog, josh);
-        var full = await OkAsync<AdminSavedQuery>(AdminQueryOperations.Get, new AdminQueryGetRequest(josh, mine.Id));
+        var catalog = await OkAsync<AdminQueryCatalog>(AdminQueryOperations.Catalog, jordan);
+        var full = await OkAsync<AdminSavedQuery>(AdminQueryOperations.Get, new AdminQueryGetRequest(jordan, mine.Id));
         var kims = await SendAsync(AdminQueryOperations.Get, new AdminQueryGetRequest(kim, mine.Id));
 
         Assert.Null(Assert.Single(catalog.Saved).Definition);
@@ -492,33 +492,33 @@ public class QueriesTests
     [Fact]
     public async Task Saved_queries_are_personal_or_shared_and_only_the_owner_makes_a_shared_one_personal()
     {
-        var josh = await SignInAsync();
+        var jordan = await SignInAsync();
         var kim = await SignInKimAsync();
         var titles = Users(new AdminQueryCondition("title", AdminQueryOperator.Present));
 
-        var personal = await OkAsync<AdminSavedQuery>(AdminQueryOperations.Save, new AdminQuerySaveRequest(josh, null, "Mine", null, false, titles));
-        var shared = await OkAsync<AdminSavedQuery>(AdminQueryOperations.Save, new AdminQuerySaveRequest(josh, null, " Team view ", "For everyone", true, titles));
+        var personal = await OkAsync<AdminSavedQuery>(AdminQueryOperations.Save, new AdminQuerySaveRequest(jordan, null, "Mine", null, false, titles));
+        var shared = await OkAsync<AdminSavedQuery>(AdminQueryOperations.Save, new AdminQuerySaveRequest(jordan, null, " Team view ", "For everyone", true, titles));
         var kimsCatalog = await OkAsync<AdminQueryCatalog>(AdminQueryOperations.Catalog, kim);
         var unshare = await SendAsync(AdminQueryOperations.Save, new AdminQuerySaveRequest(kim, shared.Id, "Team view", null, false, titles));
         var renamed = await OkAsync<AdminSavedQuery>(AdminQueryOperations.Save, new AdminQuerySaveRequest(kim, shared.Id, "Team view 2", null, true, titles));
         var notKims = await SendAsync(AdminQueryOperations.Run, new AdminQueryRunRequest(kim, personal.Id.ToString("D")));
-        var ran = await OkAsync<AdminQueryResult>(AdminQueryOperations.Run, new AdminQueryRunRequest(josh, personal.Id.ToString("D")));
-        var badGroup = await SendAsync(AdminQueryOperations.Save, new AdminQuerySaveRequest(josh, null, "Broken", null, false,
+        var ran = await OkAsync<AdminQueryResult>(AdminQueryOperations.Run, new AdminQueryRunRequest(jordan, personal.Id.ToString("D")));
+        var badGroup = await SendAsync(AdminQueryOperations.Save, new AdminQuerySaveRequest(jordan, null, "Broken", null, false,
             Users(new AdminQueryCondition("memberOf", AdminQueryOperator.MemberOf, Guid.NewGuid().ToString("D")))));
         var deleted = await OkAsync<AdminQueryCatalog>(AdminQueryOperations.Delete, new AdminQueryDeleteRequest(kim, shared.Id));
 
         Assert.Equal("Team view", shared.Name);
         Assert.Equal([shared.Id], kimsCatalog.Saved.Select(query => query.Id));
         Assert.False(kimsCatalog.Saved[0].IsMine);
-        Assert.Equal("josh.lovelace", kimsCatalog.Saved[0].Owner);
+        Assert.Equal("jordan.langley", kimsCatalog.Saved[0].Owner);
         Assert.Equal(AdminQueryErrorCodes.InvalidQuery, unshare.ErrorCode);
-        Assert.Equal("josh.lovelace", renamed.Owner);
+        Assert.Equal("jordan.langley", renamed.Owner);
         Assert.Equal(AdminQueryErrorCodes.UnknownQuery, notKims.ErrorCode);
         Assert.Equal("Mine", ran.Title);
         Assert.Equal(AdminQueryErrorCodes.InvalidQuery, badGroup.ErrorCode);
         Assert.Empty(deleted.Saved);
         Assert.Equal(AdminQueryErrorCodes.UnknownQuery, (await SendAsync(AdminQueryOperations.Delete, new AdminQueryDeleteRequest(kim, personal.Id))).ErrorCode);
-        Assert.Single((await OkAsync<AdminQueryCatalog>(AdminQueryOperations.Catalog, josh)).Saved);
+        Assert.Single((await OkAsync<AdminQueryCatalog>(AdminQueryOperations.Catalog, jordan)).Saved);
         Assert.Equal(2, _logs.GetSnapshot().Count(record => record.Id.Id == 7353 && record.Message.Contains("Team view", StringComparison.Ordinal)));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7354 && record.Message.Contains("kim.admin", StringComparison.Ordinal));
     }
@@ -585,7 +585,7 @@ public class QueriesTests
         var session = await SignInAsync();
 
         var plan = await PlanAsync(session, AdminBulkAction.Disable,
-            [Ann, FakeDirectory.WorkstationId, disabled.Id, FakeDirectory.Krbtgt.Summary.Id, Dana, Josh, FakeDirectory.StaffGroupId, Ann, FakeDirectory.DomainControllerId]);
+            [Ann, FakeDirectory.WorkstationId, disabled.Id, FakeDirectory.Krbtgt.Summary.Id, Dana, Jordan, FakeDirectory.StaffGroupId, Ann, FakeDirectory.DomainControllerId]);
 
         Assert.NotNull(plan.PlanId);
         Assert.Equal(8, plan.Items.Count);
@@ -595,7 +595,7 @@ public class QueriesTests
         Assert.Contains("critical", Item(plan, FakeDirectory.Krbtgt.Summary.Id).Detail, StringComparison.Ordinal);
         Assert.Contains("critical", Item(plan, FakeDirectory.DomainControllerId).Detail, StringComparison.Ordinal);
         Assert.Contains("protected", Item(plan, Dana).Detail, StringComparison.Ordinal);
-        Assert.Contains("your own account", Item(plan, Josh).Detail, StringComparison.Ordinal);
+        Assert.Contains("your own account", Item(plan, Jordan).Detail, StringComparison.Ordinal);
         Assert.Contains("doesn't apply to groups", Item(plan, FakeDirectory.StaffGroupId).Detail, StringComparison.Ordinal);
         Assert.Empty(Modifies());
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7360 && record.Message.Contains("2 to change, 1 already that way, 5 skipped", StringComparison.Ordinal));
@@ -650,7 +650,7 @@ public class QueriesTests
 
         var add = await PlanAsync(session, AdminBulkAction.AddToGroup, [Ann, FakeDirectory.WorkstationId, FakeDirectory.StaffGroupId], group: FakeDirectory.StaffGroupId);
         var primary = await PlanAsync(session, AdminBulkAction.AddToGroup, [Ann], group: FakeDirectory.DomainUsersGroupId);
-        var leave = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [Josh], group: FakeDirectory.ShipAdminsGroupId);
+        var leave = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [Jordan], group: FakeDirectory.ShipAdminsGroupId);
         var applied = (await ApplyAsync(session, add, FakeDirectory.WorkstationId)).PayloadAs<AdminBulkApplyResult>()!;
         _directory.Object(FakeDirectory.AllStaffListId).DenyWrite.Add("member");
         var denied = await PreviewAsync(session, AdminBulkAction.AddToGroup, [Ann], group: FakeDirectory.AllStaffListId);
@@ -661,7 +661,7 @@ public class QueriesTests
         Assert.Equal(AdminBulkItemState.Skip, Item(add, FakeDirectory.StaffGroupId).State);
         Assert.Contains("primary group", Item(primary, Ann).Detail, StringComparison.Ordinal);
         Assert.Null(primary.PlanId);
-        Assert.Equal(AdminBulkItemState.Skip, Item(leave, Josh).State);
+        Assert.Equal(AdminBulkItemState.Skip, Item(leave, Jordan).State);
         Assert.Equal(AdminBulkOutcomeState.Done, Assert.Single(applied.Items).State);
         Assert.Contains("CN=WS-ANN,OU=Computers,DC=example,DC=test", Values(FakeDirectory.StaffGroupId, "member"));
         Assert.Equal(AdminErrorCodes.AccessDenied, denied.ErrorCode);
@@ -671,18 +671,18 @@ public class QueriesTests
     [Fact]
     public async Task Bulk_removals_never_cut_your_only_route_into_the_admin_group()
     {
-        // Josh is in SHIP Admins only through IT.
-        var josh = FakeDirectory.JoshAsTarget;
-        var it = _directory.AddGroup(4977, "IT", josh.DistinguishedName);
+        // Jordan is in SHIP Admins only through IT.
+        var jordan = FakeDirectory.JordanAsTarget;
+        var it = _directory.AddGroup(4977, "IT", jordan.DistinguishedName);
         var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
-        admins.Remove(josh.DistinguishedName);
+        admins.Remove(jordan.DistinguishedName);
         admins.Add(_directory.Object(it).DistinguishedName);
         var session = await SignInAsync();
 
-        var leave = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [Josh], group: it);
+        var leave = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [Jordan], group: it);
         var nested = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [it], group: FakeDirectory.ShipAdminsGroupId);
 
-        Assert.Contains("directory admin console", Item(leave, Josh).Detail, StringComparison.Ordinal);
+        Assert.Contains("directory admin console", Item(leave, Jordan).Detail, StringComparison.Ordinal);
         Assert.Equal(AdminBulkItemState.Skip, Item(nested, it).State);
         Assert.Contains("directory admin console", Item(nested, it).Detail, StringComparison.Ordinal);
     }
@@ -718,7 +718,7 @@ public class QueriesTests
         Assert.Equal((AdminBulkOutcomeState.Failed, false), (outcome.State, outcome.PartlyDone));
         Assert.Equal(AdminErrorCodes.SelfAction, outcome.ErrorCode);
         Assert.Contains(staffDn, Values(FakeDirectory.ShipAdminsGroupId, "member"));
-        Assert.Contains(FakeDirectory.Josh.Sid, _directory.GroupMembers[FakeDirectory.AdminGroup]);
+        Assert.Contains(FakeDirectory.Jordan.Sid, _directory.GroupMembers[FakeDirectory.AdminGroup]);
     }
 
     [Fact]
@@ -734,7 +734,7 @@ public class QueriesTests
         var plan = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [FakeDirectory.StaffGroupId, Ann], group: FakeDirectory.ShipAdminsGroupId);
         var applied = (await ApplyAsync(session, plan, Ann)).PayloadAs<AdminBulkApplyResult>()!;
 
-        // Staff could be Josh's route into the admin group and SHIP can't follow it, so the preview already leaves it.
+        // Staff could be Jordan's route into the admin group and SHIP can't follow it, so the preview already leaves it.
         Assert.Equal(AdminBulkItemState.Skip, Item(plan, FakeDirectory.StaffGroupId).State);
         Assert.Contains("directory admin console", Item(plan, FakeDirectory.StaffGroupId).Detail, StringComparison.Ordinal);
         var ann = Assert.Single(applied.Items);
@@ -836,18 +836,18 @@ public class QueriesTests
         var system = await PreviewAsync(session, AdminBulkAction.Move, [Ann], container: FakeDirectory.DomainControllersOuId);
         var tooMany = await PreviewAsync(session, AdminBulkAction.Move, [Ann, Bob], container: FakeDirectory.GroupsOuId);
         _directory.Object(Bob).ProtectedFromDeletion = true;
-        var plan = await PlanAsync(session, AdminBulkAction.Move, [Ann, Bob, Josh, FakeDirectory.StaffGroupId], container: FakeDirectory.GroupsOuId);
+        var plan = await PlanAsync(session, AdminBulkAction.Move, [Ann, Bob, Jordan, FakeDirectory.StaffGroupId], container: FakeDirectory.GroupsOuId);
         var applied = (await ApplyAsync(session, plan, Ann)).PayloadAs<AdminBulkApplyResult>()!;
 
         Assert.Equal(AdminErrorCodes.WrongKind, system.ErrorCode);
         Assert.Equal(AdminQueryErrorCodes.TooManyObjects, tooMany.ErrorCode);
         Assert.Equal(AdminBulkItemState.Change, Item(plan, Ann).State);
         Assert.Contains("protected from accidental deletion", Item(plan, Bob).Detail, StringComparison.Ordinal);
-        Assert.Contains("your own account", Item(plan, Josh).Detail, StringComparison.Ordinal);
+        Assert.Contains("your own account", Item(plan, Jordan).Detail, StringComparison.Ordinal);
         Assert.Equal(AdminBulkItemState.NoChange, Item(plan, FakeDirectory.StaffGroupId).State);
         Assert.Equal(AdminBulkOutcomeState.Done, Assert.Single(applied.Items).State);
         Assert.Equal("CN=Ann Example,OU=Groups,DC=example,DC=test", _directory.Object(Ann).DistinguishedName);
-        Assert.Equal([$"move {Ann} to CN=Ann Example,OU=Groups,DC=example,DC=test by josh.lovelace"], _directory.LifecycleCalls);
+        Assert.Equal([$"move {Ann} to CN=Ann Example,OU=Groups,DC=example,DC=test by jordan.langley"], _directory.LifecycleCalls);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7201 && record.Message.Contains("moved to OU=Groups", StringComparison.Ordinal));
     }
 
@@ -857,12 +857,12 @@ public class QueriesTests
         var session = await SignInAsync();
         var plan = await PlanAsync(session, AdminBulkAction.Move, [Ann, Bob], container: FakeDirectory.GroupsOuId);
         // Once Ann has moved, someone renames the destination.
-        _directory.AfterNextMove = () => _ = _directory.MoveAsync(FakeDirectory.Josh, FakeDirectory.GroupsOuId, "OU=Teams", null, CancellationToken.None);
+        _directory.AfterNextMove = () => _ = _directory.MoveAsync(FakeDirectory.Jordan, FakeDirectory.GroupsOuId, "OU=Teams", null, CancellationToken.None);
 
         var applied = (await ApplyAsync(session, plan, Ann, Bob)).PayloadAs<AdminBulkApplyResult>()!;
 
         Assert.All(applied.Items, item => Assert.Equal(AdminBulkOutcomeState.Done, item.State));
-        Assert.Equal($"move {Bob} to CN=Bob Locked,OU=Teams,DC=example,DC=test by josh.lovelace", _directory.LifecycleCalls[^1]);
+        Assert.Equal($"move {Bob} to CN=Bob Locked,OU=Teams,DC=example,DC=test by jordan.langley", _directory.LifecycleCalls[^1]);
     }
 
     [Fact]
@@ -982,7 +982,7 @@ public class QueriesTests
 
         Assert.Equal(AdminBulkItemState.Change, Item(plan, Bob).State);
         Assert.Equal(AdminBulkItemState.NoChange, Item(plan, Ann).State);
-        Assert.Contains($"unlock {Bob} by josh.lovelace", _directory.AdminCalls);
+        Assert.Contains($"unlock {Bob} by jordan.langley", _directory.AdminCalls);
     }
 
     [Fact]
@@ -994,7 +994,7 @@ public class QueriesTests
         Assert.Equal(BrokerErrorCodes.InvalidRequest, (await PreviewAsync(session, AdminBulkAction.Enable, [Ann], value: "x")).ErrorCode);
         Assert.Equal(BrokerErrorCodes.InvalidRequest, (await PreviewAsync(session, AdminBulkAction.Enable, [Ann], container: FakeDirectory.GroupsOuId)).ErrorCode);
         Assert.Equal(BrokerErrorCodes.InvalidRequest,
-            (await SendAsync(AdminQueryOperations.BulkPreview, new AdminBulkPreviewRequest(session, AdminBulkAction.Enable, [FakeDirectory.JoshAsTarget.Summary.Sid]))).ErrorCode);
+            (await SendAsync(AdminQueryOperations.BulkPreview, new AdminBulkPreviewRequest(session, AdminBulkAction.Enable, [FakeDirectory.JordanAsTarget.Summary.Sid]))).ErrorCode);
         Assert.Empty(Modifies());
     }
 
@@ -1017,7 +1017,7 @@ public class QueriesTests
         Assert.Equal(AdminBulkItemState.Change, Item(plan, computer).State);
         Assert.Equal(AdminBulkOutcomeState.Done, Assert.Single(applied.Items).State);
         Assert.Equal([FileTime(_time.GetUtcNow())], Values(computer, AdminSecretText.WindowsLapsExpiry));
-        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7302 && record.Message.Contains("josh.lovelace", StringComparison.Ordinal));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7302 && record.Message.Contains("jordan.langley", StringComparison.Ordinal));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7361);
         Assert.DoesNotContain(_directory.RequestedAttributes, name => name is AdminSecretText.WindowsLapsPassword or AdminSecretText.WindowsLapsEncryptedPassword);
     }
