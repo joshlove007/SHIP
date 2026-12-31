@@ -484,6 +484,18 @@ public class AdminLifecycleTests
     }
 
     [Fact]
+    public async Task An_admin_cant_move_themselves_into_the_app_accounts_OU()
+    {
+        var (ou, _, _) = _directory.AddAppReaders();
+        var session = await SignInAsync();
+
+        var moved = await OkAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move, new AdminMoveRequest(session, [Id(FakeDirectory.JoshAsTarget.Summary.Id)], Id(ou), ConfirmSelf: true));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, Assert.Single(moved.Objects).ErrorCode);
+        Assert.Empty(_directory.LifecycleCalls);
+    }
+
+    [Fact]
     public async Task The_admin_group_is_recognised_by_its_dn_however_the_policy_writes_it()
     {
         var actual = _directory.Object(FakeDirectory.ShipAdminsGroupId).DistinguishedName;

@@ -203,6 +203,13 @@ public sealed partial class AdminObjectCreation(
             // Each join names the new object and that group, not the other groups.
             using var focus = Operations.AuditScope.Focus([(id, null), (group.Id, group.Details.Sid)]);
             var join = $"add to group ({name})";
+            if (AppAccounts.JoinProblem(group.Entry.DistinguishedName, dn) is { } problem)
+            {
+                var kept = actions.Refuse(request, admin, join, group, AdminErrorCodes.WrongKind, problem, "only the app accounts may join the app readers group");
+                outcomes.Add(new AdminMembershipOutcome(group.Id, group.Details.Summary.Name, false, kept.ErrorCode, kept.ErrorMessage));
+                continue;
+            }
+
             AdminChangeOutcome outcome;
             try
             {

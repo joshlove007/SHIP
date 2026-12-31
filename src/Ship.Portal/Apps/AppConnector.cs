@@ -136,7 +136,7 @@ internal sealed class AppConnector(AdminClient admin)
         var group = await EnsureAsync(
             () => FindAsync(user, ouItem.Id, false, GroupName, AdminObjectKind.Group, cancellationToken),
             () => admin.CreateAsync(user, new AdminCreateRequest(new SessionRequest(string.Empty, string.Empty), AdminNewObjectKind.Group, ouItem.Id.ToString("D"), GroupName,
-                Description: "Every read-only app account SHIP made. Use it in an app's LDAP filter to limit who can bind.",
+                Description: "Every read-only app account SHIP made. Use it in an app's LDAP filter to limit who can bind. Members can't sign in to SHIP, so put no people in it.",
                 Group: new AdminNewGroup(GroupSam, AdminNewGroupScope.Global, true)), cancellationToken),
             $"{GroupName} (group)", made);
         if (group.Item is not { } groupItem)

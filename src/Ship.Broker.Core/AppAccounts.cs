@@ -16,6 +16,30 @@ public static class AppAccounts
     /// <summary>The group every one of the accounts is a member of.</summary>
     public const string GroupName = "SHIP App Readers";
 
+    /// <summary>What an admin is told when adding their own account to the readers group.</summary>
+    public const string SelfJoinMessage =
+        "You can't add yourself to SHIP App Readers: its members can't sign in to SHIP, so you'd be locked out.";
+
+    /// <summary>What an admin is told when adding anything from outside the <c>SHIP Apps</c> OU to the readers group.</summary>
+    public const string OutsideJoinMessage =
+        "SHIP App Readers is only for the app accounts in the SHIP Apps OU, because its members can't sign in to SHIP. Use another group.";
+
+    /// <summary>Whether a distinguished name is the readers group, in the <c>SHIP Apps</c> OU.</summary>
+    public static bool IsReadersGroup(string? distinguishedName)
+    {
+        var parts = Split(distinguishedName);
+        return parts.Count > 2 &&
+               string.Equals(parts[0], $"CN={GroupName}", StringComparison.OrdinalIgnoreCase) &&
+               IsInAppOu(string.Join(',', parts.Skip(1)));
+    }
+
+    /// <summary>
+    /// Why the object <paramref name="memberDn"/> may not be added to the group <paramref name="groupDn"/>, or null: only what's
+    /// in the <c>SHIP Apps</c> OU may join the readers group, so nobody stops being able to sign in by being put in it.
+    /// </summary>
+    public static string? JoinProblem(string? groupDn, string? memberDn) =>
+        IsReadersGroup(groupDn) && !IsInAppOu(memberDn) ? OutsideJoinMessage : null;
+
     /// <summary>Whether <paramref name="account"/> is one of the accounts, by where it is and by the groups the directory reported.</summary>
     public static bool Is(DirectoryAccount account)
     {
@@ -44,13 +68,7 @@ public static class AppAccounts
     public static bool IsMemberOfReaders(IEnumerable<string> memberOf)
     {
         ArgumentNullException.ThrowIfNull(memberOf);
-        return memberOf.Any(group =>
-        {
-            var parts = Split(group);
-            return parts.Count > 2 &&
-                   string.Equals(parts[0], $"CN={GroupName}", StringComparison.OrdinalIgnoreCase) &&
-                   IsInAppOu(string.Join(',', parts.Skip(1)));
-        });
+        return memberOf.Any(IsReadersGroup);
     }
 
     // The parts of a DN, split at commas that aren't escaped, with spaces around each trimmed.
