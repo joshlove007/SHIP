@@ -1,5 +1,9 @@
 # Suite sign-in profile
 
+> **Moved.** This profile and its vectors now live in
+> [OwnWaters](https://github.com/joshlove007/OwnWaters/blob/main/docs/suite/sign-in-profile.md), and changes are made there. This copy stays until
+> HomePort has moved.
+
 **Version 1.2, 2026-12-30.** Apache-2.0, like the Dock protocol.
 
 This is the shared rulebook for how the apps in the suite sign people in: SHIP, HomePort, Rigging, and any app that

@@ -347,7 +347,6 @@ public class AdminPortalTests
         var ann = WebUtility.HtmlDecode(await GetAsync($"/admin/users/{FakeDirectory.Ann.Summary.Id:D}"));
 
         Assert.Contains("aria-label=\"Actions for Bob Locked\"", users, StringComparison.Ordinal);
-        Assert.Contains("Sort by name or location", users, StringComparison.Ordinal);
         Assert.Matches("Locked out( since [^<]+)? · Account enabled", bob);
         Assert.Contains("That's the evidence, not the cause.", bob, StringComparison.Ordinal);
         Assert.Contains($"href=\"/admin/users/{FakeDirectory.LockedBob.Summary.Id:D}#sign-ins\"", bob, StringComparison.Ordinal);

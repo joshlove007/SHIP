@@ -45,7 +45,7 @@ Yes. People sign in with their AD password (and an authenticator app if you ask 
 ### Does it work with Samba AD or OpenLDAP?
 
 Yes, in direct LDAP mode, with a service account. Self-service works the same; the admin console manages users only
-(groups, computers, OUs, the attribute editor, history and the activity log need the broker on a DC), and family
+(groups, computers, OUs, the attribute editor and history need the broker on a DC), and family
 accounts and delegation aren't offered. See [ldap.md](https://github.com/joshlove007/SHIP/blob/main/docs/ldap.md#what-works-differently).
 
 ### Can one SHIP serve several domains?

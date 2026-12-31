@@ -13,7 +13,7 @@
         <span class="ship-when-pointer">Scan this QR code with the app on your phone.</span>
     </p>
     <div class="ship-qr-box">@((MarkupString)QrCodeSvg.Render(Setup.OtpAuthUri, "QR code to scan with your authenticator app"))</div>
-    <details class="ship-auth-details">
+    <details class="ship-auth-details" open="@KeyOpen">
         <summary>Can't scan it? Type in a key instead</summary>
         <dl class="ship-auth-key">
             <dt>Account</dt>
@@ -32,4 +32,8 @@
 @code {
     [Parameter, EditorRequired]
     public AuthenticatorSetup Setup { get; set; } = default!;
+
+    /// <summary>Starts with "Type in a key instead" open, for someone who was typing it when a code was refused.</summary>
+    [Parameter]
+    public bool KeyOpen { get; set; }
 }

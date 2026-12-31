@@ -1,9 +1,11 @@
 using System.Net;
+using System.Security.Claims;
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core.People;
 using Ship.Channel;
 using Ship.Portal.Components.Admin;
 using Ship.Portal.Components.Settings;
+using Ship.Portal.Favorites;
 using Ship.Portal.Settings;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
@@ -192,6 +194,102 @@ public class HomeModeConsoleTests
         Assert.Contains("adminCount=1", company, StringComparison.Ordinal);
         Assert.DoesNotContain("adminCount", home, StringComparison.Ordinal);
         Assert.Contains("Has, or used to have, admin rights.", home, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Home_mode_shows_a_plain_person_page_until_the_admin_turns_on_Advanced()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
+        var ct = TestContext.Current.CancellationToken;
+        var ann = FakeDirectory.Ann;
+        async Task<string> GetAsync(string query = "") =>
+            WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri($"/admin/users/{ann.Summary.Id:D}{query}", UriKind.Relative), ct));
+        portal.Factory.Services.GetRequiredService<ShipModeStore>().Save(new ModeChoice(ShipMode.Home));
+
+        var plain = await GetAsync();
+        // A tab the plain page doesn't have shows the overview.
+        var asked = await GetAsync("?tab=attributes");
+
+        Assert.Contains("Their apps", plain, StringComparison.Ordinal);
+        Assert.Contains(">Devices<", plain, StringComparison.Ordinal);
+        foreach (var page in new[] { plain, asked })
+        {
+            Assert.DoesNotContain(ann.DistinguishedName, page, StringComparison.Ordinal);
+            Assert.DoesNotContain("All attributes", page, StringComparison.Ordinal);
+            Assert.DoesNotContain("<dt>Location</dt>", page, StringComparison.Ordinal);
+            Assert.DoesNotContain("SHIP sessions", page, StringComparison.Ordinal);
+        }
+
+        var advanced = portal.Factory.Services.GetRequiredService<AdvancedView>();
+        var admin = Principal(FakeDirectory.Jordan.Sid);
+        Assert.False(advanced.IsOn(admin));
+        Assert.True(advanced.Set(admin, true));
+
+        var full = await GetAsync();
+        Assert.Contains(ann.DistinguishedName, full, StringComparison.Ordinal);
+        Assert.Contains("All attributes", full, StringComparison.Ordinal);
+        Assert.Contains("<dt>Location</dt>", full, StringComparison.Ordinal);
+        // It's per admin.
+        Assert.False(advanced.IsOn(Principal(FakeDirectory.Ann.Summary.Sid)));
+
+        Assert.True(advanced.Set(admin, false));
+        Assert.DoesNotContain("All attributes", await GetAsync(), StringComparison.Ordinal);
+    }
+
+    private static ClaimsPrincipal Principal(string sid) => new(new ClaimsIdentity([new Claim(ClaimTypes.PrimarySid, sid)], "test"));
+
+    [Theory]
+    // An adult, on and off.
+    [InlineData(null, false, false, true, false, false, true, false)]
+    [InlineData(null, false, false, false, false, false, false, true)]
+    // The family settings couldn't be read: never a plain Enable.
+    [InlineData(null, true, false, false, false, false, false, false)]
+    [InlineData(null, true, false, true, false, false, true, false)]
+    // A paused child has Unpause, with or without a problem.
+    [InlineData("paused", false, false, false, true, false, false, false)]
+    [InlineData("paused", false, true, false, true, false, false, false)]
+    // At bedtime the hours turn it back on; with a problem they may not, so Enable stays.
+    [InlineData("bedtime", false, false, false, false, true, false, false)]
+    [InlineData("bedtime", false, true, false, false, false, false, true)]
+    // An awake child.
+    [InlineData("awake", false, false, true, false, true, true, false)]
+    [InlineData("awake", false, false, false, false, false, false, true)]
+    public void The_person_page_offers_the_right_on_and_off_buttons(
+        string? state, bool unread, bool problem, bool enabled, bool unpause, bool pause, bool disable, bool enable)
+    {
+        var kid = state is null ? null : new FamilyKid(Guid.NewGuid(), "Emma", "emma", enabled, false, null, state == "paused", state == "bedtime",
+            FamilyHoursMode.NotManaged, [], true, true, null, null, [], Problem: problem ? "Something is wrong." : null);
+
+        Assert.Equal((unpause, pause, disable, enable), Ship.Portal.Components.Pages.Admin.UserDetail.TogglesFor(kid, unread, enabled));
+    }
+
+    [Fact]
+    public async Task The_person_page_says_so_when_the_family_settings_cant_be_read()
+    {
+        var policy = new Dictionary<string, string?>(AdminPolicy) { ["Family:Enabled"] = "true", ["Family:KidOus:0"] = FakeDirectory.KidsOu };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        var (kid, _) = portal.Directory.AddKid(1, "Emma Langley", "emma", parentDn: null);
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
+        portal.Factory.Services.GetRequiredService<ShipModeStore>().Save(new ModeChoice(ShipMode.Home));
+        portal.Directory.FailCleanupSearches = true;
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri($"/admin/users/{kid:D}", UriKind.Relative), TestContext.Current.CancellationToken));
+
+        Assert.Contains("couldn't read the family settings", page, StringComparison.Ordinal);
+        Assert.DoesNotContain(">Pause<", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Plain_lockout_wording_has_no_directory_words()
+    {
+        var words = Enum.GetValues<AdminLockoutEventKind>().Select(SignInActivityCard.PlainDetail)
+            .Concat(Enum.GetValues<AdminLockoutSourceKind>().Select(kind =>
+                SignInActivityCard.PlainHint(new AdminLockoutSource("PHONE", kind, 1, 1, 0, 0, default, default, [], "Kerberos on the domain controller", []))));
+
+        Assert.All(words, text => Assert.DoesNotMatch("Kerberos|NTLM|domain controller|Security log", text));
     }
 
     [Fact]
