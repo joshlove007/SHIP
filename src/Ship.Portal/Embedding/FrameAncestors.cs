@@ -90,7 +90,7 @@ internal sealed class FrameAncestors
     public IReadOnlyList<string> SurfaceOrigins(string surface) => Current.SurfaceOrigins(surface);
 
     /// <summary>Waits briefly for a current list of paired hosts, for a page about to be framed.</summary>
-    public Task EnsureFreshAsync(CancellationToken cancellationToken) => _hosts.EnsureFreshAsync(TimeSpan.FromSeconds(2), cancellationToken);
+    public Task EnsureFreshAsync(CancellationToken cancellationToken) => _hosts.EnsureFreshAsync(TimeSpan.FromSeconds(3), cancellationToken);
 
     /// <summary>The policy a frame gets for the page at <paramref name="path"/> when nothing says which host shows it.</summary>
     public string ContentSecurityPolicyFor(string path) => Decide(path, null).ContentSecurityPolicy;
