@@ -21,13 +21,17 @@ public class AdminOverviewTests
     [InlineData("hygiene", 7657, false)]
     [InlineData("signin", 1001, false)]
     public void Only_changes_are_listed_not_reads_or_sign_ins(string feature, int eventId, bool listed) =>
-        Assert.Equal(listed, AdminHome.IsChange(new AdminActivityEvent(1, DateTimeOffset.UnixEpoch, eventId, feature, AdminActivityOutcome.Succeeded, null, null, null, [], "x")));
+        Assert.Equal(listed, AdminHome.IsChange(new AdminActivityEvent(1, DateTimeOffset.UnixEpoch, eventId, feature, AdminActivityOutcome.Succeeded, null, "jordan.langley", null, [], "x")));
+
+    [Fact]
+    public void Scheduled_work_has_no_actor_and_is_not_listed() =>
+        Assert.False(AdminHome.IsChange(new AdminActivityEvent(1, DateTimeOffset.UnixEpoch, 7643, "hygiene", AdminActivityOutcome.Succeeded, null, null, null, [], "x")));
 
     [Fact]
     public void Both_modes_list_the_overview_first()
     {
-        Assert.Equal(AdminShell.OverviewSection, AdminShell.VisibleSectionsFor(ShipMode.CompanyAd, null)[0].Href);
-        Assert.Equal(AdminShell.OverviewSection, AdminShell.VisibleSectionsFor(ShipMode.Home, null)[0].Href);
+        Assert.Equal(AdminShell.OverviewSection, AdminShell.SectionsFor(ShipMode.CompanyAd)[0].Href);
+        Assert.Equal(AdminShell.OverviewSection, AdminShell.SectionsFor(ShipMode.Home)[0].Href);
     }
 
     [Fact]

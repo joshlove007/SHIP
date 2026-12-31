@@ -9,6 +9,8 @@
 @inject BrokerHub Hub
 @inject ShipModeStore Modes
 @inject OverviewCache Cache
+@inject DockHosts DockHosts
+@inject BrandingStore Branding
 
 <ShipPageTitle Text="Overview · Directory admin" />
 
@@ -37,6 +39,10 @@
     {
         <OverviewTile Title="Kids" Icon="@Icons.Material.Outlined.FamilyRestroom" Href="/admin/family" Load="KidsAsync" />
     }
+    @if (Offered && (DockHosts.Current.Count > 0 || Branding.Current.HomePortal is not null))
+    {
+        <HomeGroupsCard Compact="true" />
+    }
     <OverviewTile Title="@(Home ? "Connection" : "Broker and domain controller")" Icon="@Icons.Material.Outlined.Lan" Href="/settings/Broker" Load="ConnectionAsync" />
     <OverviewTile Title="Recent changes" Icon="@Icons.Material.Outlined.History" Href="@ActivityEndpoints.PagePath" Load="RecentAsync" />
 </div>
@@ -53,7 +59,7 @@
     private const int NamesShown = 3;
     private const int ChangesShown = 6;
 
-    // Reads and searches, which the log records too: not changes anyone made.
+    // Reads and searches, which the log records too: not changes anyone made. What SHIP does on a schedule has no actor.
     private static readonly HashSet<int> ReadEvents = [7306, 7350, 7500, 7502, 7572, 7620, 7623, 7640, 7656, 7657];
 
     private static readonly HashSet<string> ChangeFeatures =
@@ -100,7 +106,7 @@
             }
 
             var missing = report.Total.Users - report.Total.Authenticator;
-            var note = missing == 0 ? "Everyone has one." : $"Of {report.Total.Users} who can sign in.";
+            var note = missing == 0 ? "Everyone has one." : $"Of {Figure(report.Total.Users, false)} who can sign in.";
             return new OverviewValue(Figure(missing, report.Truncated), report.Truncated ? $"{note} Only the first ones were counted." : note);
         });
     }
@@ -184,7 +190,7 @@
     }
 
     internal static bool IsChange(AdminActivityEvent entry) =>
-        entry.Feature is { } feature && ChangeFeatures.Contains(feature) && !ReadEvents.Contains(entry.EventId);
+        !string.IsNullOrEmpty(entry.Actor) && entry.Feature is { } feature && ChangeFeatures.Contains(feature) && !ReadEvents.Contains(entry.EventId);
 
     private static string Figure(int count, bool more) =>
         count.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + (more ? "+" : string.Empty);

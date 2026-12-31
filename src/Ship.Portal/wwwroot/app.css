@@ -5533,6 +5533,11 @@ html[data-ship-other-person] .ship-surface > :not(.ship-other-person) {
   color: inherit;
 }
 
+.ship-overview-figure,
+.ship-overview-lines a {
+  color: var(--mud-palette-primary);
+}
+
 .ship-overview-figure {
   display: inline-block;
   font-size: 2rem;
