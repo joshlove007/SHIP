@@ -39,11 +39,14 @@
 
         <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-3" Icon="@Icons.Material.Outlined.Password">
             <b>Copy the password now.</b> SHIP can't show it again and doesn't keep it. If you lose it, set a new one on the account's page.
+            It's hidden on screen if you switch to another tab (the copy button still works) and removed after @ShownFor.TotalMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture) minutes.
         </MudAlert>
         <div class="ship-secret">
             <MudText Typo="Typo.subtitle2" id="ship-connect-password-label">Password</MudText>
             <div class="ship-secret-row">
-                <code class="ship-secret-value" aria-labelledby="ship-connect-password-label">@app.Password</code>
+                @* The browser masks it after ShownFor (or when the page is hidden) even if the connection to the server is gone. *@
+                <code @key="app" class="ship-secret-value" aria-labelledby="ship-connect-password-label"
+                      data-ship-secret-for="@((int)ShownFor.TotalMilliseconds)" data-ship-secret-mask="••••••••••••">@app.Password</code>
                 <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" aria-label="Copy the password" OnClick="CopyPasswordAsync" />
             </div>
         </div>

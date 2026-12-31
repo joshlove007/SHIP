@@ -612,6 +612,19 @@ internal sealed partial class BulkActions(
             return result(AdminBulkItemState.Skip, "You can't remove yourself from the group that runs the directory admin console.", AdminErrorCodes.SelfAction);
         }
 
+        if (add && AppAccounts.IsReadersGroup(group.Entry.DistinguishedName))
+        {
+            if (self)
+            {
+                return result(AdminBulkItemState.Skip, AppAccounts.SelfJoinMessage, AdminErrorCodes.SelfAction);
+            }
+
+            if (AppAccounts.JoinProblem(group.Entry.DistinguishedName, entry.DistinguishedName) is { } outside)
+            {
+                return result(AdminBulkItemState.Skip, outside, AdminErrorCodes.WrongKind);
+            }
+        }
+
         // Windows doesn't list the primary group in member or memberOf.
         if (IsPrimaryGroup(group, sid, entry.Number("primaryGroupID")))
         {

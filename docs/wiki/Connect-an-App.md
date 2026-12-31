@@ -57,6 +57,9 @@ with SHIP)**. See [Sign in with SHIP](https://github.com/joshlove007/SHIP/blob/m
 - **SHIP refuses these accounts everywhere**: signing in with the password or with Microsoft, "Sign in with SHIP", changing the
   password in SHIP and password recovery all behave as if the account didn't exist. That covers an account in the **SHIP Apps** OU
   and any member of the **SHIP App Readers** group, even one you moved. The account can still bind over LDAP, which is its job.
+- **No people in SHIP App Readers.** Because members can't sign in to SHIP, SHIP only lets what's in the **SHIP Apps** OU join that
+  group, never your own account, and won't let you move yourself into that OU. Changes made outside SHIP (ADUC, PowerShell) aren't
+  checked.
 - **SHIP can't stop it logging on to a Windows PC.** On a domain with joined PCs, add **SHIP App Readers** to the policy settings
   *Deny log on locally* and *Deny log on through Remote Desktop Services* for those PCs (Group Policy, Computer Configuration,
   Windows Settings, Security Settings, Local Policies, User Rights Assignment). With the directory for apps no PC joins, so there is

@@ -90,6 +90,19 @@ public sealed class AdminMembershipChangeOperation(
                     "You can't remove yourself from the group that runs the directory admin console. Ask another admin.", "admin tried to remove themselves from the admin group");
             }
 
+            if (input.Add && AppAccounts.IsReadersGroup(group.Entry.DistinguishedName))
+            {
+                if (members.Any(member => AdminSelfChanges.IsSelf(admin, member.Details.Summary.Kind, member.Id, member.Details.Sid)))
+                {
+                    return actions.Refuse(request, admin, action, group, AdminErrorCodes.SelfAction, AppAccounts.SelfJoinMessage, "admin tried to add themselves to the app readers group");
+                }
+
+                if (members.Any(member => AppAccounts.JoinProblem(group.Entry.DistinguishedName, member.Entry.DistinguishedName) is not null))
+                {
+                    return actions.Refuse(request, admin, action, group, AdminErrorCodes.WrongKind, AppAccounts.OutsideJoinMessage, "only the app accounts may join the app readers group");
+                }
+            }
+
             if (actions.Check(request, admin, group, action, needsRecentSignIn: false) is { } refused)
             {
                 return refused;

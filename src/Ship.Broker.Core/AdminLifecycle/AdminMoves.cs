@@ -65,6 +65,13 @@ public sealed class AdminMoves(AdminLifecycleActions actions)
                 "it would change the DN Admin:Group uses"), false);
         }
 
+        // Everything in the SHIP Apps OU is refused at sign-in, so moving yourself there (or an OU you're in) would lock you out.
+        if (AppAccounts.IsInAppOu(destinationDn) && IsOrHoldsAdmin(state, admin))
+        {
+            return ((AdminErrorCodes.SelfAction, "Accounts in the SHIP Apps OU can't sign in to SHIP, so you can't move yourself into it.",
+                "admin tried to move themselves into the app accounts OU"), false);
+        }
+
         if (AdminLifecycleText.IsAtOrUnder(destinationDn, dn))
         {
             return ((BrokerErrorCodes.InvalidRequest, "An OU or container can't go inside itself.", "the destination is inside it"), false);
