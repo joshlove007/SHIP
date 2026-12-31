@@ -9,7 +9,7 @@ namespace Ship.Broker.Core.Sessions;
 /// <param name="Amr">
 /// How, in order (<see cref="Ship.Channel.AuthenticationMethodReferences"/>): <c>pwd</c> for the first proof (a password, or
 /// Entra ID), then <c>otp</c> for a code from the authenticator app (or a recovery code), and <c>mfa</c> last when a second
-/// factor was proven (that code, or Entra's own MFA). Just <c>pwd</c> for an older (<c>t1.</c>) ticket, which didn't record it.
+/// factor was proven (that code, or Entra's own MFA).
 /// </param>
 /// <param name="ObjectGuid">The account's objectGUID when it signed in; null when unknown (an older ticket, or the lookup didn't say).</param>
 /// <param name="MfaAt">When the second factor was proven; null when none was (or Entra didn't say when).</param>

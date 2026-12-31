@@ -12,15 +12,14 @@ namespace Ship.Broker.Core.Sessions;
 /// session they were issued for.
 /// </summary>
 /// <remarks>
-/// <c>t2.</c> tickets also record how the user signed in (<see cref="SessionTicket.Amr"/>), the account's objectGUID and when
-/// a second factor was proven. <c>t1.</c> tickets, issued before, are still read for one release, as "no second factor known,
-/// objectGUID unknown". A ticket verifies with the current key or the one before the last rotation (<see cref="TicketKeys"/>).
+/// <c>t2.</c> tickets record how the user signed in (<see cref="SessionTicket.Amr"/>), the account's objectGUID and when
+/// a second factor was proven. Older <c>t1.</c> tickets are no longer read: they lived 8 hours and no release issues them
+/// any more, so anyone holding one just signs in again. A ticket verifies with the current key or the one before the last rotation (<see cref="TicketKeys"/>).
 /// </remarks>
 public sealed class SessionTicketService(ITicketKey key, TimeProvider timeProvider)
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromHours(8);
     private const string Prefix = "t2.";
-    private const string PrefixV1 = "t1.";
     private const int MaxTicketLength = 4096;
 
     /// <summary>A ticket for someone who just proved who they are to the broker (a password), with no second factor.</summary>
@@ -80,11 +79,8 @@ public sealed class SessionTicketService(ITicketKey key, TimeProvider timeProvid
             return null;
         }
 
-        var prefix = ticket.StartsWith(Prefix, StringComparison.Ordinal) ? Prefix
-            : ticket.StartsWith(PrefixV1, StringComparison.Ordinal) ? PrefixV1
-            : null;
         var dot = ticket.LastIndexOf('.');
-        if (prefix is null || dot <= prefix.Length)
+        if (!ticket.StartsWith(Prefix, StringComparison.Ordinal) || dot <= Prefix.Length)
         {
             return null;
         }
@@ -99,10 +95,8 @@ public sealed class SessionTicketService(ITicketKey key, TimeProvider timeProvid
                 return null;
             }
 
-            var payload = Base64Url.DecodeFromChars(body.AsSpan(prefix.Length));
-            wire = prefix == Prefix
-                ? JsonSerializer.Deserialize<Wire>(payload, ChannelProtocol.JsonOptions)
-                : JsonSerializer.Deserialize<WireV1>(payload, ChannelProtocol.JsonOptions)?.ToWire();
+            var payload = Base64Url.DecodeFromChars(body.AsSpan(Prefix.Length));
+            wire = JsonSerializer.Deserialize<Wire>(payload, ChannelProtocol.JsonOptions);
             if (wire is null || wire.Amr is not [AuthenticationMethodReferences.Password, ..] ||
                 !CryptographicOperations.FixedTimeEquals(Base64Url.DecodeFromChars(wire.Psh), HashSession(portalSessionId)))
             {
@@ -141,10 +135,4 @@ public sealed class SessionTicketService(ITicketKey key, TimeProvider timeProvid
     /// <param name="MfaAt">When a second factor was proven (Unix seconds); absent when none was, or it isn't known when.</param>
     /// <param name="Done"><see cref="SessionTicket.FinishedAt"/> (Unix seconds); absent when it isn't set.</param>
     private sealed record Wire(string Sid, string Sam, string M, long Iat, long Exp, string Psh, long At, IReadOnlyList<string> Amr, Guid? Guid, long? MfaAt, long? Done = null);
-
-    /// <summary>A <c>t1.</c> ticket: no second factor known, objectGUID unknown.</summary>
-    private sealed record WireV1(string Sid, string Sam, string M, long Iat, long Exp, string Psh, long At)
-    {
-        public Wire ToWire() => new(Sid, Sam, M, Iat, Exp, Psh, At, [AuthenticationMethodReferences.Password], null, null);
-    }
 }
