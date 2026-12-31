@@ -48,6 +48,21 @@ Yes, in direct LDAP mode, with a service account. Self-service works the same; t
 (groups, computers, OUs, the attribute editor, history and the activity log need the broker on a DC), and family
 accounts and delegation aren't offered. See [ldap.md](https://github.com/joshlove007/SHIP/blob/main/docs/ldap.md#what-works-differently).
 
+### Can one SHIP serve several domains?
+
+No. One SHIP install has one broker and serves one domain. Accounts from other domains in a forest, or from trusted
+domains, can't sign in and don't show in its pickers.
+
+### Can other apps sign in with SHIP in direct LDAP mode?
+
+No. "Sign in with SHIP" (OpenID Connect) needs a broker, which holds the signing keys and checks each person's proof.
+
+### Is there push-to-approve?
+
+No. A "push" in SHIP is a code sent to your phone through ntfy, Gotify, Pushover, Telegram or Signal. You type it in to
+recover a password or confirm a destination. Nothing asks you to tap Approve, and a pushed code isn't a second factor at
+sign-in.
+
 ### Do I need a domain controller on Windows Server 2025?
 
 No particular version is required, but the broker is tested on Windows Server 2025. It needs Windows PowerShell 5.1

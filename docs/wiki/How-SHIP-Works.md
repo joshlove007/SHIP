@@ -66,7 +66,8 @@ There's no shared secret. Each side has its own key and pins the other's:
 
 For Samba AD, OpenLDAP, or a domain you can't install a service on, the portal can run the broker's logic itself and
 connect over LDAPS or StartTLS with a service account. The trade-off: the container then holds that account's password,
-and everything runs with its rights instead of each person's. [ldap.md](https://github.com/joshlove007/SHIP/blob/main/docs/ldap.md) explains the rights to delegate.
+and everything runs with its rights instead of each person's. Single sign-on for other apps (OpenID Connect) isn't
+offered in this mode: it needs a broker. [ldap.md](https://github.com/joshlove007/SHIP/blob/main/docs/ldap.md) explains the rights to delegate.
 
 ## Where things live
 

@@ -58,7 +58,8 @@ flowchart LR
 ```
 
 Can't install a service on a DC, or run Samba AD or OpenLDAP? **Direct LDAP mode** connects with a least-privilege
-service account instead; [docs/ldap.md](docs/ldap.md) spells out the trade-off.
+service account instead; [docs/ldap.md](docs/ldap.md) spells out the trade-off. It also has no single sign-on for other
+apps, which needs a broker.
 
 ## Features
 
@@ -119,6 +120,18 @@ service account instead; [docs/ldap.md](docs/ldap.md) spells out the trade-off.
 
 </td></tr>
 </table>
+
+## What SHIP doesn't do
+
+Worth knowing before you pick it:
+
+- **One domain.** A SHIP install serves a single domain through a single broker: no multiple domains or forests, no
+  accounts from trusted domains, and no standby broker.
+- **Single sign-on needs a broker.** Signing in to other apps with SHIP (OpenID Connect) isn't offered in direct LDAP
+  mode, which also manages users only.
+- **"Push" means a code, not a tap to approve.** SHIP sends recovery codes and security notices through ntfy, Gotify,
+  Pushover, Telegram or Signal. It has no approve or deny prompt, and pushed codes aren't a second factor at sign-in.
+- **No passkeys or security keys yet.** The second factor is an authenticator app (or Microsoft Entra's MFA).
 
 ## Screenshots
 
