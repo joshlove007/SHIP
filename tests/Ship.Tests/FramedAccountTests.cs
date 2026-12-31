@@ -691,13 +691,13 @@ public class FramedAccountTests
 
     [Theory]
     // No host here has everything: these would be blank for all of them, a deep link or a reload alike.
-    [InlineData("/settings", null, "full-app")]
-    [InlineData("/settings/general", Both, "full-app")]
-    [InlineData("/setup/wizard", Both, "full-app")]
+    [InlineData("/settings", null)]
+    [InlineData("/settings/general", Both)]
+    [InlineData("/setup/wizard", Both)]
     // The host showing it isn't allowed the page, though another is.
-    [InlineData("/admin/users", Account, "console")]
-    [InlineData("/settings/Mail", Console, "account-console")]
-    public async Task An_admin_page_the_frame_may_not_show_offers_SHIPs_own_window_instead_of_a_blank_frame(string path, string? host, string check)
+    [InlineData("/admin/users", Account)]
+    [InlineData("/settings/Mail", Console)]
+    public async Task An_admin_page_the_frame_may_not_show_offers_SHIPs_own_window_instead_of_a_blank_frame(string path, string? host)
     {
         await using var portal = await StartAsync();
         using var client = portal.CreateBrowser();
@@ -712,7 +712,10 @@ public class FramedAccountTests
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
         Assert.Contains(Account, AncestorsOf(Assert.Single(page.Headers.GetValues("Content-Security-Policy"))), StringComparison.Ordinal);
         Assert.Contains("This page opens in its own window", html, StringComparison.Ordinal);
-        Assert.Contains($"data-ship-frame-check=\"{check}\"", html, StringComparison.Ordinal);
+        Assert.Contains($"href=\"{path}\" target=\"_blank\"", html, StringComparison.Ordinal);
+        // Nothing for frame.js to load by itself: where the browser doesn't name the host (no location.ancestorOrigins), it
+        // would go straight back to the refused page and leave the frame blank.
+        Assert.DoesNotContain("data-ship-frame-check", html, StringComparison.Ordinal);
     }
 
     [Theory]

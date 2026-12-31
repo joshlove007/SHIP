@@ -3,16 +3,17 @@
 @inject NavigationManager Navigation
 
 @* What a frame gets instead of a page it can't show: a page that takes a password, which is never framed (Dock §12.2), or
-   an admin page this host may not frame. A button opens it in SHIP's own window; frame.js loads the page here instead when
-   the host is allowed it after all. Opened top-level, it goes straight to that page. *@
+   an admin page this host may not frame. A button opens it in SHIP's own window. Opened top-level, it goes straight to that
+   page. An admin page is offered without FramedNotice's Check: the server has already ruled this host out, so frame.js must
+   not load the page here by itself (Firefox, which doesn't name the host, would try and be left blank). *@
 
 <ShipPageTitle Text="@(_page is null ? "Not found" : "Continue in SHIP's window")" />
 
 @if (_page is { } target)
 {
-    @if (_check is { } check)
+    @if (_admin)
     {
-        <FramedNotice CurrentPath="@target" Check="@check" />
+        <FramedNotice CurrentPath="@target" />
     }
     else
     {
@@ -31,19 +32,13 @@
     public string? Page { get; set; }
 
     private string? _page;
-    private string? _check;
+    private bool _admin;
 
     protected override void OnInitialized()
     {
         var page = ShipAuthentication.SafeReturnUrl(Page);
-        _check = FramePaths.ClassOf(page) switch
-        {
-            FrameClass.Console => FramedNotice.ConsoleCheck,
-            FrameClass.AccountConsole => FramedNotice.AccountConsoleCheck,
-            FrameClass.FullApp => FramedNotice.FullAppCheck,
-            _ => null,
-        };
-        if (_check is null && !FramePaths.TakesPassword(page))
+        _admin = FramePaths.IsAdminPage(page);
+        if (!_admin && !FramePaths.TakesPassword(page))
         {
             Navigation.NavigateTo("/", forceLoad: true);
             return;

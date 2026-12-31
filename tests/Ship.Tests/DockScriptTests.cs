@@ -573,6 +573,19 @@ public class DockScriptTests
     }
 
     [Fact]
+    public void The_offer_for_a_refused_admin_page_stays_put_when_the_browser_doesnt_say_who_the_parent_is()
+    {
+        RunInNode(Page + """
+            // Firefox, with another paired host allowed the console: the offer page carries no frame check, so nothing loads.
+            const page = makePage({ pathname: '/in-own-window', elements: {}, dataset: { shipDockHosts: '[]', shipConsoleOrigins: JSON.stringify(['https://console.example.com']) } });
+            page.changed();
+            tick(10000);
+            assert.strictEqual(page.location.reloaded, 0);
+            assert.strictEqual(page.location.replaced, undefined);
+            """);
+    }
+
+    [Fact]
     public void The_sign_in_button_page_in_the_whole_window_goes_straight_to_the_page()
     {
         RunInNode(Page + """
