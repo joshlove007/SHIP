@@ -67,10 +67,11 @@ If you can install the broker, prefer it.
 ## What works differently
 
 - **With the [Linux broker](linux-broker.md) over Active Directory or Samba, the admin console also offers groups, OUs and the tree**
-  (users, groups, Browse and Activity), and changing group membership, all through the service account, so SHIP's policy limits it: groups and
-  accounts are changed only inside `DirectLdap:AdminOus`, and the service account itself is never shown or changed. A group that is,
+  (users, groups, Browse and Activity), changing group membership and creating objects, all through the service account, so SHIP's policy
+  limits it: objects are created, and groups and accounts changed, only inside `DirectLdap:AdminOus`, and the service account itself is never shown or changed. A group that is,
   or is nested in, one of `DirectLdap:ProtectedGroups` (or is nested in a group marked `adminCount=1`) keeps its members: change those with
-  the directory's own tools. The attribute editor,
+  the directory's own tools. A new OU isn't protected from accidental deletion (that needs writing permissions), and "User must
+  change password at next sign-in" works only where the service account can read the new account's permissions. The attribute editor,
   permissions, history, copy, rename, move, delete, queries, import, computers and stale accounts stay refused. In direct LDAP mode inside
   the portal, and over OpenLDAP, the console is users only, as below.
 - **The admin console manages users only.** Groups, computers, OUs, the domain tree and the All attributes editor read and

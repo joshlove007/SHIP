@@ -173,19 +173,27 @@ public sealed partial class AdminCreateOperation(
 
         // The object exists from here on, so these steps don't stop when the portal gives up.
         var start = input.User is { } newUser ? new AdminObjectCreation.UserStart(newUser.Password, AdminNewObjects.FinalUserFlags(newUser), newUser.MustChangePassword) : null;
-        var (failed, protectionUnverified) = await creation.FinishAsync(request, admin, created, dn, what, start, protect: input.Ou is { ProtectFromAccidentalDeletion: true });
+        // A limited connection can't write permissions, so an OU is made unprotected there and the admin is told.
+        var wantsProtection = input.Ou is { ProtectFromAccidentalDeletion: true };
+        var protect = wantsProtection && !objects.IsLimited;
+        var (failed, protectionUnverified) = await creation.FinishAsync(request, admin, created, dn, what, start, protect);
         if (failed is not null)
         {
             return failed;
         }
 
         var notes = Notes(input);
+        if (wantsProtection && !protect)
+        {
+            notes.Add("This directory connection can't set permissions, so the OU isn't protected from accidental deletion.");
+        }
+
         if (protectionUnverified)
         {
             notes.Add("SHIP protected the OU from accidental deletion, but couldn't read its permissions back to check it. Check its Security tab in ADUC (Everyone denied Delete and Delete subtree).");
         }
         string? parentProtection = null;
-        if (input.Ou is { ProtectFromAccidentalDeletion: true })
+        if (protect)
         {
             (parentProtection, var note) = await ProtectThroughParentAsync(admin, parent, what);
             if (note is not null)
@@ -205,7 +213,7 @@ public sealed partial class AdminCreateOperation(
             details.Add("disabled");
         }
 
-        if (input.Ou is { ProtectFromAccidentalDeletion: true })
+        if (protect)
         {
             details.Add($"protected from accidental deletion{(protectionUnverified ? " (written, not checked)" : string.Empty)}{parentProtection}");
         }

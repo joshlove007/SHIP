@@ -31,7 +31,18 @@ internal sealed class NovellLdapSession(LdapConnection connection, PasswordPolic
         {
             found.Add(entry);
             return sizeLimit <= 0 || found.Count < sizeLimit;
-        }, cancellationToken, extendedDn: true);
+        }, cancellationToken, new Novell.Directory.Ldap.LdapControl(LdapAsn.ExtendedDnOid, false, LdapAsn.ExtendedDnValue()));
+        return found;
+    }
+
+    public async Task<byte[]?> ReadDaclAsync(string distinguishedName, CancellationToken cancellationToken)
+    {
+        byte[]? found = null;
+        await SearchPagesAsync(distinguishedName, LdapScope.Base, "(objectClass=*)", ["nTSecurityDescriptor"], 1, entry =>
+        {
+            found = entry.FirstBytes("nTSecurityDescriptor");
+            return false;
+        }, cancellationToken, new Novell.Directory.Ldap.LdapControl(LdapAsn.SdFlagsOid, true, LdapAsn.DaclOnlyValue()));
         return found;
     }
 
@@ -43,7 +54,7 @@ internal sealed class NovellLdapSession(LdapConnection connection, PasswordPolic
     // further page is asked for.
     private async Task SearchPagesAsync(
         string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit, Func<LdapEntry, bool> onEntry, CancellationToken cancellationToken,
-        bool extendedDn = false)
+        Novell.Directory.Ldap.LdapControl? extra = null)
     {
         var taken = 0;
         var more = true;
@@ -66,9 +77,9 @@ internal sealed class NovellLdapSession(LdapConnection connection, PasswordPolic
                 controls.Add(new Novell.Directory.Ldap.LdapControl(LdapAsn.PagedResultsOid, false, LdapAsn.PagedResults(size, cookie)));
             }
 
-            if (extendedDn)
+            if (extra is not null)
             {
-                controls.Add(new Novell.Directory.Ldap.LdapControl(LdapAsn.ExtendedDnOid, false, LdapAsn.ExtendedDnValue()));
+                controls.Add(extra);
             }
 
             if (controls.Count > 0)

@@ -37,12 +37,39 @@ internal sealed partial class LdapDirectory : IAdminObjectDirectory, IAdminAccou
     bool IAdminObjectDirectory.IsLimited => _objects;
 
     /// <summary>
-    /// For "must change at next sign-in" on a reset: OpenLDAP has no "cannot change password" permission (ppolicy decides),
-    /// so users may change theirs. Active Directory keeps it in the account's permissions, which direct LDAP can't read as
-    /// the admin, so it's unknown, and SHIP won't require a change it can't tell is possible.
+    /// For "must change at next sign-in": OpenLDAP has no "cannot change password" permission (ppolicy decides), so users may
+    /// change theirs. Active Directory keeps it in the account's permissions. A broker's connection reads them (with the user's
+    /// own SID and groups, so a deny for a group counts) and judges them as the Windows broker does; anything it can't read is
+    /// unknown, so callers refuse to require a change. The portal's direct LDAP mode doesn't read them: unknown.
     /// </summary>
-    public Task<bool?> ReadCannotChangePasswordAsync(DirectoryAccount admin, Guid user, CancellationToken cancellationToken) =>
-        Task.FromResult<bool?>(_ad ? null : false);
+    public Task<bool?> ReadCannotChangePasswordAsync(DirectoryAccount admin, Guid user, CancellationToken cancellationToken)
+    {
+        if (!_objects)
+        {
+            return Task.FromResult<bool?>(_ad ? null : false);
+        }
+
+        return AsServiceAccount<bool?>(async session =>
+        {
+            try
+            {
+                if (await FindUserByIdAsync(session, user, ["objectSid"], cancellationToken) is not { } entry ||
+                    SidText.ToBytes(ReadSid(entry)) is not { } own ||
+                    await GroupsOfAsync(session, entry, cancellationToken) is not { } groups ||
+                    await session.ReadDaclAsync(entry.DistinguishedName, cancellationToken) is not { } descriptor)
+                {
+                    return null;
+                }
+
+                var token = groups.Select(group => SidText.ToBytes(group.Sid)).Append(own).OfType<byte[]>().ToList();
+                return ChangePasswordRights.IsDenied(descriptor, token);
+            }
+            catch (Exception ex) when (ex is LdapResultException or FormatException or InvalidOperationException)
+            {
+                return null;
+            }
+        }, cancellationToken);
+    }
 
     public Task<AdminChangeOutcome> SetCannotChangePasswordAsync(DirectoryAccount admin, Guid user, bool cannotChange, CancellationToken cancellationToken) =>
         throw ObjectsUnavailable();
