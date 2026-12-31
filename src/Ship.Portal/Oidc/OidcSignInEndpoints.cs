@@ -41,7 +41,7 @@ internal static partial class OidcSignInEndpoints
 
     public static async Task<IResult> AuthorizeAsync(
         HttpContext context, OidcIssuer issuer, BrokerClient broker, OidcGrants grants, OidcReauthentication reauthentication,
-        OidcKeyCache cache, ILogger<OidcKeyCache> logger)
+        OidcKeyCache cache, ILogger<OidcKeyCache> logger, OidcContinue proceed)
     {
         NoStore(context);
         // The same gate as discovery, so the response's iss is never one the broker doesn't sign with.
@@ -123,17 +123,6 @@ internal static partial class OidcSignInEndpoints
             return Back("invalid_request", "Send a nonce, a PKCE S256 code_challenge, and valid prompt, max_age and acr_values.");
         }
 
-        // SHIP has no consent screen or account chooser, so it can't do what these ask (OpenID Connect Core §3.1.2.1).
-        if (prompts.Contains("consent"))
-        {
-            return Back("consent_required", "SHIP has no consent screen yet. Leave prompt=consent out.");
-        }
-
-        if (prompts.Contains("select_account"))
-        {
-            return Back("account_selection_required", "SHIP has no account chooser yet. Leave prompt=select_account out.");
-        }
-
         var promptNone = prompts.Contains("none");
         // Rule 1 of the suite profile's renewal: a silent request must say whose session it expects.
         if (promptNone && hint is null)
@@ -170,6 +159,16 @@ internal static partial class OidcSignInEndpoints
         if (mustSignIn && !promptNone && proof is null)
         {
             return returning ? Back("login_required", NotThisSignIn) : Results.Redirect(SignInAgain());
+        }
+
+        // The app wants the person asked. Signing in again for this request already picked the account.
+        if ((prompts.Contains("consent") || (prompts.Contains("select_account") && proof is null)) &&
+            !proceed.Check(context.User, One(OidcContinue.Parameter), fingerprint))
+        {
+            var page = QueryHelpers.AddQueryString(OidcContinue.PagePath, "request", ReturnUrl(parameters, proof is null ? null : One(OidcReauthentication.Parameter)));
+            return page.Length <= MaxOnwardUrlLength
+                ? Results.LocalRedirect(page)
+                : Back("invalid_request", "The request is too long. Send shorter parameters.");
         }
 
         // Two separate bounds on how old the authentication may be. Where a new one is asked for, it's newer than the demand.
@@ -428,7 +427,7 @@ internal static partial class OidcSignInEndpoints
 
     // The request again as a GET on SHIP, to come back to after signing in.
     private static string ReturnUrl(Dictionary<string, StringValues> parameters, string? demand) =>
-        AuthorizeUrl(parameters.Where(pair => !OidcReauthentication.IsParameter(pair.Key))
+        AuthorizeUrl(parameters.Where(pair => !OidcReauthentication.IsOwnParameter(pair.Key))
             .Concat(demand is null ? [] : [KeyValuePair.Create(OidcReauthentication.Parameter, new StringValues(demand))]));
 
     private static string AuthorizeUrl(IEnumerable<KeyValuePair<string, StringValues>> parameters) =>

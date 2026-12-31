@@ -1,0 +1,123 @@
+@page "/signin/continue"
+@attribute [ExcludeFromInteractiveRouting]
+@using System.Security.Claims
+@using Microsoft.AspNetCore.WebUtilities
+@using Microsoft.Extensions.Primitives
+@using Ship.Channel
+@using Ship.Portal.Broker
+@using Ship.Portal.Oidc
+@inject BrokerClient Broker
+@inject NavigationManager Navigation
+@inject IServiceProvider Services
+
+@* An app asked (prompt=consent or select_account) for the person to be asked before SHIP signs them in to it. Nothing about the
+   request is taken on trust: the broker checks the app and its address again, and this page only offers to go back to SHIP. *@
+
+<ShipPageTitle Text="Continue to an app" />
+
+<AuthShell Title="@(_app is null ? "Sign in" : $"Continue to {_app}?")" Subtitle="@(_app is null ? null : Who)">
+    <ChildContent>
+        @if (_app is null)
+        {
+            <div class="ship-auth-alert" role="alert">This sign-in request can't be used. Start again from the app.</div>
+        }
+        else
+        {
+            @if (_shares is { Count: > 0 })
+            {
+                <p>@_app will be told:</p>
+                <ul>
+                    @foreach (var share in _shares)
+                    {
+                        <li>@share</li>
+                    }
+                </ul>
+            }
+
+            <a class="ship-auth-button" href="@_continue" data-enhance-nav="false">Continue</a>
+            <p class="ship-auth-path"><a href="@_otherAccount" data-enhance-nav="false">Use a different account</a></p>
+            <p class="ship-auth-path"><a href="@_cancel" data-enhance-nav="false">Cancel</a></p>
+        }
+    </ChildContent>
+</AuthShell>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromQuery(Name = "request")]
+    public string? Request { get; set; }
+
+    private string? _app;
+    private string? _continue;
+    private string? _otherAccount;
+    private string? _cancel;
+    private List<string>? _shares;
+
+    private RenderFragment Who => @<span>You're signed in to SHIP as @ShipClaims.DisplayNameOf(HttpContext.User) (@HttpContext.User.Identity?.Name).</span>;
+
+    protected override async Task OnInitializedAsync()
+    {
+        HttpContext.Response.Headers.CacheControl = "no-store";
+        // Only ever a request SHIP's own authorize endpoint sent here.
+        if (Request is null || !Request.StartsWith(OidcEndpoints.AuthorizePath + "?", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (HttpContext.User.Identity?.IsAuthenticated != true)
+        {
+            Navigation.NavigateTo($"{ShipAuthentication.SignInPath}?returnUrl={Uri.EscapeDataString(Request)}");
+            return;
+        }
+
+        var parameters = QueryHelpers.ParseQuery(Request[OidcEndpoints.AuthorizePath.Length..])
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        string? One(string name) => parameters.TryGetValue(name, out var values) && values.Count == 1 && values[0] is { Length: > 0 } value ? value : null;
+        var scopes = One("scope")?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
+        var issuer = Services.GetRequiredService<OidcIssuer>().Value;
+        if (issuer is null || One("client_id") is not { } clientId || One("redirect_uri") is not { } redirectUri || scopes.Length == 0)
+        {
+            return;
+        }
+
+        var check = await Broker.CallAsync<OidcAuthorizeCheckResult>(OidcOperations.CheckAuthorize,
+            new OidcAuthorizeCheckRequest(clientId, redirectUri, scopes), HttpContext.RequestAborted);
+        if (check.Value is not { } app)
+        {
+            return;
+        }
+
+        _app = app.Name;
+        var fingerprint = OidcReauthentication.Fingerprint(parameters);
+        _continue = QueryHelpers.AddQueryString(Request, OidcContinue.Parameter, Services.GetRequiredService<OidcContinue>().Issue(HttpContext.User, fingerprint));
+
+        var again = QueryString.Create(parameters.Where(pair => !OidcReauthentication.IsOwnParameter(pair.Key))
+            .SelectMany(pair => pair.Value.Select(value => KeyValuePair.Create(pair.Key, value))));
+        var demand = Services.GetRequiredService<OidcReauthentication>().Ask(fingerprint);
+        _otherAccount = ShipAuthentication.SignInPage(AdminErrorCodes.ReauthenticationRequired,
+            QueryHelpers.AddQueryString(OidcEndpoints.AuthorizePath + again.Value, OidcReauthentication.Parameter, demand));
+
+        var back = new Dictionary<string, string?> { ["error"] = "access_denied", ["iss"] = issuer };
+        if (One("state") is { Length: <= 1024 } state)
+        {
+            back["state"] = state;
+        }
+
+        _cancel = QueryHelpers.AddQueryString(redirectUri, back);
+
+        if (One("prompt")?.Split(' ').Contains("consent") == true)
+        {
+            _shares = [.. scopes.Select(Describe).OfType<string>()];
+        }
+    }
+
+    private static string? Describe(string scope) => scope switch
+    {
+        "openid" => "who you are, so it can tell you apart from other people",
+        "profile" => "your name and username, whether you're an admin or helpdesk, and the state of your password and recovery set-up",
+        "email" => "your email address",
+        "groups" => "which of your groups it may see",
+        _ => null,
+    };
+}

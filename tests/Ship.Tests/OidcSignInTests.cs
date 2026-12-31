@@ -492,19 +492,76 @@ public class OidcSignInTests
     }
 
     [Theory]
-    [InlineData("consent", "consent_required")]
-    [InlineData("select_account", "account_selection_required")]
-    [InlineData("login consent", "consent_required")]
-    public async Task A_prompt_ship_cant_show_is_refused(string prompt, string error)
+    [InlineData("consent")]
+    [InlineData("select_account")]
+    public async Task A_prompt_to_ask_the_person_shows_a_page_whose_continue_finishes_the_request(string prompt)
     {
         await using var portal = await StartAsync();
         using var browser = await SignedInAsync(portal);
 
-        using var response = await GetAsync(browser, Authorize($"&prompt={Uri.EscapeDataString(prompt)}"));
+        using var response = await GetAsync(browser, Authorize($"&prompt={prompt}"));
+        var page = response.Headers.Location!.OriginalString;
+        using var shown = await GetAsync(browser, page);
+        var html = WebUtility.HtmlDecode(await shown.Content.ReadAsStringAsync(Ct));
 
-        Assert.Equal((error, "state-1"), (Query(response)["error"], Query(response)["state"]));
-        Assert.False(Query(response).ContainsKey("code"));
+        Assert.StartsWith(OidcContinue.PagePath + "?", page, StringComparison.Ordinal);
+        Assert.Contains("Use a different account", html, StringComparison.Ordinal);
+        Assert.Equal(prompt == "consent", html.Contains("will be told", StringComparison.Ordinal));
+        Assert.Contains("error=access_denied", html, StringComparison.Ordinal);
+
+        using var finished = await GetAsync(browser, Link(html, "ship-auth-button"));
+        Assert.True(Query(finished).ContainsKey("code"));
     }
+
+    [Fact]
+    public async Task The_continue_parameter_only_counts_for_the_session_and_request_the_page_showed_it_to()
+    {
+        await using var portal = await StartAsync();
+        using var browser = await SignedInAsync(portal);
+        using var other = await SignedInAsync(portal);
+
+        using var response = await GetAsync(browser, Authorize("&prompt=consent"));
+        using var shown = await GetAsync(browser, response.Headers.Location!.OriginalString);
+        var link = Link(WebUtility.HtmlDecode(await shown.Content.ReadAsStringAsync(Ct)), "ship-auth-button");
+        using var elsewhere = await GetAsync(other, link);
+        using var changed = await GetAsync(browser, link.Replace("state=state-1", "state=state-2", StringComparison.Ordinal));
+        using var madeUp = await GetAsync(browser, Authorize($"&prompt=consent&{OidcContinue.Parameter}=yes"));
+
+        Assert.All([elsewhere, changed, madeUp], answer =>
+            Assert.StartsWith(OidcContinue.PagePath + "?", answer.Headers.Location!.OriginalString, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Another_account_is_a_new_sign_in_for_the_same_request()
+    {
+        await using var portal = await StartAsync();
+        using var browser = await SignedInAsync(portal);
+
+        using var response = await GetAsync(browser, Authorize("&prompt=select_account"));
+        using var shown = await GetAsync(browser, response.Headers.Location!.OriginalString);
+        var html = WebUtility.HtmlDecode(await shown.Content.ReadAsStringAsync(Ct));
+        var link = Regex.Match(html, "href=\"(/signin\\?[^\"]*)\"").Groups[1].Value;
+
+        Assert.Contains($"{OidcReauthentication.Parameter}%3D", link, StringComparison.Ordinal);
+        Assert.DoesNotContain(OidcContinue.Parameter, link, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Signing_in_again_and_being_asked_work_together()
+    {
+        await using var portal = await StartAsync();
+        using var browser = await SignedInAsync(portal);
+
+        using var demanded = await GetAsync(browser, Authorize("&prompt=login%20consent"));
+        using var back = await GetAsync(browser, await SignInToAsync(browser, SignInAgainTo(demanded)));
+        using var shown = await GetAsync(browser, back.Headers.Location!.OriginalString);
+        using var finished = await GetAsync(browser, Link(WebUtility.HtmlDecode(await shown.Content.ReadAsStringAsync(Ct)), "ship-auth-button"));
+
+        Assert.True(Query(finished).ContainsKey("code"));
+    }
+
+    private static string Link(string html, string cssClass) =>
+        Regex.Match(html, $"<a class=\"{cssClass}\" href=\"([^\"]*)\"").Groups[1].Value;
 
     [Fact]
     public async Task Sign_in_is_off_unless_the_broker_and_public_url_agree_on_the_issuer()

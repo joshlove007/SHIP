@@ -105,8 +105,11 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
   request was made. A Microsoft sign-in from just before the app asked doesn't count as new, even when a code entered after it
   moves `auth_time`.
 - **`groups`** stays filtered per app (the client's `GroupClaimFilter`).
-- **`prompt=consent` and `prompt=select_account`** are refused with `consent_required` and `account_selection_required`:
-  SHIP has no consent screen or account chooser yet.
+- **`prompt=consent` and `prompt=select_account`** show a SHIP page before the app gets anything: who's signed in, **Continue**,
+  **Use a different account** (a new sign-in) and **Cancel** (the app gets `access_denied`). With `consent` it also lists
+  what the granted scopes tell the app. The page is asked for by the app each time; SHIP doesn't remember an approval, and
+  without the prompt nothing changes. Signing in again for the request, as with `prompt=login`, already picks the account, so
+  `select_account` doesn't ask a second time.
 - **`prompt=none`** (renewal) follows the profile's rules in order: no or a bad `id_token_hint` is `invalid_request`, no
   SHIP session is `login_required`, someone else signed in to SHIP is `login_required`, a status that can't be read is
   `temporarily_unavailable` (never a "no"), a person who may no longer use the app (deleted, disabled, expired, locked out,
