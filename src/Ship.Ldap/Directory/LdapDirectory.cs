@@ -47,6 +47,7 @@ internal sealed partial class LdapDirectory : IAccountDirectory
     private Task<UniqueMemberIndex>? _uniqueMembersRefresh;
     private int _uniqueMemberScans;
     private readonly bool _ad;
+    private readonly bool _objects;
     private readonly string _dnsDomain;
     private readonly Lock _suffixGate = new();
     private (string[] Suffixes, DateTimeOffset NextRead) _forestSuffixes = ([], DateTimeOffset.MinValue);
@@ -58,6 +59,7 @@ internal sealed partial class LdapDirectory : IAccountDirectory
         IOptionsMonitor<RegistrationPolicy> registration,
         IOptionsMonitor<DirectLdapPolicy> policy,
         IOptionsMonitor<AdminPolicy> admin,
+        LdapHostOptions host,
         TimeProvider time,
         ILogger<LdapDirectory> logger,
         AppAccountRecords appAccounts)
@@ -71,6 +73,7 @@ internal sealed partial class LdapDirectory : IAccountDirectory
         _logger = logger;
         _appAccounts = appAccounts;
         _ad = settings.IsActiveDirectory;
+        _objects = _ad && host.LimitedObjects;
         _dnsDomain = settings.DnsDomain ?? settings.Server;
     }
 

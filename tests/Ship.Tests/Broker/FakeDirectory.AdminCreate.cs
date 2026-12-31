@@ -8,7 +8,7 @@ namespace Ship.Tests.Broker;
 // account flags, protection, undo) recorded and each one able to fail on request.
 internal sealed partial class FakeDirectory : IAdminCreateDirectory
 {
-    bool IAdminCreateDirectory.IsAvailable => ObjectsAvailable;
+    bool IAdminCreateDirectory.IsAvailable => ObjectsAvailable || ObjectsLimited;
 
     /// <summary>Every add, password, finish, protect and delete, as "action target by admin".</summary>
     public List<string> CreateCalls { get; } = [];

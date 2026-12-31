@@ -1,4 +1,5 @@
 @page "/admin/users/{Id:guid}/copy"
+@using System.Security.Claims
 @inject BrokerClient Broker
 @inject ClientAddress Client
 @inject PasswordAttemptLimiter Limiter
@@ -205,7 +206,7 @@
 @code {
     private static readonly Dictionary<string, object?> NoAutofill = new() { ["autocomplete"] = "off", ["spellcheck"] = "false", ["autocapitalize"] = "none" };
 
-    private sealed class CopyField(AdminCopyValue value)
+    internal sealed class CopyField(AdminCopyValue value)
     {
         public string Name { get; } = value.Name;
 
@@ -327,10 +328,102 @@
         _nameEdited = _displayNameEdited = _samEdited = false;
         _mustChange = true;
         _neverExpires = _disabled = false;
+        if (_savedDraft is { } draft && draft.Source == template.Source.Id)
+        {
+            Restore(draft);
+        }
+    }
+
+    // What was typed before a sign-in this page sent the admin to, waiting for the template it belongs to.
+    private CopyDraft? _savedDraft;
+
+    /// <summary>What the form holds, for a sign-in round trip: everything but the password.</summary>
+    internal sealed record CopyDraft(
+        Guid Source, string? Given, string? Initials, string? Surname, string? Name, string? Display, string? Logon, string? Suffix, string? Sam,
+        bool MustChange, bool NeverExpires, bool Disabled, bool NameEdited, bool DisplayEdited, bool SamEdited, AdminObjectSummary? Container,
+        List<AdminObjectSummary> Groups, Dictionary<string, CopyFieldDraft> Fields);
+
+    internal sealed record CopyFieldDraft(bool Included, List<string> Texts);
+
+    private void KeepDraft(ClaimsPrincipal user)
+    {
+        if (Template is { } template && _result is null)
+        {
+            SavedDrafts.Save(user, DraftPage, new CopyDraft(
+                template.Source.Id, _givenName, _initials, _surname, _name, _displayName, _logonName, _suffix, _sam, _mustChange, _neverExpires, _disabled,
+                _nameEdited, _displayNameEdited, _samEdited, _container, [.. _groups],
+                KeepFields(_fields)));
+        }
+    }
+
+    // A link (the manager, say) can't be edited, but whether it's copied can: its tick is kept too.
+    internal static Dictionary<string, CopyFieldDraft> KeepFields(IEnumerable<CopyField> fields) =>
+        fields.ToDictionary(field => field.Name, field => new CopyFieldDraft(field.Included, field.IsLink ? [] : [.. field.Texts]), StringComparer.Ordinal);
+
+    internal static void RestoreFields(IEnumerable<CopyField> fields, IReadOnlyDictionary<string, CopyFieldDraft> drafts)
+    {
+        foreach (var field in fields)
+        {
+            if (!drafts.TryGetValue(field.Name, out var draft))
+            {
+                continue;
+            }
+
+            field.Included = draft.Included;
+            if (!field.IsLink)
+            {
+                field.Texts.Clear();
+                field.Texts.AddRange(draft.Texts);
+            }
+        }
+    }
+
+    private void Restore(CopyDraft draft)
+    {
+        _givenName = draft.Given;
+        _initials = draft.Initials;
+        _surname = draft.Surname;
+        _name = draft.Name;
+        _displayName = draft.Display;
+        _logonName = draft.Logon;
+        _suffix = draft.Suffix ?? _suffix;
+        _sam = draft.Sam;
+        _mustChange = draft.MustChange;
+        _neverExpires = draft.NeverExpires;
+        _disabled = draft.Disabled;
+        _nameEdited = draft.NameEdited;
+        _displayNameEdited = draft.DisplayEdited;
+        _samEdited = draft.SamEdited;
+        _container = draft.Container ?? _container;
+        _groups = [.. draft.Groups];
+        RestoreFields(_fields, draft.Fields);
+
+        _savedDraft = null;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender)
+        {
+            // Back from a sign-in this page sent the admin to: what they had typed (not the password) comes back.
+            if (SavedDrafts.Take<CopyDraft>(await GetUserAsync(), DraftPage) is { } draft)
+            {
+                _savedDraft = draft;
+                if (Template?.Source.Id == draft.Source)
+                {
+                    Restore(draft);
+                }
+
+                Snackbar.Add("Welcome back. What you typed is still here, except the password: type it again.", Severity.Info);
+                StateHasChanged();
+            }
+            else
+            {
+                // A new user needs a recent sign-in at the end: ask now, before anything is typed.
+                await EnsureRecentSignInOnOpenAsync();
+            }
+        }
+
         if (firstRender && _policy is null)
         {
             await LoadPolicyAsync();
@@ -452,7 +545,7 @@
         // while that (or a code) was asked for: then the form in front of the admin isn't this one any more.
         var shownId = Id;
         var shownVersion = _version;
-        if (!await EnsureRecentSignInAsync(required: true) || !await StillSetsPasswordsHereAsync() ||
+        if (!await EnsureRecentSignInAsync(required: true, KeepDraft) || !await StillSetsPasswordsHereAsync() ||
             shownId != Id || shownVersion != _version || !ReferenceEquals(Template, template) || !ReferenceEquals(_container, container) || !CanSubmit)
         {
             return;
@@ -506,7 +599,7 @@
                     Snackbar.Add($"{created.Name} was created.", Severity.Success);
                 }
             }
-            else if (!TryHandleSessionError(principal, result.ErrorCode) && id == Id)
+            else if (!TryHandleSessionError(principal, result.ErrorCode, KeepDraft) && id == Id)
             {
                 if (result.ErrorCode is PasswordQualityErrorCodes.Warning or PasswordQualityErrorCodes.NotAllowed && result.PasswordProblems is { Count: > 0 } problems)
                 {

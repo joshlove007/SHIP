@@ -36,6 +36,14 @@ internal sealed partial class FakeDirectory : IPasswordPolicyDirectory
         return Task.FromResult(PasswordSettingsReadable && container is not null ? ToEntry(container, attributes, int.MaxValue) : null);
     }
 
+    /// <summary>The domain's lockoutDuration as Active Directory stores it (negative 100 ns); 2 hours by default. Null leaves it out.</summary>
+    public string? DomainLockoutDuration { get; set; } = "-72000000000";
+
+    public Task<AdminEntry?> ReadDomainPolicyAsync(IReadOnlyCollection<string> attributes, CancellationToken cancellationToken) =>
+        Task.FromResult<AdminEntry?>(DomainLockoutDuration is { } value
+            ? new AdminEntry(DomainDn, [new KeyValuePair<string, AdminEntryValues>("lockoutDuration", new AdminEntryValues([System.Text.Encoding.UTF8.GetBytes(value)]))])
+            : null);
+
     public Task<ResultantPolicyRead> ReadResultantPolicyAsync(DirectoryAccount account, IReadOnlyCollection<string> attributes, CancellationToken cancellationToken)
     {
         ResultantPolicyReads.Add(account.SamAccountName);

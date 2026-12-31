@@ -74,6 +74,15 @@ public class AppAccountTests
         _directory.AddAppReaders();
         var session = await Broker.SignInAsync(_time);
 
+        // Not taken, and said: nothing refuses what's in them.
+        Assert.Equal(new AppAccountObjects(null, null, Unrecorded: true), await RecordedAsync(session));
+    }
+
+    [Fact]
+    public async Task With_no_app_accounts_there_is_nothing_to_warn_about()
+    {
+        var session = await Broker.SignInAsync(_time);
+
         Assert.Equal(new AppAccountObjects(null, null), await RecordedAsync(session));
     }
 
@@ -84,7 +93,7 @@ public class AppAccountTests
 
         await CreateAsync(session, AdminNewObjectKind.OrganizationalUnit, FakeDirectory.StaffOuId, AppAccounts.OuName);
         await CreateAsync(session, AdminNewObjectKind.Group, FakeDirectory.GroupsOuId, AppAccounts.GroupName);
-        Assert.Equal(new AppAccountObjects(null, null), await RecordedAsync(session));
+        Assert.Equal(new AppAccountObjects(null, null, Unrecorded: true), await RecordedAsync(session));
 
         var ou = await CreateAsync(session, AdminNewObjectKind.OrganizationalUnit, FakeDirectory.DomainId, AppAccounts.OuName);
         var group = await CreateAsync(session, AdminNewObjectKind.Group, ou, AppAccounts.GroupName);

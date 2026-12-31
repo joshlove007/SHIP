@@ -105,6 +105,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddObservability(policy);
         services.AddEntraSignIn(policy);
         services.AddOidc(policy);
+        Ship.Broker.Core.DirectoryFeed.DirectoryFeed.Register(services);
         services.AddRegistration(policy);
         services.AddQuestions(policy);
         services.AddAuthenticator(policy);

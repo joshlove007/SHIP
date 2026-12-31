@@ -17,6 +17,15 @@ public interface IAdminObjectDirectory
     bool IsAvailable => true;
 
     /// <summary>
+    /// True where only part of that is offered: browsing and searching the tree, reading groups, OUs and accounts, changing group
+    /// membership and creating objects (<see cref="AdminObjects.LimitedOperations"/>), and nothing else. For a directory
+    /// connection that works through one service account (the Linux broker), where the attribute editor, permissions,
+    /// history and the like can't be offered safely but the day-to-day group and account work can. Ignored where
+    /// <see cref="IsAvailable"/> is true; every other object operation is refused before the directory is asked.
+    /// </summary>
+    bool IsLimited => false;
+
+    /// <summary>
     /// One object by objectGUID or SID (null: the domain itself), with <paramref name="attributes"/>. Attributes with more
     /// values than one LDAP answer holds are read in ranges, up to <paramref name="maxValues"/> values each. Null when the
     /// object doesn't exist or the admin can't see it.
