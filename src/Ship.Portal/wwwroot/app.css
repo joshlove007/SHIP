@@ -941,6 +941,19 @@ span.ship-appbar-wide {
   text-decoration: none;
 }
 
+.ship-auth-secondary {
+  width: 100%;
+  min-height: 44px;
+  margin-top: .5rem;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--mud-palette-text-secondary);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .ship-auth-code,
 .ship-auth-card .ship-code-input input {
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
