@@ -24,6 +24,7 @@ internal sealed partial class BulkActions(
     IAdminDirectory users,
     AdminConsoleAccess consoleAccess,
     MustChangeMembers mustChange,
+    AppAccountGuard appAccounts,
     AdminMoves moves,
     AdminDeletions deletions,
     AdminLifecycleActions lifecycle,
@@ -388,7 +389,9 @@ internal sealed partial class BulkActions(
         }
 
         var verb = request.Action == AdminBulkAction.AddToGroup ? "Add to" : "Remove from";
-        return (new BulkTarget(request, $"{verb} {group.Details.Summary.Name}", Group: group), null);
+        // For the readers group, only what's in the app accounts OU may join; "" (no OU found) lets nothing in.
+        var appOu = appAccounts.IsReadersGroup(group.Id) ? await appAccounts.OuDnAsync(cancellationToken) ?? string.Empty : null;
+        return (new BulkTarget(request, $"{verb} {group.Details.Summary.Name}", Group: group, AppOuDn: appOu), null);
     }
 
     private async Task<(BulkTarget? Target, (string Code, string Message, string Reason)? Refusal)> PrepareMoveAsync(
@@ -612,16 +615,16 @@ internal sealed partial class BulkActions(
             return result(AdminBulkItemState.Skip, "You can't remove yourself from the group that runs the directory admin console.", AdminErrorCodes.SelfAction);
         }
 
-        if (add && AppAccounts.IsReadersGroup(group.Entry.DistinguishedName))
+        if (add && target.AppOuDn is { } appOu)
         {
             if (self)
             {
                 return result(AdminBulkItemState.Skip, AppAccounts.SelfJoinMessage, AdminErrorCodes.SelfAction);
             }
 
-            if (AppAccounts.JoinProblem(group.Entry.DistinguishedName, entry.DistinguishedName) is { } outside)
+            if (appOu.Length == 0 || !AdminLifecycleText.IsAtOrUnder(entry.DistinguishedName, appOu))
             {
-                return result(AdminBulkItemState.Skip, outside, AdminErrorCodes.WrongKind);
+                return result(AdminBulkItemState.Skip, AppAccounts.OutsideJoinMessage, AdminErrorCodes.WrongKind);
             }
         }
 

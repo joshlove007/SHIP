@@ -1,5 +1,7 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Settings;
 using Ship.Channel;
 
 namespace Ship.Tests.Broker;
@@ -14,45 +16,63 @@ public class AppAccountTests
     private readonly FakeDirectory _directory = new();
     private IBrokerRequestHandler? _broker;
 
-    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time);
+    private IBrokerRequestHandler Broker =>
+        _broker ??= TestBroker.Create(_directory, _time, policy: new Dictionary<string, string?> { ["Admin:Group"] = FakeDirectory.AdminGroup });
 
-    private static DirectoryAccount App(string dn = AppDn, bool reader = false) =>
-        new(AppSid, "app-jellyfin", "app-jellyfin@example.test", "App: Jellyfin", dn, true) { IsAppAccount = reader };
+    private static DirectoryAccount App(string dn = AppDn) =>
+        new(AppSid, "app-jellyfin", "app-jellyfin@example.test", "App: Jellyfin", dn, true) { IsAppAccount = true };
 
-    [Theory]
-    [InlineData("CN=App: Jellyfin,OU=SHIP Apps,DC=example,DC=test", true)]
-    [InlineData("cn=x,ou=ship apps,dc=example,dc=test", true)]
-    [InlineData("CN=x,OU=Sub,OU=SHIP Apps,DC=corp,DC=example,DC=test", true)]
-    [InlineData("CN=x,OU=SHIP Apps , DC=example,DC=test", true)]
-    [InlineData("CN=SHIP Apps,OU=Staff,DC=example,DC=test", false)]
-    [InlineData("CN=x,OU=SHIP Apps,OU=Staff,DC=example,DC=test", false)]
-    [InlineData("CN=x,OU=SHIP Apps2,DC=example,DC=test", false)]
-    [InlineData("CN=x\\,OU=SHIP Apps,OU=Staff,DC=example,DC=test", false)]
-    [InlineData("CN=Josh Lovelace,CN=Users,DC=example,DC=test", false)]
-    [InlineData("OU=SHIP Apps,DC=example,DC=test", true)]
-    [InlineData("", false)]
-    [InlineData(null, false)]
-    public void An_account_in_the_SHIP_Apps_OU_at_the_top_of_the_domain_is_an_app_account(string? dn, bool expected) =>
-        Assert.Equal(expected, AppAccounts.IsInAppOu(dn));
+    private static readonly Guid OuId = Guid.Parse("0a000000-0000-0000-0000-000000000001");
+    private static readonly Guid ReadersId = Guid.Parse("0a000000-0000-0000-0000-000000000002");
+
+    private static AppAccountRecords Records(Guid? ou, string? group) => new(BrokerPolicyDocument.FromConfiguration(new ConfigurationBuilder()
+        .AddInMemoryCollection(new Dictionary<string, string?> { ["AppAccounts:Ou"] = ou?.ToString("D"), ["AppAccounts:Group"] = group }).Build()));
 
     [Fact]
-    public void Membership_of_the_readers_group_makes_an_app_account_wherever_the_account_is()
+    public void Only_the_recorded_OU_and_group_make_an_app_account_and_their_names_dont_matter()
     {
-        Assert.True(AppAccounts.IsMemberOfReaders(["CN=Domain Users,CN=Users,DC=example,DC=test", "CN=SHIP App Readers,OU=SHIP Apps,DC=example,DC=test"]));
-        // Still refused if the group was moved, by some other tool.
-        Assert.True(AppAccounts.IsMemberOfReaders(["CN=SHIP App Readers,OU=Staff,DC=example,DC=test"]));
-        Assert.False(AppAccounts.IsMemberOfReaders(["CN=SHIP App Readers 2,OU=SHIP Apps,DC=example,DC=test", "CN=Domain Users,CN=Users,DC=example,DC=test"]));
-        Assert.False(AppAccounts.IsMemberOfReaders([]));
-        Assert.True(AppAccounts.Is(App("CN=Moved,CN=Users,DC=example,DC=test", reader: true)));
-        Assert.True(AppAccounts.Is(App()));
-        Assert.False(AppAccounts.Is(FakeDirectory.Josh));
+        var records = Records(OuId, ReadersId.ToString("D"));
+        // Both renamed since they were recorded.
+        var now = new Dictionary<Guid, string> { [OuId] = "OU=Apps,DC=example,DC=test", [ReadersId] = "CN=Readers,OU=Apps,DC=example,DC=test" };
+        bool Is(string dn, params string[] memberOf) => records.IsAppAccount(dn, memberOf, id => now.GetValueOrDefault(id));
+
+        Assert.True(Is("CN=App: Jellyfin,OU=Apps,DC=example,DC=test"));
+        Assert.True(Is("CN=x,OU=Sub,OU=Apps,DC=example,DC=test"));
+        Assert.True(Is("CN=Moved,CN=Users,DC=example,DC=test", "CN=Readers,OU=Apps,DC=example,DC=test"));
+        // Look-alikes elsewhere are nothing to SHIP.
+        Assert.False(Is("CN=Josh,OU=SHIP Apps,DC=example,DC=test"));
+        Assert.False(Is("CN=Josh,OU=Apps,OU=Staff,DC=example,DC=test", "CN=SHIP App Readers,OU=Staff,DC=example,DC=test"));
+    }
+
+    [Fact]
+    public void With_nothing_recorded_no_name_makes_an_app_account_and_an_unreadable_record_refuses_everyone()
+    {
+        Assert.False(Records(null, null).IsAppAccount(AppDn, ["CN=SHIP App Readers,OU=SHIP Apps,DC=example,DC=test"], _ => null));
+        Assert.True(Records(null, "not a guid").IsAppAccount(FakeDirectory.Josh.DistinguishedName, [], _ => null));
+    }
+
+    [Fact]
+    public async Task Recording_takes_only_the_top_level_OU_and_the_group_in_it()
+    {
+        _directory.AddGroup(971, "SHIP App Readers");
+        _directory.AddOu("OU=SHIP Apps,OU=Staff,DC=example,DC=test");
+        var session = await Broker.SignInAsync(_time);
+
+        var nothing = (await Broker.SendAsync(_time, AppAccountOperations.Record, session)).PayloadAs<AppAccountObjects>();
+        var (ou, readers, _) = _directory.AddAppReaders();
+        var found = (await Broker.SendAsync(_time, AppAccountOperations.Record, session)).PayloadAs<AppAccountObjects>();
+
+        Assert.Equal(new AppAccountObjects(null, null), nothing);
+        Assert.Equal(new AppAccountObjects(ou, readers), found);
+        // Recorded: a rename elsewhere doesn't change the answer.
+        _directory.Object(ou).DistinguishedName = "OU=Apps,DC=example,DC=test";
+        Assert.Equal(found, (await Broker.SendAsync(_time, AppAccountOperations.Record, session)).PayloadAs<AppAccountObjects>());
     }
 
     [Fact]
     public void Nobody_signs_in_as_an_app_account_by_any_route_that_asks_the_shared_policy()
     {
         Assert.False(AccountPolicy.CanSignIn(App()));
-        Assert.False(AccountPolicy.CanSignIn(App("CN=Moved,CN=Users,DC=example,DC=test", reader: true)));
         Assert.True(AccountPolicy.CanSignIn(FakeDirectory.Josh));
     }
 

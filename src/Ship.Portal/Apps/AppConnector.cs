@@ -123,28 +123,58 @@ internal sealed class AppConnector(AdminClient admin)
             return ConnectOutcome.Failed(domain.ErrorCode, domain.ErrorMessage, made);
         }
 
-        var ou = await EnsureAsync(
-            () => FindAsync(user, root.Id, true, OuName, AdminObjectKind.OrganizationalUnit, cancellationToken),
-            () => admin.CreateAsync(user, new AdminCreateRequest(new SessionRequest(string.Empty, string.Empty), AdminNewObjectKind.OrganizationalUnit, root.Id.ToString("D"), OuName,
-                Description: "Accounts SHIP made for apps that read the directory over LDAP.", Ou: new AdminNewOu()), cancellationToken),
-            $"{OuName} (OU)", made);
-        if (ou.Item is not { } ouItem)
+        // The broker knows the OU and group by objectGUID, so ones it already recorded are used whatever they're called now.
+        var recorded = await admin.RecordAppAccountsAsync(user, cancellationToken);
+        if (recorded.Value is not { } known)
         {
-            return ConnectOutcome.Failed(ou.ErrorCode, ou.ErrorMessage, made);
+            return ConnectOutcome.Failed(recorded.ErrorCode, recorded.ErrorMessage, made);
         }
 
-        var group = await EnsureAsync(
-            () => FindAsync(user, ouItem.Id, false, GroupName, AdminObjectKind.Group, cancellationToken),
-            () => admin.CreateAsync(user, new AdminCreateRequest(new SessionRequest(string.Empty, string.Empty), AdminNewObjectKind.Group, ouItem.Id.ToString("D"), GroupName,
-                Description: "Every read-only app account SHIP made. Use it in an app's LDAP filter to limit who can bind. Members can't sign in to SHIP, so put no people in it.",
-                Group: new AdminNewGroup(GroupSam, AdminNewGroupScope.Global, true)), cancellationToken),
-            $"{GroupName} (group)", made);
-        if (group.Item is not { } groupItem)
+        var ouId = known.Ou;
+        if (ouId is null)
         {
-            return ConnectOutcome.Failed(group.ErrorCode, group.ErrorMessage, made);
+            var ou = await EnsureAsync(
+                () => FindAsync(user, root.Id, true, OuName, AdminObjectKind.OrganizationalUnit, cancellationToken),
+                () => admin.CreateAsync(user, new AdminCreateRequest(new SessionRequest(string.Empty, string.Empty), AdminNewObjectKind.OrganizationalUnit, root.Id.ToString("D"), OuName,
+                    Description: "Accounts SHIP made for apps that read the directory over LDAP.", Ou: new AdminNewOu()), cancellationToken),
+                $"{OuName} (OU)", made);
+            if (ou.Item is not { } ouItem)
+            {
+                return ConnectOutcome.Failed(ou.ErrorCode, ou.ErrorMessage, made);
+            }
+
+            ouId = ouItem.Id;
         }
 
-        var options = await admin.GetCreateOptionsAsync(user, AdminNewObjectKind.User, ouItem.Id, cancellationToken);
+        var groupId = known.Group;
+        if (groupId is null)
+        {
+            var group = await EnsureAsync(
+                () => FindAsync(user, ouId.Value, false, GroupName, AdminObjectKind.Group, cancellationToken),
+                () => admin.CreateAsync(user, new AdminCreateRequest(new SessionRequest(string.Empty, string.Empty), AdminNewObjectKind.Group, ouId.Value.ToString("D"), GroupName,
+                    Description: "Every read-only app account SHIP made. Use it in an app's LDAP filter to limit who can bind. Members can't sign in to SHIP, so put no people in it.",
+                    Group: new AdminNewGroup(GroupSam, AdminNewGroupScope.Global, true)), cancellationToken),
+                $"{GroupName} (group)", made);
+            if (group.Item is not { } groupItem)
+            {
+                return ConnectOutcome.Failed(group.ErrorCode, group.ErrorMessage, made);
+            }
+
+            groupId = groupItem.Id;
+        }
+
+        // Before any account exists: one in an OU or group the broker doesn't know could sign in to SHIP.
+        if (known.Ou != ouId || known.Group != groupId)
+        {
+            recorded = await admin.RecordAppAccountsAsync(user, cancellationToken);
+            if (recorded.Value is not { } now || now.Ou != ouId || now.Group != groupId)
+            {
+                return ConnectOutcome.Failed(recorded.ErrorCode,
+                    recorded.ErrorMessage ?? "SHIP Apps and SHIP App Readers must be the OU at the top of the domain and the group in it. Nothing else was made.", made);
+            }
+        }
+
+        var options = await admin.GetCreateOptionsAsync(user, AdminNewObjectKind.User, ouId.Value, cancellationToken);
         if (options.Value is not { ParentProblem: null, UpnSuffixes: [var suffix, ..] })
         {
             return ConnectOutcome.Failed(options.ErrorCode ?? AdminCreateErrorCodes.WrongContainer, options.ErrorMessage ?? options.Value?.ParentProblem, made);
@@ -155,11 +185,11 @@ internal sealed class AppConnector(AdminClient admin)
         var request = new AdminCreateRequest(
             new SessionRequest(string.Empty, string.Empty),
             AdminNewObjectKind.User,
-            ouItem.Id.ToString("D"),
+            ouId.Value.ToString("D"),
             display,
             Description: $"Read-only LDAP bind account for {appName.Trim()} (made by SHIP).",
             User: new AdminNewUser("App", null, appName.Trim(), display, sam, suffix, sam, null, password, MustChangePassword: false, PasswordNeverExpires: true, Disabled: false),
-            MemberOf: [groupItem.Id.ToString("D")]);
+            MemberOf: [groupId.Value.ToString("D")]);
         var created = await admin.CreateAsync(user, request, cancellationToken);
         if (created.Value is not { } result)
         {

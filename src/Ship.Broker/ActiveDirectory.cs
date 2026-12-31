@@ -31,6 +31,7 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
     private static readonly TimeSpan UpnSuffixRefresh = TimeSpan.FromHours(1);
     private static readonly TimeSpan UpnSuffixRetry = TimeSpan.FromMinutes(5);
 
+    private readonly AppAccountRecords _appAccounts;
     private readonly ILogger<ActiveDirectory> _logger;
     private readonly IOptionsMonitor<RegistrationPolicy> _registration;
     private readonly string _dnsDomain = IPGlobalProperties.GetIPGlobalProperties().DomainName;
@@ -39,8 +40,9 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
     private (string[] Suffixes, DateTimeOffset NextRead) _forestSuffixes = ([], DateTimeOffset.MinValue);
     private bool _suffixReadFailed;
 
-    public ActiveDirectory(ILogger<ActiveDirectory> logger, IOptionsMonitor<RegistrationPolicy> registration)
+    public ActiveDirectory(ILogger<ActiveDirectory> logger, IOptionsMonitor<RegistrationPolicy> registration, AppAccountRecords appAccounts)
     {
+        _appAccounts = appAccounts;
         _logger = logger;
         _registration = registration;
         // PublicationOnly: a failed first lookup (DC still starting) is retried instead of cached forever.
@@ -259,7 +261,7 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
             Bytes(entry, "objectGUID") is { Length: 16 } guid ? new Guid(guid) : null)
         {
             StatusUnreadable = flags is null,
-            IsAppAccount = AppAccounts.IsMemberOfReaders(Texts(entry, "memberOf")),
+            IsAppAccount = _appAccounts.IsAppAccount(entry.DistinguishedName, Texts(entry, "memberOf"), DnOf),
         };
     }
 

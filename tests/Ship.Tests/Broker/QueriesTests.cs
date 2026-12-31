@@ -162,7 +162,9 @@ public class QueriesTests
     [Fact]
     public async Task A_bulk_add_to_the_app_readers_group_skips_people_and_yourself()
     {
-        var (_, readers, app) = _directory.AddAppReaders();
+        var (ou, readers, app) = _directory.AddAppReaders();
+        _policy["AppAccounts:Ou"] = ou.ToString("D");
+        _policy["AppAccounts:Group"] = readers.ToString("D");
         var session = await SignInAsync();
 
         var plan = await PlanAsync(session, AdminBulkAction.AddToGroup, [FakeDirectory.JoshAsTarget.Summary.Id, Ann, app], group: readers);
