@@ -5427,3 +5427,8 @@ html[data-ship-other-person] .ship-surface > :not(.ship-other-person) {
 .ship-wrap-anywhere {
   overflow-wrap: anywhere;
 }
+
+.ship-quick-group-name {
+  flex: 1 1 14rem;
+  min-width: 12rem;
+}

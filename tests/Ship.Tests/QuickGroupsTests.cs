@@ -1,0 +1,106 @@
+using System.Net;
+using System.Security.Claims;
+using Microsoft.Extensions.DependencyInjection;
+using Ship.Channel;
+using Ship.Portal.Apps;
+using Ship.Portal.Auth;
+using Ship.Portal.Broker;
+using Ship.Portal.Settings;
+using Ship.Tests.Broker;
+using Ship.Tests.Hosting;
+
+namespace Ship.Tests;
+
+/// <summary>Making a group in one step, and the four groups Home mode suggests for HomePort's levels.</summary>
+public class QuickGroupsTests
+{
+    private const string AdminSession = "portal-session-quick-groups-0123";
+
+    private static readonly Dictionary<string, string?> AdminPolicy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
+
+    [Fact]
+    public void The_suggested_groups_line_up_with_HomePorts_levels_by_name()
+    {
+        Assert.Equal(["HomePort Admins", "HomePort Co-Admins", "HomePort Users", "HomePort Guests"], HomeGroups.Standard.Select(group => group.Name));
+        Assert.Equal(["Admin", "Co-Admin", "User", "Guest"], HomeGroups.Standard.Select(group => group.Level));
+        Assert.All(HomeGroups.Standard, group => Assert.Null(QuickGroups.NameProblem(group.Name)));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    [InlineData("two\nlines")]
+    public void A_group_needs_a_plain_one_line_name(string? name) => Assert.NotNull(QuickGroups.NameProblem(name));
+
+    [Fact]
+    public void A_group_name_is_at_most_64_characters()
+    {
+        Assert.Null(QuickGroups.NameProblem(new string('a', 64)));
+        Assert.NotNull(QuickGroups.NameProblem(new string('a', 65)));
+    }
+
+    [Theory]
+    [InlineData("Family", "Family")]
+    [InlineData("Media: Movies", "Media- Movies")]
+    [InlineData("  Friends & Family  ", "Friends & Family")]
+    [InlineData("a/b\\c[d]e", "a-b-c-d-e")]
+    [InlineData("ends.", "ends")]
+    public void The_pre_Windows_2000_name_loses_the_characters_Windows_refuses(string name, string expected) =>
+        Assert.Equal(expected, QuickGroups.SamName(name));
+
+    [Fact]
+    public async Task A_quick_group_is_a_global_security_group_and_the_HomePort_groups_are_made_once()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        var ct = TestContext.Current.CancellationToken;
+        var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
+        using var scope = portal.Factory.Services.CreateScope();
+        var groups = scope.ServiceProvider.GetRequiredService<QuickGroups>();
+        var josh = (await broker.SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, AdminSession, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, josh.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
+
+        var before = await groups.HomeGroupsAsync(principal, ct);
+        var quick = await groups.CreateAsync(principal, "  Movie Night  ", "Who may use the projector", ct);
+        var duplicate = await groups.CreateAsync(principal, "Movie Night", null, ct);
+        var bad = await groups.CreateAsync(principal, " ", null, ct);
+        var first = await groups.CreateHomeGroupsAsync(principal, ct);
+        var second = await groups.CreateHomeGroupsAsync(principal, ct);
+        var after = await groups.HomeGroupsAsync(principal, ct);
+
+        Assert.All(before.Value!, status => Assert.Null(status.Existing));
+        Assert.True(quick.Succeeded, $"{quick.ErrorCode}: {quick.ErrorMessage}");
+        Assert.True(quick.Created);
+        Assert.Equal("Movie Night", quick.Group!.Name);
+        Assert.Equal(AdminObjectKind.Group, quick.Group.Kind);
+        Assert.Contains(portal.Directory.ObjectDistinguishedNames(), dn => dn.StartsWith("CN=Movie Night,", StringComparison.Ordinal));
+        Assert.False(duplicate.Succeeded);
+        Assert.Equal(AdminCreateErrorCodes.NameTaken, duplicate.ErrorCode);
+        Assert.False(bad.Succeeded);
+        Assert.Equal(AdminCreateErrorCodes.InvalidFields, bad.ErrorCode);
+        Assert.Equal(4, first.Count);
+        Assert.All(first, outcome => Assert.True(outcome.Created));
+        Assert.Equal(4, second.Count);
+        Assert.All(second, outcome => Assert.False(outcome.Created));
+        Assert.All(second, outcome => Assert.True(outcome.Succeeded));
+        Assert.All(after.Value!, status => Assert.NotNull(status.Existing));
+    }
+
+    [Fact]
+    public async Task The_groups_page_has_the_quick_form_in_both_modes_and_the_HomePort_card_only_in_Home_mode()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        var ct = TestContext.Current.CancellationToken;
+        var modes = portal.Factory.Services.GetRequiredService<ShipModeStore>();
+
+        var company = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/admin/groups", UriKind.Relative), ct));
+        modes.Save(new ModeChoice(ShipMode.Home));
+        var home = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/admin/groups", UriKind.Relative), ct));
+
+        Assert.Contains("Quick group", company, StringComparison.Ordinal);
+        Assert.DoesNotContain("Groups for HomePort", company, StringComparison.Ordinal);
+        Assert.Contains("Quick group", home, StringComparison.Ordinal);
+        Assert.Contains("Groups for HomePort", home, StringComparison.Ordinal);
+    }
+}
