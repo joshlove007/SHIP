@@ -96,6 +96,7 @@ internal sealed partial class DirectLdapHost(
         services.AddSingleton<IAnswerPepper>(new AnswerPepperKeyFile(options.KeysPath));
         services.AddSingleton<IAuthenticatorKey>(new AuthenticatorKeyFile(options.KeysPath));
         services.AddSingleton<IReminderStateStore>(new ReminderStateFile(Path.Combine(options.KeysPath, "reminders.json")));
+        services.AddSingleton(new Ship.Broker.Core.Admin.OffboardStore(new ReminderStateFile(Path.Combine(options.KeysPath, "offboard.json"))));
         services.AddSingleton(new Ship.Broker.Core.Authenticator.InviteEnrollmentStore(new ReminderStateFile(Path.Combine(options.KeysPath, "invites.json"))));
         services.AddSingleton<Ship.Broker.Core.SecureAccount.ISecureLinkKey>(new SecureLinkKeyFile(options.KeysPath));
         services.AddSingleton(new Ship.Broker.Core.SecureAccount.SecureLinkStorage(Path.Combine(options.KeysPath, "secure-links-used.json")));

@@ -99,6 +99,28 @@ public sealed class AdminGroupRoutes(AdminObjects objects, IOptionsMonitor<Admin
     }
 
     /// <summary>
+    /// Whether being in <paramref name="group"/> puts someone in one of <paramref name="targets"/> (names or DNs), directly or
+    /// through other security groups. A group that can't be told either way counts as one that does.
+    /// </summary>
+    public async Task<bool> LeadsToAsync(AdminSession admin, AdminObjectState group, IEnumerable<string> targets, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(group);
+        ArgumentNullException.ThrowIfNull(targets);
+        var graph = new Graph(objects, admin);
+        foreach (var target in targets.Select(target => target?.Trim()).Where(target => !string.IsNullOrEmpty(target)))
+        {
+            if (group.Details.Sid is not { } sid || objects.Rules.NeverRead.Contains("memberOf") ||
+                await graph.FromGroupAsync(sid, target!, cancellationToken) != false)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Whether being directly in any of <paramref name="groups"/> (objectGUIDs or SIDs) can make someone a SHIP admin: one of
     /// them is the admin group or a security group in it, or that can't be told.
     /// </summary>
