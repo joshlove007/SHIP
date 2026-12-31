@@ -18,6 +18,20 @@ public static partial class DockTab
     /// <summary>The same rule for an input's <c>pattern</c> attribute.</summary>
     public const string HtmlPattern = "(?!.*\\/\\/)\\/[" + Characters + "]*";
 
+    // A tab copied from the address bar of a portal with hash links: #Name, /#Name or /tab/#Name.
+    private static readonly string[] HashForms = ["/tab/#", "/#", "#"];
+
+    /// <summary>
+    /// What someone typed, with a hash link to a tab turned into the tab's path (<c>/#SHIP</c> becomes <c>/tab/SHIP</c>).
+    /// Anything else comes back as it was, trimmed; <see cref="IsValid"/> still decides what may be kept.
+    /// </summary>
+    public static string Normalize(string? typed)
+    {
+        var text = typed?.Trim() ?? string.Empty;
+        var form = HashForms.FirstOrDefault(prefix => text.StartsWith(prefix, StringComparison.Ordinal));
+        return form is not null && text.Length > form.Length ? $"/tab/{text[form.Length..]}" : text;
+    }
+
     public static bool IsValid(string? path) =>
         path is { Length: > 0 and <= MaxLength } && Path().IsMatch(path) && !path.Contains("//", StringComparison.Ordinal);
 

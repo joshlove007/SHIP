@@ -5652,3 +5652,9 @@ html[data-ship-other-person] .ship-surface > :not(.ship-other-person) {
   padding: .25rem 0;
   border-top: 1px solid var(--mud-palette-lines-default);
 }
+
+.ship-connect-tab-error {
+  margin: .25rem 0 0;
+  color: var(--mud-palette-error-darken);
+  font-size: .875rem;
+}
