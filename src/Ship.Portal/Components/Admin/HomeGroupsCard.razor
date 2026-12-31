@@ -92,9 +92,8 @@
         {
             _status = status;
         }
-        else if (result.ErrorCode is AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled or AdminErrorCodes.OutsideAllowedNetworks)
+        else if (Hides(result.ErrorCode))
         {
-            // Never the usual reload for these: Settings would ask again, and again.
             _hidden = true;
         }
         else if (!TryHandleSessionError(user, result.ErrorCode))
@@ -102,6 +101,13 @@
             _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
         }
     }
+
+    /// <summary>
+    /// Answers that mean there is nothing to show: this person can't use the console (and the usual reload would have Settings
+    /// ask again, and again), or the directory connection has no groups (direct LDAP).
+    /// </summary>
+    internal static bool Hides(string? errorCode) =>
+        errorCode is AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled or AdminErrorCodes.OutsideAllowedNetworks or AdminErrorCodes.ObjectsUnavailable;
 
     private async Task CreateAsync()
     {
