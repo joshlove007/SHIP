@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Passkeys (WebAuthn): registration, stored credentials and attestation. It knows nothing of SHIP's directory, broker or
+    portal, so it can move into the shared OwnWaters.UI identity module later. Keep it that way: no project references.
+  -->
+  <PropertyGroup>
+    <RootNamespace>Ship.WebAuthn</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Fido2" />
+  </ItemGroup>
+
+</Project>

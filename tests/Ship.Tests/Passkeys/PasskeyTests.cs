@@ -1,0 +1,272 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Testing;
+using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core.Authenticator;
+using Ship.Broker.Core.Passkeys;
+using Ship.Channel;
+using Ship.Tests.Broker;
+using Ship.WebAuthn;
+
+namespace Ship.Tests.Passkeys;
+
+/// <summary>Passkeys in My profile, through the broker's operations, and the parts of the WebAuthn core they rest on.</summary>
+public sealed class PasskeyTests
+{
+    private const string Origin = "https://id.example.com";
+
+    private readonly FakeTimeProvider _time = TestBroker.Clock();
+    private readonly FakeDirectory _directory = new();
+    private readonly InMemoryPasskeyStore _store = new();
+    private readonly FakeLogCollector _logs = new();
+    private readonly Dictionary<string, string?> _policy = new()
+    {
+        ["Admin:Group"] = FakeDirectory.AdminGroup,
+        ["Passkeys:Enabled"] = "true",
+        ["Passkeys:SiteAddress"] = Origin,
+    };
+    private IBrokerRequestHandler? _broker;
+
+    private static readonly Guid JordanId = Guid.NewGuid();
+
+    public PasskeyTests() => _directory.Replace(FakeDirectory.Jordan with { ObjectGuid = JordanId });
+
+    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(
+        _directory, _time, policy: _policy, logs: _logs, services: services => services.AddSingleton<IPasskeyStore>(_store));
+
+    private Task<BrokerResponse> SendAsync(string operation, object payload) => Broker.SendAsync(_time, operation, payload);
+
+    private async Task<string> BeginAsync(SessionRequest session)
+    {
+        var begun = await SendAsync(PasskeyOperations.BeginAdd, session);
+        Assert.True(begun.Success, begun.ErrorMessage);
+        return begun.PayloadAs<PasskeySetup>()!.OptionsJson;
+    }
+
+    private Task<BrokerResponse> CompleteAsync(SessionRequest session, string answer, string name = "Work laptop") =>
+        SendAsync(PasskeyOperations.CompleteAdd, new PasskeyAddRequest(session, name, answer));
+
+    private async Task<PasskeyStatus> MineAsync(SessionRequest session) => (await SendAsync(PasskeyOperations.Mine, session)).PayloadAs<PasskeyStatus>()!;
+
+    [Fact]
+    public async Task A_passkey_is_added_listed_and_removed_and_each_change_is_recorded()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var answer = SoftwareAuthenticator.Register(await BeginAsync(session), Origin, backupEligible: true);
+
+        var added = await CompleteAsync(session, answer, "  Phone\u202E ");
+
+        Assert.True(added.Success, added.ErrorMessage);
+        var item = Assert.Single(added.PayloadAs<PasskeyStatus>()!.Items);
+        Assert.Equal(("Phone", true, true), (item.Name, item.Synced, item.Works));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7800);
+
+        var removed = await SendAsync(PasskeyOperations.Remove, new PasskeyRemoveRequest(session, item.Id));
+
+        Assert.Empty(removed.PayloadAs<PasskeyStatus>()!.Items);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7801);
+    }
+
+    [Theory]
+    [InlineData("origin")]
+    [InlineData("challenge")]
+    [InlineData("no user verification")]
+    [InlineData("not json")]
+    public async Task An_answer_that_doesnt_check_out_adds_nothing(string wrong)
+    {
+        var session = await Broker.SignInAsync(_time);
+        var options = await BeginAsync(session);
+        var answer = wrong switch
+        {
+            "origin" => SoftwareAuthenticator.Register(options, "https://id.example.net"),
+            "challenge" => SoftwareAuthenticator.Register(options, Origin, challenge: "c29tZXRoaW5nIGVsc2U"),
+            "no user verification" => SoftwareAuthenticator.Register(options, Origin, userVerified: false),
+            _ => "{",
+        };
+
+        var response = await CompleteAsync(session, answer);
+
+        Assert.Equal(PasskeyErrorCodes.NotAccepted, response.ErrorCode);
+        Assert.Empty((await MineAsync(session)).Items);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7802);
+    }
+
+    [Fact]
+    public async Task A_challenge_works_once_only_for_its_session_and_only_for_a_few_minutes()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var elsewhere = await SendAsync(BrokerOperations.SignInWithPassword,
+            new PasswordSignInRequest("jordan.langley", FakeDirectory.Password, "another-browser-session"));
+        var other = new SessionRequest(elsewhere.PayloadAs<SignInResult>()!.Ticket, "another-browser-session");
+
+        var answer = SoftwareAuthenticator.Register(await BeginAsync(session), Origin);
+        Assert.Equal(PasskeyErrorCodes.NotAccepted, (await CompleteAsync(other, answer)).ErrorCode);
+
+        Assert.True((await CompleteAsync(session, answer)).Success);
+        Assert.Equal(PasskeyErrorCodes.NotAccepted, (await CompleteAsync(session, answer)).ErrorCode);
+
+        // With no second factor, another can only be started once this one is gone.
+        var id = Assert.Single((await MineAsync(session)).Items).Id;
+        await SendAsync(PasskeyOperations.Remove, new PasskeyRemoveRequest(session, id));
+        var late = SoftwareAuthenticator.Register(await BeginAsync(session), Origin);
+        _time.Advance(PendingPasskeys.Lifetime + TimeSpan.FromSeconds(1));
+        Assert.Equal(PasskeyErrorCodes.NotAccepted, (await CompleteAsync(session, late)).ErrorCode);
+        Assert.Empty((await MineAsync(session)).Items);
+    }
+
+    [Fact]
+    public async Task With_an_authenticator_adding_needs_a_session_that_entered_a_code()
+    {
+        var files = new FakeAuthenticatorFiles();
+        _policy["Authenticator:Enabled"] = "true";
+        _broker = TestBroker.Create(_directory, _time, policy: _policy, logs: _logs, services: services =>
+        {
+            services.AddSingleton<IPasskeyStore>(_store);
+            services.AddSingleton<IAuthenticatorStore>(files);
+            services.AddSingleton<IAuthenticatorKey>(new FixedAuthenticatorKey(7));
+        });
+        // Signed in before there was an authenticator, so no code was asked for.
+        var passwordOnly = await Broker.SignInAsync(_time);
+        var setup = (await SendAsync(AuthenticatorOperations.BeginSetup, passwordOnly)).PayloadAs<AuthenticatorSetup>()!;
+        var secret = Base32.Decode(setup.Secret)!;
+        var saved = await SendAsync(AuthenticatorOperations.ConfirmSetup,
+            new AuthenticatorConfirmRequest(passwordOnly, Totp.Compute(secret, Totp.StepAt(_time.GetUtcNow()))));
+        Assert.True(saved.Success, saved.ErrorMessage);
+        _time.Advance(TimeSpan.FromSeconds(Totp.PeriodSeconds));
+
+        var refused = await SendAsync(PasskeyOperations.BeginAdd, passwordOnly);
+
+        Assert.Equal(PasskeyErrorCodes.SecondFactorRequired, refused.ErrorCode);
+        Assert.Contains("authenticator app", refused.ErrorMessage, StringComparison.Ordinal);
+
+        var challenge = (await SendAsync(BrokerOperations.SignInWithPassword,
+            new PasswordSignInRequest("jordan.langley", FakeDirectory.Password, TestBroker.PortalSession))).PayloadAs<SignInResult>()!.SecondFactor!;
+        var finished = await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(
+            challenge.Token, TestBroker.PortalSession, Totp.Compute(secret, Totp.StepAt(_time.GetUtcNow()))));
+        var withCode = new SessionRequest(finished.PayloadAs<SignInResult>()!.Ticket, TestBroker.PortalSession);
+        var added = await CompleteAsync(withCode, SoftwareAuthenticator.Register(await BeginAsync(withCode), Origin));
+
+        Assert.True(added.Success, added.ErrorMessage);
+        var stored = Assert.Single(await _store.ReadAsync(JordanId, TestContext.Current.CancellationToken));
+        Assert.True(stored.AddedWithSecondFactor);
+        Assert.Contains("mfa", stored.AddedAmr);
+    }
+
+    [Fact]
+    public async Task With_no_second_factor_only_the_first_passkey_can_be_added()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var elsewhere = await SendAsync(BrokerOperations.SignInWithPassword,
+            new PasswordSignInRequest("jordan.langley", FakeDirectory.Password, "another-browser-session"));
+        var other = new SessionRequest(elsewhere.PayloadAs<SignInResult>()!.Ticket, "another-browser-session");
+        // Both windows start while there's no passkey.
+        var first = SoftwareAuthenticator.Register(await BeginAsync(session), Origin);
+        var second = SoftwareAuthenticator.Register(await BeginAsync(other), Origin);
+
+        Assert.True((await CompleteAsync(session, first)).Success);
+        var late = await CompleteAsync(other, second);
+        var again = await SendAsync(PasskeyOperations.BeginAdd, session);
+
+        Assert.Equal(PasskeyErrorCodes.SecondFactorRequired, late.ErrorCode);
+        Assert.Equal(PasskeyErrorCodes.SecondFactorRequired, again.ErrorCode);
+        var stored = Assert.Single(await _store.ReadAsync(JordanId, TestContext.Current.CancellationToken));
+        Assert.False(stored.AddedWithSecondFactor);
+        Assert.Equal(["pwd"], stored.AddedAmr);
+    }
+
+    [Fact]
+    public async Task Changes_need_a_recent_sign_in_and_reading_doesnt()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var added = await CompleteAsync(session, SoftwareAuthenticator.Register(await BeginAsync(session), Origin));
+        var id = Assert.Single(added.PayloadAs<PasskeyStatus>()!.Items).Id;
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        var mine = await MineAsync(session);
+
+        Assert.Null(mine.ChangesAllowedUntil);
+        Assert.Single(mine.Items);
+        Assert.Equal(PasskeyErrorCodes.ReauthenticationRequired, (await SendAsync(PasskeyOperations.BeginAdd, session)).ErrorCode);
+        Assert.Equal(PasskeyErrorCodes.ReauthenticationRequired,
+            (await SendAsync(PasskeyOperations.Remove, new PasskeyRemoveRequest(session, id))).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Passkeys_are_kept_by_objectGUID_so_an_account_without_one_gets_none()
+    {
+        _directory.Replace(FakeDirectory.Jordan with { ObjectGuid = null });
+        var session = await Broker.SignInAsync(_time);
+
+        Assert.Equal(PasskeyErrorCodes.Unavailable, (await SendAsync(PasskeyOperations.BeginAdd, session)).ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("false", Origin)]
+    [InlineData("true", "")]
+    [InlineData("true", "http://id.example.com")]
+    public async Task Off_or_without_a_usable_address_nothing_can_be_added(string enabled, string address)
+    {
+        _policy["Passkeys:Enabled"] = enabled;
+        _policy["Passkeys:SiteAddress"] = address;
+        var session = await Broker.SignInAsync(_time);
+
+        Assert.False((await MineAsync(session)).Enabled);
+        Assert.Equal(PasskeyErrorCodes.Disabled, (await SendAsync(PasskeyOperations.BeginAdd, session)).ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("https://id.example.com", "id.example.com", "https://id.example.com")]
+    [InlineData("https://ID.Example.com:8443/", "id.example.com", "https://id.example.com:8443")]
+    [InlineData("http://localhost:5442", "localhost", "http://localhost:5442")]
+    [InlineData("http://id.example.com", null, null)]
+    [InlineData("https://192.0.2.10", null, null)]
+    [InlineData("https://[2001:db8::1]", null, null)]
+    [InlineData("https://id.example.com/ship", null, null)]
+    [InlineData("https://user@id.example.com", null, null)]
+    [InlineData("id.example.com", null, null)]
+    public void Only_an_https_host_name_can_be_a_passkey_site(string address, string? id, string? origin)
+    {
+        var site = PasskeySite.TryParse(address);
+
+        Assert.Equal((id, origin), (site?.Id, site?.Origin));
+    }
+
+    [Theory]
+    [InlineData(PasskeyAttestation.None, false, "swk")]
+    [InlineData(PasskeyAttestation.Unverified, false, "swk")]
+    [InlineData(PasskeyAttestation.Software, false, "swk")]
+    [InlineData(PasskeyAttestation.Hardware, false, "hwk")]
+    [InlineData(PasskeyAttestation.Hardware, true, "swk")]
+    public void Only_a_proven_hardware_key_that_cant_sync_is_hwk(PasskeyAttestation attestation, bool backupEligible, string amr) =>
+        Assert.Equal(amr, new Passkey("a", [1], 0, backupEligible, false, attestation, Guid.Empty, [], "Key", "id.example.com", default).Amr);
+
+    [Fact]
+    public async Task A_stored_file_is_read_only_for_the_person_it_was_written_for()
+    {
+        var folder = Directory.CreateTempSubdirectory("ship-passkeys-").FullName;
+        try
+        {
+            var store = new FilePasskeyStore(folder, path => File.Exists(path) ? File.ReadAllBytes(path) : null, File.WriteAllBytes);
+            var (jordan, sam) = (Guid.NewGuid(), Guid.NewGuid());
+            var passkey = new Passkey("abc", [1, 2], 3, true, true, PasskeyAttestation.None, Guid.Empty, ["internal"], "Phone", "id.example.com", _time.GetUtcNow());
+            await store.WriteAsync(jordan, [passkey], TestContext.Current.CancellationToken);
+
+            var read = Assert.Single(await store.ReadAsync(jordan, TestContext.Current.CancellationToken));
+            Assert.Equal((passkey.Id, passkey.SignCount, passkey.BackupEligible, passkey.Name), (read.Id, read.SignCount, read.BackupEligible, read.Name));
+
+            File.Copy(Path.Combine(folder, $"{jordan}.bin"), Path.Combine(folder, $"{sam}.bin"));
+            await Assert.ThrowsAsync<InvalidDataException>(() => store.ReadAsync(sam, TestContext.Current.CancellationToken));
+
+            await store.WriteAsync(jordan, [], TestContext.Current.CancellationToken);
+            Assert.Empty(await store.ReadAsync(jordan, TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // It moves into the shared identity module later.
+    [Fact]
+    public void The_core_uses_nothing_of_SHIP() =>
+        Assert.DoesNotContain(typeof(Passkey).Assembly.GetReferencedAssemblies(), name => name.Name!.StartsWith("Ship.", StringComparison.Ordinal));
+}
