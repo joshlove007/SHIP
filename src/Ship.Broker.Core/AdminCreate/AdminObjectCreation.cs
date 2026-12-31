@@ -16,7 +16,7 @@ namespace Ship.Broker.Core.AdminCreate;
 /// </summary>
 public sealed partial class AdminObjectCreation(
     AdminObjectActions actions, AdminObjects objects, IAdminCreateDirectory directory, IAdminAccountDirectory accounts,
-    AdminPasswordScreen passwords, ILogger<AdminObjectCreation> logger) : IDisposable
+    AdminPasswordScreen passwords, AppAccountGuard appAccounts, ILogger<AdminObjectCreation> logger) : IDisposable
 {
     private const string FailedMessage = "The directory couldn't create it. The broker's event log has the details.";
 
@@ -203,6 +203,13 @@ public sealed partial class AdminObjectCreation(
             // Each join names the new object and that group, not the other groups.
             using var focus = Operations.AuditScope.Focus([(id, null), (group.Id, group.Details.Sid)]);
             var join = $"add to group ({name})";
+            if (await appAccounts.JoinProblemAsync(group.Id, dn, CancellationToken.None) is { } problem)
+            {
+                var kept = actions.Refuse(request, admin, join, group, AdminErrorCodes.WrongKind, problem, "only the app accounts may join the app readers group");
+                outcomes.Add(new AdminMembershipOutcome(group.Id, group.Details.Summary.Name, false, kept.ErrorCode, kept.ErrorMessage));
+                continue;
+            }
+
             AdminChangeOutcome outcome;
             try
             {

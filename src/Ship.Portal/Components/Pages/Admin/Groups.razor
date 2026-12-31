@@ -1,4 +1,6 @@
 @page "/admin/groups"
+@implements IDisposable
+@inject ShipModeStore Modes
 
 <ShipPageTitle Text="Groups · Directory admin" />
 
@@ -9,6 +11,13 @@
         <MudButton Href="@AdminCreateUi.Href(AdminNewObjectKind.Group)" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.GroupAdd">New group</MudButton>
     </Actions>
 </ShipPageHeader>
+
+@if (Modes.IsHome)
+{
+    <HomeGroupsCard />
+}
+
+<QuickGroupForm />
 
 <ObjectSearch Filter="AdminObjectFilter.Group" Placeholder="Search groups" EmptyIcon="@Icons.Material.Outlined.Groups" Noun="groups">
     <Header>
@@ -30,3 +39,12 @@
         <MudTd DataLabel="Location" Class="ship-col-wide ship-card-hide ship-admin-sub-cell">@context.Item.Location</MudTd>
     </Row>
 </ObjectSearch>
+
+@code {
+    protected override void OnInitialized() => Modes.Changed += OnModeChanged;
+
+    // Switched in Settings from another tab: the Home groups card comes or goes.
+    private void OnModeChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Modes.Changed -= OnModeChanged;
+}

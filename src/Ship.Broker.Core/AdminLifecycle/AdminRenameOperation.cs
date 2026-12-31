@@ -12,7 +12,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// new one is added), so a change made meanwhile is refused instead of overwritten. Computers keep their pre-Windows 2000
 /// and DNS names: renaming those here would break the computer's trust with the domain.
 /// </summary>
-public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IDirectoryWriteOperation
+public sealed class AdminRenameOperation(AdminLifecycleActions actions, AppAccountGuard appAccounts) : IDirectoryWriteOperation
 {
     private const string Action = "rename";
 
@@ -154,6 +154,11 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IDirec
             return actions.Refuse(request, admin, Action, state, AdminErrorCodes.SelfAction,
                 "The broker policy finds the admin group by this name, so renaming it would lock every admin out of the console. Change the admin group in Settings first.",
                 "it would change the name Admin:Group uses");
+        }
+
+        if (renames && appAccounts.IsRecorded(state.Id))
+        {
+            return actions.Refuse(request, admin, Action, state, AdminErrorCodes.WrongKind, AppAccounts.FixedMessage, "the app accounts OU and group keep their names");
         }
 
         if (newSam is not null && kind == AdminObjectKind.User && AdminSelfChanges.IsSelf(admin, state.Id, state.Details.Sid) &&

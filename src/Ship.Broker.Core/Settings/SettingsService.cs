@@ -145,6 +145,65 @@ public sealed partial class SettingsService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Writes a section the broker itself keeps (one with no Settings page), replacing what it says. Never over a file that
+    /// couldn't be read or has a hand edit the broker refused, or that changed since it was read.
+    /// </summary>
+    /// <returns>False when it couldn't be written.</returns>
+    public async Task<bool> RecordAsync(string sectionName, JsonObject values, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            ReloadLocked();
+            // Not Find: that only knows the sections with a Settings page.
+            if (_document.IsUnreadable || _document.Problem is not null ||
+                _sections.FirstOrDefault(known => string.Equals(known.Name, sectionName, StringComparison.OrdinalIgnoreCase)) is not { } section)
+            {
+                return false;
+            }
+
+            var document = _document.Snapshot();
+            PolicyJson.FindSection(document, section.Name, out var keys);
+            foreach (var written in keys)
+            {
+                document.Remove(written);
+            }
+
+            document[SectionKey(keys, section.Name)] = values.DeepClone();
+            if (Problems(document, section).Count > 0)
+            {
+                return false;
+            }
+
+            var text = PolicyJson.Serialize(document);
+            try
+            {
+                if (_document.File.Read() != _document.Text)
+                {
+                    return false;
+                }
+
+                _document.File.Write(text);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LogUpgradeFailed(_logger, ex, BrokerPolicy.FileName, section.Name);
+                return false;
+            }
+
+            _document.Apply(document, text);
+            _reportedProblem = null;
+            LogRecorded(_logger, BrokerPolicy.FileName, section.Name);
+            return true;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     /// <summary>Reads the policy file again and applies it if it changed and can be used.</summary>
     public void Reload()
     {
@@ -1142,6 +1201,9 @@ public sealed partial class SettingsService : IDisposable
     }
 
     private sealed record Section(Type PolicyType, string Name, SettingsSectionAttribute? Attribute, IReadOnlyList<SettingDescriptor> Settings);
+
+    [LoggerMessage(EventId = 8060, Level = LogLevel.Information, Message = "The broker recorded a change in {File}, section {Section}.")]
+    private static partial void LogRecorded(ILogger logger, string file, string section);
 
     [LoggerMessage(EventId = 8001, Level = LogLevel.Information, Message = "Settings changed by {Admin} in {Section}: {Changes}.")]
     private static partial void LogChanged(ILogger logger, string admin, string section, string changes);

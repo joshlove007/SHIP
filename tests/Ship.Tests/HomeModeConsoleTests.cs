@@ -24,10 +24,11 @@ public class HomeModeConsoleTests
     {
         var home = AdminShell.SectionsFor(ShipMode.Home);
 
-        Assert.Equal(AdminShell.Sections.Select(section => section.Href), home.Select(section => section.Href));
-        Assert.Equal(["/admin/users", "/admin/groups"], home.Where(section => section.Group != AdminShell.AdvancedGroup).Select(section => section.Href));
+        // Nothing is dropped; Connect an app is added, up front.
+        Assert.Equal(AdminShell.Sections.Select(section => section.Href).Append("/admin/apps/connect").Order(), home.Select(section => section.Href).Order());
+        Assert.Equal(["/admin/users", "/admin/groups", "/admin/apps/connect"], home.Where(section => section.Group != AdminShell.AdvancedGroup).Select(section => section.Href));
         Assert.Equal("People", home.First(section => section.Href == "/admin/users").Label);
-        Assert.All(home.Where(section => section.Href is not ("/admin/users" or "/admin/groups")), section => Assert.Equal(AdminShell.AdvancedGroup, section.Group));
+        Assert.All(home.Where(section => section.Href is not ("/admin/users" or "/admin/groups" or "/admin/apps/connect")), section => Assert.Equal(AdminShell.AdvancedGroup, section.Group));
     }
 
     [Fact]

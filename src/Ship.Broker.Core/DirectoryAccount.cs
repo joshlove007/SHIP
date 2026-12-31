@@ -23,5 +23,11 @@ public sealed record DirectoryAccount(
     /// </summary>
     public bool StatusUnreadable { get; init; }
 
+    /// <summary>
+    /// Whether the account is in the recorded app accounts OU or group (<see cref="AppAccountRecords"/>): a bind account for an
+    /// LDAP app, which SHIP never signs in.
+    /// </summary>
+    public bool IsAppAccount { get; init; }
+
     public AccountSummary ToSummary() => new(Sid, SamAccountName, UserPrincipalName, DisplayName);
 }

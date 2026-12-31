@@ -144,7 +144,7 @@ internal sealed partial class LdapDirectory : IRecoveryDirectory
         }
 
         return new RecoveryAccount(
-            ToAccount(entry),
+            await ToSignInAccountAsync(session, entry, cancellationToken),
             Texts(entry, "otherMailbox").FirstOrDefault(address => address.Contains('@', StringComparison.Ordinal))?.Trim(),
             adminCount,
             groups is null ? null : [.. groups.Select(group => group.Sid)]);

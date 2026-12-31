@@ -220,6 +220,10 @@ internal sealed class AdminClient(
         broker.CallAsync<AdminNameCheck>(AdminCreateOperations.CheckNames,
             new AdminNameCheckRequest(Session(user), kind, parent is { } id ? Target(id) : null, name, samAccountName, userPrincipalName, mail), cancellationToken);
 
+    /// <summary>The app accounts OU and group the broker has recorded.</summary>
+    public Task<BrokerResult<AppAccountObjects>> GetAppAccountsAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        broker.CallAsync<AppAccountObjects>(AppAccountOperations.Get, Session(user), cancellationToken);
+
     /// <summary>Creates the object; <paramref name="request"/>'s session is replaced with this user's.</summary>
     public Task<BrokerResult<AdminCreateResult>> CreateAsync(ClaimsPrincipal user, AdminCreateRequest request, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminCreateResult>(AdminCreateOperations.Create, request with { Session = Session(user) }, cancellationToken);

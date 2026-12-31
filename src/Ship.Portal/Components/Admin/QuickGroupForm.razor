@@ -1,0 +1,92 @@
+@inherits AdminPageBase
+@using Ship.Portal.Apps
+@inject QuickGroups Groups
+
+@* Makes a group in one step: a name and, if you like, what it is for. Members and nesting are added on the group's own page. *@
+
+<MudPaper Class="pa-4 mb-4" Outlined="true">
+    <form @onsubmit="CreateAsync">
+        <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="mb-2">Quick group</MudText>
+        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Start" Wrap="Wrap.Wrap">
+            <MudTextField T="string" @bind-Value="_name" Label="Group name" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Disabled="_busy"
+                          MaxLength="QuickGroups.MaxNameLength" Error="@(_problem is not null)" ErrorText="@_problem" Class="ship-quick-group-name" />
+            <MudTextField T="string" @bind-Value="_description" Label="What it is for (optional)" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Disabled="_busy"
+                          MaxLength="QuickGroups.MaxDescriptionLength" Class="ship-quick-group-name" />
+            <MudButton data-guard="admin" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" StartIcon="@Icons.Material.Outlined.GroupAdd">
+                @(_busy ? "Creating…" : "Create group")
+            </MudButton>
+        </MudStack>
+        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-1">
+            A security group in the Groups OU if there is one, otherwise the Users container. Open it afterwards to add people or other groups. Need another type or place? Use New group.
+        </MudText>
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true" Class="mt-2">@_error</MudAlert>
+        }
+        @if (_created is { } group)
+        {
+            <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Dense="true" Class="mt-2">
+                <a href="@AdminObjectUi.Href(group.Id)">@group.Name</a> was created. Open it to add members.
+            </MudAlert>
+        }
+    </form>
+</MudPaper>
+
+@code {
+    private string? _name;
+    private string? _description;
+    private string? _problem;
+    private string? _error;
+    private bool _busy;
+    private AdminObjectSummary? _created;
+
+    private async Task CreateAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _error = null;
+        _created = null;
+        _problem = QuickGroups.NameProblem(_name);
+        if (_problem is not null)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            if (!await EnsureRecentSignInAsync(false) || !await ConfirmAgainAsync(stepUp: false))
+            {
+                return;
+            }
+
+            var user = await GetUserAsync();
+            var outcome = await Groups.CreateAsync(user, _name!, _description, CancellationToken.None);
+            if (outcome.Group is { } group)
+            {
+                await RecordFramedAsync($"created the group {group.Name}");
+                DirectoryChanges.Notify();
+                _created = group;
+                _name = null;
+                _description = null;
+                return;
+            }
+
+            if (TryHandleSessionError(user, outcome.ErrorCode))
+            {
+                return;
+            }
+
+            _error = outcome.ErrorCode == AdminCreateErrorCodes.NameTaken
+                ? "There is already a group or account with that name. Choose another name."
+                : ShipText.Describe(outcome.ErrorCode, outcome.ErrorMessage);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

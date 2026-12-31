@@ -48,3 +48,29 @@ directory's guide describes. Settings, General, Mode keeps SHIP's note of your c
 
 Settings, General, Mode: pick the other one and press **Save mode**. It asks for a recent sign-in like other portal
 settings and is written to the event log (event 8050). Nothing is deleted either way.
+
+## Groups, and the groups for HomePort
+
+**Groups** has a **Quick group** box in both modes: type a name (and what it is for, if you like) and press **Create group**.
+It makes a security group in the Groups OU if the directory has one, otherwise the Users container. Open the group afterwards to add people, or other groups, on its
+**Members** tab; a person's own page has a **Member of** tab to add them to groups, the other way round. Groups inside groups
+work the same way (add a group as a member), and removing is the same list with a tick box.
+
+In Home mode, Groups also shows **Groups for HomePort**. HomePort gives each person a level (Admin, Co-Admin, Super User,
+Power User, User or Guest) and links each level to one SHIP group. SHIP suggests the matching groups, named exactly:
+
+| HomePort level | SHIP group |
+|---|---|
+| Admin | HomePort Admins |
+| Co-Admin | HomePort Co-Admins |
+| Super User | HomePort Super Users |
+| Power User | HomePort Power Users |
+| User | HomePort Users |
+| Guest | HomePort Guests |
+
+**Create the missing groups** makes whichever are not there yet (it never touches one that is). Then, in HomePort, link
+each level to the group of the same name and put people in the group for their level.
+
+## Connecting apps
+
+See [Connect an app](Connect-an-App.md) for read-only LDAP accounts for Jellyfin, Nextcloud, Gitea, Portainer and others.
