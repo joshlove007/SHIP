@@ -8,6 +8,9 @@ namespace Ship.Broker.Core.Notifications;
 /// <summary>A locked out account, as <see cref="INotificationDirectory.FindLockedOutAsync"/> finds it.</summary>
 public sealed record LockedAccount(string Sid, string SamAccountName, DateTimeOffset LockedAt);
 
+/// <summary>A member of a group, as <see cref="INotificationDirectory.FindGroupMembersAsync"/> finds them.</summary>
+public sealed record GroupMember(string Sid, string SamAccountName);
+
 /// <summary>
 /// Tells people their account was locked (<see cref="NotificationsPolicy.AccountLocked"/>). The directory is asked for new
 /// lockouts every time <see cref="NotificationWorker"/> checks its schedule, so a lockout from any sign-in counts, not only one

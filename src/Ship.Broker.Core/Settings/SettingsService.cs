@@ -1151,7 +1151,7 @@ public sealed partial class SettingsService : IDisposable
         // Ship.Ldap's section: this project doesn't reference it.
         "DirectLdap",
         AuditForwardingPolicy.SectionName, MailPolicy.SectionName, MailTemplatesPolicy.SectionName, PushChannelsPolicy.SectionName,
-        NotificationsPolicy.SectionName, RecoveryPolicy.SectionName, SecurityQuestionsPolicy.SectionName,
+        NotificationsPolicy.SectionName, Alerts.AdminAlertsPolicy.SectionName, RecoveryPolicy.SectionName, SecurityQuestionsPolicy.SectionName,
         AuthenticatorPolicy.SectionName, HelpdeskPolicy.SectionName, FamilyPolicy.SectionName, RegistrationPolicy.SectionName,
         // Which recovery details people may change, and how recent their sign-in must be to do it.
         ProfilePolicy.SectionName,
