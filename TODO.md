@@ -222,7 +222,7 @@ Beyond:
       Admin downloads (CSV and LDIF exports, the cleanup report) are form posts with antiforgery, and the BitLocker key ID
       search runs on Find, not from the address (#344). Pages that record a "looked at" event (Activity, stale accounts,
       Reports, a cleanup report, a helpdesk card, a person's card) load only once the page is open in a browser (#356)
-- [~] Dock 1.4: `manage` links and the `admin.group` surface. `manage.apps/connect` once `/admin/apps/connect` exists
+- [x] Dock 1.4: `manage` links (with `apps/connect`) and the `admin.group` surface
 - [x] Dock 1.1 surfaces for SHIP 1.3: the manifest lists `surfaces` (`admin.user` takes `user` subjects), and pairing
       approves each surface per host (`Dock:Hosts[].Surfaces`, `admin.user` only with the console) and returns
       `surfaces=`; the three surface pages (`/dock/surface/...`) with their own handshake, `dock:resize`, `dock:open` and

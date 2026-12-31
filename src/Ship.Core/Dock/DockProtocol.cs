@@ -79,6 +79,7 @@ public static class DockProtocol
         public const string Group = "group";
         public const string NewUser = "users/new";
         public const string NewGroup = "groups/new";
+        public const string ConnectApp = "apps/connect";
         public const string IdPlaceholder = "{id}";
     }
 

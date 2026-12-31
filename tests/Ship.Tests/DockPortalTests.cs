@@ -173,9 +173,7 @@ public class DockPortalTests
             section!.AsObject().Remove("icon");
         }
 
-        // apps/connect (1.4) waits for its page: a link SHIP can't answer yet would only mislead a host.
-        Assert.Null(manifest["manage"]!["apps/connect"]);
-        example["manage"]!.AsObject().Remove("apps/connect");
+        Assert.Equal("/admin/apps/connect", manifest["manage"]!["apps/connect"]!.GetValue<string>());
 
         example["capabilities"] = new JsonArray([.. example["capabilities"]!.AsArray().Select(c => c!.GetValue<string>()).Where(c => !planned.Contains(c)).Select(c => (JsonNode?)c)]);
         foreach (var node in new[] { manifest, example })
