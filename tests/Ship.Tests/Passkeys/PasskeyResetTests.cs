@@ -79,16 +79,45 @@ public sealed class PasskeyResetTests
     }
 
     [Fact]
-    public async Task With_passkeys_off_the_count_is_left_out_and_removal_is_refused()
+    public async Task With_passkeys_off_stored_ones_are_still_counted_and_removed()
     {
         _policy["Passkeys:Enabled"] = "false";
         await _store.WriteAsync(Ann, [Example("Phone", _time.GetUtcNow())], CancellationToken.None);
         var admin = await Broker.SignInAsync(_time);
         var request = new AdminUserRequest(admin, Ann.ToString("D"));
 
-        Assert.Null((await SendAsync(AdminOperations.GetUser, request)).PayloadAs<AdminUserDetails>()!.PasskeyCount);
-        Assert.Equal(PasskeyErrorCodes.Disabled, (await SendAsync(AdminOperations.RemovePasskeys, request)).ErrorCode);
-        Assert.Single(await _store.ReadAsync(Ann, CancellationToken.None));
+        Assert.Equal(1, (await SendAsync(AdminOperations.GetUser, request)).PayloadAs<AdminUserDetails>()!.PasskeyCount);
+        Assert.True((await SendAsync(AdminOperations.RemovePasskeys, request)).Success);
+        Assert.Empty(await _store.ReadAsync(Ann, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_file_that_cant_be_read_shows_as_minus_one_and_removing_clears_it()
+    {
+        var broken = new BrokenPasskeyStore();
+        var broker = TestBroker.Create(_directory, _time, policy: _policy, logs: _logs, services: services => services.AddSingleton<IPasskeyStore>(broken));
+        var admin = await broker.SignInAsync(_time);
+        var request = new AdminUserRequest(admin, Ann.ToString("D"));
+
+        Assert.Equal(-1, (await broker.SendAsync(_time, AdminOperations.GetUser, request)).PayloadAs<AdminUserDetails>()!.PasskeyCount);
+        var removed = await broker.SendAsync(_time, AdminOperations.RemovePasskeys, request);
+
+        Assert.True(removed.Success, removed.ErrorMessage);
+        Assert.Equal(0, removed.PayloadAs<AdminUserDetails>()!.PasskeyCount);
+    }
+
+    private sealed class BrokenPasskeyStore : IPasskeyStore
+    {
+        private bool _broken = true;
+
+        public Task<IReadOnlyList<Passkey>> ReadAsync(Guid user, CancellationToken cancellationToken) =>
+            _broken ? throw new InvalidDataException("The stored passkeys can't be read.") : Task.FromResult<IReadOnlyList<Passkey>>([]);
+
+        public Task WriteAsync(Guid user, IReadOnlyList<Passkey> passkeys, CancellationToken cancellationToken)
+        {
+            _broken = false;
+            return Task.CompletedTask;
+        }
     }
 
     [Fact]

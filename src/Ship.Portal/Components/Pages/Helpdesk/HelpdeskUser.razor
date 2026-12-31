@@ -349,7 +349,7 @@ else
                         @if (card.PasskeyCount is { } passkeyCount)
                         {
                             <dt>Passkeys</dt>
-                            <dd>@(passkeyCount == 0 ? "None" : passkeyCount.ToString(System.Globalization.CultureInfo.CurrentCulture))</dd>
+                            <dd>@(passkeyCount switch { 0 => "None", < 0 => "Can't be read", _ => passkeyCount.ToString(System.Globalization.CultureInfo.CurrentCulture) })</dd>
                         }
                     </dl>
                 </MudPaper>
@@ -931,7 +931,7 @@ else
         HelpdeskAction.Unlock => card.Summary.LockedOut,
         HelpdeskAction.ClearQuestions => card.SecurityQuestionsSet == true,
         HelpdeskAction.ResetAuthenticator => card.AuthenticatorSet == true,
-        HelpdeskAction.RemovePasskeys => card.PasskeyCount > 0,
+        HelpdeskAction.RemovePasskeys => card.PasskeyCount is > 0 or -1,
         _ => card.Reset is not null,
     };
 

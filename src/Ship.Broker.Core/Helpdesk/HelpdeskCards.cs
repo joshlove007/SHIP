@@ -70,7 +70,6 @@ public sealed partial class HelpdeskCards(
             {
                 HelpdeskAction.ClearQuestions => questionsSet is not null,
                 HelpdeskAction.ResetAuthenticator => authenticatorSet is not null,
-                HelpdeskAction.RemovePasskeys => passkeys.Enabled,
                 _ => true,
             },
             policy.AcceptedFor(action),

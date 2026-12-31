@@ -218,7 +218,7 @@ public sealed record AdminGroupMembership(string Name, string DistinguishedName)
 /// <param name="IsCritical">An account SHIP never changes (krbtgt).</param>
 /// <param name="SecurityQuestionsSet">Whether the user has security answers stored; null when security questions are off.</param>
 /// <param name="AuthenticatorSet">Whether the user has an authenticator app set up; null when authenticator apps are off.</param>
-/// <param name="PasskeyCount">How many passkeys the user has; null when passkeys are off or can't be read.</param>
+/// <param name="PasskeyCount">How many passkeys the user has (with passkeys on or off), -1 when they can't be read; null when not read.</param>
 public sealed record AdminUserDetails(
     AdminUserSummary Summary,
     string DistinguishedName,

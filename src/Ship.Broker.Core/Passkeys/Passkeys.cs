@@ -93,39 +93,40 @@ public sealed partial class Passkeys(
         }
     }
 
-    /// <summary>
-    /// Whether passkeys are on, for what admins and the helpdesk see and do. That doesn't need a usable site address: someone's
-    /// passkeys can be counted and removed even while the address is wrong.
-    /// </summary>
+    /// <summary>Whether passkeys are on: people may add them, and part 2 uses them at sign-in.</summary>
     public bool Enabled => Policy is { Enabled: true };
 
-    /// <summary>How many passkeys someone has, for an admin or the helpdesk; null while passkeys are off or they can't be read.</summary>
-    public async Task<int?> CountAsync(Guid user, string account, CancellationToken cancellationToken) =>
-        Enabled && user != Guid.Empty && await ReadAsync(user, account, cancellationToken) is { } stored ? stored.Count : null;
+    /// <summary>
+    /// How many passkeys someone has, for an admin or the helpdesk; -1 when they can't be read (removing them repairs that).
+    /// Stored ones count with passkeys turned off too, since turning them on again would bring them back.
+    /// </summary>
+    public async Task<int> CountAsync(Guid user, string account, CancellationToken cancellationToken) =>
+        user == Guid.Empty ? 0 : await ReadAsync(user, account, cancellationToken) is { } stored ? stored.Count : -1;
 
     /// <summary>
-    /// Removes every passkey of someone, for an admin or the helpdesk (a lost phone or a stolen security key). How many were
-    /// removed, or null (and the reason logged) when the store couldn't be read or saved.
+    /// Removes every passkey of someone, for an admin or the helpdesk (a lost phone or a stolen security key), with passkeys on
+    /// or off. How many were removed (-1 for a file that couldn't be read, now gone), or null (and the reason logged) when
+    /// they couldn't be removed.
     /// </summary>
     public async Task<int?> RemoveAllAsync(Guid user, string account, CancellationToken cancellationToken)
     {
+        if (user == Guid.Empty)
+        {
+            return null;
+        }
+
         await Gate.WaitAsync(cancellationToken);
         try
         {
-            if (await ReadAsync(user, account, cancellationToken) is not { } stored)
+            var count = await ReadAsync(user, account, cancellationToken) is { } stored ? stored.Count : -1;
+            if (count != 0)
             {
-                return null;
+                await store.WriteAsync(user, [], cancellationToken);
             }
 
-            if (stored.Count == 0)
-            {
-                return 0;
-            }
-
-            await store.WriteAsync(user, [], cancellationToken);
-            return stored.Count;
+            return count;
         }
-#pragma warning disable CA1031 // Any failure to save is reported to the admin and logged.
+#pragma warning disable CA1031 // Any failure to save is reported to whoever asked, and logged.
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {

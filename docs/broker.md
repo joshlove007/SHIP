@@ -1227,8 +1227,9 @@ them and remove them. **In this version they can't be used to sign in yet**, so 
   or security key; the page shows how many they have. It needs a recent sign-in and Confirm it's you, like resetting an
   authenticator app. The helpdesk may do it where `Helpdesk:AllowResetAuthenticator` is on, after checking the caller as
   `ResetAuthenticatorVerification` says, and only where Active Directory lets the helpdesk user write `pwdLastSet` on the
-  user (passkeys are always in SHIP's files). The owner gets a security notice. **Offboard** and **Lock down** remove
-  them too.
+  user (passkeys are always in SHIP's files). In direct LDAP mode an admin may only remove them inside
+  `DirectLdap:AdminOus`. It works with passkeys turned off too, so stored ones can't come back, and it clears a file that
+  can't be read. The owner gets a security notice. **Offboard** and **Lock down** remove them too.
 
 ### ProofOfWork: the bot check on public forms
 
@@ -3859,8 +3860,8 @@ an object's history or activity doesn't name it as a target.
 | 7801 | Information | A user removed a passkey, with its name |
 | 7802 | Warning | Adding or removing a passkey was refused, with the reason (turned off, sign in again, the answer didn't check out, too many) |
 | 7803 | Error | A user's passkeys couldn't be read or saved, including the exception |
-| 7804 | Information | An admin removed a user's passkeys, with how many. The console's own event (7001) records the action as well |
-| 7805 | Information | The helpdesk removed a user's passkeys, with how many. The helpdesk's own event records the action and how the caller was checked |
+| 7804 | Information | An admin removed a user's passkeys, with how many (-1 for a file that couldn't be read). The console's own event (7001) records the action as well |
+| 7805 | Information | The helpdesk removed a user's passkeys, with how many (-1 for a file that couldn't be read). The helpdesk's own event records the action and how the caller was checked |
 | 7900 | Information | A backup was written, with the file, its size, the public key's fingerprint and whether it was scheduled |
 | 7901 | Error | A backup failed, including the exception |
 | 7902 | Warning | An old backup couldn't be deleted |

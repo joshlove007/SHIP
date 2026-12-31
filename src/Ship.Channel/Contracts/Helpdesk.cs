@@ -106,7 +106,7 @@ public enum HelpdeskAction
     ClearQuestions,
     ResetAuthenticator,
 
-    /// <summary>Remove all the user's passkeys. Allowed and checked as <see cref="ResetAuthenticator"/> is.</summary>
+    /// <summary>Remove all the user's passkeys, with passkeys on or off. Allowed and checked as <see cref="ResetAuthenticator"/> is.</summary>
     RemovePasskeys,
 }
 
@@ -222,7 +222,7 @@ public sealed record HelpdeskResetOptions(bool Link, string? LinkAddress, TimeSp
 /// <param name="SecurityQuestionsSet">Whether the user has security answers; null when security questions are off.</param>
 /// <param name="AuthenticatorSet">Whether the user has an authenticator app; null when authenticator apps are off.</param>
 /// <param name="RecoveryEmailSet">Whether the user has a recovery email on file.</param>
-/// <param name="PasskeyCount">How many passkeys the user has; null when passkeys are off or can't be read.</param>
+/// <param name="PasskeyCount">How many passkeys the user has (with passkeys on or off), -1 when they can't be read; null when not read.</param>
 public sealed record HelpdeskUserCard(
     HelpdeskUserSummary Summary,
     IReadOnlyList<HelpdeskField> Fields,

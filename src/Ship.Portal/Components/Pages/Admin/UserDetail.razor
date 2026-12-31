@@ -86,7 +86,7 @@ else
                 <MudButton data-guard="authenticator" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Autorenew"
                            Disabled="@(!CanAct || _busy)" OnClick="ResetAuthenticatorAsync">Reset authenticator app</MudButton>
             }
-            @if (user.PasskeyCount > 0)
+            @if (user.PasskeyCount is > 0 or -1)
             {
                 <MudButton data-guard="authenticator" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Key"
                            Disabled="@(!CanAct || _busy)" OnClick="RemovePasskeysAsync">Remove passkeys</MudButton>
