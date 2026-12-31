@@ -43,5 +43,11 @@ public sealed record Passkey(
     /// </summary>
     public string Amr => Attestation == PasskeyAttestation.Hardware && !BackupEligible ? "hwk" : "swk";
 
+    /// <summary>Whether it was added from a session that had proven a second factor.</summary>
+    public bool AddedWithSecondFactor { get; init; }
+
+    /// <summary>The <c>amr</c> values of the session that added it.</summary>
+    public IReadOnlyList<string> AddedAmr { get; init; } = [];
+
     public override string ToString() => $"{nameof(Passkey)} {{ Name = {Name}, SiteId = {SiteId}, CreatedAt = {CreatedAt:O} }}";
 }

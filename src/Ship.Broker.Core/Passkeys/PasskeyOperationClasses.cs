@@ -57,6 +57,11 @@ public sealed class PasskeyBeginAddOperation(Passkeys passkeys, PendingPasskeys 
             return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, Passkeys.UnavailableMessage);
         }
 
+        if (await passkeys.RequireSecondFactorAsync(request, caller, stored, cancellationToken) is { } unproven)
+        {
+            return unproven;
+        }
+
         if (stored.Count >= Passkeys.MaxPerAccount)
         {
             return passkeys.Refuse(request, Change, account.SamAccountName, "the account has the most it may", PasskeyErrorCodes.TooMany,
@@ -119,12 +124,21 @@ public sealed partial class PasskeyCompleteAddOperation(
                 return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, Passkeys.UnavailableMessage);
             }
 
+            // Again, against what's there now: another window may have added the first one meanwhile.
+            if (await passkeys.RequireSecondFactorAsync(request, caller, stored, cancellationToken) is { } unproven)
+            {
+                return unproven;
+            }
+
             if (stored.Count >= Passkeys.MaxPerAccount || stored.Any(passkey => passkey.Id == added.Id))
             {
                 return passkeys.Refuse(request, Change, account.SamAccountName, "it's already there, or the account has the most it may",
                     PasskeyErrorCodes.NotAccepted, StartAgain);
             }
 
+            // Recorded now because it can't be worked out later: what counts at sign-in can go by it.
+            var ticket = caller.Session.Ticket;
+            added = added with { AddedWithSecondFactor = ticket.HasMfa, AddedAmr = [.. ticket.Amr] };
             IReadOnlyList<Passkey> all = [.. stored, added];
             if (!await passkeys.WriteAsync(caller, all, cancellationToken))
             {

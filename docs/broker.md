@@ -1217,6 +1217,9 @@ them and remove them. **In this version they can't be used to sign in yet**, so 
   holding it (PIN, fingerprint or face). No attestation is asked for.
 - Passkeys are kept by the account's objectGUID in `passkeys` in the broker's data folder (the portal's key folder in
   direct LDAP mode), one encrypted file per person, at most 10 each. Nothing goes into the directory.
+- **An account that already has a second factor** (an authenticator app or a passkey) can only add one from a sign-in
+  that proved a second factor, such as the code from the app. An account with none yet can add its first. Each passkey
+  records whether it was added that way. Until passkeys work at sign-in, someone with no authenticator app can add just one.
 - Passkeys are added and removed only in SHIP's own window. Inside a home portal's frame the list is read-only, with
   **Open in SHIP**.
 - The owner gets a security notice when one is added or removed (`Notifications:AuthenticatorChanged`).

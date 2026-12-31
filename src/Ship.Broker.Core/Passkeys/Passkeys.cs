@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Sessions;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
@@ -9,7 +10,8 @@ namespace Ship.Broker.Core.Passkeys;
 
 /// <summary>What the passkey operations share: the policy, who's asking, and their stored passkeys.</summary>
 public sealed partial class Passkeys(
-    SessionResolver sessions, IPasskeyStore store, IOptionsMonitor<PasskeyPolicy> policy, TimeProvider timeProvider, ILogger<Passkeys> logger)
+    SessionResolver sessions, IPasskeyStore store, Authenticators authenticators, IOptionsMonitor<PasskeyPolicy> policy, TimeProvider timeProvider,
+    ILogger<Passkeys> logger)
 {
     public const int MaxPerAccount = 10;
 
@@ -101,6 +103,48 @@ public sealed partial class Passkeys(
             LogStoreFailed(logger, ex, caller.Session.Account.SamAccountName);
             return false;
         }
+    }
+
+    /// <summary>
+    /// A passkey is a lasting way in, so an account that already has a second factor (an authenticator app or a passkey) only
+    /// gets another from a session that proved one. An account with none yet may add its first, as with authenticator setup.
+    /// Null to go on.
+    /// </summary>
+    public async Task<BrokerResponse?> RequireSecondFactorAsync(
+        BrokerRequest request, PasskeyCaller caller, IReadOnlyList<Passkey> stored, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(caller);
+        ArgumentNullException.ThrowIfNull(stored);
+        if (caller.Session.Ticket.HasMfa)
+        {
+            return null;
+        }
+
+        var account = caller.Session.Account;
+        bool hasAuthenticator;
+        try
+        {
+            hasAuthenticator = authenticators.Policy.Enabled && (await authenticators.ReadWithoutSecretAsync(account, cancellationToken)).IsSet;
+        }
+#pragma warning disable CA1031 // Not knowing is never taken for "no authenticator".
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogStoreFailed(logger, ex, account.SamAccountName);
+            return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, UnavailableMessage);
+        }
+
+        if (!hasAuthenticator && stored.Count == 0)
+        {
+            return null;
+        }
+
+        return Refuse(request, "add", account.SamAccountName, "the account has a second factor and this session didn't prove one",
+            PasskeyErrorCodes.SecondFactorRequired,
+            hasAuthenticator
+                ? "Adding a passkey needs a sign-in with your authenticator app. Sign out, then sign in with your password and the code."
+                : "You can't add another passkey yet: that needs a second step at sign-in, and passkeys can't be used to sign in yet.");
     }
 
     public static PasskeyStatus Status(PasskeyCaller caller, IReadOnlyList<Passkey> passkeys)

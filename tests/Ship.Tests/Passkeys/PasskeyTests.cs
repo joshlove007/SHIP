@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Passkeys;
 using Ship.Channel;
 using Ship.Tests.Broker;
@@ -25,7 +26,9 @@ public sealed class PasskeyTests
     };
     private IBrokerRequestHandler? _broker;
 
-    public PasskeyTests() => _directory.Replace(FakeDirectory.Jordan with { ObjectGuid = Guid.NewGuid() });
+    private static readonly Guid JordanId = Guid.NewGuid();
+
+    public PasskeyTests() => _directory.Replace(FakeDirectory.Jordan with { ObjectGuid = JordanId });
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(
         _directory, _time, policy: _policy, logs: _logs, services: services => services.AddSingleton<IPasskeyStore>(_store));
@@ -101,10 +104,73 @@ public sealed class PasskeyTests
         Assert.True((await CompleteAsync(session, answer)).Success);
         Assert.Equal(PasskeyErrorCodes.NotAccepted, (await CompleteAsync(session, answer)).ErrorCode);
 
+        // With no second factor, another can only be started once this one is gone.
+        var id = Assert.Single((await MineAsync(session)).Items).Id;
+        await SendAsync(PasskeyOperations.Remove, new PasskeyRemoveRequest(session, id));
         var late = SoftwareAuthenticator.Register(await BeginAsync(session), Origin);
         _time.Advance(PendingPasskeys.Lifetime + TimeSpan.FromSeconds(1));
         Assert.Equal(PasskeyErrorCodes.NotAccepted, (await CompleteAsync(session, late)).ErrorCode);
-        Assert.Single((await MineAsync(session)).Items);
+        Assert.Empty((await MineAsync(session)).Items);
+    }
+
+    [Fact]
+    public async Task With_an_authenticator_adding_needs_a_session_that_entered_a_code()
+    {
+        var files = new FakeAuthenticatorFiles();
+        _policy["Authenticator:Enabled"] = "true";
+        _broker = TestBroker.Create(_directory, _time, policy: _policy, logs: _logs, services: services =>
+        {
+            services.AddSingleton<IPasskeyStore>(_store);
+            services.AddSingleton<IAuthenticatorStore>(files);
+            services.AddSingleton<IAuthenticatorKey>(new FixedAuthenticatorKey(7));
+        });
+        // Signed in before there was an authenticator, so no code was asked for.
+        var passwordOnly = await Broker.SignInAsync(_time);
+        var setup = (await SendAsync(AuthenticatorOperations.BeginSetup, passwordOnly)).PayloadAs<AuthenticatorSetup>()!;
+        var secret = Base32.Decode(setup.Secret)!;
+        var saved = await SendAsync(AuthenticatorOperations.ConfirmSetup,
+            new AuthenticatorConfirmRequest(passwordOnly, Totp.Compute(secret, Totp.StepAt(_time.GetUtcNow()))));
+        Assert.True(saved.Success, saved.ErrorMessage);
+        _time.Advance(TimeSpan.FromSeconds(Totp.PeriodSeconds));
+
+        var refused = await SendAsync(PasskeyOperations.BeginAdd, passwordOnly);
+
+        Assert.Equal(PasskeyErrorCodes.SecondFactorRequired, refused.ErrorCode);
+        Assert.Contains("authenticator app", refused.ErrorMessage, StringComparison.Ordinal);
+
+        var challenge = (await SendAsync(BrokerOperations.SignInWithPassword,
+            new PasswordSignInRequest("jordan.langley", FakeDirectory.Password, TestBroker.PortalSession))).PayloadAs<SignInResult>()!.SecondFactor!;
+        var finished = await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(
+            challenge.Token, TestBroker.PortalSession, Totp.Compute(secret, Totp.StepAt(_time.GetUtcNow()))));
+        var withCode = new SessionRequest(finished.PayloadAs<SignInResult>()!.Ticket, TestBroker.PortalSession);
+        var added = await CompleteAsync(withCode, SoftwareAuthenticator.Register(await BeginAsync(withCode), Origin));
+
+        Assert.True(added.Success, added.ErrorMessage);
+        var stored = Assert.Single(await _store.ReadAsync(JordanId, TestContext.Current.CancellationToken));
+        Assert.True(stored.AddedWithSecondFactor);
+        Assert.Contains("mfa", stored.AddedAmr);
+    }
+
+    [Fact]
+    public async Task With_no_second_factor_only_the_first_passkey_can_be_added()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var elsewhere = await SendAsync(BrokerOperations.SignInWithPassword,
+            new PasswordSignInRequest("jordan.langley", FakeDirectory.Password, "another-browser-session"));
+        var other = new SessionRequest(elsewhere.PayloadAs<SignInResult>()!.Ticket, "another-browser-session");
+        // Both windows start while there's no passkey.
+        var first = SoftwareAuthenticator.Register(await BeginAsync(session), Origin);
+        var second = SoftwareAuthenticator.Register(await BeginAsync(other), Origin);
+
+        Assert.True((await CompleteAsync(session, first)).Success);
+        var late = await CompleteAsync(other, second);
+        var again = await SendAsync(PasskeyOperations.BeginAdd, session);
+
+        Assert.Equal(PasskeyErrorCodes.SecondFactorRequired, late.ErrorCode);
+        Assert.Equal(PasskeyErrorCodes.SecondFactorRequired, again.ErrorCode);
+        var stored = Assert.Single(await _store.ReadAsync(JordanId, TestContext.Current.CancellationToken));
+        Assert.False(stored.AddedWithSecondFactor);
+        Assert.Equal(["pwd"], stored.AddedAmr);
     }
 
     [Fact]

@@ -28,6 +28,9 @@ public static class PasskeyErrorCodes
     /// <summary>The change needs a more recent sign-in.</summary>
     public const string ReauthenticationRequired = "passkey_reauth_required";
 
+    /// <summary>The account has a second factor, so adding a passkey needs a session that proved one.</summary>
+    public const string SecondFactorRequired = "passkey_second_factor_required";
+
     /// <summary>The browser's answer didn't check out, or the setup expired. Start again.</summary>
     public const string NotAccepted = "passkey_not_accepted";
 

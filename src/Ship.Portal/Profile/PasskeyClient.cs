@@ -29,7 +29,7 @@ internal sealed class PasskeyClient(BrokerClient broker)
         ArgumentNullException.ThrowIfNull(result);
         return result.ErrorCode switch
         {
-            PasskeyErrorCodes.Disabled or PasskeyErrorCodes.NotAccepted or PasskeyErrorCodes.TooMany or PasskeyErrorCodes.Unavailable
+            PasskeyErrorCodes.Disabled or PasskeyErrorCodes.NotAccepted or PasskeyErrorCodes.TooMany or PasskeyErrorCodes.Unavailable or PasskeyErrorCodes.SecondFactorRequired
                 when result.ErrorMessage is { Length: > 0 } message => message,
             _ => Components.Common.ShipText.DescribeForEveryone(result.ErrorCode, "That didn't work. Try again in a moment."),
         };
