@@ -71,7 +71,7 @@ public sealed class PendingRegistrationDecideOperation(
             return outcome;
         }
 
-        await pendingMark.ClearAsync(admin, user, cancellationToken);
+        await pendingMark.ClearAsync(admin, user.Summary.Id, user.DistinguishedName, user.Summary.SamAccountName, user.Description, cancellationToken);
         return AdminChangeOutcome.Done;
     }
 

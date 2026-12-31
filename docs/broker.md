@@ -724,7 +724,8 @@ Here is a complete example with every section. Copy the parts you need:
 While `RequireApproval` is on, admins get **Directory admin › Pending accounts** (`/admin/registrations`). It lists the
 disabled accounts under `CreateIn` that still carry the pending description, have never signed in and still have the
 password they registered with (up to 100 at a time). Approve here rather than in ADUC: enabling an account in SHIP removes the description, ADUC leaves it, and an
-account approved there but never used would be listed again if someone disabled it.
+account approved there but never used would be listed again if someone disabled it. OpenLDAP doesn't record sign-ins, so
+there "never signed in" isn't checked: the description and the password's age are what count.
 
 - **Approve** turns the account on and clears the description.
 - **Decline** leaves the account turned off and changes its description to *Declined (SHIP self-registration)* with the day

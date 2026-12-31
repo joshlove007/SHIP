@@ -12,11 +12,11 @@ namespace Ship.Broker.Core.Registration;
 public sealed partial class PendingApprovalMark(
     IAdminObjectDirectory objects, IRegistrationDirectory registrations, ILogger<PendingApprovalMark> logger)
 {
-    public async Task ClearAsync(AdminSession admin, AdminUserDetails user, CancellationToken cancellationToken)
+    public async Task ClearAsync(
+        AdminSession admin, Guid account, string distinguishedName, string samAccountName, string? description, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        ArgumentNullException.ThrowIfNull(user);
-        if (!string.Equals(user.Description, RegistrationPolicy.PendingApprovalDescription, StringComparison.Ordinal))
+        if (!string.Equals(description, RegistrationPolicy.PendingApprovalDescription, StringComparison.Ordinal))
         {
             return;
         }
@@ -27,22 +27,22 @@ public sealed partial class PendingApprovalMark(
             {
                 var mark = Encoding.UTF8.GetBytes(RegistrationPolicy.PendingApprovalDescription);
                 var cleared = await objects.ModifyAsync(
-                    admin.Account, user.Summary.Id, [new AdminModification("description", [mark], [])], permissive: true, cancellationToken);
+                    admin.Account, account, [new AdminModification("description", [mark], [])], permissive: true, cancellationToken);
                 if (cleared != AdminChangeOutcome.Done)
                 {
-                    LogMarkLeft(logger, user.Summary.SamAccountName, cleared.ToString());
+                    LogMarkLeft(logger, samAccountName, cleared.ToString());
                 }
             }
             else
             {
-                await registrations.ReplacePendingMarkAsync(user.DistinguishedName, replacement: null, cancellationToken);
+                await registrations.ReplacePendingMarkAsync(distinguishedName, replacement: null, cancellationToken);
             }
         }
 #pragma warning disable CA1031 // The account is on either way; the leftover description is only logged.
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            LogMarkLeft(logger, user.Summary.SamAccountName, ex.GetType().Name);
+            LogMarkLeft(logger, samAccountName, ex.GetType().Name);
         }
     }
 

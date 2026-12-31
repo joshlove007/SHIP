@@ -31,6 +31,7 @@ internal sealed partial class BulkActions(
     AdminGroupRoutes routes,
     IEnumerable<ILapsPasswordExpiry> laps,
     SecurityNotices notices,
+    Registration.PendingApprovalMark pendingMark,
     ILogger<BulkActions> logger)
 {
     private const long AccountDisabled = 0x2;
@@ -310,6 +311,12 @@ internal sealed partial class BulkActions(
                 if (outcome == AdminChangeOutcome.Done)
                 {
                     LogDone(logger, account, target.Description, label, planId);
+                    if (target.Request.Action == AdminBulkAction.Enable && evaluation.Kind == AdminObjectKind.User && evaluation.Entry is { } enabled)
+                    {
+                        await pendingMark.ClearAsync(
+                            admin, evaluation.Id, enabled.DistinguishedName, enabled.Text("sAMAccountName") ?? evaluation.Name, enabled.Text("description"), cancellationToken);
+                    }
+
                     if (target.Request.Action == AdminBulkAction.Unlock && AdminObjectText.SidText(evaluation.Entry?.Bytes("objectSid")) is { } unlocked)
                     {
                         notices.ByAdmin(SecurityEvent.AccountUnlocked, unlocked, evaluation.Entry!.Text("sAMAccountName") ?? evaluation.Name, admin.Account);

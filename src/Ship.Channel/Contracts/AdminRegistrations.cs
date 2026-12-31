@@ -23,5 +23,5 @@ public sealed record AdminPendingRegistration(
 /// <param name="ApprovalRequired">Whether new accounts wait for approval at the moment.</param>
 public sealed record AdminPendingRegistrationList(IReadOnlyList<AdminPendingRegistration> Accounts, bool More, bool ApprovalRequired);
 
-/// <param name="Approve">True turns the account on; false deletes it.</param>
+/// <param name="Approve">True turns the account on; false leaves it off and marks it declined.</param>
 public sealed record AdminRegistrationDecisionRequest(SessionRequest Session, Guid Account, bool Approve);

@@ -126,6 +126,22 @@ public class PendingRegistrationTests
     }
 
     [Fact]
+    public async Task Enabling_a_waiting_account_in_bulk_removes_the_mark()
+    {
+        var session = await SignInAsync();
+        var preview = await SendAsync(AdminQueryOperations.BulkPreview,
+            new AdminBulkPreviewRequest(session, AdminBulkAction.Enable, [_pat.Summary.Id.ToString("D")]));
+        Assert.True(preview.Success, preview.ErrorMessage);
+
+        var response = await SendAsync(AdminQueryOperations.BulkApply,
+            new AdminBulkApplyRequest(session, preview.PayloadAs<AdminBulkPlan>()!.PlanId!.Value, [_pat.Summary.Id]));
+
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.Equal(2, _directory.AdminCalls.Count(call => call.StartsWith($"modify {_pat.Summary.Id} ", StringComparison.Ordinal)));
+        Assert.Contains(_directory.AdminCalls, call => call.StartsWith($"modify {_pat.Summary.Id} description", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Enabling_a_waiting_account_from_the_users_page_removes_the_mark()
     {
         var session = await SignInAsync();

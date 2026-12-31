@@ -25,7 +25,7 @@ public sealed class AdminSetEnabledOperation(
                 var outcome = await directory.SetEnabledAsync(admin.Account, user.Summary.Id, input.Enabled, ct);
                 if (outcome == AdminChangeOutcome.Done && input.Enabled)
                 {
-                    await pendingMark.ClearAsync(admin, user, ct);
+                    await pendingMark.ClearAsync(admin, user.Summary.Id, user.DistinguishedName, user.Summary.SamAccountName, user.Description, ct);
                 }
 
                 return outcome;
