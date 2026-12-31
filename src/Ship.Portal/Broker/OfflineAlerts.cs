@@ -10,14 +10,24 @@ namespace Ship.Portal.Broker;
 /// <summary>
 /// The one alert the broker can't send: that it's gone. While it's connected the portal keeps a copy of the webhook and its
 /// secret (encrypted, <c>offline-alerts.bin</c>); after <see cref="Grace"/> without it, the webhook is told once, and again
-/// when it's back.
+/// when it's back. A broker that keeps dropping and reconnecting is told of too. Unpairing forgets the copy.
 /// </summary>
 internal sealed partial class OfflineAlerts : BackgroundService
 {
     public static readonly TimeSpan Grace = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(1);
 
+    /// <summary>This many disconnects within <see cref="UnstableWindow"/> is a broker that keeps dropping.</summary>
+    public const int UnstableDrops = 3;
+
+    public static readonly TimeSpan UnstableWindow = TimeSpan.FromMinutes(15);
+
     private readonly BrokerHub _hub;
+    private readonly BrokerTrustStore? _trust;
+    private readonly Lock _gate = new();
+    private readonly Queue<DateTimeOffset> _drops = new();
+    private bool _wasConnected;
+    private DateTimeOffset _lastUnstable = DateTimeOffset.MinValue;
     private readonly IDataProtector _protector;
     private readonly TimeProvider _time;
     private readonly PushHttp _http;
@@ -26,14 +36,52 @@ internal sealed partial class OfflineAlerts : BackgroundService
     private DateTimeOffset? _goneSince;
     private bool _told;
 
-    public OfflineAlerts(string dataPath, BrokerHub hub, IDataProtectionProvider protection, TimeProvider time, ILogger<OfflineAlerts> logger, PushHttp? http = null)
+    public OfflineAlerts(
+        string dataPath, BrokerHub hub, IDataProtectionProvider protection, TimeProvider time, ILogger<OfflineAlerts> logger,
+        BrokerTrustStore? trust = null, PushHttp? http = null)
     {
         _hub = hub;
+        _trust = trust;
+        _wasConnected = hub.Status.IsConnected;
+        hub.StatusChanged += OnStatusChanged;
         _protector = protection.CreateProtector("Ship.Portal.OfflineAlerts.v1");
         _time = time;
         _logger = logger;
         _http = http ?? new PushHttp();
         _path = Path.Combine(dataPath, "offline-alerts.bin");
+    }
+
+    public override void Dispose()
+    {
+        _hub.StatusChanged -= OnStatusChanged;
+        base.Dispose();
+    }
+
+    // Counted as they happen: a broker that drops and is back within a minute looks fine to each check.
+    private void OnStatusChanged()
+    {
+        lock (_gate)
+        {
+            var connected = _hub.Status.IsConnected;
+            if (_wasConnected && !connected)
+            {
+                _drops.Enqueue(_time.GetUtcNow());
+                if (_drops.Count > UnstableDrops)
+                {
+                    _drops.Dequeue();
+                }
+            }
+
+            _wasConnected = connected;
+        }
+    }
+
+    private bool IsUnstable(DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            return _drops.Count >= UnstableDrops && now - _drops.Peek() <= UnstableWindow;
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -58,6 +106,27 @@ internal sealed partial class OfflineAlerts : BackgroundService
     internal async Task CheckAsync(CancellationToken cancellationToken)
     {
         var now = _time.GetUtcNow();
+        // Unpaired on purpose (from Settings, or by removing broker.json): nothing to be offline from.
+        if (_trust is { Current: null } && !_hub.Status.IsConnected)
+        {
+            File.Delete(_path);
+            _goneSince = null;
+            _told = false;
+            lock (_gate)
+            {
+                _drops.Clear();
+            }
+
+            return;
+        }
+
+        if (IsUnstable(now) && now - _lastUnstable >= TimeSpan.FromHours(1) &&
+            await TellAsync("brokerUnstable", "Broker keeps disconnecting",
+                $"The broker has dropped its connection to the SHIP portal {UnstableDrops} times in {(int)UnstableWindow.TotalMinutes} minutes.", cancellationToken))
+        {
+            _lastUnstable = now;
+        }
+
         if (_hub.Status.IsConnected)
         {
             var response = await _hub.SendAsync(AdminAlertOperations.Offline, null, cancellationToken);

@@ -3056,18 +3056,34 @@ you turn them on. Settings are under **Admin alerts**.
 
 | Alert | When |
 |---|---|
-| `GroupChanges` | Someone is added to or removed from Domain Admins, Enterprise Admins, Schema Admins, Administrators or the admin group, however it was done (ADUC too). Checked every minute; nested and primary-group members count. The first check only notes who is there. |
-| `LockoutStorms` | `LockoutStormAccounts` (5) or more accounts locked out within 15 minutes. At most once an hour. |
+| `GroupChanges` | Someone is added to or removed from a privileged group, however it was done (ADUC too): Domain, Enterprise and Schema Admins, Administrators, Account, Server, Print and Backup Operators, Group Policy Creator Owners, Key and Enterprise Key Admins (all found by SID, so renaming hides nothing), DnsAdmins and the admin group. Nested and primary-group members count. Also when a watched group disappears. |
+| `LockoutStorms` | `LockoutStormAccounts` (5) or more accounts locked out within 15 minutes. It catches noisy sprays and brute force, not a careful spray that stays under the lockout threshold. At most once an hour. |
 | `RecoveryAbuse` | `RecoveryAbuseAttempts` (30) or more refused password recovery attempts within an hour. At most once an hour. |
-| `BrokerOffline` | The portal hasn't had the broker for 5 minutes. **Webhook only**: the portal can't send email or push without the broker. It says so again when the broker is back. |
+| `BrokerOffline` | The portal hasn't had the broker for 5 minutes, or the broker dropped 3 times in 15 minutes. **Webhook only**: the portal can't send email or push without the broker. It says so again when the broker is back. |
+
+Membership is compared every minute, so someone added and removed again between two looks isn't noticed: Active
+Directory's own auditing (events 4728, 4732, 4756) sees every change. The first look at a group only notes who is there, and
+a group with more than 5000 members isn't compared (event 7703). Turning an alert, `Email`, `Push` or the webhook off (or
+changing its address) is itself an alert, sent the way alerts went before; with the webhook secret removed, only email and
+push can say so.
 
 `Email` sends to the members of the admin group (their `mail`, or recovery email) and `Push` to those with a push
-channel. `WebhookUrl` gets a JSON POST (`source`, `kind`, `title`, `message`, `at`) and is used only once the webhook
-secret is set in Settings. Verify it: `X-Ship-Signature` is `sha256=` and the hex HMAC-SHA256, keyed with the secret, of
-the `X-Ship-Timestamp` header, a dot and the body; reject old timestamps. The same address rules as push servers apply,
-with `AllowPrivateNetwork` for a webhook at home. Alerts are event 7650, one that couldn't be sent 7651. Members are
-remembered in `alerts.json` beside `reminders.json` (in direct LDAP mode only in memory, so a change made while the portal
-was stopped is missed). Direct LDAP mode watches Active Directory and Samba, not OpenLDAP.
+channel. A change to the group is sent to who was in it before as well as after.
+
+`WebhookUrl` gets a JSON POST (`id`, `source`, `kind`, `title`, `message`, `at`; messages name accounts) and is used only
+once the webhook secret is set in Settings. The same address rules as push servers apply, with `AllowPrivateNetwork` for a
+webhook at home. The portal keeps its own encrypted copy of the address and secret, to report the broker being offline, and
+forgets it when the broker is unpaired. To verify a request, use the raw bytes of the body, refuse timestamps more than 5
+minutes away from now, and compare in constant time:
+
+```python
+expected = "sha256=" + hmac.new(secret, timestamp.encode() + b"." + raw_body, hashlib.sha256).hexdigest()
+ok = hmac.compare_digest(expected, signature) and abs(time.time() - int(timestamp)) <= 300
+```
+
+Alerts are event 7700, one that couldn't be sent 7701, a check that failed 7702. What was last seen is kept in `alerts.json`
+beside `reminders.json` (in direct LDAP mode only in memory, so a change made while the portal was stopped is missed). Direct
+LDAP mode watches Active Directory and Samba, not OpenLDAP.
 
 ### AppAccounts: the app accounts OU and group
 
@@ -3637,6 +3653,11 @@ an object's history or activity doesn't name it as a target.
 | 7657 | Information | An admin looked at a report on the Reports page (enrollment or usage), with its scope |
 | 7658 | Warning | Something a stale accounts list or report uses couldn't be read, so it shows less: the DCs (sign-ins stay approximate), whether the AD Recycle Bin is on (deleting isn't offered), a user's methods (counted as not set up) |
 | 7659 | Warning | A report on the Reports page was refused, with the reason (reports off, the activity log off or not available, a scope the admin can't see) |
+| **7700 to 7719** | | **Admin alerts** |
+| 7700 | Warning | An admin alert, with what happened |
+| 7701 | Warning | An admin alert didn't reach someone or the webhook, with why |
+| 7702 | Error | A check for admin alerts failed, with the exception; the other checks went on |
+| 7703 | Warning | A privileged group has too many members to compare |
 | 7660 | Information | Family accounts: a parent (or an admin from the Family page) changed a kid: set their password, paused or unpaused them, granted or ended more time, set their sign-in hours or parents, with the details (never the password) |
 | 7661 | Warning | Family accounts: a request was refused, with the reason (family accounts or parents turned off, direct LDAP mode, not their kid, outside the kids' OUs, protected, an admin or on the helpdesk, a refused password, no recent sign-in, Active Directory denied it) |
 | 7662 | Error | `family.json` (schedules, extensions to take back, pauses and bedtime) can't be read, so family changes and the scheduler stop until it's fixed or removed |

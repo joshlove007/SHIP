@@ -1,4 +1,5 @@
 using System.DirectoryServices.Protocols;
+using System.Security.Principal;
 using Ship.Broker.Core;
 using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.Notifications;
@@ -96,7 +97,16 @@ internal sealed partial class ActiveDirectory : INotificationDirectory
         Task.Run(() => NormalizeSid(groupSid) is { } sid
             ? AsBroker<IReadOnlyList<GroupMember>?>(connection =>
             {
-                var group = (SearchResponse)connection.SendRequest(new SearchRequest($"<SID={sid}>", "(objectClass=group)", SearchScope.Base, "distinguishedName"));
+                SearchResponse group;
+                try
+                {
+                    group = (SearchResponse)connection.SendRequest(new SearchRequest($"<SID={sid}>", "(objectClass=group)", SearchScope.Base, "distinguishedName"));
+                }
+                catch (DirectoryOperationException ex) when (ex.Response?.ResultCode == ResultCode.NoSuchObject)
+                {
+                    return null;
+                }
+
                 if (group.Entries.Count != 1)
                 {
                     return null;
@@ -109,7 +119,7 @@ internal sealed partial class ActiveDirectory : INotificationDirectory
                     filter = $"(|{filter}(primaryGroupID={sid[(sid.LastIndexOf('-') + 1)..]}))";
                 }
 
-                var request = new SearchRequest(_baseDn.Value, $"(&(!(objectClass=group)){filter})", SearchScope.Subtree, AccountAttributes);
+                var request = new SearchRequest(_baseDn.Value, $"(&(!(objectClass=group)){filter})", SearchScope.Subtree, "objectSid", "sAMAccountName");
                 var paging = new PageResultRequestControl(NotificationPageSize);
                 request.Controls.Add(paging);
                 var found = new List<GroupMember>();
@@ -121,8 +131,8 @@ internal sealed partial class ActiveDirectory : INotificationDirectory
                     {
                         if (found.Count < max)
                         {
-                            var account = ToAccount(entry);
-                            found.Add(new GroupMember(account.Sid, account.SamAccountName));
+                            var member = Bytes(entry, "objectSid") is { } bytes ? new SecurityIdentifier(bytes, 0).Value : "dn:" + entry.DistinguishedName;
+                            found.Add(new GroupMember(member, Text(entry, "sAMAccountName") ?? entry.DistinguishedName));
                         }
                     }
 
@@ -135,6 +145,13 @@ internal sealed partial class ActiveDirectory : INotificationDirectory
                 }
             })
             : null, cancellationToken);
+
+    public Task<string?> FindDomainSidAsync(CancellationToken cancellationToken) =>
+        Task.Run(() => AsBroker(connection =>
+        {
+            var response = (SearchResponse)connection.SendRequest(new SearchRequest(_baseDn.Value, "(objectClass=*)", SearchScope.Base, "objectSid"));
+            return response.Entries.Count == 1 && Bytes(response.Entries[0], "objectSid") is { } bytes ? new SecurityIdentifier(bytes, 0).Value : null;
+        }), cancellationToken);
 
     public Task<NotificationContact?> FindContactAsync(string sid, CancellationToken cancellationToken) =>
         Task.Run(() => NormalizeSid(sid) is { } normalized

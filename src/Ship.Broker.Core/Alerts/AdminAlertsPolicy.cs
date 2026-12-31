@@ -10,13 +10,13 @@ public sealed class AdminAlertsPolicy : IValidatableObject
 {
     public const string SectionName = "AdminAlerts";
 
-    [Display(Name = "Privileged group changes", Description = "Members added to or removed from Domain Admins, Enterprise Admins, Schema Admins, Administrators or SHIP's admin group, however the change was made. Checked every minute.", GroupName = "Alert about", Order = 1)]
+    [Display(Name = "Privileged group changes", Description = "Members added to or removed from privileged groups (Domain, Enterprise and Schema Admins, Administrators, the operator groups and others) or SHIP's admin group, however the change was made. Compared every minute, so a change undone within that minute isn't seen.", GroupName = "Alert about", Order = 1)]
     public bool GroupChanges { get; set; } = true;
 
     [Display(Name = "Broker offline", Description = "The portal lost the broker for more than five minutes. Sent by the portal to the webhook below.", GroupName = "Alert about", Order = 2)]
     public bool BrokerOffline { get; set; } = true;
 
-    [Display(Name = "Lockout storms", Description = "Many accounts locked out within 15 minutes, as in a password spray.", GroupName = "Alert about", Order = 3)]
+    [Display(Name = "Lockout storms", Description = "Many accounts locked out within 15 minutes: brute force or a noisy password spray.", GroupName = "Alert about", Order = 3)]
     public bool LockoutStorms { get; set; }
 
     [Display(Name = "Accounts locked for a storm", GroupName = "Alert about", Order = 4)]

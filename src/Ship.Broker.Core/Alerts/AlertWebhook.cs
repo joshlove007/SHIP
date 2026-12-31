@@ -28,7 +28,7 @@ public static class AlertWebhook
             return "the webhook address isn't valid";
         }
 
-        var body = JsonSerializer.Serialize(new { source = "SHIP", kind, title, message, at }, JsonSerializerOptions.Web);
+        var body = JsonSerializer.Serialize(new { id = Guid.NewGuid(), source = "SHIP", kind, title, message, at }, JsonSerializerOptions.Web);
         var timestamp = at.ToUnixTimeSeconds();
         using var request = new HttpRequestMessage(HttpMethod.Post, address) { Content = new StringContent(body, Encoding.UTF8, new MediaTypeHeaderValue("application/json")) };
         request.Headers.TryAddWithoutValidation("X-Ship-Timestamp", timestamp.ToString(System.Globalization.CultureInfo.InvariantCulture));
