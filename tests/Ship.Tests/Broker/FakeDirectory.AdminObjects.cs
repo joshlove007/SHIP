@@ -110,6 +110,18 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
         return id;
     }
 
+    /// <summary>Adds the SHIP Apps OU with the readers group and one app account outside the group, as "Connect an app" makes them.</summary>
+    public (Guid Ou, Guid Readers, Guid App) AddAppReaders()
+    {
+        var ou = ObjectId(960);
+        var readers = ObjectId(961);
+        var app = ObjectId(962);
+        _objects.Add(Container(ou, "OU=SHIP Apps," + DomainDn, "organizationalUnit"));
+        _objects.Add(Group(readers, "CN=SHIP App Readers,OU=SHIP Apps," + DomainDn, "ship-app-readers", "-3930", unchecked((int)0x80000002)));
+        _objects.Add(UserObject(app, "CN=App: Gitea,OU=SHIP Apps," + DomainDn, "App: Gitea", "app-gitea", "-3932"));
+        return (ou, readers, app);
+    }
+
     /// <summary>Adds <paramref name="count"/> users to a group "Big Group" (created on first use), to try ranged membership and paging.</summary>
     public Guid AddBigGroup(int count)
     {

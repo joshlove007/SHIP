@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.AdminCreate;
 using Ship.Broker.Core.Settings;
@@ -36,6 +37,21 @@ public class AdminCreateTests
         string sam = "new.person", string upn = "new.person", string suffix = "example.test", string password = NewPassword,
         bool mustChange = true, bool neverExpires = false, bool disabled = false, string? mail = null) =>
         new("New", null, "Person", "New Person", upn, suffix, sam, mail, password, mustChange, neverExpires, disabled);
+
+    [Fact]
+    public async Task A_new_person_isnt_put_in_the_app_readers_group()
+    {
+        var (ou, readers, _) = _directory.AddAppReaders();
+        _policy["AppAccounts:Ou"] = Id(ou);
+        _policy["AppAccounts:Group"] = Id(readers);
+        var session = await SignInAsync();
+
+        var user = await CreateAsync(User(session, memberOf: [Id(readers)]));
+
+        var outcome = Assert.Single(user.Groups);
+        Assert.Equal((false, AppAccounts.OutsideJoinMessage), (outcome.Done, outcome.ErrorMessage));
+        Assert.Empty(_directory.Object(readers).Values.GetValueOrDefault("member") ?? []);
+    }
 
     private static AdminCreateRequest User(SessionRequest session, AdminNewUser? user = null, Guid? parent = null, string name = "New Person", string? template = null, IReadOnlyList<string>? memberOf = null) =>
         new(session, AdminNewObjectKind.User, Id(parent ?? FakeDirectory.StaffOuId), name, template, User: user ?? NewUser(), MemberOf: memberOf);

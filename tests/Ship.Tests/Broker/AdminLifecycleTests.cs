@@ -483,6 +483,57 @@ public class AdminLifecycleTests
         Assert.Equal(AdminErrorCodes.SelfAction, Assert.Single(moved.Objects).ErrorCode);
     }
 
+    // The app accounts OU and group, recorded in the broker policy as "Connect an app" leaves them.
+    private (Guid Ou, Guid Readers) RecordAppAccounts()
+    {
+        var (ou, readers, _) = _directory.AddAppReaders();
+        _policy["AppAccounts:Ou"] = Id(ou);
+        _policy["AppAccounts:Group"] = Id(readers);
+        return (ou, readers);
+    }
+
+    [Fact]
+    public async Task An_admin_cant_move_themselves_into_the_app_accounts_OU()
+    {
+        var (ou, _) = RecordAppAccounts();
+        var session = await SignInAsync();
+
+        var moved = await OkAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move, new AdminMoveRequest(session, [Id(FakeDirectory.JoshAsTarget.Summary.Id)], Id(ou), ConfirmSelf: true));
+
+        Assert.Equal(AppAccounts.SelfMoveMessage, Assert.Single(moved.Objects).ErrorMessage);
+        Assert.Empty(_directory.LifecycleCalls);
+    }
+
+    [Fact]
+    public async Task The_recorded_app_accounts_OU_and_group_are_never_renamed_or_moved()
+    {
+        var (ou, readers) = RecordAppAccounts();
+        var session = await SignInAsync();
+
+        foreach (var id in new[] { ou, readers })
+        {
+            var renamed = await SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(id), "Apps"));
+            var moved = await OkAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move, new AdminMoveRequest(session, [Id(id)], Id(FakeDirectory.StaffOuId)));
+
+            Assert.Equal(AppAccounts.FixedMessage, renamed.ErrorMessage);
+            Assert.Equal(AppAccounts.FixedMessage, Assert.Single(moved.Objects).ErrorMessage);
+        }
+
+        Assert.Empty(_directory.LifecycleCalls);
+    }
+
+    [Fact]
+    public async Task An_OU_that_only_looks_like_the_app_accounts_OU_is_an_ordinary_OU()
+    {
+        RecordAppAccounts();
+        var lookAlike = _directory.AddOu($"OU=SHIP Apps,OU=Staff,{Domain}");
+        var session = await SignInAsync();
+
+        var renamed = await SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(lookAlike), "Apps"));
+
+        Assert.True(renamed.Success, renamed.ErrorMessage);
+    }
+
     [Fact]
     public async Task The_admin_group_is_recognised_by_its_dn_however_the_policy_writes_it()
     {

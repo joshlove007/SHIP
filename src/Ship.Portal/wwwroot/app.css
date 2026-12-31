@@ -5422,3 +5422,8 @@ html[data-ship-surface-signin] .ship-main-container {
 html[data-ship-other-person] .ship-surface > :not(.ship-other-person) {
   display: none !important;
 }
+
+/* Long DNs and filters in the Connect an app tables break anywhere rather than widen the page. */
+.ship-wrap-anywhere {
+  overflow-wrap: anywhere;
+}

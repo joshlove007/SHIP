@@ -9,7 +9,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// the wrong kind or place, something inside an OU, the DN <c>Admin:Group</c> uses, protection from accidental deletion) and
 /// one modify DN as the admin. Callers read the objects as the admin and decide about the admin's own account.
 /// </summary>
-public sealed class AdminMoves(AdminLifecycleActions actions)
+public sealed class AdminMoves(AdminLifecycleActions actions, AppAccountGuard appAccounts)
 {
     private const string Action = "move";
 
@@ -63,6 +63,16 @@ public sealed class AdminMoves(AdminLifecycleActions actions)
             return ((AdminErrorCodes.SelfAction,
                 "The broker policy finds the admin group by its distinguished name, so moving it would lock every admin out of the console. Change the admin group in Settings first.",
                 "it would change the DN Admin:Group uses"), false);
+        }
+
+        if (appAccounts.IsRecorded(state.Id))
+        {
+            return ((AdminErrorCodes.WrongKind, AppAccounts.FixedMessage, "the app accounts OU and group stay where they are"), false);
+        }
+
+        if (IsOrHoldsAdmin(state, admin) && await appAccounts.OuDnAsync(cancellationToken) is { } appOu && AdminLifecycleText.IsAtOrUnder(destinationDn, appOu))
+        {
+            return ((AdminErrorCodes.SelfAction, AppAccounts.SelfMoveMessage, "admin tried to move themselves into the app accounts OU"), false);
         }
 
         if (AdminLifecycleText.IsAtOrUnder(destinationDn, dn))

@@ -33,6 +33,18 @@
 
     case State.Allowed:
         <BrokerUpdateNotice Hello="@(Hub.Status.IsDirectLdap ? null : Hub.Status.Hello)" Class="mb-4" />
+        @if (_appsUnrecorded)
+        {
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">
+                <b>App accounts can sign in to SHIP.</b> This directory has a SHIP Apps OU or SHIP App Readers group, but SHIP has no record of
+                them, so it doesn't refuse the accounts in them. This happens after replacing a broker or switching to direct LDAP. To fix it,
+                copy the <code>AppAccounts</code> section from the old <code>policy.json</code> into
+                <code>@(Hub.Status.IsDirectLdap ? "/config/policy.json in SHIP's container" : "the broker's policy.json")</code>, or add it with the
+                OU's and group's objectGUIDs. If they don't hold app accounts, rename them.
+                <MudLink Href="https://github.com/joshlove007/SHIP/blob/main/docs/broker.md#appaccounts-the-app-accounts-ou-and-group" Target="_blank"
+                         rel="noopener" Class="ship-link">How to fix it</MudLink>
+            </MudAlert>
+        }
         <div class="ship-admin-shell">
             <AdminRail Sections="VisibleSections" ObjectsOffered="ObjectsOffered || ObjectsLimited">
                 <More>
@@ -106,7 +118,7 @@
 
     // The pages that need the broker; in direct LDAP mode they say why instead.
     private static readonly string[] NeedObjects =
-        ["admin/groups", "admin/computers", "admin/queries", "admin/password-policies", "admin/browse", "admin/objects", "admin/deleted", "admin/import"];
+        ["admin/groups", "admin/computers", "admin/queries", "admin/password-policies", "admin/browse", "admin/objects", "admin/deleted", "admin/import", "admin/apps"];
 
     // What a limited connection still refuses: the others in NeedObjects are offered there.
     private static readonly string[] NeedFullObjects =
@@ -138,6 +150,7 @@
     private State _state;
     private AdminCapabilities? _capabilities;
     private bool _isHelpdesk;
+    private bool _appsUnrecorded;
 
     private string GateIcon => _state switch
     {
@@ -202,6 +215,15 @@
         }
 
         _isHelpdesk = isHelpdesk;
+
+        // App accounts that nothing refuses. An older broker doesn't say, and then there's no warning.
+        var appsUnrecorded = _state == State.Allowed && (await Admin.GetAppAccountsAsync(user, CancellationToken.None)).Value?.Unrecorded == true;
+        if (check != _checks)
+        {
+            return;
+        }
+
+        _appsUnrecorded = appsUnrecorded;
 
         // A plain page load gets a real status code, not a 200 with a "no access" message.
         if (_state != State.Allowed && HttpContext is { Response.HasStarted: false } http)
