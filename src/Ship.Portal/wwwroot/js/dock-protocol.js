@@ -20,6 +20,7 @@ window.shipDockProtocol = Object.freeze({
     resize: 'dock:resize',
     open: 'dock:open',
     context: 'dock:context',
+    changed: 'dock:changed',
   }),
   capabilities: Object.freeze({
     theme: 'theme',
@@ -30,6 +31,7 @@ window.shipDockProtocol = Object.freeze({
     shortcuts: 'shortcuts',
     surfaces: 'surfaces',
     status: 'status',
+    changes: 'changes',
   }),
   // Which capability a message type needs (hello and welcome need none).
   capabilityOf: Object.freeze({
@@ -44,6 +46,7 @@ window.shipDockProtocol = Object.freeze({
     'dock:resize': 'surfaces',
     'dock:open': 'surfaces',
     'dock:context': 'surfaces',
+    'dock:changed': 'changes',
   }),
   themes: Object.freeze(['light', 'dark']),
   tones: Object.freeze(['info', 'warning', 'danger']),
@@ -83,6 +86,7 @@ window.shipDockProtocol = Object.freeze({
     navigate: Object.freeze([4, 1000]),
     resize: Object.freeze([10, 1000]),
     open: Object.freeze([2, 1000]),
+    changed: Object.freeze([2, 1000]),
   }),
   helloRetriesMs: Object.freeze([0, 500, 1000]),
   noWelcomeMs: 1500,

@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Ship.Channel;
 using Ship.Portal.Auth;
 using Ship.Portal.Broker;
+using Ship.Portal.Embedding;
 
 namespace Ship.Portal.Profile;
 
@@ -9,7 +10,7 @@ namespace Ship.Portal.Profile;
 /// Broker calls for authenticator apps: setting one up in My profile, and the second step of signing in. What the broker
 /// confirms is noted in <see cref="EnrolledAuthenticators"/>.
 /// </summary>
-internal sealed class AuthenticatorClient(BrokerClient broker, EnrolledAuthenticators enrolled)
+internal sealed class AuthenticatorClient(BrokerClient broker, EnrolledAuthenticators enrolled, DockChanges changes)
 {
     public async Task<BrokerResult<AuthenticatorStatus>> GetMineAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
     {
@@ -32,6 +33,7 @@ internal sealed class AuthenticatorClient(BrokerClient broker, EnrolledAuthentic
         if (result.Value is not null)
         {
             enrolled.Enrolled(user);
+            changes.Own(user);
         }
 
         return result;
@@ -46,6 +48,7 @@ internal sealed class AuthenticatorClient(BrokerClient broker, EnrolledAuthentic
         if (result.Value is { IsSet: false })
         {
             enrolled.Removed(user);
+            changes.Own(user);
         }
 
         return result;

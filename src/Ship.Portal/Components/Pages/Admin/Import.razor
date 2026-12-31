@@ -2,6 +2,7 @@
 @using Ship.Portal.ImportExport
 @implements IAsyncDisposable
 @inject ImportExportClient ImportExport
+@inject Ship.Portal.Embedding.DockChanges Hints
 @inject IJSRuntime Browser
 
 <ShipPageTitle Text="Import · Directory admin" />
@@ -617,6 +618,11 @@ else
             if (_outcomes.Values.Any(outcome => outcome.State is AdminImportOutcomeState.Done or AdminImportOutcomeState.PartlyDone))
             {
                 DirectoryChanges.Notify();
+                // One hint for Dock hosts per import: its rows are users.
+                if (_outcomes.Values.FirstOrDefault(outcome => outcome.State is AdminImportOutcomeState.Done or AdminImportOutcomeState.PartlyDone && outcome.TargetId is not null) is { TargetId: { } saved })
+                {
+                    Hints.User(saved);
+                }
             }
         }
     }
