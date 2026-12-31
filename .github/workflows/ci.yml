@@ -39,6 +39,10 @@ jobs:
           PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_BRANCH: ${{ github.head_ref }}
         run: bash .github/scripts/check-private-names.sh
       - uses: actions/setup-dotnet@v6
         with:
