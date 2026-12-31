@@ -423,8 +423,8 @@ public class OidcTests
 
     private Task<BrokerResponse> SignAsync(
         IBrokerRequestHandler broker, SessionRequest session, string clientId = "homeport", long? maxAge = null, IReadOnlyList<string>? acr = null,
-        string? hint = null, string redirectUri = Callback, IReadOnlyList<string>? scopes = null) =>
-        broker.SendAsync(_time, OidcOperations.SignIdToken, new OidcIdTokenRequest(session, clientId, redirectUri, scopes ?? ["openid"], "nonce-123", maxAge, acr, hint));
+        string? hint = null, string redirectUri = Callback, IReadOnlyList<string>? scopes = null, long? signedInWithin = null) =>
+        broker.SendAsync(_time, OidcOperations.SignIdToken, new OidcIdTokenRequest(session, clientId, redirectUri, scopes ?? ["openid"], "nonce-123", maxAge, acr, hint, signedInWithin));
 
     [Fact]
     public async Task A_session_that_doesnt_record_whose_it_is_signs_in_again_for_a_hint_and_is_never_judged()
@@ -735,6 +735,32 @@ public class OidcTests
         Assert.Equal("mfa", claims["acr"]!.GetValue<string>());
         Assert.Equal(["pwd", "otp", "mfa"], claims["amr"]!.AsArray().Select(value => value!.GetValue<string>()));
         Assert.Equal(OidcErrorCodes.InteractionRequired, staleFactor.ErrorCode);
+    }
+
+    [Fact]
+    public async Task A_demanded_new_sign_in_is_judged_by_its_first_proof_too_not_only_by_when_the_code_finished_it()
+    {
+        var (broker, _) = await SignerAsync();
+        _time.Advance(TimeSpan.FromMinutes(5));
+        var tickets = _services!.GetRequiredService<Ship.Broker.Core.Sessions.SessionTicketService>();
+        var account = FakeDirectory.Josh with { ObjectGuid = JoshGuid };
+        var now = _time.GetUtcNow();
+        SessionRequest Session(DateTimeOffset firstProof) => new(
+            tickets.Issue(account, TestBroker.PortalSession, "entra", firstProof, new Ship.Broker.Core.Sessions.SecondFactorProof(true, now), finishedAt: now).Ticket,
+            TestBroker.PortalSession);
+
+        // Microsoft's sign-in was 90 seconds ago, the app asked 20 seconds ago, and the code was entered just now: the code's
+        // time is newer than the demand, the Microsoft sign-in is not.
+        var beforeTheDemand = Session(now - TimeSpan.FromSeconds(90));
+        var afterTheDemand = Session(now - TimeSpan.FromSeconds(10));
+
+        Assert.Equal(OidcErrorCodes.LoginRequired, (await SignAsync(broker, beforeTheDemand, maxAge: 20, signedInWithin: 20)).ErrorCode);
+        Assert.True((await SignAsync(broker, afterTheDemand, maxAge: 20, signedInWithin: 20)).Success);
+        Assert.True((await SignAsync(broker, beforeTheDemand, maxAge: 20, signedInWithin: 120)).Success);
+        // Without a demand (an ordinary max_age) the finished sign-in's time is what counts, as before.
+        Assert.True((await SignAsync(broker, beforeTheDemand, maxAge: 20)).Success);
+        Assert.Equal(OidcErrorCodes.LoginRequired, (await SignAsync(broker, beforeTheDemand, signedInWithin: 20)).ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, (await SignAsync(broker, afterTheDemand, signedInWithin: -1)).ErrorCode);
     }
 
     [Fact]

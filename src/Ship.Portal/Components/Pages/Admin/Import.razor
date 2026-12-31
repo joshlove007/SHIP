@@ -316,6 +316,15 @@ else
 
     private string ProgressText => $"{_outcomes.Count} of {ChangeCount} applied" + (_step == Step.Applying ? "…" : ".");
 
+    // Applying needs a recent sign-in, and a sign-in round trip would lose what's been chosen by then: ask now, before anything is.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await EnsureRecentSignInOnOpenAsync();
+        }
+    }
+
     protected override async Task OnInitializedAsync()
     {
         var user = await GetUserAsync();

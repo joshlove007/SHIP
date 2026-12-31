@@ -33,7 +33,7 @@
     case State.Allowed:
         <BrokerUpdateNotice Hello="@(Hub.Status.IsDirectLdap ? null : Hub.Status.Hello)" Class="mb-4" />
         <div class="ship-admin-shell">
-            <AdminRail Sections="VisibleSections" ObjectsOffered="ObjectsOffered">
+            <AdminRail Sections="VisibleSections" ObjectsOffered="ObjectsOffered || ObjectsLimited">
                 <More>
                     @if (_isHelpdesk)
                     {
@@ -47,11 +47,23 @@
                 <CascadingValue Value="_capabilities">
                     @if (!ObjectsOffered && NeedsObjects)
                     {
-                        @* Direct LDAP mode: users only. Groups, computers, OUs and the attribute editor need the broker (it acts as the admin). *@
-                        <MudAlert Severity="Severity.Info">
-                            Groups, computers, OUs, password policies and the attribute editor need the SHIP broker on a domain controller, because it makes
-                            changes as you so Active Directory's own permissions apply. In direct LDAP mode the console manages users only.
-                        </MudAlert>
+                        @if (ObjectsLimited)
+                        {
+                            @* The Linux broker: it works through one service account, so only part of the object pages are offered. *@
+                            <MudAlert Severity="Severity.Info">
+                                Computers, queries, password policies, deleted objects, import, reports, stale accounts, delegation, copying and the attribute editor
+                                aren't offered with this directory connection, which works through one service account instead of acting as you.
+                                Users, groups, OUs and browsing are.
+                            </MudAlert>
+                        }
+                        else
+                        {
+                            @* Direct LDAP mode: users only. Groups, computers, OUs and the attribute editor need the broker (it acts as the admin). *@
+                            <MudAlert Severity="Severity.Info">
+                                Groups, computers, OUs, password policies and the attribute editor need the SHIP broker on a domain controller, because it makes
+                                changes as you so Active Directory's own permissions apply. In direct LDAP mode the console manages users only.
+                            </MudAlert>
+                        }
                     }
                     else
                     {
@@ -88,14 +100,33 @@
     // Brokers that don't report it offer everything.
     private bool ObjectsOffered => _capabilities?.DirectoryObjects != false;
 
+    // Only part of the object pages are offered (the Linux broker): see AdminShell.OfferedWithLimitedObjects.
+    private bool ObjectsLimited => !ObjectsOffered && _capabilities?.ObjectsLimited == true;
+
     // The pages that need the broker; in direct LDAP mode they say why instead.
     private static readonly string[] NeedObjects =
         ["admin/groups", "admin/computers", "admin/queries", "admin/password-policies", "admin/browse", "admin/objects", "admin/deleted", "admin/import"];
 
-    private IReadOnlyList<AdminSection> VisibleSections =>
-        ObjectsOffered ? AdminShell.Sections : AdminShell.Sections.Where(section => AdminShell.OfferedWithoutObjects.Contains(section.Href)).ToList();
+    // What a limited connection still refuses: the others in NeedObjects are offered there.
+    private static readonly string[] NeedFullObjects =
+        ["admin/computers", "admin/queries", "admin/password-policies", "admin/deleted", "admin/import", "admin/reports", "admin/stale"];
 
-    private bool NeedsObjects => NeedObjects.Any(prefix => Navigation.ToBaseRelativePath(Navigation.Uri).StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+    // And the pages under an object or a user that it refuses, by how their address ends.
+    private static readonly string[] NeedFullObjectsEndings = ["/delegate", "/copy"];
+
+    private IReadOnlyList<AdminSection> VisibleSections =>
+        ObjectsOffered ? AdminShell.Sections
+        : AdminShell.Sections.Where(section => (ObjectsLimited ? AdminShell.OfferedWithLimitedObjects : AdminShell.OfferedWithoutObjects).Contains(section.Href)).ToList();
+
+    private bool NeedsObjects
+    {
+        get
+        {
+            var path = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].TrimEnd('/');
+            return (ObjectsLimited ? NeedFullObjects : NeedObjects).Any(prefix => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) ||
+                   (ObjectsLimited && NeedFullObjectsEndings.Any(ending => path.EndsWith(ending, StringComparison.OrdinalIgnoreCase)));
+        }
+    }
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;

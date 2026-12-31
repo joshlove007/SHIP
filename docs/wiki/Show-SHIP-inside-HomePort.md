@@ -96,6 +96,9 @@ SHIP also needs to know its tab's path in HomePort: `/tab/SHIP` unless you name 
 space). SHIP sends the browser to the portal's address followed by that path and `?at=` with the page, for example
 `https://homepage.example.com/tab/SHIP?at=%2Fme`. It can only ever go to the paired portal.
 
+Before going, SHIP shows a short "Opening SHIP in HomePort" page for 3 seconds. **Stay here** on it keeps SHIP by itself
+until you close the browser. HomePort's "Open in a new window" does the same by adding `dock_standalone=1`.
+
 **If HomePort is down**, add `?standalone=1` to a SHIP address (`https://ship.example.com/?standalone=1`). SHIP then stays
 by itself until you close the browser; `?standalone=0` ends that sooner.
 

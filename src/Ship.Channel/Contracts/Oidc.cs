@@ -155,6 +155,10 @@ public sealed record OidcClientSecretResult(string ClientId, string Secret)
 /// <param name="Nonce">The app's <c>nonce</c>, copied into the token.</param>
 /// <param name="MaxAge">The app's <c>max_age</c> in seconds, if it sent one.</param>
 /// <param name="AcrValues">The app's <c>acr_values</c>, if it sent any (<c>mfa</c> asks for a second factor).</param>
+/// <param name="SignedInWithin">Where a new sign-in was demanded (<c>prompt=login</c>, <c>max_age=0</c>): how many seconds ago at most the
+/// session's first proof (a password, or Microsoft's own sign-in) was made, which is when the demand was made. Apart from
+/// <paramref name="MaxAge"/>, which goes by the finished sign-in's time: a code entered after the demand moves that, but
+/// must not make an older first proof count as new.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 /// <param name="RedirectUri">Where the code goes: refused unless it's exactly one the app registered.</param>
 /// <param name="Scopes">The scopes the app asked for: <c>openid</c> and only ones it may have.</param>
@@ -168,7 +172,8 @@ public sealed record OidcIdTokenRequest(
     string Nonce,
     long? MaxAge = null,
     IReadOnlyList<string>? AcrValues = null,
-    string? IdTokenHint = null)
+    string? IdTokenHint = null,
+    long? SignedInWithin = null)
 {
     public const int MaxNonceLength = 256;
     public const int MaxAcrValues = 5;

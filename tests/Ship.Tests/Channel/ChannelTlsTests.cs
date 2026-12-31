@@ -119,7 +119,7 @@ public sealed class ChannelTlsTests : IDisposable
     /// The portal on Kestrel, on a website port and (with <paramref name="withChannel"/>) a channel port that were free a
     /// moment ago. Another test or process can take one before Kestrel binds it, so a failed bind is tried again on new ports.
     /// </summary>
-    private static (PortalFactory Factory, int HttpPort, int ChannelPort) Start(bool withChannel)
+    internal static (PortalFactory Factory, int HttpPort, int ChannelPort) Start(bool withChannel)
     {
         for (var attempt = 1; ; attempt++)
         {

@@ -119,7 +119,8 @@ internal sealed partial class DirectLdapHost(
         });
         var document = new BrokerPolicyDocument(policyFile);
         services.AddShipBrokerCore(document);
-        services.AddDirectLdap(settings, password, document.Configuration);
+        // The portal's own console stays users only: it's the internet-facing host, so it doesn't get the group and object pages.
+        services.AddDirectLdap(settings, password, document.Configuration, limitedObjects: false);
         services.AddDirectLdapAuthenticatorFiles(Path.Combine(options.KeysPath, "authenticators"));
         var answers = dataProtection.CreateProtector("Ship.DirectLdap.SecurityAnswers.v1");
         services.AddDirectLdapResponseFiles(Path.Combine(options.KeysPath, "responses"), answers.Protect, answers.Unprotect);

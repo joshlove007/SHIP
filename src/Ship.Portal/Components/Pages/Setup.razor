@@ -3,6 +3,8 @@
 @using Ship.Portal.Broker
 @implements IDisposable
 @inject BrokerHub Hub
+@inject ShipModeStore Modes
+@inject ILogger<Setup> Logger
 @inject BrokerTrustStore Trust
 @inject Ship.Portal.DirectLdap.LdapModeStore LdapMode
 @inject SetupCodeService SetupCode
@@ -80,6 +82,31 @@
             }
 
             <MudPaper Class="pa-6 mb-4" Outlined="true">
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Who is SHIP for?</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                    This only changes what the admin console puts up front. You can switch any time in Settings, with one click.
+                </MudText>
+                <MudRadioGroup T="ShipMode" Value="_shipMode" ValueChanged="ChooseModeAsync">
+                    <div class="ship-wizard-choice">
+                        <MudRadio Value="ShipMode.Home" Color="Color.Primary"><b>@ShipModeStore.Label(ShipMode.Home)</b></MudRadio>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary ship-wizard-choice-text">
+                            People, groups, apps, password resets and 2FA up front, in plain words. The enterprise tools sit under Advanced.
+                        </MudText>
+                    </div>
+                    <div class="ship-wizard-choice">
+                        <MudRadio Value="ShipMode.CompanyAd" Color="Color.Primary"><b>@ShipModeStore.Label(ShipMode.CompanyAd)</b></MudRadio>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary ship-wizard-choice-text">The full directory admin console.</MudText>
+                    </div>
+                </MudRadioGroup>
+                @if (_shipMode == ShipMode.Home)
+                {
+                    <HomeDirectoryChoice Source="_source" SourceChanged="ChooseSourceAsync" FullDomainController="_fullDc" FullDomainControllerChanged="ChooseFullDcAsync" Class="mt-4" />
+                }
+            </MudPaper>
+
+            @if (!BuiltIn)
+            {
+            <MudPaper Class="pa-6 mb-4" Outlined="true">
                 <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Your domain controller</MudText>
                 <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
                     SHIP looks for domain controllers in DNS@(Browser.PrivateClient is null ? null : " and on your network"). Pick yours to fill it in below.
@@ -154,8 +181,58 @@
                     </MudText>
                 </MudRadioGroup>
             </MudPaper>
+            }
 
-            @if (_mode == SetupMode.DirectLdap)
+            @if (BuiltIn)
+            {
+                <MudPaper Class="pa-6 mb-4" Outlined="true">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Connect SHIP to the directory</MudText>
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                        SHIP Directory is a home directory in one container: the accounts and groups for your household, and the small SHIP
+                        broker that lets SHIP manage them. @(_fullDc
+                            ? "You chose the full domain controller, so give the container an IP address of its own as its guide describes, and start it."
+                            : "You chose the directory for apps, which needs no special network.")
+                    </MudText>
+                    <ol class="ship-manual-steps">
+                        <li><MudText Typo="Typo.body2">Start the SHIP Directory container with the command under "What to run".</MudText></li>
+                        <li>
+                            <MudText Typo="Typo.body2" Class="mb-2">Make a pairing command here, and run it on the machine that runs the container. It works once and expires in @PairMinutes minutes.</MudText>
+                            @if (_token is null)
+                            {
+                                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => StartInstall(InstallPath.Paste)"
+                                           StartIcon="@Icons.Material.Outlined.Key">Show the pairing command</MudButton>
+                            }
+                            else
+                            {
+                                <CommandBlock Command="@($"docker exec {DirectoryContainer} ship-broker enroll {_token}")" CopyLabel="Copy pairing command" />
+                                <MudButton Variant="Variant.Text" Size="Size.Small" Class="mt-2" OnClick="() => StartInstall(InstallPath.Paste)"
+                                           StartIcon="@Icons.Material.Outlined.Key">Make a new pairing command</MudButton>
+                            }
+                        </li>
+                        <li><MudText Typo="Typo.body2">SHIP shows the directory as connected within a few seconds (see Broker, beside this).</MudText></li>
+                    </ol>
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">
+                        The container must be able to reach this portal's channel port. @(_fullDc ? "With a full domain controller that means the small 'shim' on your server that its guide describes, because Docker keeps a container with its own address apart from the server it runs on. " : null)Change the address below if it can't.
+                    </MudText>
+                    <details class="ship-setup-advanced mt-4">
+                        <summary>Where the directory reaches SHIP</summary>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary my-3">
+                            This server's LAN address and the host port mapped to the container's channel port (@ChannelOptions.ChannelPort).
+                            Don't route this port through your reverse proxy. Changing it makes a new pairing command.
+                        </MudText>
+                        <MudTextField @bind-Value="_channelUrl" Label="Broker channel address" Variant="Variant.Outlined" Immediate="true"
+                                      HelperText="For example wss://192.168.1.10:8443/broker/channel" />
+                    </details>
+                    @if (_token is not null)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary mt-3 d-block">
+                            The broker checks it is talking to this portal by its certificate fingerprint:
+                            <code>@CertificateFingerprint.Format(Identity.Fingerprint)</code>
+                        </MudText>
+                    }
+                </MudPaper>
+            }
+            else if (_mode == SetupMode.DirectLdap)
             {
                 @if (SetupCodeService.IsHomeNetworkUnlock(_unlockedWith))
                 {
@@ -246,7 +323,7 @@
         }    </MudItem>
 
     @* Broker details describe the internal network, so only someone who entered the setup code sees them. *@
-    @if (Unlocked && _mode == SetupMode.Broker)
+    @if (Unlocked && (_mode == SetupMode.Broker || BuiltIn))
     {
         <MudItem xs="12" md="5">
             <MudPaper Class="pa-6" Outlined="true">
@@ -319,6 +396,59 @@
     private string? _channelUrl;
     private string? _token;
     private SetupMode _mode = SetupMode.Broker;
+
+    // Who SHIP is for. Saved as soon as it's chosen, while this page is unlocked (setup open and the code entered), and
+    // never from anywhere else: Settings has its own, admin-only way to change it.
+    private ShipMode _shipMode;
+    private DirectorySource _source;
+    private bool _fullDc;
+
+    private const string DirectoryContainer = "ship-directory";
+
+    private static int PairMinutes => (int)EnrollmentService.CodeLifetime.TotalMinutes;
+
+    private bool BuiltIn => _shipMode == ShipMode.Home && _source == DirectorySource.BuiltIn;
+
+    private Task ChooseModeAsync(ShipMode mode)
+    {
+        _shipMode = mode;
+        return SaveChoiceAsync();
+    }
+
+    private Task ChooseSourceAsync(DirectorySource source)
+    {
+        _source = source;
+        if (source == DirectorySource.BuiltIn && !InstallRunning)
+        {
+            // The container carries its own broker: that is how SHIP reaches it.
+            _mode = SetupMode.Broker;
+        }
+
+        return SaveChoiceAsync();
+    }
+
+    private Task ChooseFullDcAsync(bool on)
+    {
+        _fullDc = on;
+        return SaveChoiceAsync();
+    }
+
+    private Task SaveChoiceAsync()
+    {
+        // Checked again here: the code may have changed, or setup closed, since the page was unlocked.
+        if (Unlocked)
+        {
+            var (before, after) = Modes.SaveFromSetup(new ModeChoice(_shipMode, _source, _fullDc));
+            if (before != after)
+            {
+                ShipModeStore.LogModeChanged(Logger, $"Setup at {Client}", ShipModeStore.Describe(before), ShipModeStore.Describe(after));
+            }
+
+            (_shipMode, _source, _fullDc) = (after.Mode, after.Source, after.FullDomainController);
+        }
+
+        return Task.CompletedTask;
+    }
     private bool _connected;
 
     // "Install it for me" pairs a broker, so direct LDAP can't be chosen while it runs (the service refuses it too).
@@ -451,6 +581,7 @@
         }
 
         _unlockedWith ??= HomeUnlock;
+        (_shipMode, _source, _fullDc) = (Modes.Current.Mode, Modes.Current.Source, Modes.Current.FullDomainController);
 
         _status = Hub.Status;
         Hub.StatusChanged += OnStatusChanged;

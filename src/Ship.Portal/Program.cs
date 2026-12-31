@@ -78,6 +78,7 @@ builder.Services.AddScoped<PaletteSearch>();
 builder.Services.AddScoped<FamilyClient>();
 builder.Services.AddScoped<Ship.Portal.Components.Admin.DirectoryChanges>();
 builder.Services.AddScoped<Ship.Portal.Components.Admin.AdminShell>();
+builder.Services.AddSingleton<Ship.Portal.Components.Admin.WizardDrafts>();
 builder.AddShipSettings(hosting.GetDataPath(builder.Environment.ContentRootPath));
 builder.AddShipDock(hosting);
 builder.AddShipOidc(hosting);

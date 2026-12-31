@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Components.Endpoints;
@@ -11,7 +12,8 @@ namespace Ship.Portal.Embedding;
 
 /// <summary>
 /// "Always open SHIP inside" a paired portal (<c>OpenInside</c> in the Dock policy): a browser tab loading one of SHIP's
-/// app pages goes to the portal's SHIP tab with that page in <c>?at=</c> instead. The target is only ever the paired origin
+/// app pages goes to the portal's SHIP tab with that page in <c>?at=</c> instead, through a short page with a "Stay here"
+/// link (Dock 1.3 §9.1). The target is only ever the paired origin
 /// followed by its stored tab path, so it's never an open redirect. Signed-out visitors go too: the portal's sign-in may
 /// use SHIP's own (<c>/oidc</c>), whose pages are never redirected, so neither side can loop.
 /// </summary>
@@ -19,6 +21,15 @@ internal static class OpenInPortal
 {
     /// <summary><c>?standalone=1</c> keeps SHIP by itself for the browser session; <c>0</c> ends that.</summary>
     public const string StandaloneParameter = "standalone";
+
+    /// <summary>
+    /// <c>dock_standalone=1</c> (Dock 1.3 §9.1): a portal's "Open in a new window", and the "Stay here" link. Never sent to
+    /// the portal, and remembered like <c>?standalone=1</c>.
+    /// </summary>
+    public const string DockStandaloneParameter = "dock_standalone";
+
+    /// <summary>How long the page on the way to the portal shows "Stay here" before going on.</summary>
+    private const int LeavingSeconds = 3;
 
     public const string StandaloneCookie = "ship-standalone";
 
@@ -47,7 +58,7 @@ internal static class OpenInPortal
     private static readonly HashSet<string> PortableQuery = new(StringComparer.OrdinalIgnoreCase)
     {
         "q", "page", "tab", "type", "adv", "from", "to", "feature", "outcome", "actor", "object", "text", "days", "os",
-        "inactive", "never", "expired", "users", "computers", "disabled", StandaloneParameter,
+        "inactive", "never", "expired", "users", "computers", "disabled", StandaloneParameter, DockStandaloneParameter,
     };
 
     public static IApplicationBuilder UseShipOpenInPortal(this IApplicationBuilder app, PortalHostingOptions options)
@@ -110,7 +121,10 @@ internal static class OpenInPortal
 
             context.Response.Headers.CacheControl = "no-store";
             // The empty fragment stops the browser carrying the page's own #fragment over to the portal's address.
-            context.Response.Redirect($"{portal.Origin}{portal.Tab}?at={Uri.EscapeDataString(page)}#");
+            var target = $"{portal.Origin}{portal.Tab}?at={Uri.EscapeDataString(page)}#";
+            var stay = $"{context.Request.PathBase.ToUriComponent()}{page}{(page.Contains('?', StringComparison.Ordinal) ? '&' : '?')}{DockStandaloneParameter}=1";
+            context.Response.ContentType = "text/html; charset=utf-8";
+            await context.Response.WriteAsync(LeavingPage(portal.Name, target, stay), context.RequestAborted);
         });
     }
 
@@ -144,10 +158,37 @@ internal static class OpenInPortal
         return destination == "document" || (destination == "empty" && request.Headers["Sec-Fetch-Mode"].ToString() == "navigate");
     }
 
+    // A plain page rather than a redirect, so "Stay here" shows even when the portal doesn't answer. No script: SHIP's CSP
+    // allows none inline, and a meta refresh needs none.
+    private static string LeavingPage(string portal, string target, string stay)
+    {
+        var html = HtmlEncoder.Default;
+        var name = html.Encode(string.IsNullOrWhiteSpace(portal) ? "your portal" : portal);
+        return $$"""
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+                <meta charset="utf-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1">
+                <meta name="color-scheme" content="light dark">
+                <meta http-equiv="refresh" content="{{LeavingSeconds}};url={{html.Encode(target)}}">
+                <title>Opening SHIP in {{name}}</title>
+                <style>body { font: 16px/1.5 system-ui, sans-serif; margin: 20vh auto; max-width: 26rem; padding: 0 1rem; text-align: center; } a { display: inline-block; margin: 0 .75rem; }</style>
+            </head>
+            <body>
+                <h1>Opening SHIP in {{name}}</h1>
+                <p><a href="{{html.Encode(stay)}}">Stay here</a> <a href="{{html.Encode(target)}}">Go now</a></p>
+            </body>
+            </html>
+            """;
+    }
+
     // The escape hatch, for when the portal is down or SHIP is wanted by itself.
     private static bool KeptStandalone(HttpContext context)
     {
-        switch (context.Request.Query[StandaloneParameter].ToString())
+        // A portal asking for SHIP by itself wins over anything else in the address.
+        var asked = context.Request.Query[DockStandaloneParameter] == "1" ? "1" : context.Request.Query[StandaloneParameter].ToString();
+        switch (asked)
         {
             case "1":
                 // No expiry: gone when the browser closes.

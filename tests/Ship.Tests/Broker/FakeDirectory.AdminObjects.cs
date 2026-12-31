@@ -41,6 +41,11 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
 
     bool IAdminObjectDirectory.IsAvailable => ObjectsAvailable;
 
+    /// <summary>With <see cref="ObjectsAvailable"/> false, true acts like the Linux broker: the tree, groups, OUs and creating objects, nothing else.</summary>
+    public bool ObjectsLimited { get; set; }
+
+    bool IAdminObjectDirectory.IsLimited => ObjectsLimited;
+
     public List<AdminEntrySearch> ObjectSearches { get; } = [];
 
     public int SchemaReads { get; private set; }
