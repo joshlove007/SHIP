@@ -8,7 +8,7 @@
 <nav class="ship-tree" aria-label="Directory tree">
     <div class="ship-tree-tools">
         <MudTextField T="string" Value="_filter" ValueChanged="OnFilterChanged" Immediate="true" DebounceInterval="300"
-                      Placeholder="Find an OU or container" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true"
+                      Placeholder="Find OU or container" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true"
                       Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search"
                       UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Find an OU or container", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
         @* Beside a list that has the switch (Browse, an OU's contents) it's hidden on wide screens, so there's one; on narrow
