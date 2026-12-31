@@ -5,7 +5,7 @@ namespace Ship.Portal.Oidc;
 /// <see cref="InAll"/> in all, so it can't make the broker hash secrets without end. Names of apps that aren't known are counted
 /// together once the table is full, so a flood of made-up client IDs can't grow it.
 /// </summary>
-internal sealed class OidcFeedTokenLimiter(TimeProvider time)
+internal class OidcFeedTokenLimiter(TimeProvider time, int perClient = OidcFeedTokenLimiter.PerClient, int inAll = OidcFeedTokenLimiter.InAll)
 {
     public const int PerClient = 30;
     public const int InAll = 300;
@@ -27,7 +27,7 @@ internal sealed class OidcFeedTokenLimiter(TimeProvider time)
                 _all = (now, 0);
             }
 
-            if (_all.Count >= InAll)
+            if (_all.Count >= inAll)
             {
                 return false;
             }
@@ -46,7 +46,7 @@ internal sealed class OidcFeedTokenLimiter(TimeProvider time)
                 window = (now, 0);
             }
 
-            if (window.Count >= PerClient)
+            if (window.Count >= perClient)
             {
                 return false;
             }
@@ -56,4 +56,14 @@ internal sealed class OidcFeedTokenLimiter(TimeProvider time)
             return true;
         }
     }
+}
+
+/// <summary>
+/// How often one app may read the directory feed: 120 a minute (a snapshot of a household is a few pages, and changes are polled every
+/// 15 to 30 seconds) and 1,200 in all.
+/// </summary>
+internal sealed class DirectoryFeedReadLimiter(TimeProvider time) : OidcFeedTokenLimiter(time, PerClientReads, InAllReads)
+{
+    public const int PerClientReads = 120;
+    public const int InAllReads = 1_200;
 }

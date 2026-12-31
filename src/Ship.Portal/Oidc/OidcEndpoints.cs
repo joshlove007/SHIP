@@ -34,7 +34,8 @@ internal static partial class OidcEndpoints
         builder.Services.AddSingleton(new OidcIssuer(hosting.PublicUrl));
         builder.Services.AddSingleton<OidcKeyCache>();
         builder.Services.AddSingleton<OidcGrants>();
-        builder.Services.AddSingleton<OidcFeedTokenLimiter>();
+        builder.Services.AddSingleton<OidcFeedTokenLimiter>(provider => new OidcFeedTokenLimiter(provider.GetRequiredService<TimeProvider>()));
+        builder.Services.AddSingleton<DirectoryFeedReadLimiter>();
         builder.Services.AddSingleton<OidcReauthentication>();
         builder.Services.AddShipOidcUserInfo();
         builder.Services.AddScoped<ISettingsPanel, OidcSettingsPanel>();
@@ -48,6 +49,7 @@ internal static partial class OidcEndpoints
         app.MapMethods(AuthorizePath, [HttpMethods.Get, HttpMethods.Post], OidcSignInEndpoints.AuthorizeAsync);
         app.MapPost(TokenPath, OidcSignInEndpoints.TokenAsync);
         app.MapShipOidcUserInfo();
+        app.MapDirectoryFeed();
     }
 
     /// <summary>The discovery document for <paramref name="issuer"/> (OpenID Connect Discovery 1.0 §3), as built so far.</summary>
@@ -66,7 +68,7 @@ internal static partial class OidcEndpoints
             ["response_types_supported"] = Strings("code"),
             ["response_modes_supported"] = Strings("query"),
             ["authorization_response_iss_parameter_supported"] = true,
-            ["grant_types_supported"] = Strings("authorization_code"),
+            ["grant_types_supported"] = Strings("authorization_code", "client_credentials"),
             ["subject_types_supported"] = Strings("public"),
             ["id_token_signing_alg_values_supported"] = Strings("RS256"),
             ["code_challenge_methods_supported"] = Strings("S256"),

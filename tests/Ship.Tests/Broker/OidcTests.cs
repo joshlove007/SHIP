@@ -608,6 +608,28 @@ public class OidcTests
     }
 
     [Fact]
+    public async Task A_directory_feed_read_needs_the_brokers_proof_and_stops_when_the_feed_is_turned_off()
+    {
+        var (broker, session) = await SignerAsync();
+        await SetFeedAsync(broker, session, true);
+        var proof = (await broker.SendAsync(_time, OidcOperations.AuthorizeFeed, new OidcFeedAuthorizeRequest("homeport", _secret!))).PayloadAs<OidcFeedAuthorizeResult>()!.Proof;
+        Task<BrokerResponse> Read(string withProof, string client = "homeport") =>
+            broker.SendAsync(_time, DirectoryFeedOperations.Snapshot, new DirectoryFeedRequest(client, withProof, null, null, 10));
+
+        // With the proof the read gets as far as the directory (this broker has no feed source, so it can't read).
+        var allowed = await Read(proof);
+        var forged = await Read(new string('a', 43));
+        var otherApp = await Read(proof, "nobody");
+        await SetFeedAsync(broker, session, false);
+        var off = await Read(proof);
+
+        Assert.Equal(DirectoryFeedErrorCodes.Unreadable, allowed.ErrorCode);
+        Assert.Equal(DirectoryFeedErrorCodes.NotAllowed, forged.ErrorCode);
+        Assert.Equal(DirectoryFeedErrorCodes.NotAllowed, otherApp.ErrorCode);
+        Assert.Equal(DirectoryFeedErrorCodes.NotAllowed, off.ErrorCode);
+    }
+
+    [Fact]
     public async Task The_directory_feed_needs_a_client_secret_and_a_group_filter()
     {
         var (broker, session) = await SignerAsync();

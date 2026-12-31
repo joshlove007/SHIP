@@ -1,8 +1,33 @@
 namespace Ship.Channel;
 
+/// <summary>The directory feed's broker operations (docs/directory-feed.md). Both answer <see cref="DirectoryFeedPage"/>.</summary>
+public static class DirectoryFeedOperations
+{
+    /// <summary><see cref="DirectoryFeedRequest"/> with <c>Page</c>: a page of everything the app sees now.</summary>
+    public const string Snapshot = "directory.feed.snapshot";
+
+    /// <summary><see cref="DirectoryFeedRequest"/> with <c>Cursor</c>: what changed since it.</summary>
+    public const string Changes = "directory.feed.changes";
+}
+
+/// <summary>
+/// Payload of both directory feed operations. The broker reads nothing about the app but its id and its proof (from the client
+/// credentials grant): which people and groups it sees comes from the broker's own registration of the app.
+/// </summary>
+/// <param name="Proof">The broker's proof from the grant, for this app.</param>
+/// <param name="Page">Snapshot: the previous page's <c>Next</c>, or null for the first.</param>
+/// <param name="Cursor">Changes: where to go on from.</param>
+public sealed record DirectoryFeedRequest(string ClientId, string Proof, string? Page, string? Cursor, int Limit)
+{
+    public override string ToString() => $"{nameof(DirectoryFeedRequest)} {{ ClientId = {ClientId} }}";
+}
+
 /// <summary>Error codes of the directory feed (docs/directory-feed.md).</summary>
 public static class DirectoryFeedErrorCodes
 {
+    /// <summary>The proof isn't a live one for this app, or the app's directory feed was turned off.</summary>
+    public const string NotAllowed = "directory_feed_not_allowed";
+
     /// <summary>The cursor (or page token) is too old, isn't one SHIP made, or belongs to an earlier arrangement: start with a snapshot.</summary>
     public const string ResyncRequired = "directory_feed_resync_required";
 

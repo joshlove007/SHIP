@@ -29,7 +29,7 @@ public partial class IntegrationContractTests : IDisposable
         "`/forgot`", "`/forgot-username`", "`/password`", "`/register`", "`/me`", "`/signin`", "`/healthz`", "`/healthz/ready`",
         "`ship_broker_connected`", "`ship_active_sessions`", "`ship_sign_ins_total`", "`ship_recoveries_total`", "`ship_recovery_resets_total`",
         "`/.well-known/dock-app.json`", "`/connect/dock`", "Dock protocol 1, revision 1.2.1",
-        "`/.well-known/openid-configuration`", "`/oidc/jwks`",
+        "`/.well-known/openid-configuration`", "`/oidc/jwks`", "`/api/directory/v1/snapshot`", "`/api/directory/v1/changes`",
     ];
 
     private readonly TempDirectory _folder = new();
@@ -84,7 +84,7 @@ public partial class IntegrationContractTests : IDisposable
         Assert.Equal(["code"], Strings("response_types_supported"));
         Assert.Equal(["query"], Strings("response_modes_supported"));
         Assert.True(document["authorization_response_iss_parameter_supported"]!.GetValue<bool>());
-        Assert.Equal(["authorization_code"], Strings("grant_types_supported"));
+        Assert.Equal(["authorization_code", "client_credentials"], Strings("grant_types_supported"));
         Assert.Equal(["public"], Strings("subject_types_supported"));
         Assert.Equal(["RS256"], Strings("id_token_signing_alg_values_supported"));
         Assert.Equal(["S256"], Strings("code_challenge_methods_supported"));
@@ -180,7 +180,7 @@ public partial class IntegrationContractTests : IDisposable
 
         var contract = File.ReadAllText(Path.Combine(directory.FullName, "docs", "integration-contract.md"));
 
-        Assert.Contains("Contract version 3", contract, StringComparison.Ordinal);
+        Assert.Contains("Contract version 4", contract, StringComparison.Ordinal);
         foreach (var item in DocumentedNames)
         {
             Assert.Contains(item, contract, StringComparison.Ordinal);
