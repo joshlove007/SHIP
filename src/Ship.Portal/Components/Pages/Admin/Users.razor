@@ -36,9 +36,12 @@
         <MudText Typo="Typo.body2" Class="mud-text-secondary">
             @if (Current is { Users.Count: > 0 } shown && Listed(shown) is { Count: var count })
             {
-                @* Phones show cards without column headings, so the sorting note is for wider screens. *@
                 <span>@(shown.Page > 0 || shown.HasMore ? $"Page {shown.Page + 1}: {Count(count)}." : $"{Count(count)}.")</span>
-                <span class="d-none d-sm-inline">@(shown.Page > 0 || shown.HasMore ? " Sorting a column orders this page only." : " Sort by name or location with the column headings.")</span>
+                @if (shown.Page > 0 || shown.HasMore)
+                {
+                    @* Phones show cards without column headings, so the sorting note is for wider screens. *@
+                    <span class="d-none d-sm-inline"> Sorting a column orders this page only.</span>
+                }
             }
         </MudText>
         @if (Shortcuts.Count > 0)

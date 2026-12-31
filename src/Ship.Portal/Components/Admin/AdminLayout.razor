@@ -128,8 +128,11 @@
     // And the pages under an object or a user that it refuses, by how their address ends.
     private static readonly string[] NeedFullObjectsEndings = ["/delegate", "/copy"];
 
+    // Home mode already has Connect an app among its people and groups; Company AD gets it under Manage.
     private IReadOnlyList<AdminSection> ModeSections =>
-        AdminShell.SectionsFor(Modes.Current.Mode, _capabilities?.FamilyAccountsOn == true)
+        (Modes.IsHome
+            ? AdminShell.SectionsFor(Modes.Current.Mode, _capabilities?.FamilyAccountsOn == true)
+            : [.. AdminShell.Sections, AdminShell.ConnectApp with { Group = "Manage" }])
             .Where(section => section.Href != AdminShell.PendingAccountsSection || _capabilities?.RegistrationApprovalOn == true)
             .ToList();
 

@@ -2331,13 +2331,24 @@ img.ship-avatar {
   }
 
   /* A selection checkbox sits before the name; the lines under the name move over by its width too. */
-  .ship-card-table .mud-table-body .mud-table-row > .mud-table-cell:has(.mud-checkbox) {
+  .ship-card-table .mud-table-body .mud-table-row > .mud-table-cell:has(.mud-checkbox, > input[type="checkbox"]) {
     flex: 0 0 auto;
     padding: 0 !important;
   }
 
   .ship-card-table .mud-table-body .mud-table-row:has(> .mud-table-cell .mud-checkbox) > .mud-table-cell:not(.ship-card-main):not(:has(.mud-checkbox)) {
     padding-left: calc(48px + 2rem) !important;
+  }
+
+  /* The plain checkboxes of Stale accounts and cleanup reports: a comfortable size, and the lines under the name follow. */
+  .ship-card-table .mud-table-body .mud-table-cell > input[type="checkbox"] {
+    width: 1.25rem;
+    height: 1.25rem;
+    display: block;
+  }
+
+  .ship-card-table .mud-table-body .mud-table-row:has(> .mud-table-cell > input[type="checkbox"]) > .mud-table-cell:not(.ship-card-main):not(:has(> input[type="checkbox"])) {
+    padding-left: calc(48px + 1.75rem) !important;
   }
 
   .ship-card-table .mud-table-body .ship-card-hide {
@@ -4712,7 +4723,7 @@ html .ship-query-run:focus-visible {
     padding: 0 !important;
   }
 
-  .ship-card-table .mud-table-body .mud-table-row:has(> .ship-card-main) > .mud-table-cell:not(.ship-card-main):not(.ship-row-actions):not(:has(.mud-checkbox)) {
+  .ship-card-table .mud-table-body .mud-table-row:has(> .ship-card-main) > .mud-table-cell:not(.ship-card-main):not(.ship-row-actions):not(:has(.mud-checkbox, > input[type="checkbox"])) {
     order: 1;
   }
 }
