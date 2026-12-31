@@ -61,6 +61,21 @@ public sealed class BrokerStorageTests
     }
 
     [Fact]
+    public void Folder_owned_by_someone_else_is_refused_even_when_it_is_already_private()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Reads the owner with statx.");
+        using var temp = new TempDirectory();
+        var path = Path.Combine(temp.Path, "data");
+        new BrokerFolder(path).Ensure(); // Ours, mode 0700: accepted again below.
+        new BrokerFolder(path).Ensure();
+
+        // Giving a folder away needs root, so the broker stands for another user instead: the root and non-root cases alike.
+        var error = Assert.Throws<InvalidOperationException>(new BrokerFolder(path) { CurrentUser = () => uint.MaxValue - 1 }.Ensure);
+
+        Assert.Contains("isn't owned", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Key_file_is_made_once_and_read_back_by_the_next_instance()
     {
         using var temp = new TempDirectory();
