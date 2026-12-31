@@ -60,9 +60,9 @@ public sealed class AdminShell : IDisposable
 
     /// <summary>
     /// The sections offered when the broker offers objects only in part (<see cref="AdminCapabilities.ObjectsLimited"/>, the Linux
-    /// broker): users, groups, the tree, and Activity, which says why it's empty. The rest of the object pages are refused there.
+    /// broker): users, groups, the tree, Connect an app (which only creates and joins), and Activity, which says why it's empty. The rest of the object pages are refused there.
     /// </summary>
-    public static readonly IReadOnlyList<string> OfferedWithLimitedObjects = ["/admin/users", "/admin/groups", "/admin/browse", "/admin/activity"];
+    public static readonly IReadOnlyList<string> OfferedWithLimitedObjects = ["/admin/users", "/admin/groups", "/admin/browse", "/admin/activity", "/admin/apps/connect"];
 
     public const string BrowseSection = "/admin/browse";
 
