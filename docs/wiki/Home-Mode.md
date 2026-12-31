@@ -30,8 +30,7 @@ Browse, under Advanced) still opens the full New user wizard.
 ## The People list
 
 Windows' own accounts (Administrator, Guest, krbtgt and the like) are left off the list; searching for one by name still
-finds it, and the account you're signed in with always shows. Admin accounts are marked **Admin**. Ctrl+K offers **Add a
-person**.
+finds it, and the account you're signed in with always shows. Admin accounts are marked **Admin**.
 
 ## First setup
 

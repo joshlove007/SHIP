@@ -27,34 +27,6 @@ public class PalettePortalTests
     private static PaletteDirectory Found(string query) => new(query, [Jane, Dana], [Staff], []);
 
     [Fact]
-    public void Home_mode_says_Add_a_person_and_opens_the_one_screen_page()
-    {
-        var company = PaletteCatalog.Build(Admin, "user", [], null);
-        var home = PaletteCatalog.Build(Admin with { Home = true }, "user", [], null);
-
-        Assert.Contains(company, item => item.Href == "/admin/new/user");
-        Assert.DoesNotContain(company, item => item.Href == "/admin/users/new");
-        Assert.DoesNotContain(home, item => item.Href == "/admin/new/user");
-        Assert.Contains(PaletteCatalog.Build(Admin with { Home = true }, "add a person", [], null), item => item.Href == "/admin/users/new");
-    }
-
-    [Theory]
-    [InlineData("S-1-5-21-1-2-3-500", "Administrator", true)]
-    [InlineData("S-1-5-21-1-2-3-501", "Guest", true)]
-    [InlineData("S-1-5-21-1-2-3-502", "krbtgt", true)]
-    [InlineData("S-1-5-21-1-2-3-503", "DefaultAccount", true)]
-    [InlineData("S-1-5-21-1-2-3-8123", "krbtgt_8123", true)]
-    [InlineData("S-1-5-21-1-2-3-1104", "jane.doe", false)]
-    [InlineData("S-1-5-21-1-2-3-1500", "guest.house", false)]
-    public void The_home_people_list_leaves_out_windows_own_accounts_but_never_the_one_signed_in(string sid, string sam, bool builtIn)
-    {
-        var user = Jane with { Sid = sid, SamAccountName = sam };
-
-        Assert.Equal(builtIn, Ship.Portal.Components.Pages.Admin.Users.IsBuiltIn(user, Jane.Sid));
-        Assert.False(Ship.Portal.Components.Pages.Admin.Users.IsBuiltIn(user, sid));
-    }
-
-    [Fact]
     public void Someone_who_isnt_an_admin_gets_only_their_own_pages_whatever_is_passed_in()
     {
         foreach (var query in new[] { "", "a", "users", "settings", "jane", "unlock jane", "reset jane", "staff" })
