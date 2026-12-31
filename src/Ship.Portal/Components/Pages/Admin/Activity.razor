@@ -1,6 +1,8 @@
 @page "/admin/activity"
 @using Ship.Portal.History
 @inject HistoryClient History
+@using Ship.Portal.Preferences
+@inject GridColumns Preferences
 
 <ShipPageTitle Text="Activity · Directory admin" />
 
@@ -70,6 +72,10 @@ else
 {
     <div class="ship-query-toolbar mb-2">
         <MudText Typo="Typo.body2" Class="mud-text-secondary" aria-live="polite">@CountText</MudText>
+        @if (Result is { Events.Count: > 0 })
+        {
+            <ColumnsMenu List="@GridLists.Activity" Hidden="_hidden" Changed="ShowColumn" />
+        }
         @if (Result is not null)
         {
             <DownloadButton Url="@ActivityEndpoints.Url(Filter, path: ActivityEndpoints.ExportPath)" Size="Size.Small">Export CSV</DownloadButton>
@@ -94,7 +100,7 @@ else
         </MudAlert>
     }
 
-    <ActivityTable Events="@(Result?.Events ?? [])" Loading="_loading" Empty="Nothing SHIP did matches these filters." />
+    <ActivityTable Events="@(Result?.Events ?? [])" Hidden="_hidden" Loading="_loading" Empty="Nothing SHIP did matches these filters." />
 
     @if (Result is { } paged && (paged.Page > 0 || paged.HasMore))
     {
@@ -174,6 +180,17 @@ else
         { } page => $"{ShipText.Date(page.From)} to {ShipText.Date(page.To)}" +
                     (page.Total is { } total ? $": {total:N0} event{(total == 1 ? "" : "s")}." : "."),
     };
+
+    private IReadOnlySet<string> _hidden = new HashSet<string>();
+
+    private async Task ShowColumn((string Column, bool Shown) change)
+    {
+        var user = await GetUserAsync();
+        Preferences.Set(user, GridLists.Activity, change.Column, change.Shown);
+        _hidden = Preferences.Hidden(user, GridLists.Activity);
+    }
+
+    protected override async Task OnInitializedAsync() => _hidden = Preferences.Hidden(await GetUserAsync(), GridLists.Activity);
 
     protected override async Task OnParametersSetAsync()
     {

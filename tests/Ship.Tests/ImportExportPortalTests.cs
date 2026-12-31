@@ -90,6 +90,33 @@ public class ImportExportPortalTests
     }
 
     [Fact]
+    public void Columns_that_go_nowhere_are_named_and_a_column_for_the_place_is_recognized()
+    {
+        string[] header = ["Username", "OU", "Shoe size"];
+        var mapping = ImportMapping.Guess(header, AdminImportMode.CreateUsers, AdminImportMatch.SamAccountName, ImportMapping.Targets(AdminImportMode.CreateUsers, Options));
+
+        var leftOut = ImportMapping.LeftOut(header, mapping);
+
+        Assert.Equal(["OU", "Shoe size"], leftOut);
+        Assert.True(ImportMapping.NamesAPlace(leftOut));
+        Assert.False(ImportMapping.NamesAPlace(["Shoe size"]));
+    }
+
+    // The file the Import page offers must import as it is.
+    [Fact]
+    public async Task Every_column_of_the_sample_file_has_somewhere_to_go()
+    {
+        using var factory = new PortalFactory();
+        using var client = factory.CreateClient();
+        var file = CsvReader.Read(await client.GetStringAsync(new Uri("/import-sample.csv", UriKind.Relative), TestContext.Current.CancellationToken), 10);
+
+        var mapping = ImportMapping.Guess(file.Header, AdminImportMode.CreateUsers, AdminImportMatch.SamAccountName, ImportMapping.Targets(AdminImportMode.CreateUsers, Options));
+
+        Assert.Equal(2, file.Records.Count);
+        Assert.Empty(ImportMapping.LeftOut(file.Header, mapping));
+    }
+
+    [Fact]
     public void Rows_carry_the_mapped_values_groups_and_key_and_a_mapping_that_cant_work_says_so()
     {
         var file = CsvReader.Read("user,title,groups,leave\nann.example, Engineer ,\"Staff; Sales|Staff\",Old\n", 10);

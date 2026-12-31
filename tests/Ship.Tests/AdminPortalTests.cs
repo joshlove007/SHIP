@@ -238,7 +238,7 @@ public class AdminPortalTests
 
     private const string AdminSession = "portal-session-0123456789";
 
-    private static readonly Dictionary<string, string?> AdminPolicy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
+    internal static readonly Dictionary<string, string?> AdminPolicy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
 
     private static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
     {
