@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
 using Ship.Broker.Core;
 using Ship.Channel;
+using Ship.Portal.Components.Pages.Helpdesk;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
 
@@ -27,7 +28,7 @@ public class HelpdeskPortalTests
             services.AddSingleton<IBrokerMailer>(new FakeMailer());
             if (logs is not null)
             {
-                services.AddLogging(logging => logging.AddProvider(new FakeLoggerProvider(logs)));
+                services.CaptureBrokerLogs(logs);
             }
         });
         var kim = portal.Directory.Add("1500", "kim.helpdesk", "kim@personal.example", groups: [FakeDirectory.DomainUsers, FakeDirectory.Helpdesk], container: "OU=IT,DC=example,DC=test");
@@ -97,6 +98,28 @@ public class HelpdeskPortalTests
         Assert.DoesNotContain("Engineer", ann, StringComparison.Ordinal);
         Assert.DoesNotContain("Check it's them", ann, StringComparison.Ordinal);
         Assert.DoesNotContain(logs.GetSnapshot(), log => log.Id.Id == 7572);
+    }
+
+    [Fact]
+    public async Task An_opened_card_shows_who_it_is_and_ways_to_check_them_and_is_logged()
+    {
+        var logs = new FakeLogCollector();
+        await using var portal = await StartAsync(logs: logs);
+        Task<string> OpenAsync(Guid id) => InteractiveHtml.RenderAsync<HelpdeskUser>(
+            portal, "kim.helpdesk", $"/helpdesk/users/{id:D}", new() { [nameof(HelpdeskUser.Id)] = id });
+
+        var ann = await OpenAsync(FakeDirectory.Ann.Summary.Id);
+        var josh = await OpenAsync(FakeDirectory.JoshAsTarget.Summary.Id);
+
+        Assert.Contains("Engineer", ann, StringComparison.Ordinal);
+        Assert.DoesNotContain("Test account", ann, StringComparison.Ordinal);
+        Assert.Contains("Check it's them", ann, StringComparison.Ordinal);
+        Assert.Contains("Send a code", ann, StringComparison.Ordinal);
+        Assert.Contains("Check it's them first with a code by email", ann, StringComparison.Ordinal);
+        Assert.DoesNotContain("ann@personal.example", ann, StringComparison.Ordinal);
+        Assert.Contains("The helpdesk can't change this account", josh, StringComparison.Ordinal);
+        Assert.DoesNotContain("Send a code", josh, StringComparison.Ordinal);
+        Assert.Equal(2, logs.GetSnapshot().Count(log => log.Id.Id == 7572));
     }
 
     [Fact]

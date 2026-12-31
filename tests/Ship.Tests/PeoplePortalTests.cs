@@ -197,7 +197,7 @@ public class PeoplePortalTests
     {
         var logs = new FakeLogCollector();
         await using var portal = await PortalWithBroker.StartAsync(policy: PeoplePolicy,
-            brokerServices: services => services.AddLogging(logging => logging.AddProvider(new FakeLoggerProvider(logs))));
+            brokerServices: services => services.CaptureBrokerLogs(logs));
         using var browser = await SignInAsync(portal);
 
         var page = await browser.GetStringAsync(Path($"/people/{FakeDirectory.JoshPerson.Id:D}"), TestContext.Current.CancellationToken);
@@ -205,6 +205,29 @@ public class PeoplePortalTests
         Assert.DoesNotContain("IT Manager", page, StringComparison.Ordinal);
         Assert.DoesNotContain(portal.Directory.PeopleCalls, call => call.StartsWith("get ", StringComparison.Ordinal));
         Assert.DoesNotContain(logs.GetSnapshot(), log => log.Id.Id == 9002);
+    }
+
+    [Fact]
+    public async Task An_opened_card_shows_the_persons_details_and_org_chart_and_is_logged()
+    {
+        var logs = new FakeLogCollector();
+        await using var portal = await PortalWithBroker.StartAsync(policy: PeoplePolicy,
+            brokerServices: services => services.CaptureBrokerLogs(logs));
+        var id = FakeDirectory.JoshPerson.Id;
+
+        var page = await InteractiveHtml.RenderAsync<PersonProfile>(portal, "josh.lovelace", $"/people/{id:D}", new() { [nameof(PersonProfile.Id)] = id });
+
+        Assert.Contains("IT Manager", page, StringComparison.Ordinal);
+        Assert.Contains("Mobile phone", page, StringComparison.Ordinal);
+        Assert.Contains("href=\"tel:+15550203\"", page, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/people/{FakeDirectory.Grace.Id:D}\"", page, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/people/{FakeDirectory.Ada.Id:D}\"", page, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/people/{FakeDirectory.Alan.Id:D}\"", page, StringComparison.Ordinal);
+        Assert.Contains("Direct reports (2)", page, StringComparison.Ordinal);
+        Assert.True(page.IndexOf("Ada Byron", StringComparison.Ordinal) < page.IndexOf("Grace Hopper", StringComparison.Ordinal), "The reporting line reads from the top down.");
+        Assert.DoesNotContain("Internal note", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("CN=Staff", page, StringComparison.Ordinal);
+        Assert.Single(logs.GetSnapshot(), log => log.Id.Id == 9002);
     }
 
     [Fact]
