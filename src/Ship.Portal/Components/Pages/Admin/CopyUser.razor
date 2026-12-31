@@ -206,7 +206,7 @@
 @code {
     private static readonly Dictionary<string, object?> NoAutofill = new() { ["autocomplete"] = "off", ["spellcheck"] = "false", ["autocapitalize"] = "none" };
 
-    private sealed class CopyField(AdminCopyValue value)
+    internal sealed class CopyField(AdminCopyValue value)
     {
         public string Name { get; } = value.Name;
 
@@ -352,7 +352,29 @@
             SavedDrafts.Save(user, DraftPage, new CopyDraft(
                 template.Source.Id, _givenName, _initials, _surname, _name, _displayName, _logonName, _suffix, _sam, _mustChange, _neverExpires, _disabled,
                 _nameEdited, _displayNameEdited, _samEdited, _container, [.. _groups],
-                _fields.Where(field => !field.IsLink).ToDictionary(field => field.Name, field => new CopyFieldDraft(field.Included, field.Texts.ToList()), StringComparer.Ordinal)));
+                KeepFields(_fields)));
+        }
+    }
+
+    // A link (the manager, say) can't be edited, but whether it's copied can: its tick is kept too.
+    internal static Dictionary<string, CopyFieldDraft> KeepFields(IEnumerable<CopyField> fields) =>
+        fields.ToDictionary(field => field.Name, field => new CopyFieldDraft(field.Included, field.IsLink ? [] : [.. field.Texts]), StringComparer.Ordinal);
+
+    internal static void RestoreFields(IEnumerable<CopyField> fields, IReadOnlyDictionary<string, CopyFieldDraft> drafts)
+    {
+        foreach (var field in fields)
+        {
+            if (!drafts.TryGetValue(field.Name, out var draft))
+            {
+                continue;
+            }
+
+            field.Included = draft.Included;
+            if (!field.IsLink)
+            {
+                field.Texts.Clear();
+                field.Texts.AddRange(draft.Texts);
+            }
         }
     }
 
@@ -374,13 +396,7 @@
         _samEdited = draft.SamEdited;
         _container = draft.Container ?? _container;
         _groups = [.. draft.Groups];
-        foreach (var field in _fields.Where(field => !field.IsLink && draft.Fields.ContainsKey(field.Name)))
-        {
-            var (included, texts) = draft.Fields[field.Name];
-            field.Included = included;
-            field.Texts.Clear();
-            field.Texts.AddRange(texts);
-        }
+        RestoreFields(_fields, draft.Fields);
 
         _savedDraft = null;
     }
