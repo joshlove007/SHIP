@@ -3,6 +3,9 @@
 Besides email, SHIP can send **recovery codes and security notices to phones** through a push service. Admins turn on
 the services they want; each user adds their own destination in My profile and confirms it with a code before it counts.
 
+A push is either a one-time code you type in or a security notice to read. It isn't a tap-to-approve prompt, and a
+pushed code isn't a second factor at sign-in.
+
 | Service | What admins set | What users enter |
 |---|---|---|
 | **ntfy** (ntfy.sh or your own server) | The server, and an access token if it needs one to publish | A topic they make up (12 or more letters and digits) and subscribe to in the ntfy app |
