@@ -1,5 +1,7 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Testing;
 using Ship.Broker.Core;
 using Ship.Channel;
 using Ship.Tests.Broker;
@@ -18,9 +20,16 @@ public class HelpdeskPortalTests
         ["Helpdesk:ProfileFields:0"] = "title",
     };
 
-    private static async Task<PortalWithBroker> StartAsync(IDictionary<string, string?>? policy = null)
+    private static async Task<PortalWithBroker> StartAsync(IDictionary<string, string?>? policy = null, FakeLogCollector? logs = null)
     {
-        var portal = await PortalWithBroker.StartAsync(policy: policy ?? Policy, brokerServices: services => services.AddSingleton<IBrokerMailer>(new FakeMailer()));
+        var portal = await PortalWithBroker.StartAsync(policy: policy ?? Policy, brokerServices: services =>
+        {
+            services.AddSingleton<IBrokerMailer>(new FakeMailer());
+            if (logs is not null)
+            {
+                services.AddLogging(logging => logging.AddProvider(new FakeLoggerProvider(logs)));
+            }
+        });
         var kim = portal.Directory.Add("1500", "kim.helpdesk", "kim@personal.example", groups: [FakeDirectory.DomainUsers, FakeDirectory.Helpdesk], container: "OU=IT,DC=example,DC=test");
         portal.Directory.GroupMembers[FakeDirectory.HelpdeskGroup] = [kim.Sid];
         portal.Directory.AddHelpdeskTarget(FakeDirectory.Ann, "ann@personal.example");
@@ -70,9 +79,10 @@ public class HelpdeskPortalTests
         Assert.Empty(portal.Directory.HelpdeskSearches);
     }
     [Fact]
-    public async Task The_helpdesk_finds_people_in_scope_and_shows_their_card_with_ways_to_check_them()
+    public async Task The_helpdesk_finds_people_in_scope_and_a_plain_GET_of_their_card_opens_nothing()
     {
-        await using var portal = await StartAsync();
+        var logs = new FakeLogCollector();
+        await using var portal = await StartAsync(logs: logs);
         using var browser = await SignInAsync(portal, "kim.helpdesk");
         var ct = TestContext.Current.CancellationToken;
         Task<string> GetAsync(string path) => browser.GetStringAsync(new Uri(path, UriKind.Relative), ct);
@@ -80,19 +90,13 @@ public class HelpdeskPortalTests
         var home = await GetAsync("/");
         var search = WebUtility.HtmlDecode(await GetAsync("/helpdesk?q=ann"));
         var ann = WebUtility.HtmlDecode(await GetAsync($"/helpdesk/users/{FakeDirectory.Ann.Summary.Id:D}"));
-        var josh = WebUtility.HtmlDecode(await GetAsync($"/helpdesk/users/{FakeDirectory.JoshAsTarget.Summary.Id:D}"));
 
         Assert.Contains("href=\"/helpdesk\"", home, StringComparison.Ordinal);
         Assert.Contains($"href=\"/helpdesk/users/{FakeDirectory.Ann.Summary.Id:D}\"", search, StringComparison.Ordinal);
         Assert.DoesNotContain("Bob Locked", search, StringComparison.Ordinal);
-        Assert.Contains("Engineer", ann, StringComparison.Ordinal);
-        Assert.DoesNotContain("Test account", ann, StringComparison.Ordinal);
-        Assert.Contains("Check it's them", ann, StringComparison.Ordinal);
-        Assert.Contains("Send a code", ann, StringComparison.Ordinal);
-        Assert.Contains("Check it's them first with a code by email", ann, StringComparison.Ordinal);
-        Assert.DoesNotContain("ann@personal.example", ann, StringComparison.Ordinal);
-        Assert.Contains("The helpdesk can't change this account", josh, StringComparison.Ordinal);
-        Assert.DoesNotContain("Send a code", josh, StringComparison.Ordinal);
+        Assert.DoesNotContain("Engineer", ann, StringComparison.Ordinal);
+        Assert.DoesNotContain("Check it's them", ann, StringComparison.Ordinal);
+        Assert.DoesNotContain(logs.GetSnapshot(), log => log.Id.Id == 7572);
     }
 
     [Fact]

@@ -3,6 +3,8 @@ using System.Reflection;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Testing;
 using Ship.Portal.Auth;
 using Ship.Portal.Broker;
 using Ship.Portal.Components.Pages;
@@ -191,39 +193,18 @@ public class PeoplePortalTests
     }
 
     [Fact]
-    public async Task A_persons_card_shows_their_details_and_org_chart()
+    public async Task A_plain_GET_of_a_persons_card_looks_nobody_up_and_logs_nothing()
     {
-        await using var portal = await PortalWithBroker.StartAsync(policy: PeoplePolicy);
+        var logs = new FakeLogCollector();
+        await using var portal = await PortalWithBroker.StartAsync(policy: PeoplePolicy,
+            brokerServices: services => services.AddLogging(logging => logging.AddProvider(new FakeLoggerProvider(logs))));
         using var browser = await SignInAsync(portal);
 
         var page = await browser.GetStringAsync(Path($"/people/{FakeDirectory.JoshPerson.Id:D}"), TestContext.Current.CancellationToken);
 
-        Assert.Contains("IT Manager", page, StringComparison.Ordinal);
-        Assert.Contains("Mobile phone", page, StringComparison.Ordinal);
-        Assert.Contains("href=\"tel:+15550203\"", WebUtility.HtmlDecode(page), StringComparison.Ordinal);
-        Assert.Contains($"href=\"/people/{FakeDirectory.Grace.Id:D}\"", page, StringComparison.Ordinal);
-        Assert.Contains($"href=\"/people/{FakeDirectory.Ada.Id:D}\"", page, StringComparison.Ordinal);
-        Assert.Contains($"href=\"/people/{FakeDirectory.Alan.Id:D}\"", page, StringComparison.Ordinal);
-        Assert.Contains("Direct reports (2)", page, StringComparison.Ordinal);
-        Assert.True(page.IndexOf("Ada Byron", StringComparison.Ordinal) < page.IndexOf("Grace Hopper", StringComparison.Ordinal), "The reporting line reads from the top down.");
-        Assert.DoesNotContain("Internal note", page, StringComparison.Ordinal);
-        Assert.DoesNotContain("CN=Staff", page, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Someone_hidden_or_unknown_is_not_found()
-    {
-        await using var portal = await PortalWithBroker.StartAsync(policy: PeoplePolicy);
-        using var browser = await SignInAsync(portal);
-
-        var ct = TestContext.Current.CancellationToken;
-
-        var hidden = await browser.GetStringAsync(Path($"/people/{FakeDirectory.Retired.Id:D}"), ct);
-        var unknown = await browser.GetStringAsync(Path($"/people/{Guid.NewGuid():D}"), ct);
-
-        Assert.Contains("Person not found", hidden, StringComparison.Ordinal);
-        Assert.DoesNotContain("Rita", hidden, StringComparison.Ordinal);
-        Assert.Contains("Person not found", unknown, StringComparison.Ordinal);
+        Assert.DoesNotContain("IT Manager", page, StringComparison.Ordinal);
+        Assert.DoesNotContain(portal.Directory.PeopleCalls, call => call.StartsWith("get ", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.GetSnapshot(), log => log.Id.Id == 9002);
     }
 
     [Fact]
