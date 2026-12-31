@@ -499,7 +499,7 @@ public class OidcSignInTests
         await using var portal = await StartAsync();
         using var browser = await SignedInAsync(portal);
 
-        using var response = await GetAsync(browser, Authorize($"&prompt={prompt}"));
+        using var response = await GetAsync(browser, Authorize($"&prompt={prompt}").Replace("openid%20email", "openid%20profile%20email", StringComparison.Ordinal));
         var page = response.Headers.Location!.OriginalString;
         using var shown = await GetAsync(browser, page);
         var html = WebUtility.HtmlDecode(await shown.Content.ReadAsStringAsync(Ct));
@@ -507,6 +507,19 @@ public class OidcSignInTests
         Assert.StartsWith(OidcContinue.PagePath + "?", page, StringComparison.Ordinal);
         Assert.Contains("Use a different account", html, StringComparison.Ordinal);
         Assert.Equal(prompt == "consent", html.Contains("will be told", StringComparison.Ordinal));
+        if (prompt == "consent")
+        {
+            // Everything the profile scope sends is named (OidcClaims).
+            Assert.All(["sign-in name", "photo", "admin or helpdesk", "password expires", "recovery", "authenticator app"], said => Assert.Contains(said, html, StringComparison.Ordinal));
+        }
+
+        using (var request = new HttpRequestMessage(HttpMethod.Get, new Uri(page, UriKind.RelativeOrAbsolute)))
+        {
+            request.Headers.Add("Sec-Fetch-Dest", "iframe");
+            using var framed = await browser.SendAsync(request, Ct);
+            Assert.DoesNotContain(">Continue</a>", await framed.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
+
         Assert.Contains("error=access_denied", html, StringComparison.Ordinal);
 
         using var finished = await GetAsync(browser, Link(html, "ship-auth-button"));

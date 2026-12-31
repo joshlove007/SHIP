@@ -21,6 +21,12 @@
         {
             <div class="ship-auth-alert" role="alert">This sign-in request can't be used. Start again from the app.</div>
         }
+        else if (FramePaths.IsNested(HttpContext.Request))
+        {
+            @* The app's sign-in address is never shown in a frame, so Continue couldn't work from here. *@
+            <p>This can't be finished inside another page.</p>
+            <a class="ship-auth-button" href="@Navigation.Uri" target="_blank" rel="noopener">Open it in SHIP's own window</a>
+        }
         else
         {
             @if (_shares is { Count: > 0 })
@@ -115,7 +121,7 @@
     private static string? Describe(string scope) => scope switch
     {
         "openid" => "who you are, so it can tell you apart from other people",
-        "profile" => "your name and username, whether you're an admin or helpdesk, and the state of your password and recovery set-up",
+        "profile" => "your name, username and sign-in name, your photo, whether you're an admin or helpdesk, when your password expires, whether account recovery is set up and whether you've set up an authenticator app",
         "email" => "your email address",
         "groups" => "which of your groups it may see",
         _ => null,
