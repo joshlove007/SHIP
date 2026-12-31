@@ -21,6 +21,23 @@ public sealed class LinuxBrokerWiringTests
         new ConfigurationBuilder().AddInMemoryCollection(values.ToDictionary(v => v.Key, v => (string?)v.Value)).Build();
 
     [Fact]
+    public void Activity_verify_passes_a_whole_log_and_fails_an_edited_one()
+    {
+        using var temp = new TempDirectory();
+        var folder = new BrokerFolder(temp.Path);
+        new Ship.Ldap.History.FileAuditLog(LinuxBrokerServices.ActivityFolder(folder))
+            .Append(DateTimeOffset.UtcNow, 1001, Ship.Broker.Core.History.AuditLogLevel.Information, "Signed in.");
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+
+        Assert.Equal(0, ActivityCommand.Verify(folder, output, error));
+        var file = Path.Combine(LinuxBrokerServices.ActivityFolder(folder), "activity.jsonl");
+        File.WriteAllText(file, File.ReadAllText(file).Replace("Signed in.", "Signed out.", StringComparison.Ordinal));
+        Assert.Equal(1, ActivityCommand.Verify(folder, output, error));
+        Assert.Contains("Line 1 of activity.jsonl was changed", error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Nothing_configured_is_not_a_problem_just_not_set_up()
     {
         using var temp = new TempDirectory();

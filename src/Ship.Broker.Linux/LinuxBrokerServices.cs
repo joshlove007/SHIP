@@ -12,6 +12,7 @@ using Ship.Broker.Core.Sessions;
 using Ship.Broker.Core.Settings;
 using Ship.Broker.Linux.Storage;
 using Ship.Ldap;
+using Ship.Ldap.History;
 
 namespace Ship.Broker.Linux;
 
@@ -75,6 +76,11 @@ internal static class LinuxBrokerServices
             Secure = PrivateFiles.Secure,
         });
 
+        // The activity log: SHIP's events in the data folder, hash-chained (the Windows broker reads its Application log instead).
+        var activity = new FileAuditLog(ActivityFolder(folder));
+        services.AddSingleton(activity);
+        services.AddSingleton<Ship.Broker.Core.History.IAuditLogReader>(activity);
+
         services.AddShipBrokerCore(policy, configure);
         services.AddSingleton<IBackupSource>(new LinuxBackupSource(folder));
         services.AddBackups(policy.Configuration);
@@ -86,6 +92,9 @@ internal static class LinuxBrokerServices
         services.AddDirectLdapPushDestinationFiles(folder.In("push"), destinations.Protect, destinations.Unprotect);
         return services;
     }
+
+    /// <summary>The activity log's folder, as the broker and <c>ship-broker activity verify</c> both use it.</summary>
+    public static string ActivityFolder(BrokerFolder folder) => folder.In("activity");
 
     /// <summary>The session ticket key's file, as the broker and <c>ship-broker sessions rotate-key</c> both use it.</summary>
     public static TicketKeyFileStorage TicketKeyStorage(BrokerFolder folder) => new(folder.In("ticket-key.bin"))

@@ -94,7 +94,7 @@
 
     private PaletteItem? ActiveItem => _active >= 0 && _active < _items.Count ? _items[_active] : null;
 
-    private string Placeholder => _access.IsAdmin ? "Go to a page, find a user or group, or type \u201cunlock\u201d or \u201creset\u201d and a name" : "Go to a page";
+    private string Placeholder => _access.IsAdmin ? "Search or \u201creset <name>\u201d" : "Go to a page";
 
     private string StatusText
     {

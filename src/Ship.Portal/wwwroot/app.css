@@ -5488,3 +5488,8 @@ html[data-ship-other-person] .ship-surface > :not(.ship-other-person) {
   flex: 1 1 14rem;
   min-width: 12rem;
 }
+
+/* Toasts sit under the app bar, not over the account menu. */
+#mud-snackbar-container.mud-snackbar-location-top-right {
+  top: calc(var(--mud-appbar-height) + .5rem);
+}

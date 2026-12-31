@@ -3,6 +3,7 @@ using Ship.Broker.Core.Family;
 using Ship.Broker.Core.Hygiene;
 using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Observability;
+using Ship.Ldap.History;
 
 namespace Ship.Broker.Linux;
 
@@ -34,4 +35,12 @@ internal sealed class AuditForwardingService(AuditForwarder forwarder) : Backgro
 internal sealed class BackupService(BackupWorker worker) : BackgroundService
 {
     protected override Task ExecuteAsync(CancellationToken stoppingToken) => worker.RunAsync(stoppingToken);
+}
+
+/// <summary>Checks the activity log as the broker starts, and says if it was changed (events 7506 to 7509).</summary>
+internal sealed class ActivityLogCheck(FileAuditLog log, ILogger<ActivityLogCheck> logger) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken) => Task.Run(() => FileAuditLogReport.Start(log, logger), cancellationToken);
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

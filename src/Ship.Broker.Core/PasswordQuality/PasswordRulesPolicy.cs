@@ -48,7 +48,7 @@ public sealed class PasswordRulesPolicy : IValidatableObject
     public bool RejectAccountNames { get; set; }
 
     /// <summary>The longest run of repeated or consecutive characters allowed (aaaa, 1234, dcba). Default: 0 (off).</summary>
-    [Display(Name = "Longest run of repeated or consecutive characters", Description = "For example 3 allows aaa and 123 but not aaaa or 1234. 0 turns it off.", GroupName = "Rules", Order = 30)]
+    [Display(Name = "Longest run allowed", Description = "For example 3 allows aaa and 123 but not aaaa or 1234. 0 turns it off.", GroupName = "Rules", Order = 30)]
     [Range(0, 20)]
     public int MaxCharacterRun { get; set; }
 
