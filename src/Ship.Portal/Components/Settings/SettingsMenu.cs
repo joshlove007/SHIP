@@ -69,6 +69,7 @@ public static class SettingsMenu
         [Broker] = ("Directory connection", Icons.Material.Outlined.Lan, "broker domain controller dc connection channel certificate ldap"),
         ["DirectLdap"] = ("Directory connection", Icons.Material.Outlined.Cable, "direct ldap service account ldaps"),
 
+        ["Backup"] = (Advanced, Icons.Material.Outlined.Save, "backup back up restore encrypted keys schedule disaster recovery"),
         [Import] = (Advanced, Icons.Material.Outlined.UploadFile, "pwm import migrate migration configuration"),
     };
 

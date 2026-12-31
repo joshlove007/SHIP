@@ -1,3 +1,4 @@
+using Ship.Broker.Core.Backup;
 using Ship.Broker.Core.Family;
 using Ship.Broker.Core.Hygiene;
 using Ship.Broker.Core.Notifications;
@@ -27,4 +28,10 @@ internal sealed class FamilyService(FamilyWorker worker) : BackgroundService
 internal sealed class AuditForwardingService(AuditForwarder forwarder) : BackgroundService
 {
     protected override Task ExecuteAsync(CancellationToken stoppingToken) => forwarder.RunAsync(stoppingToken);
+}
+
+/// <summary>Scheduled encrypted backups (it does nothing until the Backup settings turn the schedule on).</summary>
+internal sealed class BackupService(BackupWorker worker) : BackgroundService
+{
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) => worker.RunAsync(stoppingToken);
 }

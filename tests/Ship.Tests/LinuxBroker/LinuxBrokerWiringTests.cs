@@ -137,6 +137,20 @@ public sealed class LinuxBrokerWiringTests
         {
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(folder.In("ticket-key.bin")));
         }
+
+        // Backups as an admin sets them up in Settings: paste the public key, save, Back up now.
+        var session = new SessionRequest(response.PayloadAs<SignInResult>()!.Ticket, TestBroker.PortalSession);
+        var overview = (await handler.SendAsync(clock, SettingsOperations.Get, new SettingsGetRequest(session, "Backup"))).PayloadAs<SettingsOverview>()!;
+        using var key = System.Security.Cryptography.RSA.Create(3072);
+        var values = System.Text.Json.JsonSerializer.SerializeToElement(new { PublicKey = key.ExportSubjectPublicKeyInfoPem() });
+        var saved = (await handler.SendAsync(clock, SettingsOperations.Update, new SettingsUpdateRequest(session, "Backup", overview.Details.Single().Version, values))).PayloadAs<SettingsUpdateResult>()!;
+        Assert.True(saved.Saved, string.Join(" ", saved.Errors.Select(error => error.Message)));
+        var made = (await handler.SendAsync(clock, SettingsOperations.RunAction, new SettingsActionRequest(session, "Backup", "backup-now"))).PayloadAs<SettingsActionResult>()!;
+        Assert.True(made.Succeeded, made.Message);
+        var file = Assert.Single(Directory.GetFiles(folder.In("backups"), "*.shipbak"));
+        Assert.Contains(Path.GetFileName(file), made.Message, StringComparison.Ordinal);
+        var contents = Ship.Broker.Core.Backup.BackupArchive.Read(File.ReadAllBytes(file), key);
+        Assert.Contains(contents.Entries, entry => entry.Name == "policy.json");
     }
 
     [Fact]

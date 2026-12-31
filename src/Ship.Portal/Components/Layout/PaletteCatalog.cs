@@ -104,6 +104,7 @@ public static class PaletteCatalog
         ("Mail", "Mail server"),
         ("MailTemplates", "Emails"),
         ("Notifications", "Notifications"),
+        ("Backup", "Backup"),
         (SettingsMenu.Import, "Import from PWM"),
         (SettingsMenu.Broker, "Broker"),
     ];

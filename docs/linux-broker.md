@@ -145,6 +145,39 @@ permissions, and the volume's if it's a Docker volume. Treat the folder and its 
 Unlike the Windows broker, the channel key and the signing keys can be copied by anyone who can read this folder, because Linux has
 no store for a key nobody can export. Keep the folder to the broker's own user.
 
+## Backups
+
+**Settings > Backup** writes an encrypted copy of what a rebuilt broker needs, on the broker's own computer: **Back up now**, or
+a schedule. The portal only sends the command and shows the file's name, size and time.
+
+1. On your own computer, make a key pair. Keep the private half offline; SHIP only needs it for a restore.
+
+   ```bash
+   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -aes-256-cbc -out backup-private.pem
+   openssl pkey -in backup-private.pem -pubout -out backup-public.pem
+   ```
+
+2. Paste `backup-public.pem` into **Public key** and save. **Folder** is `backups` in the data folder unless you name another
+   local folder. Under systemd, a folder elsewhere also needs `ReadWritePaths=` in the service; in a container it needs a volume.
+3. Copy the files to another machine. The newest **Backups to keep** stay in the folder.
+
+In a backup: `policy.json`, `ldap.json`, `master.key`, the authenticator key and security answer pepper, the saved SMTP password
+and push tokens, per-user authenticators, answers and push destinations, and the queries, reminders, cleanup and family files.
+Not in it: the "Sign in with SHIP" signing keys (apps pin the new one), the pairing with the portal (pair again), the session and
+"Wasn't me" keys and used-link lists (made again), and the activity log. The directory itself isn't SHIP's data: back up your
+domain controllers (or Samba) too.
+
+To restore, stop the broker, put the backup and the private key where the broker's user can read them, and run:
+
+```bash
+ship-broker restore /path/ship-backup-20260101-023000Z.shipbak /path/backup-private.pem
+```
+
+(In a container: `docker compose run --rm <service> restore ...`.) It lists what's in the backup and asks before changing anything,
+copies what's there now to `before-restore-...` in the data folder, and asks for the key's passphrase. Delete the private key file
+afterwards, then start the broker. A file made with your public key by someone else opens too, so restore only backups from a place
+you trust.
+
 ## Logs and events
 
 Everything goes to stdout, one line per event, with the same event IDs as the Windows broker's Application log

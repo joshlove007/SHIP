@@ -1,0 +1,218 @@
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Ship.Broker.Core.Backup;
+using Ship.Broker.Linux;
+using Ship.Broker.Linux.Storage;
+
+namespace Ship.Tests.Backup;
+
+/// <summary>Encrypted backups of a Linux broker's folder, and restoring one.</summary>
+public sealed class BackupTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("ship-backup-").FullName;
+    private readonly RSA _key = RSA.Create(3072);
+    private readonly BrokerFolder _folder;
+    private readonly Clock _time = new();
+
+    public BackupTests()
+    {
+        _folder = new BrokerFolder(Path.Combine(_root, "data"));
+        _folder.Ensure();
+    }
+
+    public void Dispose()
+    {
+        _key.Dispose();
+        Directory.Delete(_root, recursive: true);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 3, 10, 12, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+    }
+
+    private sealed class Monitor(BackupPolicy policy) : IOptionsMonitor<BackupPolicy>
+    {
+        public BackupPolicy CurrentValue => policy;
+
+        public BackupPolicy Get(string? name) => policy;
+
+        public IDisposable? OnChange(Action<BackupPolicy, string?> listener) => null;
+    }
+
+    private void Put(string name, string content)
+    {
+        var path = _folder.In(name);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content);
+    }
+
+    private (Backups Backups, BackupPolicy Policy) Create(int keep = 14)
+    {
+        var policy = new BackupPolicy { PublicKey = _key.ExportSubjectPublicKeyInfoPem(), Keep = keep };
+        return (new Backups(new LinuxBackupSource(_folder), new Monitor(policy), _time, NullLogger<Backups>.Instance), policy);
+    }
+
+    private int Restore(string backup, RSA key, out string output, Func<string?>? confirm = null)
+    {
+        var keyPath = Path.Combine(_root, "private.pem");
+        File.WriteAllText(keyPath, key.ExportPkcs8PrivateKeyPem());
+        using var text = new StringWriter();
+        var code = RestoreCommand.Run(_folder, backup, keyPath, text, text, confirm, () => null);
+        output = text.ToString();
+        return code;
+    }
+
+    [Fact]
+    public void A_backup_holds_the_keys_and_state_but_not_the_signing_keys_or_the_pairing()
+    {
+        foreach (var name in new[] { "policy.json", "ldap.json", "master.key", "authenticator-key.bin", "answer-pepper.bin", "push-ntfy-token.bin", "authenticators/S-1-5-21-1.bin",
+            "oidc-keys.json", "oidc/signing.bin", "identity.pfx", "broker.json", "ticket-key.bin", "secure-link-key.bin", "authenticators/leftover.tmp", "activity/1.log" })
+        {
+            Put(name, name);
+        }
+
+        var (backups, _) = Create();
+        var (file, problem) = backups.Run("test");
+
+        Assert.Null(problem);
+        var contents = BackupArchive.Read(File.ReadAllBytes(file!.Path), _key);
+        Assert.Equal(
+            ["answer-pepper.bin", "authenticator-key.bin", "authenticators/S-1-5-21-1.bin", "ldap.json", "master.key", "policy.json", "push-ntfy-token.bin"],
+            contents.Entries.Select(entry => entry.Name).Order(StringComparer.Ordinal));
+        Assert.DoesNotContain("authenticator-key", Encoding.Latin1.GetString(File.ReadAllBytes(file.Path)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Restoring_puts_the_files_back_and_keeps_what_was_there()
+    {
+        Put("policy.json", "{}");
+        Put("authenticator-key.bin", "old");
+        Put("authenticators/S-1.bin", "one");
+        var (file, _) = Create().Backups.Run("test");
+        Put("authenticator-key.bin", "new");
+        Put("authenticators/S-2.bin", "made later");
+        File.Delete(_folder.In("authenticators/S-1.bin"));
+
+        var refused = Restore(file!.Path, _key, out _, () => "no");
+        Assert.Equal((1, "new"), (refused, File.ReadAllText(_folder.In("authenticator-key.bin"))));
+
+        var code = Restore(file.Path, _key, out var output);
+
+        Assert.True(code == 0, output);
+        Assert.Equal("old", File.ReadAllText(_folder.In("authenticator-key.bin")));
+        Assert.Equal("one", File.ReadAllText(_folder.In("authenticators/S-1.bin")));
+        Assert.False(File.Exists(_folder.In("authenticators/S-2.bin")));
+        var aside = Assert.Single(Directory.GetDirectories(_folder.Path, "before-restore-*"));
+        Assert.Equal("new", File.ReadAllText(Path.Combine(aside, "authenticator-key.bin")));
+    }
+
+    [Fact]
+    public void Signing_keys_sealed_with_another_master_key_are_moved_aside()
+    {
+        Put("master.key", "old");
+        var (file, _) = Create().Backups.Run("test");
+        Put("master.key", "new");
+        Put("oidc/key.bin", "sealed with new");
+        Put("oidc-keys.json", "{}");
+
+        Assert.Equal(0, Restore(file!.Path, _key, out _));
+
+        Assert.False(Directory.Exists(_folder.In("oidc")));
+        Assert.False(File.Exists(_folder.In("oidc-keys.json")));
+        Assert.Single(Directory.GetFiles(_folder.Path, "key.bin", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void A_wrong_key_a_changed_file_or_a_name_outside_the_list_restores_nothing()
+    {
+        Put("authenticator-key.bin", "kept");
+        var (file, _) = Create().Backups.Run("test");
+        using var other = RSA.Create(3072);
+        Assert.Equal(2, Restore(file!.Path, other, out _));
+
+        var bytes = File.ReadAllBytes(file.Path);
+        bytes[^1] ^= 1;
+        var changed = Path.Combine(_root, "changed.shipbak");
+        File.WriteAllBytes(changed, bytes);
+        Assert.Equal(2, Restore(changed, _key, out _));
+
+        foreach (var name in new[] { "../escaped", "authenticators/../../escaped", "oidc-keys.json", "identity.pfx", "/etc/passwd" })
+        {
+            var forged = Path.Combine(_root, "forged.shipbak");
+            File.WriteAllBytes(forged, BackupArchive.Write(_key.ExportSubjectPublicKeyInfoPem(), "x", _time.Now,
+                [new BackupEntry("authenticator-key.bin", [1]), new BackupEntry(name, [2])]));
+            Assert.Equal(1, Restore(forged, _key, out _));
+        }
+
+        Assert.Equal("kept", File.ReadAllText(_folder.In("authenticator-key.bin")));
+        Assert.False(File.Exists(Path.Combine(_root, "escaped")));
+    }
+
+    [Fact]
+    public void A_running_brokers_folder_is_left_alone()
+    {
+        Put("authenticator-key.bin", "kept");
+        var (file, _) = Create().Backups.Run("test");
+        using var running = RestoreCommand.Lock(_folder);
+
+        Assert.Equal(1, Restore(file!.Path, _key, out var output));
+        Assert.Contains("Stop it first", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Only_the_newest_backups_are_kept_and_other_files_are_never_deleted()
+    {
+        var (backups, _) = Create(keep: 2);
+        Put("backups/ship-backup-notes.txt", "mine");
+        for (var i = 0; i < 4; i++)
+        {
+            _time.Now = _time.Now.AddMinutes(1);
+            Assert.Null(backups.Run("test").Problem);
+        }
+
+        Assert.Equal([_time.Now, _time.Now.AddMinutes(-1)], backups.List().Select(file => file.Created));
+        Assert.True(File.Exists(_folder.In("backups/ship-backup-notes.txt")));
+    }
+
+    [Fact]
+    public void The_schedule_runs_once_after_its_time_and_again_the_next_day()
+    {
+        var (backups, policy) = Create();
+        policy.ScheduleEnabled = true;
+        policy.RunTime = "02:30";
+        var worker = new BackupWorker(backups, new Monitor(policy), _time);
+
+        worker.Check();
+        worker.Check();
+        Assert.Single(backups.List());
+
+        _time.Now = new(2026, 3, 11, 2, 0, 0, TimeSpan.Zero);
+        worker.Check();
+        Assert.Single(backups.List());
+
+        _time.Now = new(2026, 3, 11, 2, 31, 0, TimeSpan.Zero);
+        worker.Check();
+        Assert.Equal(2, backups.List().Count);
+        Assert.Null(worker.LastProblem);
+    }
+
+    [Fact]
+    public void Only_a_large_enough_public_key_and_a_local_folder_are_accepted()
+    {
+        using var small = RSA.Create(2048);
+        Assert.Null(BackupArchive.CheckPublicKey(_key.ExportSubjectPublicKeyInfoPem()));
+        Assert.Contains("private key", BackupArchive.CheckPublicKey(_key.ExportPkcs8PrivateKeyPem()), StringComparison.Ordinal);
+        Assert.NotNull(BackupArchive.CheckPublicKey(small.ExportSubjectPublicKeyInfoPem()));
+        Assert.NotNull(BackupArchive.CheckPublicKey("hello"));
+
+        var policy = new BackupPolicy { Folder = @"\\server\share", ScheduleEnabled = true };
+        Assert.Equal(2, policy.Validate(new(policy)).Count());
+    }
+}

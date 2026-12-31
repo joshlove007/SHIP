@@ -1150,7 +1150,9 @@ public sealed partial class SettingsService : IDisposable
         AdminPolicy.SectionName, EntraSignInPolicy.SectionName, DockPolicy.SectionName, OidcClientsPolicy.SectionName,
         // Ship.Ldap's section: this project doesn't reference it.
         "DirectLdap",
-        AuditForwardingPolicy.SectionName, MailPolicy.SectionName, MailTemplatesPolicy.SectionName, PushChannelsPolicy.SectionName,
+        AuditForwardingPolicy.SectionName, MailPolicy.SectionName,
+        // Where the keys are copied to, and whose key can open the copy.
+        Backup.BackupPolicy.SectionName, MailTemplatesPolicy.SectionName, PushChannelsPolicy.SectionName,
         NotificationsPolicy.SectionName, RecoveryPolicy.SectionName, SecurityQuestionsPolicy.SectionName,
         AuthenticatorPolicy.SectionName, HelpdeskPolicy.SectionName, FamilyPolicy.SectionName, RegistrationPolicy.SectionName,
         // Which recovery details people may change, and how recent their sign-in must be to do it.
