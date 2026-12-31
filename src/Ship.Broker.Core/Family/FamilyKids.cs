@@ -64,12 +64,16 @@ public sealed partial class FamilyKids(
     /// <see cref="MaxKids"/>, and whether there were more. An OU inside another listed one isn't searched again. Nothing is
     /// checked here beyond the search: callers check each one.
     /// </summary>
-    public async Task<(IReadOnlyList<FamilyKidEntry> Kids, bool Truncated)> SearchAsync(FamilyPolicy policy, DirectoryAccount? parent, CancellationToken cancellationToken)
+    public Task<(IReadOnlyList<FamilyKidEntry> Kids, bool Truncated)> SearchAsync(FamilyPolicy policy, DirectoryAccount? parent, CancellationToken cancellationToken) =>
+        SearchByParentDnAsync(policy, parent?.DistinguishedName, cancellationToken);
+
+    /// <summary><see cref="SearchAsync"/> with the parent named by distinguished name alone.</summary>
+    public async Task<(IReadOnlyList<FamilyKidEntry> Kids, bool Truncated)> SearchByParentDnAsync(FamilyPolicy policy, string? parentDn, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(policy);
-        var filter = parent is null
+        var filter = parentDn is null
             ? UserFilter
-            : $"(&{UserFilter}({policy.ParentAttributeName}={LdapFilter.Escape(parent.DistinguishedName)}))";
+            : $"(&{UserFilter}({policy.ParentAttributeName}={LdapFilter.Escape(parentDn)}))";
         var page = await directory.SearchAsync(Outermost(policy.Ous), filter, Attributes(policy), MaxKids, cancellationToken);
         var kids = page.Entries.Select(entry => ToKid(entry, policy)).OfType<FamilyKidEntry>().DistinctBy(kid => kid.Id).ToList();
         return (kids, page.More);

@@ -630,6 +630,7 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
             new AttributeDefinition("member", "2.5.5.1", 127, false, LinkId: 2),
             new AttributeDefinition("memberOf", "2.5.5.1", 127, false, IsSystemOnly: true, LinkId: 3),
             new AttributeDefinition("managedBy", "2.5.5.1", 127, true, LinkId: 72),
+            new AttributeDefinition("secretary", "2.5.5.1", 127, false),
             new AttributeDefinition("manager", "2.5.5.1", 127, true, LinkId: 42),
             new AttributeDefinition("msDS-parentdistname", "2.5.5.1", 127, true, IsSystemOnly: true, SystemFlags: 0x4),
             new AttributeDefinition("seeAlso", "2.5.5.1", 127, false),

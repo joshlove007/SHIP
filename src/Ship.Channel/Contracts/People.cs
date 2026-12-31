@@ -52,7 +52,8 @@ public enum PersonFieldKind
 public sealed record PeopleOptions(bool Enabled, int MinQueryLength, bool ShowPhotos, bool ShowOrgChart);
 
 /// <summary>Payload of <see cref="PeopleOperations.Search"/>. Pages are zero-based; at most <see cref="MaxPageSize"/> results each.</summary>
-public sealed record PeopleSearchRequest(SessionRequest Session, string? Query, int Page = 0, int PageSize = PeopleSearchRequest.DefaultPageSize)
+/// <param name="Personal">Home mode: don't search or show job title, department or company (see <see cref="PersonRequest"/>).</param>
+public sealed record PeopleSearchRequest(SessionRequest Session, string? Query, int Page = 0, int PageSize = PeopleSearchRequest.DefaultPageSize, bool Personal = false)
 {
     public const int DefaultPageSize = 24;
     public const int MaxPageSize = 48;
@@ -75,8 +76,9 @@ public sealed record PersonField(string Attribute, string Label, PersonFieldKind
 public sealed record PersonCard(Guid Id, string Name, IReadOnlyList<PersonField> Fields);
 
 /// <summary>Payload of <see cref="PeopleOperations.Get"/>.</summary>
+/// <param name="Personal">Home mode: leave job title, department and company out. It only ever narrows what the policy allows.</param>
 /// <param name="Id">The person's objectGUID, as returned in an earlier result.</param>
-public sealed record PersonRequest(SessionRequest Session, Guid Id);
+public sealed record PersonRequest(SessionRequest Session, Guid Id, bool Personal = false);
 
 /// <summary>A person's card: the policy's detail fields in order, and where they sit in the organization.</summary>
 /// <param name="Managers">Their manager, that manager's manager and so on up to the top, as far as the user can see. Empty when the org chart is off.</param>

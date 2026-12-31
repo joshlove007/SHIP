@@ -43,15 +43,17 @@ public sealed class AdminShell : IDisposable
 
     /// <summary>
     /// The sections as the menu shows them in <paramref name="mode"/>. Company AD gets <see cref="Sections"/> as they are. Home
-    /// puts people and groups up front under friendly names and everything else, deleting nothing, under Advanced.
+    /// puts people and groups up front under friendly names and everything else, deleting nothing, under Advanced. Family joins
+    /// people and groups while family accounts are on.
     /// </summary>
-    public static IReadOnlyList<AdminSection> SectionsFor(ShipMode mode) =>
+    public static IReadOnlyList<AdminSection> SectionsFor(ShipMode mode, bool familyOn = false) =>
         mode != ShipMode.Home
             ? Sections
             : [.. Sections.Select(section => section.Href switch
             {
                 "/admin/users" => section with { Label = "People", Group = "People and groups" },
                 "/admin/groups" => section with { Group = "People and groups" },
+                "/admin/family" when familyOn => section with { Group = "People and groups" },
                 _ => section with { Group = AdvancedGroup },
             }).Prepend(ConnectApp).OrderBy(section => section.Group == AdvancedGroup ? 1 : 0).ThenBy(section => section.Href == ConnectApp.Href ? 2 : 0)];
 

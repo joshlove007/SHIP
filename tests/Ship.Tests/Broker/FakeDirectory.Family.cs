@@ -36,6 +36,9 @@ internal sealed partial class FakeDirectory : IFamilyDirectory
         return (id, account);
     }
 
+    /// <summary>Names <paramref name="parentDn"/> in a kid's secretary, the other way to link a parent.</summary>
+    public void SetSecretary(Guid kid, string parentDn) => Object(kid).Values["secretary"] = [parentDn];
+
     /// <summary>
     /// Searches with several bases search each in turn, like the broker does, so an object inside two of them is found twice.
     /// </summary>

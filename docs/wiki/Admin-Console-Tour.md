@@ -46,7 +46,7 @@ The tabs:
 | **Overview** | Account, password and contact details, their sign-ins and bad passwords on **every** DC, and where lockouts came from (from the PDC emulator's Security log, for admins in Event Log Readers) |
 | **Account** | Expiry, logon hours, "Log on to" workstations, "User cannot change password", smart card, "sensitive and cannot be delegated" and the other account options |
 | **Groups** | Membership, with add and remove |
-| **Contact & organization** | Phones, address, title, department, manager and direct reports |
+| **Contact & organization** | Phones, address, title, department, manager and direct reports. In Home mode it's **Contact**: no job title, department or company, and the manager is shown as **Parent** |
 | **History** | When each attribute changed, from replication metadata, and SHIP's own activity on the object |
 | **Permissions** | The owner and every permission entry, decoded like ADUC's Advanced Security, with risky entries highlighted and **Check effective access** |
 | **All attributes** | Every attribute the object's class allows, with editors by type. Secrets (passwords, LAPS, BitLocker, `pwm*`) are never shown here |

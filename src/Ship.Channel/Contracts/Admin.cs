@@ -144,7 +144,9 @@ public sealed record AdminCapabilities(
     bool ObjectsLimited = false,
     bool MicrosoftSignInTimeMissing = false,
     bool FreshSignInNotAsked = false,
-    DateTimeOffset? StrictRecentSignInUntil = null);
+    DateTimeOffset? StrictRecentSignInUntil = null,
+    bool FamilyAccountsOn = false,
+    bool FamilyParentIsManager = true);
 
 /// <summary>Payload of <see cref="AdminOperations.SearchUsers"/>. Pages are zero-based; at most <see cref="MaxPageSize"/> results each.</summary>
 public sealed record AdminUserSearchRequest(SessionRequest Session, string? Query, int Page = 0, int PageSize = AdminUserSearchRequest.DefaultPageSize)

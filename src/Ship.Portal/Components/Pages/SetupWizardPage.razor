@@ -615,7 +615,7 @@
         @SectionBody(step, context)
     </WizardSectionStep>;
 
-    private static RenderFragment? IntroOf(SetupStep step) => step.Key switch
+    private RenderFragment? IntroOf(SetupStep step) => step.Key switch
     {
         "signin-security" => @<MudText Class="mud-text-secondary mb-4">
             An authenticator app (such as Microsoft Authenticator, Google Authenticator or 1Password) shows a 6-digit code that changes
@@ -630,7 +630,7 @@
             (such as Domain Admins) never can, unless you add a recovery profile for them in Settings.
         </MudText>,
         "registration" => @<MudText Class="mud-text-secondary mb-4">
-            Shows Create an account on the sign-in page, so family members (or new colleagues) can make their own accounts. New
+            Shows Create an account on the sign-in page, so family members@(Modes.IsHome ? "" : " (or new colleagues)") can make their own accounts. New
             accounts are ordinary users: SHIP never puts them in any group.
         </MudText>,
         "mail" => @<MudText Class="mud-text-secondary mb-4">

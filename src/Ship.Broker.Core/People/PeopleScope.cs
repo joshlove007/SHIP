@@ -39,6 +39,23 @@ public sealed class PeopleScope
     /// <summary>Normalized search bases; empty means the whole domain.</summary>
     public IReadOnlyList<string> SearchBases { get; }
 
+    // What a home has no use for.
+    private static readonly HashSet<string> CompanyAttributes = new(["title", "department", "company"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The same scope without job title, department and company, searched or shown (Home mode).</summary>
+    public PeopleScope WithoutCompanyAttributes() => new(this);
+
+    private PeopleScope(PeopleScope all)
+    {
+        Policy = all.Policy;
+        SearchBases = all.SearchBases;
+        _excludeOus = all._excludeOus;
+        SearchAttributes = [.. all.SearchAttributes.Where(name => !CompanyAttributes.Contains(name))];
+        ResultFields = [.. all.ResultFields.Where(field => !CompanyAttributes.Contains(field.Attribute))];
+        DetailFields = [.. all.DetailFields.Where(field => !CompanyAttributes.Contains(field.Attribute))];
+        VisibilityFilter = all.VisibilityFilter;
+    }
+
     /// <summary>The policy's search attributes that are usable, without repeats.</summary>
     public IReadOnlyList<string> SearchAttributes { get; }
 

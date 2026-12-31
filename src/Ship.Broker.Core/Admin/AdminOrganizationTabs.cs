@@ -1,3 +1,4 @@
+using Ship.Broker.Core.Family;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Admin;
@@ -7,9 +8,10 @@ namespace Ship.Broker.Core.Admin;
 /// office, phone numbers and address as attribute rows (read, checked and written like the All attributes tab, as the admin),
 /// and the user's direct reports.
 /// </summary>
-public sealed class AdminOrganizationTabs(AdminObjects objects, AdminAttributeSheets sheets)
+public sealed class AdminOrganizationTabs(AdminObjects objects, AdminAttributeSheets sheets, FamilyGate family, FamilyKids kids)
 {
     private const string DirectReports = "directReports";
+    private const string Secretary = "secretary";
 
     /// <summary>The attributes the tab shows, in the order it shows them.</summary>
     public static IReadOnlyList<string> Attributes { get; } =
@@ -49,11 +51,42 @@ public sealed class AdminOrganizationTabs(AdminObjects objects, AdminAttributeSh
 
         if (objects.Rules.NeverRead.Contains(DirectReports))
         {
-            return (source, new AdminOrganizationTab(source.Summary, sheet.EditingNote, fields, [], false, "Hidden by the broker policy."));
+            return (source, await WithFamilyAsync(admin, new AdminOrganizationTab(source.Summary, sheet.EditingNote, fields, [], false, "Hidden by the broker policy."), cancellationToken));
         }
 
         var (reports, truncated) = await DirectReportsAsync(admin, source.Summary.Id, cancellationToken);
-        return (source, new AdminOrganizationTab(source.Summary, sheet.EditingNote, fields, reports, truncated));
+        return (source, await WithFamilyAsync(admin, new AdminOrganizationTab(source.Summary, sheet.EditingNote, fields, reports, truncated), cancellationToken));
+    }
+
+    // With the Secretary parent link the manager says nothing about family: the parents and children come from secretary.
+    private async Task<AdminOrganizationTab> WithFamilyAsync(DirectoryAccount admin, AdminOrganizationTab tab, CancellationToken cancellationToken)
+    {
+        if (family.PolicyOrNull is not { Enabled: true, ParentAttribute: FamilyParentLink.Secretary } policy || !kids.Directory.FamilyAvailable)
+        {
+            return tab;
+        }
+
+        if (objects.Rules.NeverRead.Contains(Secretary))
+        {
+            return tab with { Parents = [], Children = [], ParentsNote = "Hidden by the broker policy." };
+        }
+
+        var entry = await objects.Directory.ReadAsync(admin, AdminTarget.FromGuid(tab.Target.Id), [Secretary], FamilyKids.MaxParentValues, cancellationToken);
+        var parentIds = entry?.Texts(Secretary).Select(AdminObjectText.ParseLink).Select(link => link.Id).OfType<Guid>().Distinct().ToList() ?? [];
+        var (found, more) = await kids.SearchByParentDnAsync(policy, tab.Target.DistinguishedName, cancellationToken);
+        var childIds = found.Select(kid => kid.Id).Where(id => id != tab.Target.Id).ToList();
+        return tab with
+        {
+            Parents = await VisibleAsync(admin, parentIds, cancellationToken),
+            Children = await VisibleAsync(admin, childIds, cancellationToken),
+            ChildrenTruncated = more,
+        };
+    }
+
+    private async Task<List<AdminObjectSummary>> VisibleAsync(DirectoryAccount admin, List<Guid> ids, CancellationToken cancellationToken)
+    {
+        var found = await objects.ResolveAsync(admin, ids, cancellationToken);
+        return [.. ids.Where(found.ContainsKey).Select(id => found[id]).OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)];
     }
 
     /// <summary>
