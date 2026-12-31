@@ -333,12 +333,13 @@ internal static partial class OidcSignInEndpoints
             new OidcFeedAuthorizeRequest(client.ClientId, client.Secret), context.RequestAborted);
         if (authorized.Value is not { } proof)
         {
-            // Only an answer about the client or its secret counts as a failed try.
-            if (authorized.ErrorCode is OidcErrorCodes.InvalidClient or BrokerErrorCodes.InvalidRequest)
+            // Only an answer about the client, its secret or its feed counts as a failed try. An app whose feed was turned off
+            // loses its proven secret too, or one retrying in a loop would never be limited.
+            if (authorized.ErrorCode is OidcErrorCodes.InvalidClient or BrokerErrorCodes.InvalidRequest or OidcErrorCodes.FeedNotAllowed)
             {
                 limiter.Refused(attempt);
             }
-            else if (authorized.ErrorCode != OidcErrorCodes.FeedNotAllowed)
+            else
             {
                 limiter.NotJudged(attempt);
             }

@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Oidc;
+using Ship.Broker.Core.Settings;
 using Ship.Portal.Auth;
 using Ship.Portal.Oidc;
 using Ship.Tests.Broker;
@@ -558,6 +559,10 @@ public class OidcSignInTests
         }
     }
 
+    private static readonly string[] OnlyCallback = [Callback];
+    private static readonly string[] Everyone = ["everyone"];
+    private static readonly string[] FamilyOnly = ["Family"];
+
     private static readonly Dictionary<string, string?> FeedOn = new()
     {
         ["OidcClients:Clients:0:GroupClaimFilter:0"] = "Family",
@@ -663,6 +668,44 @@ public class OidcSignInTests
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         Assert.Equal(HttpStatusCode.TooManyRequests, wrong.StatusCode);
         Assert.Equal(HttpStatusCode.OK, right.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_app_whose_feed_is_turned_off_is_limited_even_though_its_secret_worked_before()
+    {
+        static string Policy(bool feed) => System.Text.Json.JsonSerializer.Serialize(new
+        {
+            OidcClients = new
+            {
+                Issuer,
+                Clients = new[]
+                {
+                    new
+                    {
+                        ClientId = "homeport", Name = "HomePort", RedirectUris = OnlyCallback, AllowedGroups = Everyone,
+                        ClientSecretHash = OidcClientSecrets.Hash(Secret), GroupClaimFilter = FamilyOnly, DirectoryFeed = feed,
+                    },
+                },
+            },
+        });
+        var file = new InMemoryPolicyFile(Policy(feed: true));
+        await using var portal = await PortalWithBroker.StartAsync(
+            policyFile: file, brokerServices: services => services.AddSingleton<IOidcKeyStore>(new FakeOidcKeyStore()),
+            factory: new PortalFactory(("Ship:Hosting:PublicUrl", Issuer)));
+        using var app = portal.Factory.CreateClient();
+        using var granted = await FeedTokenAsync(app);
+        Assert.Equal(HttpStatusCode.OK, granted.StatusCode);
+
+        file.Edit(Policy(feed: false));
+        var answers = new List<HttpStatusCode>();
+        for (var i = 0; i <= Ship.Portal.Oidc.OidcFeedTokenLimiter.PerSource; i++)
+        {
+            using var answer = await FeedTokenAsync(app);
+            answers.Add(answer.StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest, answers[0]);
+        Assert.Equal(HttpStatusCode.TooManyRequests, answers[^1]);
     }
 
     [Fact]
