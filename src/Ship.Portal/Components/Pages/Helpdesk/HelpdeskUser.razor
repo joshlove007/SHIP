@@ -100,15 +100,17 @@ else
                         <MudText Typo="Typo.subtitle2" HtmlTag="h3">@MethodName(method.Method)</MudText>
                         @if (method.Method == HelpdeskVerificationMethod.EmailCode)
                         {
-                            @if (_codeSentTo is null)
+                            @* A reload forgets that a code went out, so there's always a way back to the box for it. *@
+                            @if (_codeSentTo is null && !_typeCode)
                             {
                                 <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">SHIP emails a code to @method.Detail. Ask the caller to read it to you.</MudText>
                                 <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Send" Disabled="_busy" OnClick="SendCodeAsync">Send a code</MudButton>
+                                <MudButton Variant="Variant.Text" Size="Size.Small" Class="ml-2" Disabled="_busy" OnClick="TypeSentCode">I already sent one</MudButton>
                             }
                             else
                             {
                                 <form @onsubmit="CheckCodeAsync">
-                                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">A code is on its way to @_codeSentTo. Ask the caller to read it to you.</MudText>
+                                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">@(_codeSentTo is null ? "Type the code that was already sent." : $"A code is on its way to {_codeSentTo}.") Ask the caller to read it to you.</MudText>
                                     <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
                                         <MudTextField @ref="_codeField" @bind-Value="_emailCode" Label="Code they read out" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Disabled="_busy"
                                                       UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["inputmode"] = "numeric", ["maxlength"] = "20", ["spellcheck"] = "false" })" />
@@ -360,6 +362,7 @@ else
     private bool _busy;
     private string? _error;
     private string? _codeSentTo;
+    private bool _typeCode;
     private string? _emailCode;
     private string? _appCode;
     private IReadOnlyList<string>? _questions;
@@ -431,6 +434,7 @@ else
     {
         _busy = false;
         _codeSentTo = _emailCode = _appCode = _typed = _shownPassword = _linkSent = null;
+        _typeCode = false;
         _questions = null;
         _answers.Clear();
         _resetting = false;
@@ -569,6 +573,17 @@ else
             _emailCode = null;
             _focusCode = true;
         }
+        else if (result?.ErrorCode == BrokerErrorCodes.Throttled)
+        {
+            // Most often a code went out moments ago (before a reload, say): offer the box for it.
+            TypeSentCode();
+        }
+    }
+
+    private void TypeSentCode()
+    {
+        _typeCode = true;
+        _focusCode = true;
     }
 
     private async Task CheckCodeAsync()
@@ -577,6 +592,7 @@ else
         if (await RunAsync((user, id) => Helpdesk.CheckCodeAsync(user, id, code, CancellationToken.None), card => card) is { Value: not null })
         {
             _codeSentTo = _emailCode = null;
+            _typeCode = false;
             _focusAction = true;
             Snackbar.Add("The code matched.", Severity.Success);
         }
