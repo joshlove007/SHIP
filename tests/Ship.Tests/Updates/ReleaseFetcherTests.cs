@@ -123,4 +123,55 @@ public sealed class ReleaseFetcherTests : IDisposable
         Assert.Equal("1.7.0", check.Verified!.Manifest.Version);
         Assert.DoesNotContain(_github.Requested, uri => uri.AbsolutePath.EndsWith("ship-broker.exe", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task A_download_that_trickles_forever_stops_at_the_time_limit_and_leaves_nothing()
+    {
+        Publish("1.6.0");
+        var storage = "https://release-assets.githubusercontent.com/github-production-release-asset/1/1.6.0/ship-broker.exe?sig=x";
+        _github.Routes[storage] = () => new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(new TricklingStream()) };
+        var fetcher = new ReleaseFetcher(_downloader, new ReleaseVerifier([_key.PublicPem]), TimeSpan.FromMilliseconds(300));
+
+        var error = await Assert.ThrowsAsync<ReleaseDownloadException>(() => fetcher.FetchAsync("1.6.0", "1.5.3", "ship-broker.exe", _folder, Token));
+
+        Assert.Contains("took longer", error.Message, StringComparison.Ordinal);
+        Assert.Empty(Directory.GetFiles(_folder));
+    }
+
+    [Fact]
+    public async Task Cancelling_leaves_nothing_behind()
+    {
+        Publish("1.6.0");
+        var storage = "https://release-assets.githubusercontent.com/github-production-release-asset/1/1.6.0/ship-broker.exe?sig=x";
+        _github.Routes[storage] = () => new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(new TricklingStream()) };
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        cancel.CancelAfter(TimeSpan.FromMilliseconds(300));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Fetcher.FetchAsync("1.6.0", "1.5.3", "ship-broker.exe", _folder, cancel.Token));
+
+        Assert.Empty(Directory.GetFiles(_folder));
+    }
+
+    /// <summary>A body that sends one byte every 20 ms and never ends.</summary>
+    private sealed class TricklingStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(20, cancellationToken);
+            buffer.Span[0] = 0;
+            return 1;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
 }

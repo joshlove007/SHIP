@@ -229,6 +229,8 @@ public sealed class ReleaseVerifierTests : IDisposable
     [InlineData("1.2.3/../x")]
     [InlineData("1.2.3+build")]
     [InlineData(" 1.2.3")]
+    [InlineData("1.2.3\n")]
+    [InlineData("1.2.3\r\n")]
     public void Only_plain_release_versions_are_versions(string text) => Assert.False(ReleaseVersion.IsValid(text));
 
     private sealed class EndlessStream : Stream

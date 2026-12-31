@@ -13,7 +13,10 @@ namespace Ship.Broker.Core.Updates;
 /// </summary>
 public sealed class ReleaseDownloader : IDisposable
 {
-    /// <summary>The longest a whole update's downloads may take.</summary>
+    /// <summary>
+    /// The longest a whole update's downloads may take. <see cref="ReleaseFetcher"/> enforces it over all of them, body included
+    /// (the client's own timeout ends at the headers).
+    /// </summary>
     public static readonly TimeSpan TotalTimeLimit = TimeSpan.FromMinutes(10);
 
     private const int MaxRedirects = 5;
@@ -72,9 +75,10 @@ public sealed class ReleaseDownloader : IDisposable
     }
 
     /// <summary>Downloads a file into <paramref name="destination"/>, which is created and must not exist yet.</summary>
+    /// <param name="hash">Fed every byte as it arrives, so what is checked is what was downloaded, not what is on disk later.</param>
     /// <returns>The number of bytes written.</returns>
     /// <exception cref="ReleaseDownloadException">It couldn't be downloaded, or it's bigger than <paramref name="maxBytes"/>.</exception>
-    public async Task<long> GetFileAsync(Uri address, string destination, long maxBytes, CancellationToken cancellationToken)
+    public async Task<long> GetFileAsync(Uri address, string destination, long maxBytes, CancellationToken cancellationToken, System.Security.Cryptography.IncrementalHash? hash = null)
     {
         var file = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
         try
@@ -82,7 +86,7 @@ public sealed class ReleaseDownloader : IDisposable
             long written;
             await using (file)
             {
-                written = await DownloadAsync(address, file, maxBytes, cancellationToken);
+                written = await DownloadAsync(address, file, maxBytes, cancellationToken, hash);
             }
 
             return written;
@@ -94,7 +98,7 @@ public sealed class ReleaseDownloader : IDisposable
         }
     }
 
-    private async Task<long> DownloadAsync(Uri address, Stream destination, long maxBytes, CancellationToken cancellationToken)
+    private async Task<long> DownloadAsync(Uri address, Stream destination, long maxBytes, CancellationToken cancellationToken, System.Security.Cryptography.IncrementalHash? hash = null)
     {
         ArgumentNullException.ThrowIfNull(address);
         CheckAddress(address, first: true);
@@ -170,6 +174,7 @@ public sealed class ReleaseDownloader : IDisposable
                             throw new ReleaseDownloadException("the file on GitHub is bigger than any genuine release file");
                         }
 
+                        hash?.AppendData(buffer, 0, read);
                         await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                     }
 
