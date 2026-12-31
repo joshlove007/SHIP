@@ -49,6 +49,14 @@ main:focus {
   outline: none;
 }
 
+/* Buttons and fields have 8px corners (docs/branding/tokens.md, radius-md). MudBlazor would give them the theme's
+   DefaultBorderRadius, which stays 12px for cards and dialogs. */
+.mud-button,
+.mud-icon-button.mud-button,
+.mud-input.mud-input-outlined .mud-input-outlined-border {
+  border-radius: 8px;
+}
+
 /* "Skip to main content": the first thing the keyboard reaches, shown only when it has focus. */
 .ship-skip {
   position: fixed;
@@ -985,10 +993,6 @@ span.ship-appbar-wide {
   background: var(--mud-palette-background);
 }
 
-.ship-auth-card .mud-input.mud-input-outlined .mud-input-outlined-border {
-  border-radius: 8px;
-}
-
 .ship-auth-card .mud-input.mud-input-outlined .mud-input-outlined-border legend {
   display: none;
 }
@@ -1003,7 +1007,6 @@ span.ship-appbar-wide {
 
 .ship-auth-card .mud-button-filled-primary {
   min-height: 44px;
-  border-radius: 8px;
   font-weight: 600;
 }
 
@@ -2810,7 +2813,7 @@ img.ship-avatar {
 .ship-edit-date input {
   padding: .4rem .5rem;
   border: 1px solid var(--mud-palette-lines-inputs);
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -5155,7 +5158,7 @@ html[data-ship-dock-pending] .ship-framed-bar :is(.ship-palette, .ship-palette-b
   margin-top: .75rem;
   min-height: 44px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
