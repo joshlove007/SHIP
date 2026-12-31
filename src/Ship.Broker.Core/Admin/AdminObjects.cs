@@ -46,19 +46,46 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
     // The domain's own DN, read once (it never changes while the broker runs).
     private string? _domainDn;
 
+    /// <summary>
+    /// The operations a limited directory connection (<see cref="IAdminObjectDirectory.IsLimited"/>) still offers: looking around
+    /// (the tree, search, one object, a group's members), changing group membership, and creating objects. Everything else that
+    /// needs the object side (the attribute editor, history, permissions, copy, rename, move, delete, queries, import, stale accounts,
+    /// password policies) is refused.
+    /// </summary>
+    public static IReadOnlySet<string> LimitedOperations { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        AdminObjectOperations.Children,
+        AdminObjectOperations.Search,
+        AdminObjectOperations.Get,
+        AdminObjectOperations.Members,
+        AdminObjectOperations.ChangeMembership,
+        AdminCreateOperations.Options,
+        AdminCreateOperations.CheckNames,
+        AdminCreateOperations.Create,
+    };
+
     /// <summary>Whether this directory connection offers groups, computers, OUs, the tree and the attribute editor (<see cref="IAdminObjectDirectory.IsAvailable"/>).</summary>
     public bool IsAvailable => directory.IsAvailable;
+
+    /// <summary>Whether it offers only <see cref="LimitedOperations"/> of them (<see cref="IAdminObjectDirectory.IsLimited"/>), which is nothing where all are offered.</summary>
+    public bool IsLimited => !IsAvailable && directory.IsLimited;
 
     /// <summary>The refusal, logged, for an object operation where they aren't offered; null where they are.</summary>
     public BrokerResponse? Unavailable(BrokerRequest request, AdminSession admin)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(admin);
-        if (IsAvailable)
+        if (IsAvailable || (IsLimited && LimitedOperations.Contains(request.Operation)))
         {
             return null;
         }
 
+        return NotOffered(request, admin);
+    }
+
+    /// <summary>The refusal, logged, of something this directory connection doesn't offer.</summary>
+    internal BrokerResponse NotOffered(BrokerRequest request, AdminSession admin)
+    {
         LogUnavailable(logger, admin.Account.SamAccountName, request.Operation);
         return BrokerResponse.Fail(request.Id, AdminErrorCodes.ObjectsUnavailable, UnavailableMessage);
     }

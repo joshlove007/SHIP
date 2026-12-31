@@ -18,9 +18,9 @@
   },
   "capabilities": ["theme", "navigate", "sections", "badge", "search", "shortcuts", "surfaces", "status"],
   "sections": [
-    { "id": "home", "label": "Home", "path": "/", "requires": "signed-in" },
+    { "id": "home", "label": "Home", "path": "/", "requires": "signed-in", "icon": "/dock/sections/home.svg" },
     { "id": "me", "label": "My profile", "path": "/me", "requires": "signed-in" },
-    { "id": "people", "label": "People", "path": "/people", "requires": "signed-in" },
+    { "id": "people", "label": "People", "path": "/people", "requires": "signed-in", "icon": "/dock/sections/people.svg" },
     { "id": "helpdesk", "label": "Helpdesk", "path": "/helpdesk", "requires": "helpdesk" },
     { "id": "admin", "label": "Admin", "path": "/admin", "requires": "admin" },
     { "id": "settings", "label": "Settings", "path": "/settings", "requires": "admin" }

@@ -637,7 +637,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         using var back = await LoadAsync(browser, callback.Headers.Location!.OriginalString, site: "cross-site");
 
         Assert.Equal("/me", callback.Headers.Location?.OriginalString);
-        Assert.StartsWith($"{PortalOrigin}/tab/SHIP?at=", back.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.StartsWith($"{PortalOrigin}/tab/SHIP?at=", (await OpenInPortalTests.LeavingToAsync(back))?.OriginalString, StringComparison.Ordinal);
         Assert.Equal(signedInToMicrosoft, callback.Headers.GetValues("Set-Cookie").Any(cookie => cookie.StartsWith("ship.session=", StringComparison.Ordinal)));
     }
 
@@ -701,7 +701,8 @@ public sealed class EntraSignInPortalTests : IDisposable
 
         Assert.Equal("/me", callback.Headers.Location?.OriginalString);
         Assert.Equal(HttpStatusCode.OK, back.StatusCode);
-        Assert.StartsWith("https://homepage.example.com/tab/SHIP?at=", later.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.Null(await OpenInPortalTests.LeavingToAsync(back));
+        Assert.StartsWith("https://homepage.example.com/tab/SHIP?at=", (await OpenInPortalTests.LeavingToAsync(later))?.OriginalString, StringComparison.Ordinal);
     }
 
     [Fact]

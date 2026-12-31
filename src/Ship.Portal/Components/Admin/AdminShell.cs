@@ -34,6 +34,12 @@ public sealed class AdminShell : IDisposable
     /// <summary>The sections offered in direct LDAP mode (no broker): users, and Activity, which says why it's empty.</summary>
     public static readonly IReadOnlyList<string> OfferedWithoutObjects = ["/admin/users", "/admin/activity"];
 
+    /// <summary>
+    /// The sections offered when the broker offers objects only in part (<see cref="AdminCapabilities.ObjectsLimited"/>, the Linux
+    /// broker): users, groups, the tree, and Activity, which says why it's empty. The rest of the object pages are refused there.
+    /// </summary>
+    public static readonly IReadOnlyList<string> OfferedWithLimitedObjects = ["/admin/users", "/admin/groups", "/admin/browse", "/admin/activity"];
+
     public const string BrowseSection = "/admin/browse";
 
     private const int MaxSteps = 12;

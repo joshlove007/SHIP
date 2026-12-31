@@ -22,6 +22,7 @@ internal static class BrandingEndpoints
         builder.Services.AddScoped<SettingsClient>();
         builder.Services.AddScoped<SetupClient>();
         builder.Services.AddSingleton(new BrandingStore(dataPath));
+        builder.Services.AddSingleton(new ShipModeStore(dataPath));
         builder.Services.AddSingleton<PwmImportPreviews>();
         builder.Services.AddScoped<PwmImportService>();
     }
