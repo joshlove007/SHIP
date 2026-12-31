@@ -3,8 +3,8 @@
 Besides email, SHIP can send **recovery codes and security notices to phones** through a push service. Admins turn on
 the services they want; each user adds their own destination in My profile and confirms it with a code before it counts.
 
-What arrives is a message with a code to type in, not a tap-to-approve prompt, and a pushed code isn't a second factor at
-sign-in.
+A push is either a one-time code you type in or a security notice to read. It isn't a tap-to-approve prompt, and a
+pushed code isn't a second factor at sign-in.
 
 | Service | What admins set | What users enter |
 |---|---|---|

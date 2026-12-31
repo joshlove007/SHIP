@@ -59,9 +59,9 @@ No. "Sign in with SHIP" (OpenID Connect) needs a broker, which holds the signing
 
 ### Is there push-to-approve?
 
-No. A "push" in SHIP is a code sent to your phone through ntfy, Gotify, Pushover, Telegram or Signal. You type it in to
-recover a password or confirm a destination. Nothing asks you to tap Approve, and a pushed code isn't a second factor at
-sign-in.
+No. A "push" in SHIP is a message sent to your phone through ntfy, Gotify, Pushover, Telegram or Signal: either a
+one-time code you type in (to recover a password or confirm a destination) or a security notice. Nothing asks you to tap
+Approve, and a pushed code isn't a second factor at sign-in.
 
 ### Do I need a domain controller on Windows Server 2025?
 

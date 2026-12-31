@@ -129,8 +129,8 @@ Worth knowing before you pick it:
   accounts from trusted domains, and no standby broker.
 - **Single sign-on needs a broker.** Signing in to other apps with SHIP (OpenID Connect) isn't offered in direct LDAP
   mode, which also manages users only.
-- **"Push" means a code, not a tap to approve.** SHIP sends recovery codes and security notices through ntfy, Gotify,
-  Pushover, Telegram or Signal. It has no approve or deny prompt, and pushed codes aren't a second factor at sign-in.
+- **"Push" isn't tap-to-approve.** Through ntfy, Gotify, Pushover, Telegram or Signal, SHIP sends a one-time code you
+  type in, or a security notice. It has no approve or deny prompt, and pushed codes aren't a second factor at sign-in.
 - **No passkeys or security keys yet.** The second factor is an authenticator app (or Microsoft Entra's MFA).
 
 ## Screenshots
