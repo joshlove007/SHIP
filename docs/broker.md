@@ -708,7 +708,8 @@ Here is a complete example with every section. Copy the parts you need:
 | `Enabled` | `false` | Turns self-registration on. It also needs `CreateIn` and `UpnSuffix` |
 | `CreateIn` | none | Distinguished name of the OU new accounts are created in. Create that OU first; nothing else in the directory is touched |
 | `UpnSuffix` | none | The domain part of new logins and email addresses (`first.last@example.com`) |
-| `RequireApproval` | `false` | Leaves new accounts disabled, with the description *Pending approval (SHIP self-registration)*, until you enable them in ADUC |
+| `RequireApproval` | `false` | Leaves new accounts disabled, with the description *Pending approval (SHIP self-registration)*, until an admin approves them on [Pending accounts](#pending-accounts) (or enables them in ADUC) |
+| `NotifyAddresses` | none | Who is emailed when an account is waiting for approval. Needs [mail](#mail-sending-codes-and-notices) |
 | `VerifyRecoveryEmail` | `Off` | `Required` emails a code to the recovery email people enter and creates the account only once the code is entered (see [Confirming a new recovery email](#confirming-a-new-recovery-email)). Needs [mail](#mail-sending-codes-and-notices); without it, registration refuses |
 | `MaxPerHour` | `10` | New accounts for everyone together per hour. The portal also limits attempts per visitor |
 
@@ -718,6 +719,22 @@ Here is a complete example with every section. Copy the parts you need:
   added when it's taken). Registrants only enter their details and a password, and the domain's password policy applies.
 - Accounts are created with the broker's own rights (LocalSystem on the DC). Events 4001 to 4007 record every registration
   and refusal.
+
+#### Pending accounts
+
+While `RequireApproval` is on, admins get **Directory admin › Pending accounts** (`/admin/registrations`). It lists the
+disabled accounts under `CreateIn` that still carry the pending description, have never signed in and still have the
+password they registered with (up to 100 at a time). Approve here rather than in ADUC: enabling an account in SHIP removes the description, ADUC leaves it, and an
+account approved there but never used would be listed again if someone disabled it. OpenLDAP doesn't record sign-ins, so
+there "never signed in" isn't checked: the description and the password's age are what count.
+
+- **Approve** turns the account on and clears the description.
+- **Decline** leaves the account turned off and changes its description to *Declined (SHIP self-registration)* with the day
+  and the admin. Nothing is deleted: delete it from its page if you want the username back.
+
+Both run with the admin's own rights in AD, follow the console's usual checks and are audited, and the person is emailed
+which it was (when mail is set up). On the Linux broker, which has no object management, the broker's own account changes the
+description.
 
 ### PasswordRules: rules for new passwords
 
@@ -1225,6 +1242,8 @@ Every email can use `{DisplayName}` (not the registration code, which has no acc
 | `StaleAccountWarning` | Before a [scheduled cleanup](#cleanup-stale-accounts) disables or moves an unused account | `{LastSignIn}` (such as "since 2026-08-01"), `{Action}` ("disabled" or "moved out of use"), `{ActsOn}` (required: the day, UTC), `{ContactText}` |
 | `CleanupReport` | To `Cleanup:ReportTo` after each scheduled cleanup | `{When}`, `{Found}`, `{Summary}` (what the run did), `{ReviewLink}` (the report, a button in the HTML version); no `{DisplayName}` or `{Username}`, and never an account's name |
 | `PasswordExpiryReminder` | Before a password expires, when [reminders](#notifications-security-notices-and-password-expiry-reminders) are on | `{When}` ("in 3 days", or "within a day"), `{Days}`, `{ExpiresOn}` (for example `2026-12-20 08:00 UTC`), `{ChangePasswordLink}` (required: the Change password page, a button in the HTML version when it's alone in its paragraph) |
+| `RegistrationWaiting` | To `Registration.NotifyAddresses`, when a new account waits for approval | `{ReviewLink}` (the Pending accounts page) |
+| `RegistrationApproved`, `RegistrationDeclined` | To the person's recovery email, when their account is approved or declined | see the preview in Settings, Emails |
 
 `{PortalAddress}` and `{ResetLink}` become links in the HTML version (only `https://` and `http://` addresses), and a
 paragraph whose placeholders are all empty this time (no contact line, say) is left out. `{SecureLink}` is the
@@ -3293,6 +3312,8 @@ an object's history or activity doesn't name it as a target.
 | 4006 | Critical | A half-created account couldn't be removed. Delete it by hand |
 | 4007 | Error | Registration is enabled but its settings can't be used, with what's wrong |
 | 4008 | Warning | Creating an account had no clear answer from AD, but the account existed with this attempt's `adminDescription` marker, so it was removed |
+| 4010 | Warning | An account was approved, but its *Pending approval* description couldn't be removed |
+| 4011 | Error | Sending an email about a new or decided account failed |
 | **5000s** | | **Profile editing** |
 | 5001 | Information | A user changed their own attributes |
 | 5002 | Information | The broker wrote attributes with its own rights (`BrokerWritableAttributes`) |

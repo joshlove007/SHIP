@@ -39,6 +39,14 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
 
     private readonly List<FakeObject> _objects = SeedObjects();
 
+    private void AddPendingObject(AdminUserDetails user)
+    {
+        var item = UserObject(user.Summary.Id, user.DistinguishedName, user.Summary.DisplayName, user.Summary.SamAccountName,
+            user.Summary.Sid[DomainSid.Length..], isProtected: false, enabled: false);
+        item.Values["description"] = [user.Description!];
+        _objects.Add(item);
+    }
+
     /// <summary>Every attribute name requested in a read, to check what the broker never asks for.</summary>
     public List<string> RequestedAttributes { get; } = [];
 

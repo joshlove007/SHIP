@@ -22,6 +22,7 @@ public sealed partial class RegistrationCreateOperation(
     RegistrationThrottle throttle,
     RegistrationEmailProofs proofs,
     PasswordQualityChecker quality,
+    RegistrationMail mail,
     ILogger<RegistrationCreateOperation> logger) : IDirectoryWriteOperation, IDisposable
 {
     /// <summary>first.last, then first.last1 ... first.last99.</summary>
@@ -175,6 +176,10 @@ public sealed partial class RegistrationCreateOperation(
                     if (response.Success)
                     {
                         throttle.Record();
+                        if (settings.RequireApproval)
+                        {
+                            mail.Waiting();
+                        }
                     }
 
                     return response;

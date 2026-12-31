@@ -127,7 +127,10 @@
     // And the pages under an object or a user that it refuses, by how their address ends.
     private static readonly string[] NeedFullObjectsEndings = ["/delegate", "/copy"];
 
-    private IReadOnlyList<AdminSection> ModeSections => AdminShell.SectionsFor(Modes.Current.Mode, _capabilities?.FamilyAccountsOn == true);
+    private IReadOnlyList<AdminSection> ModeSections =>
+        AdminShell.SectionsFor(Modes.Current.Mode, _capabilities?.FamilyAccountsOn == true)
+            .Where(section => section.Href != AdminShell.PendingAccountsSection || _capabilities?.RegistrationApprovalOn == true)
+            .ToList();
 
     private IReadOnlyList<AdminSection> VisibleSections =>
         ObjectsOffered ? ModeSections

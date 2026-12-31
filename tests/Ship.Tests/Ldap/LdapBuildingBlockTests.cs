@@ -62,6 +62,19 @@ public class LdapBuildingBlockTests
         Assert.Throws<NotSupportedException>(() => OpenLdapFilter.Translate(LdapFilterParser.Parse("(memberOf:1.2.840.113556.1.4.1941:=cn=Unknown)"), name => name, members));
     }
     [Fact]
+    public void The_pending_accounts_filter_asks_OpenLDAP_only_about_attributes_it_has()
+    {
+        // A test on an attribute the server doesn't know is Undefined, and so is its negation: nothing would ever match.
+        var translated = OpenLdapFilter.Translate(
+            LdapFilterParser.Parse(Ship.Broker.Core.Registration.PendingRegistrations.Filter),
+            name => name,
+            new Dictionary<string, LdapFilterNode>()).ToString();
+
+        Assert.DoesNotContain("lastLogonTimestamp", translated, StringComparison.Ordinal);
+        Assert.Contains("(pwdAccountLockedTime=000001010000Z)", translated, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void SIDs_round_trip_and_OpenLDAP_stand_ins_never_look_like_built_in_accounts()
     {
         const string sid = "S-1-5-21-3623811015-3361044348-30300820-1013";

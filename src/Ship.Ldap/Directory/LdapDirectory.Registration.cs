@@ -124,6 +124,19 @@ internal sealed partial class LdapDirectory : IRegistrationDirectory
             ? session.ModifyAsync(distinguishedName, [LdapModification.Replace("userAccountControl", NormalAccount.ToString(CultureInfo.InvariantCulture))], null, cancellationToken)
             : session.ModifyAsync(distinguishedName, [LdapModification.Delete("pwdAccountLockedTime", OpenLdapFilter.PermanentLock)], null, cancellationToken), cancellationToken);
 
+    public Task ReplacePendingMarkAsync(string distinguishedName, string? replacement, CancellationToken cancellationToken) =>
+        AsServiceAccount(session =>
+        {
+            // Deleting the exact value first makes the change fail when someone else has decided meanwhile.
+            List<LdapModification> changes = [LdapModification.Delete("description", RegistrationPolicy.PendingApprovalDescription)];
+            if (replacement is not null)
+            {
+                changes.Add(LdapModification.Add("description", replacement));
+            }
+
+            return session.ModifyAsync(distinguishedName, changes, null, cancellationToken);
+        }, cancellationToken);
+
     public Task DeleteAsync(string distinguishedName, CancellationToken cancellationToken) =>
         AsServiceAccount(session => session.DeleteAsync(distinguishedName, cancellationToken), cancellationToken);
 

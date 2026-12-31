@@ -27,9 +27,9 @@ public class HomeModeConsoleTests
 
         // Nothing is dropped; Connect an app is added, up front.
         Assert.Equal(AdminShell.Sections.Select(section => section.Href).Append("/admin/apps/connect").Order(), home.Select(section => section.Href).Order());
-        Assert.Equal(["/admin/users", "/admin/groups", "/admin/apps/connect"], home.Where(section => section.Group != AdminShell.AdvancedGroup).Select(section => section.Href));
+        Assert.Equal(["/admin/users", "/admin/groups", "/admin/registrations", "/admin/apps/connect"], home.Where(section => section.Group != AdminShell.AdvancedGroup).Select(section => section.Href));
         Assert.Equal("People", home.First(section => section.Href == "/admin/users").Label);
-        Assert.All(home.Where(section => section.Href is not ("/admin/users" or "/admin/groups" or "/admin/apps/connect")), section => Assert.Equal(AdminShell.AdvancedGroup, section.Group));
+        Assert.All(home.Where(section => section.Href is not ("/admin/users" or "/admin/groups" or "/admin/registrations" or "/admin/apps/connect")), section => Assert.Equal(AdminShell.AdvancedGroup, section.Group));
     }
 
     [Fact]
@@ -57,7 +57,7 @@ public class HomeModeConsoleTests
         Assert.Equal("People and groups", Group(ShipMode.Home, familyOn: true));
         Assert.Equal(AdminShell.AdvancedGroup, Group(ShipMode.Home, familyOn: false));
         Assert.Same(AdminShell.Sections, AdminShell.SectionsFor(ShipMode.CompanyAd, familyOn: true));
-        Assert.Equal(["/admin/users", "/admin/groups", "/admin/family", "/admin/apps/connect"],
+        Assert.Equal(["/admin/users", "/admin/groups", "/admin/registrations", "/admin/family", "/admin/apps/connect"],
             AdminShell.SectionsFor(ShipMode.Home, familyOn: true).Where(section => section.Group != AdminShell.AdvancedGroup).Select(section => section.Href));
 
         Assert.Equal("Registration & profile", SettingsMenu.GroupOf("Family", ShipMode.Home, familyOn: true));

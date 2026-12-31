@@ -4,7 +4,8 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Admin;
 
 /// <summary><see cref="AdminOperations.SetEnabled"/>. Admins can't disable themselves here.</summary>
-public sealed class AdminSetEnabledOperation(AdminActions actions, IAdminDirectory directory) : IDirectoryWriteOperation
+public sealed class AdminSetEnabledOperation(
+    AdminActions actions, IAdminDirectory directory, Registration.PendingApprovalMark pendingMark) : IDirectoryWriteOperation
 {
     public string Name => AdminOperations.SetEnabled;
 
@@ -19,7 +20,16 @@ public sealed class AdminSetEnabledOperation(AdminActions actions, IAdminDirecto
             (admin, user) => !input.Enabled && AdminSelfChanges.IsSelf(admin, user.Summary.Id, user.Summary.Sid)
                 ? (AdminErrorCodes.SelfAction, "You can't disable your own account here.", "admin tried to disable their own account")
                 : null,
-            (admin, user, ct) => directory.SetEnabledAsync(admin.Account, user.Summary.Id, input.Enabled, ct),
+            async (admin, user, ct) =>
+            {
+                var outcome = await directory.SetEnabledAsync(admin.Account, user.Summary.Id, input.Enabled, ct);
+                if (outcome == AdminChangeOutcome.Done && input.Enabled)
+                {
+                    await pendingMark.ClearAsync(admin, user.Summary.Id, user.DistinguishedName, user.Summary.SamAccountName, user.Description, ct);
+                }
+
+                return outcome;
+            },
             cancellationToken);
     }
 }

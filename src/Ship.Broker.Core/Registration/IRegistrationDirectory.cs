@@ -22,6 +22,12 @@ public interface IRegistrationDirectory
     /// <summary>Turns the account on (a normal, enabled user account).</summary>
     Task EnableAsync(string distinguishedName, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Swaps <see cref="RegistrationPolicy.PendingApprovalDescription"/> in an account's description for
+    /// <paramref name="replacement"/>, or just removes it when that's null. Fails when the account isn't marked any more.
+    /// </summary>
+    Task ReplacePendingMarkAsync(string distinguishedName, string? replacement, CancellationToken cancellationToken);
+
     /// <summary>Removes an account this broker just created, after a later step failed.</summary>
     Task DeleteAsync(string distinguishedName, CancellationToken cancellationToken);
 

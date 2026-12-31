@@ -30,7 +30,7 @@ internal static class OpenLdapFilter
     private static readonly HashSet<string> NoCounterpart = new(StringComparer.OrdinalIgnoreCase)
     {
         "isCriticalSystemObject", "adminCount", "userAccountControl", "proxyAddresses", "adminDescription", "objectSid",
-        "objectGUID", "msDS-User-Account-Control-Computed", "lDAPDisplayName",
+        "objectGUID", "msDS-User-Account-Control-Computed", "lDAPDisplayName", "lastLogonTimestamp",
     };
 
     /// <summary>The DNs of in-chain group tests in <paramref name="filter"/>, which the caller resolves to their nested groups.</summary>

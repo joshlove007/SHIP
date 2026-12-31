@@ -86,7 +86,8 @@ can't be used to find usernames. Wrong codes and answers are limited per account
    - **Confirm the recovery email**: **Required** emails a code to the address they enter and creates the account only
      once it's entered (needs mail);
    - **Approve new accounts first**: new accounts stay disabled, described as *Pending approval (SHIP self-registration)*,
-     until an admin enables them;
+     until an admin approves them under **Directory admin › Pending accounts**. List addresses under **Tell these
+     addresses when one is waiting** to get an email for each one. Approving turns the account on; declining keeps it off and marks it. Either way the person is emailed;
    - **New accounts per hour**: a limit for everyone together.
 
    ![Self-registration in Settings](images/settings-registration.png)

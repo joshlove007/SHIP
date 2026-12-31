@@ -1,4 +1,6 @@
+using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.Settings;
 using Ship.Broker.Core.Family;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Sessions;
@@ -7,7 +9,8 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Admin;
 
 /// <summary><see cref="AdminOperations.Capabilities"/>: whether this session may use the console. Non-admins get a "no", not an error.</summary>
-public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects objects, EntraSignInTimeStatus signInTime, FamilyGate family, FamilyKids kids) : IBrokerOperation
+public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects objects, EntraSignInTimeStatus signInTime, FamilyGate family, FamilyKids kids,
+    IOptionsMonitor<Registration.RegistrationPolicy> registration) : IBrokerOperation
 {
     public string Name => AdminOperations.Capabilities;
 
@@ -40,6 +43,7 @@ public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects obje
             StrictRecentSignInUntil: isAdmin ? gate.StrictRecentSignInUntil(session!.Ticket) : null,
             FamilyAccountsOn: isAdmin && familyPolicy?.Enabled == true && kids.Directory.FamilyAvailable,
             // With family accounts off there's no parent, so the manager is just the manager.
-            FamilyParentIsManager: familyPolicy is not { Enabled: true, ParentAttribute: FamilyParentLink.Secretary } || !kids.Directory.FamilyAvailable));
+            FamilyParentIsManager: familyPolicy is not { Enabled: true, ParentAttribute: FamilyParentLink.Secretary } || !kids.Directory.FamilyAvailable,
+            RegistrationApprovalOn: isAdmin && registration.CurrentOrNull() is { Enabled: true, RequireApproval: true }));
     }
 }
