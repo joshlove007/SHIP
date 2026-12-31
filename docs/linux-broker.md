@@ -159,7 +159,7 @@ a schedule. The portal only sends the command and shows the file's name, size an
    ```
 
 2. Paste `backup-public.pem` into **Public key** and save. **Folder** is `backups` in the data folder unless you name another
-   local folder. Under systemd, a folder elsewhere also needs `ReadWritePaths=` in the service; in a container it needs a volume.
+   local folder you've already made (not a system folder). Under systemd, a folder elsewhere also needs `ReadWritePaths=` in the service; in a container it needs a volume.
 3. Copy the files to another machine. The newest **Backups to keep** stay in the folder.
 
 In a backup: `policy.json`, `ldap.json`, `master.key`, the authenticator key and security answer pepper, the saved SMTP password

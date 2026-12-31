@@ -203,6 +203,23 @@ public sealed class BackupTests : IDisposable
     }
 
     [Fact]
+    public void Another_folder_must_already_exist_and_not_be_the_systems()
+    {
+        var (backups, policy) = Create();
+        var other = Path.Combine(_root, "elsewhere");
+        policy.Folder = other;
+        Assert.NotNull(backups.Run("test").Problem);
+        Assert.False(Directory.Exists(other));
+
+        Directory.CreateDirectory(other);
+        Assert.Null(backups.Run("test").Problem);
+
+        policy.Folder = OperatingSystem.IsWindows() ? Environment.GetFolderPath(Environment.SpecialFolder.Windows) : "/etc";
+        Assert.NotNull(backups.Run("test").Problem);
+        Assert.Contains(policy.Validate(new(policy)), result => result.MemberNames.Contains(nameof(BackupPolicy.Folder)));
+    }
+
+    [Fact]
     public void Only_the_newest_backups_are_kept_and_other_files_are_never_deleted()
     {
         var (backups, _) = Create(keep: 2);

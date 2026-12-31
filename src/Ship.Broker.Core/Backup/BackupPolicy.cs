@@ -14,7 +14,7 @@ public sealed class BackupPolicy : IValidatableObject
     [MaxLength(4000)]
     public string? PublicKey { get; set; }
 
-    [Display(Name = "Folder", Description = "A folder on a local disk of the broker's computer (not a network share), which the broker makes if it's missing and writes to with its own rights. Leave empty for the backups folder next to the broker's other files. Copy the files elsewhere too: a backup on the same disk doesn't survive losing it.", GroupName = "Where", Order = 20)]
+    [Display(Name = "Folder", Description = "A folder on a local disk of the broker's computer (not a network share), which you make there first and the broker writes to with its own rights. System folders aren't allowed. Leave empty for the backups folder next to the broker's other files. Copy the files elsewhere too: a backup on the same disk doesn't survive losing it.", GroupName = "Where", Order = 20)]
     [MaxLength(260)]
     public string? Folder { get; set; }
 
@@ -48,9 +48,33 @@ public sealed class BackupPolicy : IValidatableObject
             yield return new ValidationResult("A schedule needs a public key.", [nameof(PublicKey)]);
         }
 
-        if (!string.IsNullOrWhiteSpace(Folder) && !LocalFilePath.IsLocal(Folder))
+        if (!string.IsNullOrWhiteSpace(Folder))
         {
-            yield return new ValidationResult("Use a full path on a local drive of the broker's computer. Network paths aren't allowed.", [nameof(Folder)]);
+            if (!LocalFilePath.IsLocal(Folder))
+            {
+                yield return new ValidationResult("Use a full path on a local drive of the broker's computer. Network paths aren't allowed.", [nameof(Folder)]);
+            }
+            else if (IsSystemFolder(Folder.Trim()))
+            {
+                yield return new ValidationResult("That's a folder of the operating system. Make a folder for backups somewhere else.", [nameof(Folder)]);
+            }
         }
+    }
+
+    /// <summary>Whether <paramref name="folder"/> is a drive's or the file system's root, or belongs to the operating system.</summary>
+    internal static bool IsSystemFolder(string folder)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        if (string.Equals(full, Path.TrimEndingDirectorySeparator(Path.GetPathRoot(full) ?? string.Empty), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        string[] system = OperatingSystem.IsWindows()
+            ? [Environment.GetFolderPath(Environment.SpecialFolder.Windows), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)]
+            : ["/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var/run"];
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return system.Any(parent => parent.Length > 0 && (string.Equals(full, parent, comparison) || full.StartsWith(parent + Path.DirectorySeparatorChar, comparison)));
     }
 }

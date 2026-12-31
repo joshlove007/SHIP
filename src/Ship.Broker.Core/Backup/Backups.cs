@@ -53,6 +53,16 @@ public sealed partial class Backups(IBackupSource source, IOptionsMonitor<Backup
             {
                 // Checked again right before writing: policy.json can be edited by hand.
                 var folder = LocalFilePath.EnsureLocal(FolderOf(current));
+
+                // Only the default folder is made by the broker. Any other was made by someone at the broker's computer, so a
+                // setting alone can't have it create folders or write where nobody meant it to.
+                if (!string.IsNullOrWhiteSpace(current.Folder) && (BackupPolicy.IsSystemFolder(folder) || !Directory.Exists(folder)))
+                {
+                    const string Missing = "Make the backup folder on the broker's computer first (system folders aren't allowed).";
+                    LogRefusedFolder(logger, folder, trigger);
+                    return (null, Missing);
+                }
+
                 var now = time.GetUtcNow();
                 var content = BackupArchive.Write(current.PublicKey, Environment.MachineName, now, source.Collect());
                 var path = Path.Combine(folder, $"ship-backup-{now.UtcDateTime.ToString(NameFormat, CultureInfo.InvariantCulture)}Z.shipbak");
@@ -122,4 +132,7 @@ public sealed partial class Backups(IBackupSource source, IOptionsMonitor<Backup
 
     [LoggerMessage(EventId = 7902, Level = LogLevel.Warning, Message = "An old backup couldn't be deleted: {File}.")]
     private static partial void LogNotDeleted(ILogger logger, Exception exception, string file);
+
+    [LoggerMessage(EventId = 7904, Level = LogLevel.Error, Message = "The backup ({Trigger}) wasn't written: {Folder} doesn't exist or is a system folder.")]
+    private static partial void LogRefusedFolder(ILogger logger, string folder, string trigger);
 }

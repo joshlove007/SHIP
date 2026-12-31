@@ -3681,6 +3681,7 @@ an object's history or activity doesn't name it as a target.
 | 7900 | Information | A backup was written, with the file, its size, the public key's fingerprint and whether it was scheduled (Linux broker) |
 | 7901 | Error | A backup failed, including the exception |
 | 7902 | Warning | An old backup couldn't be deleted |
+| 7904 | Error | A backup wasn't written because its folder doesn't exist or is a system folder |
 | 7903 | Warning | Another process holds the data folder's running lock: a second broker or a restore |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |

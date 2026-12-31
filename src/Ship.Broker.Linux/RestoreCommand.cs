@@ -119,18 +119,18 @@ internal static class RestoreCommand
             Write(Path.Combine(aside, entry.Name), entry.Content);
         }
 
-        // Only once everything else is safely aside.
-        if (signingKeysMoved)
-        {
-            MoveSigningKeys(folder, aside, output);
-        }
-
         // Files made since the backup are kept, unless the keys they're sealed with are about to change.
         var keysChange = KeyFiles.Any(name => targets.TryGetValue(name, out var key) && !IsAlready(key.Path, key.Content));
         var written = new List<string>();
         var policyKept = false;
         try
         {
+            // Only once everything else is safely aside.
+            if (signingKeysMoved)
+            {
+                MoveSigningKeys(folder, aside, output);
+            }
+
             // A policy kept outside the data folder may be mounted read-only: then it's left to the admin.
             foreach (var (name, (path, content)) in targets)
             {
@@ -232,7 +232,7 @@ internal static class RestoreCommand
             }
         }
 
-        error.WriteLine(failed ? "Not everything could be put back: copy the rest yourself before starting the broker." : "What was there before has been put back.");
+        error.WriteLine(failed ? "Not everything could be put back: copy the rest yourself before starting the broker." : "Nothing from the backup is in place: what was there before has been put back.");
     }
 
     private static void MoveSigningKeys(BrokerFolder folder, string aside, TextWriter output)
