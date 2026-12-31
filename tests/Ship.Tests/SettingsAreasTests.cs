@@ -27,6 +27,8 @@ public class SettingsAreasTests
         var home = SettingsMenu.KnownKeys.Select(key => SettingsMenu.GroupOf(key, ShipMode.Home, familyOn: true)).Distinct().Order().ToList();
 
         Assert.Equal(["Advanced", "Apps & connections", "Email & notifications", "People & accounts", "Sign-in & security", "Site"], home);
+        // Warnings about the admin groups are never folded away.
+        Assert.Equal("Sign-in & security", SettingsMenu.GroupOf("AdminAlerts", ShipMode.Home));
         Assert.Equal("Advanced", SettingsMenu.GuidedSetupGroup(ShipMode.Home));
         Assert.Equal("Maintenance", SettingsMenu.GuidedSetupGroup(ShipMode.CompanyAd));
     }

@@ -48,6 +48,7 @@ public static class SettingsMenu
         ["Recovery"] = (SignIn, Icons.Material.Outlined.LockReset, "forgot forgotten reset recovery profiles verify"),
         ["SecurityQuestions"] = (SignIn, Icons.Material.Outlined.Quiz, "security questions answers"),
         ["SecureAccount"] = (SignIn, Icons.Material.Outlined.GppMaybe, "wasn't me sign out everywhere sessions secure account"),
+        ["AdminAlerts"] = (SignIn, Icons.Material.Outlined.NotificationImportant, "admin alerts privileged group changes webhook broker lost security warnings"),
         ["ProofOfWork"] = (SignIn, Icons.Material.Outlined.SmartToy, "captcha bot robot spam proof of work pow"),
         // The "Confirm it's you" settings belong here, with the rest of signing in.
 
