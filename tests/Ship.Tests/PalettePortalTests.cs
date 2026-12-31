@@ -27,6 +27,16 @@ public class PalettePortalTests
     private static PaletteDirectory Found(string query) => new(query, [Jane, Dana], [Staff], []);
 
     [Fact]
+    public void A_verb_on_its_own_offers_the_list_to_pick_from()
+    {
+        Assert.Equal("/admin/users", PaletteCatalog.Build(Admin, "reset", [], null)[0].Href);
+        Assert.Contains(PaletteCatalog.Build(Admin, "unlock", [], null), item => item.Href == "/admin/queries/run/locked-out-users");
+        // No saved queries without directory objects, and neither page for someone who isn't an admin.
+        Assert.DoesNotContain(PaletteCatalog.Build(Admin with { DirectoryObjects = false }, "unlock", [], null), item => item.Href == "/admin/queries/run/locked-out-users");
+        Assert.DoesNotContain(PaletteCatalog.Build(SelfService, "reset", [], null), item => item.Href.StartsWith("/admin", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Someone_who_isnt_an_admin_gets_only_their_own_pages_whatever_is_passed_in()
     {
         foreach (var query in new[] { "", "a", "users", "settings", "jane", "unlock jane", "reset jane", "staff" })
