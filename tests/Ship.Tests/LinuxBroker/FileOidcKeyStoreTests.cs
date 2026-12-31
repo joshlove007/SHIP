@@ -76,6 +76,22 @@ public sealed class FileOidcKeyStoreTests
         Assert.Empty(Directory.GetFiles(Path.Combine(temp.Path, "oidc")));
     }
 
+    [Fact]
+    public void A_key_that_cannot_be_read_is_an_error_not_a_missing_key()
+    {
+        using var temp = new TempDirectory();
+        var store = Store(temp);
+        var name = store.CreateKey();
+        var file = Assert.Single(Directory.GetFiles(Path.Combine(temp.Path, "oidc")));
+        // A folder in the file's place: File.Exists says no, and reading it is refused, as for a file the broker may not look at.
+        File.Delete(file);
+        Directory.CreateDirectory(file);
+
+        var error = Record.Exception(() => store.OpenKey(name));
+
+        Assert.True(error is UnauthorizedAccessException or IOException, error?.GetType().Name ?? "no error");
+    }
+
     [Theory]
     [InlineData("../../etc/passwd")]
     [InlineData("SHIP OIDC signing ../../x")]

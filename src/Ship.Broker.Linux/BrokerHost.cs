@@ -80,8 +80,11 @@ internal static partial class BrokerHost
     internal static void ConfigureLogging(ILoggingBuilder logging)
     {
         logging.ClearProviders();
-        logging.AddConsole(options => options.FormatterName = ShipConsoleFormatter.FormatterName);
+        logging.AddConsole();
         logging.AddConsoleFormatter<ShipConsoleFormatter, ConsoleFormatterOptions>();
+        // After every Configure: AddSystemd (added later, with the services) picks the built-in "systemd" formatter under
+        // systemd, which would otherwise replace SHIP's and lose the event IDs.
+        logging.Services.PostConfigure<ConsoleLoggerOptions>(options => options.FormatterName = ShipConsoleFormatter.FormatterName);
         // Sign-ins and refusals are an audit trail: SHIP's information-level events always reach stdout; the framework's chatter doesn't.
         logging.SetMinimumLevel(LogLevel.Warning);
         logging.AddFilter("Ship", LogLevel.Information);
