@@ -67,7 +67,7 @@
                 <legend>@Field.Label</legend>
                 @if (Field.Description is { } groupDescription)
                 {
-                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3"><SettingHelp Text="@groupDescription" About="@Field.Label" /></MudText>
+                    <MudText Typo="Typo.body2" HtmlTag="div" Class="mud-text-secondary mb-3"><SettingHelp Text="@groupDescription" About="@Field.Label" /></MudText>
                 }
                 <SettingsFields Fields="Field.Fields ?? []" Values="GroupValues" Path="@Path" />
             </fieldset>
