@@ -54,6 +54,36 @@ public class ProfileTests
         held.Dispose();
     }
 
+    [Theory]
+    [InlineData("otherMailbox", "josh@new.example")]
+    [InlineData("otherMailbox", "")]
+    [InlineData("mobile", "+1 555 010 0199")]
+    [InlineData("mobile", "")]
+    public async Task Changing_recovery_details_needs_a_recent_sign_in(string attribute, string value)
+    {
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        var stale = await UpdateAsync(new() { [attribute] = value }, session);
+        Assert.Empty(_directory.WriteAttempts);
+        var fresh = await UpdateAsync(new() { [attribute] = value });
+
+        Assert.Equal(ProfileErrorCodes.ReauthenticationRequired, stale.ErrorCode);
+        Assert.True(fresh.Success, fresh.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task How_recent_the_sign_in_must_be_is_a_profile_setting()
+    {
+        _policy["Profile:SaveMaxSignInAge"] = "01:00:00";
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        var response = await UpdateAsync(new() { ["mobile"] = "+1 555 010 0199" }, session);
+
+        Assert.True(response.Success, response.ErrorMessage);
+    }
+
     [Fact]
     public async Task Allowed_attributes_are_validated_and_written_as_the_user_to_their_own_entry()
     {

@@ -15,7 +15,7 @@ namespace Ship.Broker.Core.Profile;
 /// <see cref="ContactVerificationOperations.SendProfileCode"/> instead; removing it is still done here.
 /// </summary>
 public sealed partial class ProfileUpdateOperation(
-    SessionResolver sessions, ProfileWriter writer, RecoveryEmailNotice notice, SecurityNotices notices, IOptionsMonitor<ProfilePolicy> policy, ILogger<ProfileUpdateOperation> logger) : IDirectoryWriteOperation
+    SessionResolver sessions, ProfileWriter writer, RecoveryEmailNotice notice, SecurityNotices notices, IOptionsMonitor<ProfilePolicy> policy, TimeProvider timeProvider, ILogger<ProfileUpdateOperation> logger) : IDirectoryWriteOperation
 {
     public string Name => ProfileOperations.Update;
 
@@ -28,11 +28,12 @@ public sealed partial class ProfileUpdateOperation(
             return BrokerRequests.InvalidRequest(request);
         }
 
-        if (await sessions.ResolveAsync(input.Session, cancellationToken) is not { } account)
+        if (await sessions.ResolveSessionAsync(input.Session, cancellationToken) is not { } session)
         {
             return SessionResolver.InvalidSession(request);
         }
 
+        var account = session.Account;
         var current = policy.CurrentValue;
         var editable = current.Editable;
         var changes = new List<AttributeChange>();
@@ -64,6 +65,12 @@ public sealed partial class ProfileUpdateOperation(
             }
 
             changes.Add(new AttributeChange(field.Attribute, Text: check.Value));
+        }
+
+        if (changes.Any(change => ProfileRecovery.Covers(change.Attribute)) &&
+            ProfileRecovery.RefuseStale(request, session, current, timeProvider, logger) is { } stale)
+        {
+            return stale;
         }
 
         var recoveryEmail = changes.FirstOrDefault(change => change.Attribute == ProfileAttributes.RecoveryEmail);

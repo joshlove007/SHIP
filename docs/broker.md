@@ -1358,6 +1358,7 @@ flag, and an account whose expiry can't be told is left out.
 | `EditableAttributes` | `[ "otherMailbox", "mobile" ]` | Details users may edit on their own account. SHIP knows how to check `otherMailbox` (password reset email) and `mobile`; other names are ignored. `[]` turns editing off |
 | `VerifyRecoveryEmail` | `Off` | `Required` emails a code to a new recovery email and saves it only once the code is entered in My profile (see [below](#confirming-a-new-recovery-email)). Removing the address needs no code. Needs mail; without it, users can't set a new one |
 | `NotifyPreviousRecoveryEmail` | `true` | Emails the old recovery address when a user changes or removes it, so its owner notices a change they didn't make. Needs mail |
+| `SaveMaxSignInAge` | `00:15:00` | Changing or removing the recovery email or mobile number needs a sign-in at most this old; older sessions are sent through sign-in first (event 5007). Sending and confirming the code for a new recovery email need it too. Photos don't |
 | `PhotoEnabled` | `true` | Lets users set and remove their own photo (`jpegPhoto`, plus a 96x96 `thumbnailPhoto`) |
 | `BrokerWritableAttributes` | `[ "otherMailbox", "mobile", "jpegPhoto", "thumbnailPhoto" ]` | Attributes the broker may write with its own rights when AD doesn't let the user write them. `[]` means users can only change what AD already lets them change |
 
@@ -1780,7 +1781,7 @@ What the console never does, whatever AD would allow:
   Windows marks as critical (Users, Builtin, Domain Controllers, System). Critical users and groups such as Administrator
   and Domain Admins are protected accounts instead: they follow `AllowProtectedAccounts` and need a recent sign-in.
 
-A recent sign-in (`ProtectedActionMaxSignInAge`) is also needed for changes to `servicePrincipalName`, delegation
+A recent sign-in (`ProtectedActionMaxSignInAge`) is also needed for changes to the recovery email (`otherMailbox`) and `mobile`, `servicePrincipalName`, delegation
 (`msDS-AllowedToDelegateTo`, `msDS-AllowedToActOnBehalfOfOtherIdentity`), `userAccountControl`, `sIDHistory`, `adminCount`,
 `msDS-KeyCredentialLink`, `altSecurityIdentities`, `primaryGroupID`, `msDS-SupportedEncryptionTypes`, `dNSHostName`,
 `msDS-AdditionalDnsHostName`, `scriptPath` and the sign-in names (`sAMAccountName`, `userPrincipalName`, as in Rename), and for adding or removing protected members or members of protected
@@ -3288,6 +3289,7 @@ an object's history or activity doesn't name it as a target.
 | 5004 | Warning | A profile update named an attribute that isn't editable |
 | 5005 | Warning | A photo upload was refused, with the reason |
 | 5006 | Warning | Active Directory refused a profile change, with its result code |
+| 5007 | Warning | A change to the recovery email or mobile number was refused because the sign-in was too long ago |
 | **5100s** | | **Confirming a new recovery email** |
 | 5101 | Information | A code to confirm a new recovery email was sent (My profile) |
 | 5102 | Warning | No code was sent, with the reason (not editable, invalid address, no mail, hourly limit, asked less than a minute ago) |

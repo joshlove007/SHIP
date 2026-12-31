@@ -566,6 +566,10 @@ else
         _ => null,
     };
 
+    private string SignInAgainUrl => DockRoutes.ReauthenticationUrl(
+        ProfileErrorCodes.ReauthenticationRequired,
+        Surface is null ? "/me" : DockRoutes.SurfacePath(Surface));
+
     private void StartEditing()
     {
         _drafts.Clear();
@@ -653,6 +657,12 @@ else
                         ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
                     }
 
+                    if (result.ErrorCode == ProfileErrorCodes.ReauthenticationRequired)
+                    {
+                        Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                        return false;
+                    }
+
                     if (result.ErrorCode == ProfileErrorCodes.VerificationRequired && EditOptions is not null && !EditOptions.VerifiesRecoveryEmail)
                     {
                         // The broker started asking for a code after this page loaded. Nothing was saved; start over that way.
@@ -692,6 +702,12 @@ else
                     if (sent.ErrorCode == BrokerErrorCodes.InvalidSession)
                     {
                         ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
+                    }
+
+                    if (sent.ErrorCode == ProfileErrorCodes.ReauthenticationRequired)
+                    {
+                        Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                        return false;
                     }
 
                     var explained = ProfileEditingClient.Explain(sent);
@@ -740,6 +756,12 @@ else
                     ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
                 }
 
+                if (result.ErrorCode == ProfileErrorCodes.ReauthenticationRequired)
+                {
+                    Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                    return;
+                }
+
                 _verifyError = ProfileEditingClient.Explain(result);
                 return;
             }
@@ -772,6 +794,12 @@ else
                 if (sent.ErrorCode == BrokerErrorCodes.InvalidSession)
                 {
                     ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
+                }
+
+                if (sent.ErrorCode == ProfileErrorCodes.ReauthenticationRequired)
+                {
+                    Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                    return;
                 }
 
                 _verifyError = ProfileEditingClient.Explain(sent);

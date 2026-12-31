@@ -45,6 +45,14 @@ public sealed class ProfilePolicy
     [Display(Name = "Tell the old recovery email about a change", Description = "So the owner notices if someone else changed it. Needs mail.", Order = 14)]
     public bool NotifyPreviousRecoveryEmail { get; set; } = true;
 
+    /// <summary>
+    /// Changing or removing the recovery email or mobile number needs a sign-in at most this old, so an old session can't
+    /// change where the owner is reached. Default: 15 minutes.
+    /// </summary>
+    [Display(Name = "Recent sign-in needed to change recovery details", Description = "Changing or removing the recovery email or mobile number needs a sign-in at most this old.", Order = 16)]
+    [Range(typeof(TimeSpan), "00:01:00", "1.00:00:00")]
+    public TimeSpan SaveMaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
+
     /// <summary>Lets users set and remove their own photo (jpegPhoto and thumbnailPhoto). Default: on.</summary>
     [Display(Name = "Let users change their photo", Description = "Sets jpegPhoto, plus a 96 by 96 thumbnailPhoto.", Order = 20)]
     public bool PhotoEnabled { get; set; } = true;
