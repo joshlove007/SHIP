@@ -131,6 +131,9 @@ public enum HelpdeskResetMode
 
     /// <summary>The helpdesk types the new password.</summary>
     Typed,
+
+    /// <summary>A one-time link shown to the helpdesk, to hand over as a QR code or otherwise, when the user has no way to get mail.</summary>
+    Shown,
 }
 
 /// <summary>What the signed-in user may do in the helpdesk. The broker still checks every call.</summary>
@@ -206,7 +209,7 @@ public sealed record HelpdeskActionState(
 /// <param name="Link">A "set your password" link to <paramref name="LinkAddress"/> is possible.</param>
 /// <param name="LinkAddress">The recovery email the link would go to, partly hidden.</param>
 /// <param name="MustChangeRequired">A generated or typed password always has to be changed at next sign-in.</param>
-public sealed record HelpdeskResetOptions(bool Link, string? LinkAddress, TimeSpan LinkLifetime, bool Generated, bool Typed, bool MustChangeRequired);
+public sealed record HelpdeskResetOptions(bool Link, string? LinkAddress, TimeSpan LinkLifetime, bool Generated, bool Typed, bool MustChangeRequired, bool Shown = false);
 
 /// <summary>A user as the helpdesk sees them: limited profile fields, account status, ways to check the caller, and actions.</summary>
 /// <param name="Refusal">Why the helpdesk can't do anything for this account (for example it's protected); null when it can.</param>
@@ -249,7 +252,7 @@ public sealed record HelpdeskPasswordRules(PasswordPolicy Policy, bool FineGrain
 /// <param name="LinkSentTo">Where the link went, partly hidden; null for the other modes.</param>
 /// <param name="PartiallyApplied">The password was set, but "must change" or the unlock wasn't. Check the account.</param>
 /// <param name="Sid">The account's SID, so the portal ends its sessions even under an earlier name; null from an older broker.</param>
-public sealed record HelpdeskResetResult(HelpdeskUserCard User, string? Password, string? LinkSentTo, DateTimeOffset? LinkExpiresAt, bool PartiallyApplied, string? Sid = null)
+public sealed record HelpdeskResetResult(HelpdeskUserCard User, string? Password, string? LinkSentTo, DateTimeOffset? LinkExpiresAt, bool PartiallyApplied, string? Sid = null, string? Link = null)
 {
     public override string ToString() =>
         $"{nameof(HelpdeskResetResult)} {{ User = {User.Summary.SamAccountName}, LinkSentTo = {LinkSentTo}, PartiallyApplied = {PartiallyApplied} }}";
@@ -280,4 +283,4 @@ public sealed record HelpdeskLinkResetRequest(string Token, string NewPassword)
 /// <summary>What setting a password with a link did.</summary>
 /// <param name="Sid">The account's SID, so the portal ends its sessions even under an earlier name; null from an older broker.</param>
 /// <param name="StillLockedOut">The password was set, but the account is still locked out (unlocking it wasn't allowed, or didn't work).</param>
-public sealed record HelpdeskLinkResetResult(string SamAccountName, string? Sid = null, bool StillLockedOut = false);
+public sealed record HelpdeskLinkResetResult(string SamAccountName, string? Sid = null, bool StillLockedOut = false, bool SetUpAuthenticator = false);

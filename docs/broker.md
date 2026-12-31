@@ -1858,6 +1858,25 @@ Active Directory's permissions decide where each admin may create what; direct L
   the new object; the wizard says which one.
 - Events 7250 to 7258 record every creation and refusal, never a password or an attribute value.
 
+#### Invite links
+
+**Invite link** on a user's page (and after **New user**) shows a one-time link and QR code to hand to them. They choose
+their own password, and their next sign-in sets up an authenticator app (when `Authenticator` is on, even where the
+policy doesn't require one; the broker remembers this for 7 days, in `invites.json`).
+
+- It works once, for 24 hours, and ends on a broker restart, when a newer link is made, when their password changes, or
+  when an admin or the helpdesk resets it, or an admin presses **End invite link** on their page. Their current password
+  keeps working until they use it.
+- The password is set as the admin who made the link, after checking again that they're still an admin and the account
+  is enabled and may be invited. Disabled accounts and your own can't be, nor can the accounts the helpdesk never changes:
+  protected accounts and members of privileged groups, SHIP admins, helpdesk members, app accounts and built-in
+  accounts. Nor can an account whose directory doesn't say when its password last changed.
+- Making one always needs a recent sign-in. Events 7022 (made), 7023 (refused), 7025 (cancelled) and 7026 (used).
+- The link points to `Notifications:PortalAddress`, or without one to the address the admin is on.
+
+The helpdesk's **Show a link or QR code here** is the same link under the helpdesk's own rules (its caller check, scope
+and `SetPasswordLinkLifetime`; offered when `AllowSetPasswordLink` and `AllowGeneratedPassword` are both on).
+
 ### AdminTemplates: object templates
 
 Named templates the **New** wizards offer, one list for every kind of object. A template only fills in defaults: the object
@@ -3470,6 +3489,11 @@ an object's history or activity doesn't name it as a target.
 | 7004 | Warning | A password reset only partly applied (must change or unlock failed) |
 | 7005 | Warning | Active Directory refused an admin's change, with its result code |
 | 7006 | Warning | The admin group from `policy.json` wasn't found |
+| 7022 | Warning | An admin made an invite link, with when it stops working |
+| 7023 | Warning | Making an invite link was refused, with the reason |
+| 7025 | Information | An admin cancelled a user's set-password link |
+| 7026 | Information | A user set their password with an admin's invite link |
+| 7027 | Error | `invites.json` couldn't be read or written, with the exception |
 | 7101 | Information | An admin's change to a group, computer, attributes or a user's Account or Organization tab succeeded: the action (members added or removed with their names, enable or disable, the attribute names changed, the account options turned on or off) and the object, never attribute values |
 | 7102 | Warning | Such a change was refused, with the reason (critical object, protected account, old sign-in, a value that doesn't fit, an attribute SHIP doesn't edit, changed meanwhile, or Active Directory said no) |
 | 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message |
@@ -3578,6 +3602,7 @@ an object's history or activity doesn't name it as a target.
 | 7579 | Warning | A helpdesk OU wasn't searched: it isn't in the domain, doesn't exist or can't be read |
 | 7580 | Warning | The fine-grained password policy of a user the helpdesk is resetting couldn't be read, so the generated password and the checklist followed the domain's rules |
 | 7581 | Warning | The password rules for a set-password link's account couldn't be read for the set-password page's checklist: its fine-grained password policy (the page shows the domain's rules), or the rules at all, for example while the `PasswordRules` section can't be used (the page asks again) |
+| 7582 | Information | A helpdesk user showed a set-password link on their screen, with when it stops working |
 | **7600 to 7619** | | **Where admins may work from, and changes to their own account** |
 | 7600 | Warning | An admin's request to the console or Settings, or a helpdesk user's request to the helpdesk, was refused under `Admin:AllowedNetworks`, with the account, the address, the operation and why (outside the ranges, an address the portal couldn't vouch for, or a portal with no explicit `TrustedProxyNetworks`) |
 | 7601 | Warning | Settings refused an `Admin:AllowedNetworks` list, with why: it leaves out the address of the admin saving it, the portal couldn't vouch for that address, or the portal has no explicit `TrustedProxyNetworks` |

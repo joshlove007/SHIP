@@ -37,7 +37,9 @@ public sealed partial class HelpdeskLinkCheckOperation(
         }
 
         var started = timeProvider.GetTimestamp();
-        if (policy.CurrentOrNull() is { Enabled: true, AllowPasswordReset: true, AllowSetPasswordLink: true } && links.Find(input.Token) is { } link)
+        // An admin's invite doesn't depend on the helpdesk being on.
+        if (links.Find(input.Token) is { } link &&
+            (link.FromAdmin || policy.CurrentOrNull() is { Enabled: true, AllowPasswordReset: true, AllowSetPasswordLink: true }))
         {
             var rules = await RulesAsync(link, cancellationToken);
             return BrokerResponse.Ok(request.Id, new HelpdeskLinkInfo(link.SamAccountName, link.DisplayName, link.ExpiresAt, rules, rules is null));

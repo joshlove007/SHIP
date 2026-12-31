@@ -17,14 +17,18 @@ public enum AdminUserCommand
 public abstract partial class AdminPageBase
 {
     /// <summary>Asks for a recent sign-in when the account needs one, then confirms. True when the admin went ahead.</summary>
-    private protected async Task<bool> ConfirmUserCommandAsync(AdminUserSummary user, AdminUserCommand command)
+    /// <param name="everywhere">
+    /// Say that Enable and Disable are about the directory account: inside a home portal's user editor, the portal has a
+    /// block of its own right beside them.
+    /// </param>
+    private protected async Task<bool> ConfirmUserCommandAsync(AdminUserSummary user, AdminUserCommand command, bool everywhere = false)
     {
         if (!await EnsureRecentSignInAsync(required: user.IsProtected))
         {
             return false;
         }
 
-        var (title, message, yes) = UserCommandPrompt(user.DisplayName, command);
+        var (title, message, yes) = UserCommandPrompt(user.DisplayName, command, everywhere);
         return await Common.GuardedConfirmDialog.AskAsync(Dialogs, title, message, yes, "account") &&
                await ConfirmAgainAsync(stepUp: user.IsProtected);
     }
@@ -45,17 +49,21 @@ public abstract partial class AdminPageBase
         return result;
     }
 
-    private static (string Title, string Message, string Yes) UserCommandPrompt(string name, AdminUserCommand command) => command switch
+    internal static (string Title, string Message, string Yes) UserCommandPrompt(string name, AdminUserCommand command, bool everywhere) => command switch
     {
         AdminUserCommand.Unlock => ("Unlock account?", $"{name} will be able to sign in again right away.", "Unlock"),
+        AdminUserCommand.Enable when everywhere => ("Enable directory account?", $"{name} will be able to sign in again.", "Enable directory account"),
         AdminUserCommand.Enable => ("Enable account?", $"{name} will be able to sign in again.", "Enable"),
+        _ when everywhere => ("Disable directory account (everywhere)?", $"{name} won't be able to sign in anywhere that uses this directory account until it's enabled again. Anything already signed in keeps working until its session ends.", "Disable directory account"),
         _ => ("Disable account?", $"{name} won't be able to sign in until the account is enabled again. Anything already signed in keeps working until its session ends.", "Disable"),
     };
 
-    private protected static string UserCommandDone(string name, AdminUserCommand command) => command switch
+    private protected static string UserCommandDone(string name, AdminUserCommand command, bool everywhere = false) => command switch
     {
         AdminUserCommand.Unlock => $"{name} is unlocked.",
+        AdminUserCommand.Enable when everywhere => $"{name}'s directory account is enabled.",
         AdminUserCommand.Enable => $"{name} is enabled.",
+        _ when everywhere => $"{name}'s directory account is disabled.",
         _ => $"{name} is disabled.",
     };
 
