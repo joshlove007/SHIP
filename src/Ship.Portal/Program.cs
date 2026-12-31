@@ -66,11 +66,12 @@ builder.AddShipEntraSignIn(hosting);
 builder.AddShipRegistration();
 builder.Services.AddSingleton<RecoveryClient>();
 builder.AddShipProfileEditing();
-builder.Services.AddSingleton<QuestionsClient>();
+builder.Services.AddScoped<QuestionsClient>();
 builder.Services.AddSingleton<PushChannelClient>();
 builder.Services.AddSingleton<AdminCapabilitiesCache>();
 builder.Services.AddSingleton(services => new Ship.Portal.Favorites.AdminPins(
     hosting.GetDataPath(builder.Environment.ContentRootPath), services.GetRequiredService<ILogger<Ship.Portal.Favorites.AdminPins>>()));
+builder.Services.AddScoped<DockChanges>();
 builder.Services.AddScoped<AdminClient>();
 builder.Services.AddSingleton<HelpdeskCapabilitiesCache>();
 builder.Services.AddScoped<HelpdeskClient>();
