@@ -63,7 +63,7 @@ Counters start again at 0 when the portal restarts.
 
 ## Docking (contract version 2)
 
-SHIP implements **Dock protocol 1, revision 1.4.0** (wire version 1) as an app: a home portal that implements the
+SHIP implements **Dock protocol 1, revision 1.5.0** (wire version 1) as an app: a home portal that implements the
 protocol (a Dock host, for example HomePort) can show SHIP as one of its tabs. The protocol, the manifest schema and an
 illustrative example based on SHIP's manifest live in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock); [dock/](dock/README.md)
 says which commit SHIP was built against.
@@ -87,9 +87,19 @@ never docked through a host's own gate, and a pairing request carrying `gated=1`
 | `/api/dock/v1/status?ids=…` | Dock status reads (§8.4), the manifest's `status.path`, from a paired host's page in the person's browser. The preflight (`OPTIONS`) gets CORS headers (the exact origin, credentials, `GET`, `Dock-Request`, `Vary: Origin`) only for an exact paired origin granted `status` asking for `GET` with only `dock-request`. The `GET` needs `Dock-Request: 1` and `Sec-Fetch-Site: same-site` from such an origin (otherwise `400`), a SHIP session (otherwise `401`), and keeps to 30 a minute per session (`429` with `Retry-After`); every answer to a granted origin carries the CORS headers (and `Access-Control-Expose-Headers: Retry-After`), and all are `Cache-Control: no-store`. `ids` is `self` or 1 to 100 lower-case objectGUIDs separated by commas; anything else, or another parameter, is `400`. `self` answers for anyone signed in; other accounts only for an admin, or the helpdesk for accounts it may act on, and only when the host may show the console; any other id is simply absent. The answer is `{ "users": [ … ] }` with only `id`, `locked`, `disabled`, `passwordExpiresAt` (RFC 3339 UTC or `"never"`), `mustChangePassword`, `recoveryReady`, `mfaEnrolled` (an authenticator app), `lastSignIn` (`YYYY-MM-DD`, from `lastLogonTimestamp`, approximate) and `protected`; a field SHIP couldn't read is left out | Yes |
 | `/connect/dock` | The pairing page a host opens top-level with the §10 parameters (`dock=1`, `host_origin`, `host_name`, `return_uri`, `state`, `capabilities`, and since 1.1 `surfaces`). A SHIP admin with a recent sign-in approves all or some capabilities, and each surface the host asked for (only with `surfaces` approved, and `admin.user` and `admin.group` only with the admin console allowed), and separately the console, account and password pages and "Everything works inside <host>" (unticked unless it already has it); SHIP answers with a 303 to `return_uri` carrying `state`, `result` (`allowed`, `denied` or `error`), the approved `capabilities` and, when the host asked for the `surfaces` capability, the approved `surfaces` (possibly empty), and on every allowed answer `fullApp=1` or `0` (whether everything works inside that exact host; re-approval keeps what's stored). For a host already paired the page starts from its current approval (§10.9): capabilities, surfaces, directory search, the console and the account and password pages as stored, and anything newly asked for unticked; `denied` or `error` leave the pairing as it was. An optional `permissions` parameter (Dock 1.1) is shown to the admin as the features the frame will be allowed, and never sent back. A request carrying `gated` (Dock 1.2 §10.3, `gated=1`) is answered `result=denied` at once, before any sign-in: SHIP is never docked through a host's own gate. Never framed | Yes, an admin |
 
+**Saves** (Dock 1.5, the `changes` capability, approved per host; a host paired before SHIP had it gets it by re-approval).
+After a save commits, the docked tab or surface frame that made it sends `dock:changed` with exactly `dock`, `type`, `kind`
+(`user` or `group`) and the object's lower-case objectGUID: admin console, helpdesk, family and import or bulk changes, and
+the signed-in person's own profile, photo, password, security questions and authenticator. A membership change names the
+group, deletes count, and one action sends one hint even when it changed many objects. At most 2 a second per frame; the latest
+unsent hint is kept and sent when it may be. A directory without objectGUID (OpenLDAP) never sends it. Changes made where
+no objectGUID is known to the page (forgotten-password reset, a set-password link, a password changed while signed out) and
+deleting or moving an OU without naming a user or group send none, so a host still reads on its own schedule. SHIP also
+expires the directory feed's cached read after every change it makes (below), so the host's next read is fresh.
+
 **Surfaces** (§8.3). Each surface page lists in its `frame-ancestors` only the paired hosts granted the `surfaces`
 capability and that surface (and, for `admin.user` and `admin.group`, the admin console), and always renders the docked layout: no app bar
-or slim row, a transparent background, compact. It does its own handshake (`dock:hello` with `surfaces` and `theme` to the
+or slim row, a transparent background, compact. It does its own handshake (`dock:hello` with `surfaces`, `theme` and `changes` to the
 hosts granted it), then sends `dock:resize` with its content height in whole CSS pixels when that changes (at most 10 a
 second, dialogs included), and `dock:open` for links to SHIP's other pages (at most 2 a second); the pages a host can't
 send the docked tab to open at the top level instead. It shows nothing until a welcome from a host granted it arrives,

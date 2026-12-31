@@ -3486,6 +3486,9 @@ an object's history or activity doesn't name it as a target.
 | 7004 | Warning | A password reset only partly applied (must change or unlock failed) |
 | 7005 | Warning | Active Directory refused an admin's change, with its result code |
 | 7006 | Warning | The admin group from `policy.json` wasn't found |
+| 7020 | Warning | An admin offboarded or locked down an account, with how many steps were done |
+| 7021 | Warning | Offboarding, locking down or adding groups back was refused, with the reason |
+| 7024 | Error | An offboarding step failed, with the exception; the other steps went on |
 | 7101 | Information | An admin's change to a group, computer, attributes or a user's Account or Organization tab succeeded: the action (members added or removed with their names, enable or disable, the attribute names changed, the account options turned on or off) and the object, never attribute values |
 | 7102 | Warning | Such a change was refused, with the reason (critical object, protected account, old sign-in, a value that doesn't fit, an attribute SHIP doesn't edit, changed meanwhile, or Active Directory said no) |
 | 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message |

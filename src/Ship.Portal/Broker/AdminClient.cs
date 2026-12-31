@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Claims;
 using Ship.Channel;
 using Ship.Portal.Auth;
+using Ship.Portal.Embedding;
 
 namespace Ship.Portal.Broker;
 
@@ -12,7 +13,7 @@ namespace Ship.Portal.Broker;
 /// </summary>
 internal sealed class AdminClient(
     BrokerClient broker, Profile.EnrolledAuthenticators enrolled, AdminCapabilitiesCache cache, ClientAddress address, SessionRevocations revocations,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider, DockChanges changes)
 {
     private static readonly TimeSpan CapabilitiesCacheTime = TimeSpan.FromMinutes(1);
 
@@ -103,6 +104,12 @@ internal sealed class AdminClient(
             revocations.PasswordResetByAdmin(user, reset.Sid, reset.SamAccountName);
         }
 
+        // Unlike the sessions, the hint waits for a save known to have committed.
+        if (Committed(result))
+        {
+            changes.User(target.Id);
+        }
+
         return result;
     }
 
@@ -130,29 +137,31 @@ internal sealed class AdminClient(
 
     public Task<BrokerResult<AdminAccountTab>> ChangeAccountAsync(
         ClaimsPrincipal user, Guid id, AdminAccountState seen, AdminAccountState wanted, bool confirmSelfLockout, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminAccountTab>(AdminAccountOperations.Change, new AdminAccountChangeRequest(Session(user), Target(id), seen, wanted, confirmSelfLockout), cancellationToken);
+        Saved(broker.CallAsync<AdminAccountTab>(AdminAccountOperations.Change, new AdminAccountChangeRequest(Session(user), Target(id), seen, wanted, confirmSelfLockout), cancellationToken),
+            _ => changes.User(id));
 
     public Task<BrokerResult<AdminOrganizationTab>> GetOrganizationAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminOrganizationTab>(AdminAccountOperations.GetOrganization, new AdminObjectRequest(Session(user), Target(id)), cancellationToken);
 
     public Task<BrokerResult<AdminOrganizationTab>> ChangeOrganizationAsync(ClaimsPrincipal user, Guid id, IReadOnlyList<AdminAttributeEdit> edits, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminOrganizationTab>(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(Session(user), Target(id), edits), cancellationToken);
+        Saved(broker.CallAsync<AdminOrganizationTab>(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(Session(user), Target(id), edits), cancellationToken),
+            _ => changes.User(id));
 
     public Task<BrokerResult<AdminUserDetails>> UnlockAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminUserDetails>(AdminOperations.Unlock, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
+        Saved(broker.CallAsync<AdminUserDetails>(AdminOperations.Unlock, new AdminUserRequest(Session(user), Target(id)), cancellationToken), _ => changes.User(id));
 
     public Task<BrokerResult<AdminUserDetails>> SetEnabledAsync(ClaimsPrincipal user, Guid id, bool enabled, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminUserDetails>(AdminOperations.SetEnabled, new AdminSetEnabledRequest(Session(user), Target(id), enabled), cancellationToken);
+        Saved(broker.CallAsync<AdminUserDetails>(AdminOperations.SetEnabled, new AdminSetEnabledRequest(Session(user), Target(id), enabled), cancellationToken), _ => changes.User(id));
 
     /// <summary>Accounts waiting for approval (self-registration).</summary>
     public Task<BrokerResult<AdminPendingRegistrationList>> ListPendingRegistrationsAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminPendingRegistrationList>(AdminRegistrationOperations.List, new AdminPendingRegistrationsRequest(Session(user)), cancellationToken);
 
     public Task<BrokerResult<AdminUserDetails>> DecideRegistrationAsync(ClaimsPrincipal user, Guid account, bool approve, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminUserDetails>(AdminRegistrationOperations.Decide, new AdminRegistrationDecisionRequest(Session(user), account, approve), cancellationToken);
+        Saved(broker.CallAsync<AdminUserDetails>(AdminRegistrationOperations.Decide, new AdminRegistrationDecisionRequest(Session(user), account, approve), cancellationToken), _ => changes.User(account));
 
     public Task<BrokerResult<AdminUserDetails>> ClearQuestionsAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminUserDetails>(AdminOperations.ClearQuestions, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
+        Saved(broker.CallAsync<AdminUserDetails>(AdminOperations.ClearQuestions, new AdminUserRequest(Session(user), Target(id)), cancellationToken), _ => changes.User(id));
 
     /// <summary>One level of the tree (or a container's contents); <paramref name="parent"/> null is the domain.</summary>
     public Task<BrokerResult<AdminObjectList>> GetChildrenAsync(
@@ -173,8 +182,9 @@ internal sealed class AdminClient(
 
     public Task<BrokerResult<AdminMembershipChangeResult>> ChangeMembershipAsync(
         ClaimsPrincipal user, IEnumerable<Guid> groups, IEnumerable<Guid> members, bool add, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminMembershipChangeResult>(AdminObjectOperations.ChangeMembership,
-            new AdminMembershipChangeRequest(Session(user), [.. groups.Select(Target)], [.. members.Select(Target)], add), cancellationToken);
+        Saved(broker.CallAsync<AdminMembershipChangeResult>(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(Session(user), [.. groups.Select(Target)], [.. members.Select(Target)], add), cancellationToken),
+            result => { if (result?.Groups.FirstOrDefault(group => group.Done || group.PartlyDone) is { } changed) { changes.Group(changed.Group); } });
 
     public Task<BrokerResult<AdminObjectDetails>> SetComputerEnabledAsync(ClaimsPrincipal user, Guid id, bool enabled, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminObjectDetails>(AdminObjectOperations.SetComputerEnabled, new AdminSetEnabledRequest(Session(user), Target(id), enabled), cancellationToken);
@@ -184,7 +194,9 @@ internal sealed class AdminClient(
 
     public Task<BrokerResult<AdminAttributeSheet>> ChangeAttributesAsync(
         ClaimsPrincipal user, Guid id, IReadOnlyList<AdminAttributeEdit> edits, bool confirmSelfLockout, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminAttributeSheet>(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(Session(user), Target(id), edits, confirmSelfLockout), cancellationToken);
+        Saved(broker.CallAsync<AdminAttributeSheet>(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(Session(user), Target(id), edits, confirmSelfLockout), cancellationToken),
+            sheet => { if (sheet is not null) { changes.Object(sheet.Target.Kind, id); } else { changes.User(id); } });
+
     public Task<BrokerResult<AdminOffboardPreview>> PreviewOffboardAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminOffboardPreview>(AdminOffboardOperations.Preview, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
 
@@ -200,6 +212,8 @@ internal sealed class AdminClient(
         if (result.Value is { } done)
         {
             revocations.SignOutByAdmin(user, done.Sid, done.SamAccountName);
+            // One hint for the whole run: the host's read finds the groups and the move.
+            changes.User(account.Id);
             if (done.Steps.Any(step => step is { Step: AdminOffboardSteps.Authenticator, Done: true }))
             {
                 enrolled.Removed(done.Sid);
@@ -214,8 +228,9 @@ internal sealed class AdminClient(
     }
 
     public Task<BrokerResult<AdminOffboardResult>> RestoreGroupsAsync(ClaimsPrincipal user, Guid id, IReadOnlyList<Guid> shown, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminOffboardResult>(AdminOffboardOperations.Restore, new AdminOffboardRestoreRequest(Session(user), Target(id), shown), cancellationToken,
-            ReplayGuard.MaxRequestLifetime);
+        Saved(broker.CallAsync<AdminOffboardResult>(AdminOffboardOperations.Restore, new AdminOffboardRestoreRequest(Session(user), Target(id), shown), cancellationToken,
+                ReplayGuard.MaxRequestLifetime),
+            result => { if (result?.Steps.Any(step => step is { Step: AdminOffboardSteps.Groups, Done: true }) == true) { changes.User(id); } });
 
     public async Task<BrokerResult<AdminUserDetails>> ResetAuthenticatorAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken)
     {
@@ -223,6 +238,11 @@ internal sealed class AdminClient(
         if (result.Value is { } details)
         {
             enrolled.Removed(details.Summary.Sid);
+        }
+
+        if (Committed(result))
+        {
+            changes.User(id);
         }
 
         return result;
@@ -265,35 +285,46 @@ internal sealed class AdminClient(
 
     /// <summary>Creates the object; <paramref name="request"/>'s session is replaced with this user's.</summary>
     public Task<BrokerResult<AdminCreateResult>> CreateAsync(ClaimsPrincipal user, AdminCreateRequest request, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminCreateResult>(AdminCreateOperations.Create, request with { Session = Session(user) }, cancellationToken);
+        Saved(broker.CallAsync<AdminCreateResult>(AdminCreateOperations.Create, request with { Session = Session(user) }, cancellationToken),
+            result => { if (result is not null) { changes.Object(result.Created.Kind, result.Created.Id); } });
 
     public Task<BrokerResult<AdminUserCopyTemplate>> GetCopyTemplateAsync(ClaimsPrincipal user, Guid source, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminUserCopyTemplate>(AdminLifecycleOperations.CopyTemplate, new AdminObjectRequest(Session(user), Target(source)), cancellationToken);
 
     /// <summary>Creates the copy; the request's session is replaced with this user's.</summary>
     public Task<BrokerResult<AdminUserCopyResult>> CopyUserAsync(ClaimsPrincipal user, AdminUserCopyRequest request, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminUserCopyResult>(AdminLifecycleOperations.CopyUser, request with { Session = Session(user) }, cancellationToken);
+        Saved(broker.CallAsync<AdminUserCopyResult>(AdminLifecycleOperations.CopyUser, request with { Session = Session(user) }, cancellationToken),
+            result => { if (result is not null) { changes.User(result.Id); } });
 
     public Task<BrokerResult<AdminUpnSuffixes>> GetUpnSuffixesAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminUpnSuffixes>(AdminLifecycleOperations.UpnSuffixes, Session(user), cancellationToken);
 
     /// <summary>Renames an object; the request's session is replaced with this user's.</summary>
     public Task<BrokerResult<AdminObjectDetails>> RenameAsync(ClaimsPrincipal user, AdminRenameRequest request, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminObjectDetails>(AdminLifecycleOperations.Rename, request with { Session = Session(user) }, cancellationToken);
+        Saved(broker.CallAsync<AdminObjectDetails>(AdminLifecycleOperations.Rename, request with { Session = Session(user) }, cancellationToken),
+            details => { if (details is not null) { changes.Object(details.Summary.Kind, details.Summary.Id); } });
 
-    public Task<BrokerResult<AdminLifecycleResult>> MoveAsync(ClaimsPrincipal user, IEnumerable<Guid> targets, Guid destination, bool confirmSelf, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move,
-            new AdminMoveRequest(Session(user), [.. targets.Select(Target)], Target(destination), confirmSelf), cancellationToken);
+    public Task<BrokerResult<AdminLifecycleResult>> MoveAsync(
+        ClaimsPrincipal user, IReadOnlyList<AdminObjectSummary> targets, Guid destination, bool confirmSelf, CancellationToken cancellationToken) =>
+        Saved(broker.CallAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move,
+                new AdminMoveRequest(Session(user), [.. targets.Select(item => Target(item.Id))], Target(destination), confirmSelf), cancellationToken),
+            result => ReportDone(result, targets));
 
     public Task<BrokerResult<AdminDeletePreview>> GetDeletePreviewAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(Session(user), Target(id)), cancellationToken);
 
-    public Task<BrokerResult<AdminLifecycleResult>> DeleteAsync(ClaimsPrincipal user, Guid id, string confirmText, bool subtree, int? confirmChildCount, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminLifecycleResult>(AdminLifecycleOperations.Delete,
-            new AdminDeleteRequest(Session(user), Target(id), confirmText, subtree, confirmChildCount), cancellationToken);
+    public Task<BrokerResult<AdminLifecycleResult>> DeleteAsync(
+        ClaimsPrincipal user, AdminObjectSummary target, string confirmText, bool subtree, int? confirmChildCount, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return Saved(broker.CallAsync<AdminLifecycleResult>(AdminLifecycleOperations.Delete,
+                new AdminDeleteRequest(Session(user), Target(target.Id), confirmText, subtree, confirmChildCount), cancellationToken),
+            result => ReportDone(result, [target]));
+    }
 
     public Task<BrokerResult<AdminDeletePreview>> ClearDeletionProtectionAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminDeletePreview>(AdminLifecycleOperations.ClearDeletionProtection, new AdminObjectRequest(Session(user), Target(id)), cancellationToken);
+        Saved(broker.CallAsync<AdminDeletePreview>(AdminLifecycleOperations.ClearDeletionProtection, new AdminObjectRequest(Session(user), Target(id)), cancellationToken),
+            preview => { if (preview is not null) { changes.Object(preview.Target.Kind, id); } });
 
     /// <summary>Whether the AD Recycle Bin is on, and for how long deleted objects can be restored.</summary>
     public Task<BrokerResult<AdminRecycleBinStatus>> GetRecycleBinStatusAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
@@ -310,9 +341,10 @@ internal sealed class AdminClient(
     /// <param name="restoreParents">The deleted OUs it was in, as the preview showed them, to restore first; null when there are none to restore.</param>
     public Task<BrokerResult<AdminRestoreResult>> RestoreAsync(
         ClaimsPrincipal user, Guid id, Guid? destination, string? newName, IReadOnlyList<Guid>? restoreParents, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminRestoreResult>(RecycleBinOperations.Restore,
+        Saved(broker.CallAsync<AdminRestoreResult>(RecycleBinOperations.Restore,
             new AdminRestoreRequest(Session(user), Target(id), destination is { } chosen ? Target(chosen) : null, newName,
-                restoreParents?.Select(Target).ToList()), cancellationToken);
+                restoreParents?.Select(Target).ToList()), cancellationToken),
+            result => { if (result?.Restored is { } restored) { changes.Object(restored.Kind, restored.Id); } });
 
     public Task<BrokerResult<PasswordPolicyOverview>> GetPasswordPoliciesAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
         broker.CallAsync<PasswordPolicyOverview>(PasswordPolicyOperations.List, Session(user), cancellationToken);
@@ -371,6 +403,34 @@ internal sealed class AdminClient(
     /// <param name="hours">How many hours back; null for as far as the broker allows.</param>
     public Task<BrokerResult<AdminLockoutReport>> FindLockoutSourcesAsync(ClaimsPrincipal user, Guid id, int? hours, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminLockoutReport>(AdminLockoutOperations.FindSources, new AdminLockoutSearchRequest(Session(user), Target(id), hours), cancellationToken, LockoutSearchTimeout);
+
+    // A save committed, even when SHIP then couldn't read the object back or only part of it was applied.
+    private static bool Committed<T>(BrokerResult<T> result)
+        where T : class =>
+        result.Value is not null || result.ErrorCode is AdminErrorCodes.SavedButUnreadable or AdminErrorCodes.PartiallyApplied or AdminLifecycleErrorCodes.PartiallyApplied;
+
+    // Reports the save for Dock hosts once it has committed; with no answer to go by, the value is null.
+    private static async Task<BrokerResult<T>> Saved<T>(Task<BrokerResult<T>> call, Action<T?> report)
+        where T : class
+    {
+        var result = await call;
+        if (Committed(result))
+        {
+            report(result.Value);
+        }
+
+        return result;
+    }
+
+    // One hint per save: the first user or group that was done. The host's read finds the rest.
+    private void ReportDone(AdminLifecycleResult? result, IReadOnlyList<AdminObjectSummary> targets)
+    {
+        var done = result?.Objects.Where(item => item.Done).Select(item => item.Id).ToHashSet();
+        if (targets.FirstOrDefault(item => done?.Contains(item.Id) == true && item.Kind is AdminObjectKind.User or AdminObjectKind.Group) is { } first)
+        {
+            changes.Object(first.Kind, first.Id);
+        }
+    }
 
     private static string Target(Guid id) => id.ToString("D");
 

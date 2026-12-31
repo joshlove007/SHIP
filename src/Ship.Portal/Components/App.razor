@@ -66,7 +66,7 @@
     private FrameDecision _frame = new(string.Empty);
 
     // The paired hosts and what SHIP approved for each: dock-ship.js says hello to each with its own capabilities.
-    // On a surface page (Dock 1.1 §8.3) only the hosts granted that surface, each with just surfaces and theme.
+    // On a surface page (Dock 1.1 §8.3) only the hosts granted that surface, each with just surfaces, theme and changes.
     private string DockHostsJson => _surface is { } surface
         ? JsonSerializer.Serialize(Hosts.Current
             .Where(host => Ancestors.SurfaceOrigins(surface).Contains(host.Origin, StringComparer.Ordinal))
@@ -76,7 +76,7 @@
     // Only that flag goes to the browser: never the security phrase (it mustn't reach a host).
     private bool IsFullApp(string origin) => Ancestors.FullAppOrigins.Contains(origin, StringComparer.Ordinal);
 
-    private static readonly string[] SurfaceCapabilities = [Ship.Core.Dock.DockProtocol.Capabilities.Surfaces, Ship.Core.Dock.DockProtocol.Capabilities.Theme];
+    private static readonly string[] SurfaceCapabilities = [Ship.Core.Dock.DockProtocol.Capabilities.Surfaces, Ship.Core.Dock.DockProtocol.Capabilities.Theme, Ship.Core.Dock.DockProtocol.Capabilities.Changes];
 
     private string? _surface;
     private bool _surfaceSignIn;

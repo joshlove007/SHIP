@@ -64,7 +64,7 @@ internal static partial class BrokerHost
         services.AddSingleton<ReplayGuard>();
         var policy = new BrokerPolicyDocument(policyFile);
         services.AddSingleton(new BrokerStartup(policy.Problem));
-        services.AddSingleton(BrokerInfo.CreateHello(ldap.Server, ldap.DnsDomain));
+        services.AddSingleton(BrokerInfo.CreateHello(ldap.Server, ldap.DnsDomain, ldap.Flavor == DirectoryFlavor.OpenLdap));
         services.AddLinuxBroker(folder, ldap, password, policy);
         services.AddSingleton<BrokerChannelClient>();
         services.AddHostedService<BrokerService>();
