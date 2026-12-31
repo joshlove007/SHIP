@@ -559,6 +559,30 @@ public class AdminPortalTests
     }
 
     [Fact]
+    public async Task Where_the_objects_are_limited_groups_and_the_tree_are_offered_and_the_rest_says_why_not()
+    {
+        // As with the Linux broker, which works through one service account.
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        portal.Directory.ObjectsAvailable = false;
+        portal.Directory.ObjectsLimited = true;
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        Task<string> GetAsync(string path) => browser.GetStringAsync(new Uri(path, UriKind.Relative), ct);
+
+        var users = await GetAsync("/admin/users");
+        var groups = WebUtility.HtmlDecode(await GetAsync("/admin/groups"));
+        var computers = WebUtility.HtmlDecode(await GetAsync("/admin/computers"));
+
+        Assert.Contains("href=\"/admin/groups\"", users, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/browse\"", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/admin/computers\"", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/admin/queries\"", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("aren't offered with this directory connection", groups, StringComparison.Ordinal);
+        Assert.DoesNotContain("need the SHIP broker on a domain controller", groups, StringComparison.Ordinal);
+        Assert.Contains("aren't offered with this directory connection", computers, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_users_page_shows_their_authenticator_app_and_offers_to_reset_it()
     {
         var policy = new Dictionary<string, string?>(AdminPolicy) { ["Authenticator:Enabled"] = "true", ["Authenticator:Storage"] = "DirectoryAttribute" };
