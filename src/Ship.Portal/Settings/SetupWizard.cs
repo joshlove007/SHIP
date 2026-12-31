@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using Ship.Channel;
 using Ship.Core.Network;
@@ -134,17 +135,41 @@ internal static class SetupWizard
     public static string AuthenticatorChoice(bool enabled, string? signIn) => enabled && signIn is { Length: > 0 } value && value != "Off" ? value : "Off";
 
     /// <summary>
-    /// What a step starts with in Home mode, for a section policy.json doesn't have yet: authenticator codes on and required
-    /// for admins (so a stolen admin password alone isn't enough). Nothing is written until the admin saves the step; a section
-    /// that is already written is never touched. Other steps keep the settings' own defaults.
+    /// What a step starts with where nothing is chosen yet: the option the wizard marks "(recommended)". Authenticator codes
+    /// required for admins (so a stolen admin password alone isn't enough) while policy.json has no Authenticator section, and
+    /// Settings and the console only from the admin's own network while <c>Admin:AllowedNetworks</c> isn't written. Nothing is
+    /// written until the admin saves the step, and what an install has already set is never touched.
     /// </summary>
-    public static IReadOnlyDictionary<string, JsonNode?> HomeDefaults(SetupStep step, ShipMode mode)
+    /// <param name="address">The admin's address as SHIP can vouch for it, or null.</param>
+    public static IReadOnlyDictionary<string, JsonNode?> Recommended(SetupStep step, SettingsSection details, string? address)
     {
         ArgumentNullException.ThrowIfNull(step);
-        return mode == ShipMode.Home && step == Authenticator
-            ? new Dictionary<string, JsonNode?> { ["Enabled"] = JsonValue.Create(true), ["SignIn"] = JsonValue.Create("RequiredForAdmins") }
-            : new Dictionary<string, JsonNode?>();
+        ArgumentNullException.ThrowIfNull(details);
+        var defaults = new Dictionary<string, JsonNode?>();
+        if (step == Authenticator && !details.IsWritten)
+        {
+            defaults["Enabled"] = JsonValue.Create(true);
+            defaults["SignIn"] = JsonValue.Create("RequiredForAdmins");
+        }
+        else if (step == Networks && !details.IsSettingWritten("AllowedNetworks") && HomeNetwork(address) is { } range)
+        {
+            defaults["AllowedNetworks"] = new JsonArray(JsonValue.Create(range));
+        }
+
+        return defaults;
     }
+
+    /// <summary>
+    /// The network around an address that's safe to fill in unasked: a home or office one. An internet address changes, and
+    /// limiting admins to the range it's in today could shut them out tomorrow; this computer itself would shut out the rest.
+    /// An IPv4 address ending in .1 is a gateway rather than someone's device (Docker's NAT hides the real client behind one).
+    /// </summary>
+    private static string? HomeNetwork(string? address) =>
+        NetworkRanges.ParseAddress(address) is { } parsed && NetworkRanges.IsPrivate(parsed) && !IPAddress.IsLoopback(parsed) &&
+        !parsed.IsIPv6LinkLocal && !parsed.ToString().StartsWith("169.254.", StringComparison.Ordinal) &&
+        !(parsed.AddressFamily == AddressFamily.InterNetwork && parsed.GetAddressBytes()[3] == 1)
+            ? SuggestNetwork(address)
+            : null;
 
     /// <summary>The summary line for the sign-in step, from both settings.</summary>
     public static string AuthenticatorSummary(bool enabled, string? signIn, string signInLabel) =>
@@ -180,6 +205,34 @@ internal static class SetupWizard
         return restrict && networks.Count == 0
             ? "Add at least one network, or choose From anywhere. An empty list would let admins in from anywhere."
             : null;
+    }
+
+    /// <summary>
+    /// The steps whose feature is off as the policy has it: no codes asked at sign-in, no password recovery, no registration,
+    /// or no mail server.
+    /// </summary>
+    public static IReadOnlyList<string> SwitchedOff(IReadOnlyList<SettingsSection> sections)
+    {
+        ArgumentNullException.ThrowIfNull(sections);
+        System.Text.Json.JsonElement? Value(SetupStep step, string key) =>
+            Section(sections, step.Section!)?.Fields.FirstOrDefault(field => field.Key == key)?.Value;
+        bool On(SetupStep step) => Value(step, "Enabled") is { ValueKind: System.Text.Json.JsonValueKind.True };
+        string? Text(SetupStep step, string key) =>
+            Value(step, key) is { ValueKind: System.Text.Json.JsonValueKind.String } text ? text.GetString() : null;
+
+        var off = new List<string>();
+        if (AuthenticatorChoice(On(Authenticator), Text(Authenticator, "SignIn")) == "Off")
+        {
+            off.Add(Authenticator.Key);
+        }
+
+        off.AddRange(new[] { Recovery, Registration }.Where(step => !On(step)).Select(step => step.Key));
+        if (string.IsNullOrWhiteSpace(Text(Mail, "Host")))
+        {
+            off.Add(Mail.Key);
+        }
+
+        return off;
     }
 
     public static SettingsSection? Section(IReadOnlyList<SettingsSection> sections, string key) =>

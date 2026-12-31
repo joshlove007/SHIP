@@ -155,7 +155,8 @@
         IReadOnlyDictionary<string, string>? Summary = null,
         DateTimeOffset? RecentSignInUntil = null,
         string? Problem = null,
-        IReadOnlyList<string>? Suffixes = null);
+        IReadOnlyList<string>? Suffixes = null,
+        IReadOnlyList<string>? Off = null);
 
     [Parameter]
     public string? Step { get; set; }
@@ -378,7 +379,8 @@
                 step.Kind == SetupStepKind.Summary ? Summarize(settings.Details) : null,
                 settings.RecentSignInUntil,
                 settings.Problem,
-                step == SetupWizard.Registration ? _suffixes ?? [] : null);
+                step == SetupWizard.Registration ? _suffixes ?? [] : null,
+                step.Kind == SetupStepKind.Summary ? SetupWizard.SwitchedOff(settings.Details) : null);
             _restrict = null;
         }
         finally
@@ -610,7 +612,7 @@
     </div>;
 
     private RenderFragment SectionStep(SetupStep step, SettingsSection details) => @<WizardSectionStep @key="@($"{step.Key}:{details.Version}")" User="_user" Details="details"
-        Preset="SetupWizard.HomeDefaults(step, Modes.Current.Mode)" Shown="ShownFor(step)" KeepWritten="KeepWrittenFor(step)" Check="CheckFor(step)" RecentSignInUntil="View?.RecentSignInUntil"
+        Preset="SetupWizard.Recommended(step, details, Address.ProxiesConfigured ? Address.Verified : null)" Shown="ShownFor(step)" KeepWritten="KeepWrittenFor(step)" Check="CheckFor(step)" RecentSignInUntil="View?.RecentSignInUntil"
         Back="@BackOf(step)" Next="@NextOf(step)" ShowActions="@(step == SetupWizard.Mail)" Intro="IntroOf(step)" OnSaved="@(_ => OnSectionSaved(step))" OnReload="ReloadAsync">
         @SectionBody(step, context)
     </WizardSectionStep>;
@@ -651,11 +653,15 @@
     };
 
     private Func<WizardDraft, string?>? CheckFor(SetupStep step) =>
-        step == SetupWizard.Networks ? draft => SetupWizard.NetworksProblem(Restricting(draft), draft.List("AllowedNetworks")) : null;
+        step == SetupWizard.Networks
+            ? draft => NetworkChoice(draft) is { } restrict
+                ? SetupWizard.NetworksProblem(restrict, draft.List("AllowedNetworks"))
+                : "Choose From anywhere, or only from networks you pick."
+            : null;
 
     // What the step's body below shows right now; keep the two in step.
     private Func<WizardDraft, IReadOnlyList<string>> ShownFor(SetupStep step) =>
-        draft => SetupWizard.OnScreen(step, draft.IsOn("Enabled"), draft.Text("SignIn"), step == SetupWizard.Networks && Restricting(draft));
+        draft => SetupWizard.OnScreen(step, draft.IsOn("Enabled"), draft.Text("SignIn"), step == SetupWizard.Networks && NetworkChoice(draft) == true);
 
     private RenderFragment SectionBody(SetupStep step, WizardDraft draft) => step.Key switch
     {
@@ -742,20 +748,21 @@
                 SHIP sees you at <b>@Address.Verified</b>, so your network is probably <b>@suggested</b>.
             </MudAlert>
         }
-        <MudRadioGroup T="bool" Value="@Restricting(draft)" ValueChanged="@(value => ChooseRestrict(draft, value))" Disabled="draft.Disabled">
+        <MudRadioGroup T="bool?" Value="@NetworkChoice(draft)" ValueChanged="@(value => ChooseRestrict(draft, value == true))" Disabled="draft.Disabled">
             <div class="ship-wizard-choice">
-                <MudRadio Value="false" Color="Color.Primary"><b>From anywhere</b></MudRadio>
+                <MudRadio Value="@((bool?)false)" Color="Color.Primary"><b>From anywhere</b></MudRadio>
                 <MudText Typo="Typo.body2" Class="mud-text-secondary ship-wizard-choice-text">Admins can use Settings and the console wherever they are. A password (and authenticator code, if you ask for one) is all that protects them.</MudText>
             </div>
             <div class="ship-wizard-choice">
-                <MudRadio Value="true" Color="Color.Primary" Disabled="@(Suggestion is null)"><b>Only from networks I pick</b>@(Suggestion is null ? null : " (recommended)")</MudRadio>
+                <MudRadio Value="@((bool?)true)" Color="Color.Primary" Disabled="@(Suggestion is null)"><b>Only from networks I pick</b>@(Suggestion is null ? null : " (recommended)")</MudRadio>
                 <MudText Typo="Typo.body2" Class="mud-text-secondary ship-wizard-choice-text">Admins have to be on one of these networks, for example at home or on your VPN.</MudText>
             </div>
         </MudRadioGroup>
-        @if (Restricting(draft))
+        @if (NetworkChoice(draft) == true)
         {
             <div class="mt-4">
                 <WizardField Draft="draft" Setting="AllowedNetworks" />
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">If your network uses both IPv4 and IPv6, add both ranges. A browser can switch between them and shut an admin out.</MudText>
                 @if (Suggestion is { } range && !draft.List("AllowedNetworks").Contains(range, StringComparer.OrdinalIgnoreCase))
                 {
                     <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" Class="mt-2" StartIcon="@Icons.Material.Outlined.Add"
@@ -768,8 +775,12 @@
     /// <summary>The range to suggest: the /24 (IPv4) or /64 (IPv6) around the address SHIP can vouch for, or null.</summary>
     private string? Suggestion => Address.ProxiesConfigured ? SetupWizard.SuggestNetwork(Address.Verified) : null;
 
-    // Decided once per visit to the step (from what's saved), so removing the last network doesn't quietly mean anywhere.
-    private bool Restricting(WizardDraft draft) => _restrict ??= draft.List("AllowedNetworks").Count > 0;
+    // Decided once per visit to the step (from what the draft starts with), so removing the last network doesn't quietly mean
+    // anywhere. Null while nothing is chosen: never set, and SHIP can't suggest the admin's own network, though it can name one.
+    private bool? NetworkChoice(WizardDraft draft) =>
+        _restrict ??= draft.List("AllowedNetworks").Count > 0 ? true
+            : draft.Details.IsSettingWritten("AllowedNetworks") || Suggestion is null ? false
+            : null;
 
     private void ChooseRestrict(WizardDraft draft, bool restrict)
     {
@@ -909,10 +920,13 @@
                 @foreach (var step in SetupWizard.Steps.Where(step => step.Tracked))
                 {
                     var done = Progress.IsDone(step);
+                    // Chosen, but chosen to be off: not a green "Set up".
+                    var off = done && View?.Off?.Contains(step.Key) == true;
+                    var on = done && !off;
                     <li>
-                        <MudIcon Icon="@(done ? Icons.Material.Filled.CheckCircle : Icons.Material.Outlined.RadioButtonUnchecked)" Color="@(done ? Color.Success : Color.Default)" />
+                        <MudIcon Icon="@(on ? Icons.Material.Filled.CheckCircle : off ? Icons.Material.Outlined.RemoveCircleOutline : Icons.Material.Outlined.RadioButtonUnchecked)" Color="@(on ? Color.Success : Color.Default)" />
                         <div class="ship-picker-item">
-                            <span class="ship-wizard-summary-title"><b>@step.Title</b> <StatusBadge Text="@(done ? "Set up" : "Not yet")" Tone="@(done ? StatusTone.Success : StatusTone.Neutral)" /></span>
+                            <span class="ship-wizard-summary-title"><b>@step.Title</b> <StatusBadge Text="@(on ? "Set up" : off ? "Off" : "Not yet")" Tone="@(on ? StatusTone.Success : StatusTone.Neutral)" /></span>
                             @if (View?.Summary?.GetValueOrDefault(step.Key) is { } text)
                             {
                                 <span class="ship-admin-sub">@text</span>

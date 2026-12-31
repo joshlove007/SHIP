@@ -124,7 +124,10 @@ else
     [Parameter]
     public IReadOnlyList<string> KeepWritten { get; set; } = [];
 
-    /// <summary>Choices to start the draft with when the section isn't in policy.json yet (Home mode's defaults); never applied to one that is.</summary>
+    /// <summary>
+    /// Choices to start the draft with, for settings nothing has chosen yet (<see cref="SetupWizard.Recommended"/>). Where the
+    /// draft starts, not a change the admin made, so leaving the step doesn't ask about them.
+    /// </summary>
     [Parameter]
     public IReadOnlyDictionary<string, JsonNode?>? Preset { get; set; }
 
@@ -202,15 +205,16 @@ else
             return;
         }
 
-        _original = SettingValueText.ToDraft(Details.Fields);
-        _draft = new WizardDraft(Details, (JsonObject)_original.DeepClone(), _state);
-        if (!Details.IsWritten && Details.CanSave)
+        _draft = new WizardDraft(Details, SettingValueText.ToDraft(Details.Fields), _state);
+        if (Details.CanSave)
         {
             foreach (var (key, value) in Preset ?? new Dictionary<string, JsonNode?>())
             {
                 _draft.Values[key] = value?.DeepClone();
             }
         }
+
+        _original = (JsonObject)_draft.Values.DeepClone();
 
         _draftFor = $"{Details.Key}:{Details.Version}";
         _state.Secrets.Clear();

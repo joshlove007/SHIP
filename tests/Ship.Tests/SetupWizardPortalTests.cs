@@ -157,6 +157,62 @@ public class SetupWizardPortalTests
         Assert.Equal(expected, SetupWizard.SuggestNetwork(address));
 
     [Fact]
+    public void Where_nothing_is_chosen_yet_the_wizard_starts_on_what_it_recommends()
+    {
+        var defaults = SetupWizard.Recommended(SetupWizard.Authenticator, Section("Authenticator") with { Written = null }, address: null);
+
+        Assert.True(defaults["Enabled"]!.GetValue<bool>());
+        Assert.Equal("RequiredForAdmins", defaults["SignIn"]!.GetValue<string>());
+        Assert.Empty(SetupWizard.Recommended(SetupWizard.Mail, Section("Mail") with { Written = null }, "192.168.1.20"));
+    }
+
+    [Theory]
+    // A home or office network is filled in; an internet address, or this computer, is left for the admin to decide.
+    [InlineData("192.168.1.20", "192.168.1.0/24")]
+    [InlineData("::ffff:10.1.2.3", "10.1.2.0/24")]
+    [InlineData("fd00:1:2:3:4:5:6:7", "fd00:1:2:3::/64")]
+    [InlineData("203.0.113.5", null)]
+    [InlineData("2001:db8::5", null)]
+    [InlineData("127.0.0.1", null)]
+    [InlineData("::1", null)]
+    [InlineData("fe80::1", null)]
+    [InlineData("169.254.1.2", null)]
+    [InlineData("172.18.0.1", null)]
+    [InlineData(null, null)]
+    public void Admin_access_starts_limited_to_the_admins_own_network_only_when_that_is_a_private_one(string? address, string? expected)
+    {
+        // The Admin section is already there (the admin group), with no networks chosen.
+        var defaults = SetupWizard.Recommended(SetupWizard.Networks, Section("Admin", "Group"), address);
+
+        Assert.Equal(expected, defaults.TryGetValue("AllowedNetworks", out var networks) ? networks!.AsArray().Single()!.GetValue<string>() : null);
+    }
+
+    [Fact]
+    public void What_an_install_has_already_chosen_is_never_replaced()
+    {
+        Assert.Empty(SetupWizard.Recommended(SetupWizard.Authenticator, Section("Authenticator"), "192.168.1.20"));
+        Assert.Empty(SetupWizard.Recommended(SetupWizard.Networks, Section("Admin", "Group", "AllowedNetworks"), "192.168.1.20"));
+    }
+
+    [Fact]
+    public async Task The_summary_says_Off_for_what_was_left_off()
+    {
+        await using var portal = await FreshInstallAsync("""
+            { "Admin": { "Group": "SHIP Admins", "AllowedNetworks": [] }, "Authenticator": {}, "Recovery": {}, "Registration": {}, "Mail": {} }
+            """);
+        using var browser = await SignInAsync(portal);
+
+        var summary = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/setup/wizard/summary", UriKind.Relative), TestContext.Current.CancellationToken));
+
+        foreach (var title in new[] { "Sign-in and authenticator", "Password recovery", "Registration", "Mail" })
+        {
+            Assert.Contains($"<b>{title}</b> <span class=\"ship-badge ship-badge-neutral\">Off</span>", summary, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("<b>Admin access</b> <span class=\"ship-badge ship-badge-success\">Set up</span>", summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Once_the_broker_is_paired_the_setup_page_moves_on_to_signing_in()
     {
         await using var portal = await FreshInstallAsync();
