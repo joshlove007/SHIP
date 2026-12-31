@@ -1,0 +1,132 @@
+@using Ship.Portal.Components.Sidebar
+@using Ship.Portal.Favorites
+@using Ship.Portal.People
+@implements IDisposable
+@inject AdminClient Admin
+@inject HelpdeskClient Helpdesk
+@inject PeopleClient People
+@inject FamilyClient Family
+@inject AdminShell Shell
+@inject AdminPins Pins
+@inject ShipModeStore Modes
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+
+@* SHIP's menu in the sidebar layout: the person's own pages, people, helpdesk, the admin console and Settings. *@
+<OwSidebar Groups="Groups" />
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    private bool _people;
+    private bool _helpdesk;
+    private bool _parent;
+    private AdminCapabilities? _admin;
+    private string? _pinsKey;
+    private IReadOnlyList<AdminPin> _pins = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        Navigation.LocationChanged += OnLocationChanged;
+        Shell.Changed += Refresh;
+        Modes.Changed += Refresh;
+        Pins.Changed += OnPinsChanged;
+
+        var user = (await AuthenticationState).User;
+        var admin = Admin.GetCapabilitiesAsync(user, CancellationToken.None);
+        var people = People.GetOptionsAsync(user, CancellationToken.None);
+        var helpdesk = Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None);
+        var family = Family.GetCapabilitiesAsync(user, CancellationToken.None);
+        _admin = (await admin).Value is { IsAdmin: true } capabilities ? capabilities : null;
+        _people = (await people).Value?.Enabled == true;
+        _helpdesk = (await helpdesk).Value?.IsHelpdesk == true;
+        _parent = (await family).Value?.IsParent == true;
+        if (_admin is not null)
+        {
+            _pinsKey = AdminPins.KeyFor(user);
+            _pins = _pinsKey is { } key ? Pins.List(key) : [];
+        }
+    }
+
+    private IReadOnlyList<OwNavGroup> Groups
+    {
+        get
+        {
+            var path = AppNav.PathOf(Navigation);
+            var inConsole = AppNav.IsCurrent(path, "admin");
+            OwNavItem Page(string href, string label, string icon) =>
+                new(href, label, icon, href == "/" ? path.Length == 0 : AppNav.IsCurrent(path, href[1..]));
+
+            List<OwNavItem> main = [Page("/", "Home", Icons.Material.Outlined.Home)];
+            if (_people)
+            {
+                main.Add(Page("/people", "People", Icons.Material.Outlined.Groups));
+            }
+
+            if (_helpdesk)
+            {
+                main.Add(Page("/helpdesk", "Helpdesk", Icons.Material.Outlined.SupportAgent));
+            }
+
+            List<OwNavItem> account = [Page("/me", "My profile", Icons.Material.Outlined.AccountCircle)];
+            if (_parent)
+            {
+                account.Add(Page("/family", "My family", Icons.Material.Outlined.FamilyRestroom));
+            }
+
+            account.Add(Page("/password", "Change password", Icons.Material.Outlined.Password));
+
+            List<OwNavGroup> groups = [new(null, main), new("Your account", account)];
+            if (_admin is not null)
+            {
+                groups.AddRange(AdminShell.VisibleSectionsFor(Modes.Current.Mode, _admin)
+                    .GroupBy(section => section.Group)
+                    .Select(group => new OwNavGroup(group.Key,
+                        [.. group.Select(section => new OwNavItem(section.Href, section.Label, section.Icon, inConsole && section.Href == Shell.Section))],
+                        Folded: group.Key == AdminShell.AdvancedGroup)));
+                groups.Add(new("Pinned", [.. _pins.Select(pin => new OwNavItem(pin.Href, pin.Label, pin.Icon, Remove: () => Unpin(pin)))]));
+                groups.Add(new("More", [Page("/settings", "Settings", Icons.Material.Outlined.Settings)]));
+            }
+
+            return groups;
+        }
+    }
+
+    private Task Unpin(AdminPin pin)
+    {
+        if (_pinsKey is { } key)
+        {
+            // False also when it was already unpinned elsewhere (another tab); only a pin still there is a failure.
+            if (!Pins.Unpin(key, pin.Kind, pin.Target) && Pins.IsPinned(key, pin.Kind, pin.Target))
+            {
+                Snackbar.Add("That didn't work. Try again.", Severity.Error);
+            }
+
+            _pins = Pins.List(key);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private void OnPinsChanged(string key) => _ = InvokeAsync(() =>
+    {
+        if (key == _pinsKey)
+        {
+            _pins = Pins.List(key);
+            StateHasChanged();
+        }
+    });
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => Refresh();
+
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Navigation.LocationChanged -= OnLocationChanged;
+        Shell.Changed -= Refresh;
+        Modes.Changed -= Refresh;
+        Pins.Changed -= OnPinsChanged;
+    }
+}
