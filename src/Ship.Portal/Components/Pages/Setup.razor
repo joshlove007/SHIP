@@ -182,20 +182,57 @@
                 </MudRadioGroup>
             </MudPaper>
             }
-            else
-            {
-                <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4">
-                    The built-in directory is a container you start next to SHIP, from the SHIP directory project's compose file. SHIP then
-                    connects to it over LDAPS with a read and write service account, so enter the server and account its setup guide gives
-                    you below.
-                    @if (_fullDc)
-                    {
-                        <span class="d-block mt-1">You chose the full domain controller: give the directory its own IP address on your network (macvlan) as its guide describes, and enter that address as the server.</span>
-                    }
-                </MudAlert>
-            }
 
-            @if (_mode == SetupMode.DirectLdap || BuiltIn)
+            @if (BuiltIn)
+            {
+                <MudPaper Class="pa-6 mb-4" Outlined="true">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Connect SHIP to the directory</MudText>
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                        SHIP Directory is a home directory in one container: the accounts and groups for your household, and the small SHIP
+                        broker that lets SHIP manage them. @(_fullDc
+                            ? "You chose the full domain controller, so give the container an IP address of its own as its guide describes, and start it."
+                            : "You chose the directory for apps, which needs no special network.")
+                    </MudText>
+                    <ol class="ship-manual-steps">
+                        <li><MudText Typo="Typo.body2">Start the SHIP Directory container. Its guide has the compose file for the profile you chose.</MudText></li>
+                        <li>
+                            <MudText Typo="Typo.body2" Class="mb-2">Make a pairing command here, and run it on the machine that runs the container. It works once and expires in @PairMinutes minutes.</MudText>
+                            @if (_token is null)
+                            {
+                                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => StartInstall(InstallPath.Paste)"
+                                           StartIcon="@Icons.Material.Outlined.Key">Show the pairing command</MudButton>
+                            }
+                            else
+                            {
+                                <CommandBlock Command="@($"docker exec {DirectoryContainer} ship-broker enroll {_token}")" CopyLabel="Copy pairing command" />
+                                <MudButton Variant="Variant.Text" Size="Size.Small" Class="mt-2" OnClick="() => StartInstall(InstallPath.Paste)"
+                                           StartIcon="@Icons.Material.Outlined.Key">Make a new pairing command</MudButton>
+                            }
+                        </li>
+                        <li><MudText Typo="Typo.body2">SHIP shows the directory as connected within a few seconds (see Broker, beside this).</MudText></li>
+                    </ol>
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">
+                        The container must be able to reach this portal's channel port. @(_fullDc ? "With a full domain controller that means the small 'shim' on your server that its guide describes, because Docker keeps a container with its own address apart from the server it runs on. " : null)Change the address below if it can't.
+                    </MudText>
+                    <details class="ship-setup-advanced mt-4">
+                        <summary>Where the directory reaches SHIP</summary>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary my-3">
+                            This server's LAN address and the host port mapped to the container's channel port (@ChannelOptions.ChannelPort).
+                            Don't route this port through your reverse proxy. Changing it makes a new pairing command.
+                        </MudText>
+                        <MudTextField @bind-Value="_channelUrl" Label="Broker channel address" Variant="Variant.Outlined" Immediate="true"
+                                      HelperText="For example wss://192.168.1.10:8443/broker/channel" />
+                    </details>
+                    @if (_token is not null)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary mt-3 d-block">
+                            The broker checks it is talking to this portal by its certificate fingerprint:
+                            <code>@CertificateFingerprint.Format(Identity.Fingerprint)</code>
+                        </MudText>
+                    }
+                </MudPaper>
+            }
+            else if (_mode == SetupMode.DirectLdap)
             {
                 @if (SetupCodeService.IsHomeNetworkUnlock(_unlockedWith))
                 {
@@ -210,7 +247,7 @@
                 }
                 else
                 {
-                    <DirectLdapSetupForm Client="@Client" UnlockedWith="@_unlockedWith" OnConnected="OnLdapConnected" Picked="@(BuiltIn ? null : _picked)" PickedBySearch="_pickedBySearch" InitialFlavor="@(BuiltIn ? Ship.Ldap.DirectoryFlavor.Samba : null)" />
+                    <DirectLdapSetupForm Client="@Client" UnlockedWith="@_unlockedWith" OnConnected="OnLdapConnected" Picked="@_picked" PickedBySearch="_pickedBySearch" />
                 }
             }
             else
@@ -286,7 +323,7 @@
         }    </MudItem>
 
     @* Broker details describe the internal network, so only someone who entered the setup code sees them. *@
-    @if (Unlocked && _mode == SetupMode.Broker && !BuiltIn)
+    @if (Unlocked && (_mode == SetupMode.Broker || BuiltIn))
     {
         <MudItem xs="12" md="5">
             <MudPaper Class="pa-6" Outlined="true">
@@ -366,6 +403,10 @@
     private DirectorySource _source;
     private bool _fullDc;
 
+    private const string DirectoryContainer = "ship-directory";
+
+    private static int PairMinutes => (int)EnrollmentService.CodeLifetime.TotalMinutes;
+
     private bool BuiltIn => _shipMode == ShipMode.Home && _source == DirectorySource.BuiltIn;
 
     private Task ChooseModeAsync(ShipMode mode)
@@ -377,6 +418,12 @@
     private Task ChooseSourceAsync(DirectorySource source)
     {
         _source = source;
+        if (source == DirectorySource.BuiltIn && !InstallRunning)
+        {
+            // The container carries its own broker: that is how SHIP reaches it.
+            _mode = SetupMode.Broker;
+        }
+
         return SaveChoiceAsync();
     }
 

@@ -214,13 +214,14 @@ public class SetupHomeNetworkTests
     private static Task<string> SetupPageAsync(string peer, string? forwardedFor = null, params (string Key, string Value)[] settings) =>
         SetupPageAsync(peer, forwardedFor, null, settings);
 
-    private static async Task<string> SetupPageAsync(string peer, string? forwardedFor, string? host, (string Key, string Value)[] settings)
+    private static async Task<string> SetupPageAsync(string peer, string? forwardedFor, string? host, (string Key, string Value)[] settings, Action<Ship.Portal.Settings.ShipModeStore>? chooseMode = null)
     {
         using var factory = new PortalFactory(settings)
         {
             TestServices = services => services.AddSingleton<IStartupFilter>(new PeerFilter(IPAddress.Parse(peer))),
         };
         using var client = factory.CreateClient();
+        chooseMode?.Invoke(factory.Services.GetRequiredService<Ship.Portal.Settings.ShipModeStore>());
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/setup", UriKind.Relative));
         if (forwardedFor is not null)
         {
@@ -234,6 +235,23 @@ public class SetupHomeNetworkTests
 
         using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
         return WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Choosing_the_built_in_directory_pairs_its_broker_instead_of_asking_for_a_domain_controller()
+    {
+        var builtIn = await SetupPageAsync("192.168.1.20", null, null, [], modes => modes.Save(new Ship.Portal.Settings.ModeChoice(Ship.Portal.Settings.ShipMode.Home, Ship.Portal.Settings.DirectorySource.BuiltIn)));
+        var fullDc = await SetupPageAsync("192.168.1.20", null, null, [], modes => modes.Save(new Ship.Portal.Settings.ModeChoice(Ship.Portal.Settings.ShipMode.Home, Ship.Portal.Settings.DirectorySource.BuiltIn, true)));
+        var existing = await SetupPageAsync("192.168.1.20", null, null, [], modes => modes.Save(new Ship.Portal.Settings.ModeChoice(Ship.Portal.Settings.ShipMode.Home)));
+
+        Assert.Contains("Connect SHIP to the directory", builtIn, StringComparison.Ordinal);
+        Assert.Contains("You chose the directory for apps", builtIn, StringComparison.Ordinal);
+        Assert.Contains("Also let Windows PCs join", builtIn, StringComparison.Ordinal);
+        Assert.DoesNotContain("Your domain controller", builtIn, StringComparison.Ordinal);
+        Assert.DoesNotContain("docker exec", builtIn, StringComparison.Ordinal);
+        Assert.Contains("You chose the full domain controller", fullDc, StringComparison.Ordinal);
+        Assert.DoesNotContain("Connect SHIP to the directory", existing, StringComparison.Ordinal);
+        Assert.Contains("Your domain controller", existing, StringComparison.Ordinal);
     }
 
     [Fact]

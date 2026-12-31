@@ -13,8 +13,9 @@
         <div class="ship-wizard-choice">
             <MudRadio Value="DirectorySource.BuiltIn" Color="Color.Primary"><b>Set up a built-in directory</b></MudRadio>
             <MudText Typo="Typo.body2" Class="mud-text-secondary ship-wizard-choice-text">
-                A small directory (Samba AD) that runs as a container next to SHIP, so you don't need Windows Server. Your apps
-                (Jellyfin, Nextcloud, Gitea and so on) sign in against it with LDAP.
+                SHIP Directory: a home directory in one container, with the accounts and groups for your household and the small SHIP broker
+                that lets SHIP manage them. Your apps (HomePort, Jellyfin, Nextcloud and so on) sign in against it over secure LDAP, so you
+                don't need Windows Server.
             </MudText>
         </div>
     </MudRadioGroup>
@@ -26,11 +27,12 @@
                        Label="Also let Windows PCs join (run it as a full domain controller)" />
             <div class="ship-setting-help">
                 <span>
-                    Off by default. The directory then only answers apps, over LDAP and LDAPS on the usual ports, and nothing else on your
-                    network. Turning this on adds DNS, Kerberos and file-sharing (SMB) so Windows PCs can join and sign in with these
-                    accounts. It costs a little more: the directory needs an IP address of its own on your network (a macvlan network
-                    on the NAS), your PCs must use it for DNS, and there is more to look after. You can switch it on or off later in
-                    Settings.
+                    Off by default. The directory then only serves your apps, over LDAP and LDAPS (ports 389 and 636), with no special
+                    network and no address of its own. Turning this on adds DNS, Kerberos sign-in and file shares (SMB), so Windows PCs can
+                    join the domain, people sign in to them with their SHIP password, and Group Policy works. It costs more: the directory
+                    needs an IP address of its own on your network (a Docker macvlan network, plus a small step on your server so it can
+                    still reach the container), your PCs must use the directory's address for DNS, and it is a real domain controller, so
+                    there is more to look after. You can switch it on or off later and your accounts, groups and passwords stay as they are.
                 </span>
             </div>
         </div>
