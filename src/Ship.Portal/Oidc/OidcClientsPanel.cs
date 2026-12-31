@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using MudBlazor;
 using Ship.Channel;
 using Ship.Portal.Auth;
@@ -20,16 +21,19 @@ internal sealed class OidcClientsPanel(SettingsClient settings, BrokerClient bro
     {
         ArgumentNullException.ThrowIfNull(context);
         var read = await settings.GetAsync(context.User, Section, cancellationToken);
-        if (read.Value?.Details.FirstOrDefault(section => section.Key == Section) is not { CanSave: true } section ||
-            section.Fields.FirstOrDefault(field => string.Equals(field.Key, "Clients", StringComparison.OrdinalIgnoreCase))?.Value is not { ValueKind: JsonValueKind.Array } clients ||
-            clients.GetArrayLength() == 0)
+        if (read.Value?.Details.FirstOrDefault(section => section.Key == Section) is not { CanSave: true } section)
         {
             return null;
         }
 
         var items = new List<SettingsInfoItem>();
-        var actions = new List<SettingsPanelAction>();
-        foreach (var client in clients.EnumerateArray())
+        var actions = new List<SettingsPanelAction>
+        {
+            new("Add a common app", (run, _, token) => AddAppAsync(run, token),
+                "Grafana, Immich, Nextcloud or Proxmox VE: adds it to the list, makes its secret and shows what to type into the app.",
+                Changes: true),
+        };
+        foreach (var client in Clients(section))
         {
             if (Text(client, "ClientId") is not { } clientId)
             {
@@ -50,7 +54,7 @@ internal sealed class OidcClientsPanel(SettingsClient settings, BrokerClient bro
         }
 
         return new SettingsPanelContent(
-            "Client secrets",
+            "Apps and client secrets",
             "Each app proves itself to SHIP with a secret SHIP makes. It's shown once; SHIP keeps only its SHA-256 hash.",
             items,
             Actions: actions);
@@ -74,6 +78,67 @@ internal sealed class OidcClientsPanel(SettingsClient settings, BrokerClient bro
         await dialog.Result;
         return new SettingsActionResult(true, $"{name} has a new client secret; the old one no longer works. Reload this page to see the change.");
     }
+
+    private async Task<SettingsActionResult> AddAppAsync(SettingsPanelContext context, CancellationToken cancellationToken)
+    {
+        var dialog = await dialogs.ShowAsync<AddAppDialog>(
+            "Add a common app",
+            new DialogParameters<AddAppDialog>
+            {
+                { x => x.AddApp, (preset, appAddress, clientId, groups) => SaveAppAsync(context, preset, appAddress, clientId, groups, cancellationToken) },
+            },
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, BackdropClick = false, CloseOnEscapeKey = false });
+        return await dialog.Result is { Canceled: false, Data: string name }
+            ? new SettingsActionResult(true, $"{name} can sign people in with SHIP. Reload this page to see it in the list.")
+            : new SettingsActionResult(true, "Closed without finishing. An app shows in the list only if it was saved.");
+    }
+
+    /// <summary>Adds the app to the saved list, then makes its client secret: what to type into the app, or what went wrong.</summary>
+    internal async Task<(IReadOnlyList<Apps.AppSetting>? Settings, string? Error)> SaveAppAsync(
+        SettingsPanelContext context, AppPreset preset, string appAddress, string clientId, IReadOnlyList<string> groups, CancellationToken cancellationToken)
+    {
+        var read = await settings.GetAsync(context.User, Section, cancellationToken);
+        if (read.Value?.Details.FirstOrDefault(section => section.Key == Section) is not { CanSave: true } section)
+        {
+            return (null, Components.Common.ShipText.Describe(read.ErrorCode, read.ErrorMessage));
+        }
+
+        if (Value(section, "Issuer") is not { ValueKind: JsonValueKind.String } value || value.GetString() is not { Length: > 0 } issuer)
+        {
+            return (null, "Set the Issuer above and save it first. The app needs it.");
+        }
+
+        var list = Clients(section).ToList();
+        if (list.Any(client => string.Equals(Text(client, "ClientId"), clientId, StringComparison.OrdinalIgnoreCase)))
+        {
+            return (null, $"An app with the client ID {clientId} is already in the list.");
+        }
+
+        JsonArray apps = [.. list.Select(client => JsonNode.Parse(client.GetRawText())), preset.Client(appAddress, clientId, groups)];
+        var saved = await settings.UpdateAsync(
+            context.User, Section, section.Version, JsonSerializer.SerializeToElement(new JsonObject { ["Clients"] = apps }), [], cancellationToken, keepWritten: ["Clients"]);
+        if (saved.Value is not { } result)
+        {
+            return (null, Components.Common.ShipText.Describe(saved.ErrorCode, saved.ErrorMessage));
+        }
+
+        if (!result.Saved)
+        {
+            return (null, string.Join(" ", result.Errors.Select(error => error.Message).Distinct(StringComparer.Ordinal)));
+        }
+
+        var made = await broker.CallAsync<OidcClientSecretResult>(
+            OidcOperations.NewClientSecret, new OidcClientSecretRequest(ShipClaims.ToSessionRequest(context.User, address), clientId), cancellationToken);
+        return made.Value is { } secret
+            ? (preset.Settings(issuer, clientId, secret.Secret, appAddress), null)
+            : (null, $"{preset.Name} was added, but its secret couldn't be made: {Components.Common.ShipText.Describe(made.ErrorCode, made.ErrorMessage)} Close this, reload, and use New secret for {clientId}.");
+    }
+
+    private static JsonElement? Value(SettingsSection section, string key) =>
+        section.Fields.FirstOrDefault(field => string.Equals(field.Key, key, StringComparison.OrdinalIgnoreCase))?.Value;
+
+    private static JsonElement[] Clients(SettingsSection section) =>
+        Value(section, "Clients") is { ValueKind: JsonValueKind.Array } clients ? [.. clients.EnumerateArray()] : [];
 
     private static string? Text(JsonElement item, string key) =>
         item.ValueKind == JsonValueKind.Object &&

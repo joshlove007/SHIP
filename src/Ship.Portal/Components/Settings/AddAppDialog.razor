@@ -1,0 +1,129 @@
+@* Adds a common app to "sign in with SHIP": asks which, where it is and who may use it, then shows what to type into the app,
+   its new client secret included. That's the only time the secret is shown. *@
+@using Ship.Portal.Oidc
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+
+<MudDialog>
+    <DialogContent>
+        @if (_done is null)
+        {
+            <MudStack Spacing="3">
+                <MudSelect T="AppPreset" Value="_preset" ValueChanged="Choose" Label="App" Variant="Variant.Outlined" ToStringFunc="@(preset => preset?.Name ?? string.Empty)">
+                    @foreach (var preset in AppPreset.All)
+                    {
+                        <MudSelectItem T="AppPreset" Value="preset">@preset.Name</MudSelectItem>
+                    }
+                </MudSelect>
+                <MudTextField @bind-Value="_address" Label="The app's address" Placeholder="@_preset.AddressExample" Variant="Variant.Outlined" Immediate="true"
+                              HelperText="Just the start of the address people open it at, without any page: the example shows the shape." />
+                <MudTextField @bind-Value="_clientId" Label="Client ID" Variant="Variant.Outlined" Immediate="true" />
+                <MudTextField @bind-Value="_groups" Label="Who may sign in" Variant="Variant.Outlined" Immediate="true"
+                              HelperText="Group names separated by commas, or everyone for everyone who can sign in to SHIP." />
+                @if (_error is not null)
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true">@_error</MudAlert>
+                }
+            </MudStack>
+        }
+        else
+        {
+            <MudText Typo="Typo.body2" Class="mb-2">@_preset.Where</MudText>
+            <MudText Typo="Typo.body2" Class="mb-3"><strong>Copy it now.</strong> SHIP keeps only the secret's hash, so it can't show this again.</MudText>
+            @if (_preset.Note is { } note)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">@note</MudText>
+            }
+            @foreach (var setting in _done)
+            {
+                <div class="mb-2">
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary">@setting.Label</MudText>
+                    <div class="ship-settings-value">
+                        <code>@setting.Value</code>
+                        <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" aria-label="@($"Copy {setting.Label}")" OnClick="() => CopyAsync(setting.Value)" />
+                    </div>
+                    @if (setting.Help is { } help)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary">@help</MudText>
+                    }
+                </div>
+            }
+        }
+    </DialogContent>
+    <DialogActions>
+        @if (_done is null)
+        {
+            <MudButton Disabled="_busy" OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+            <MudButton data-guard="settings" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy || !Ready" OnClick="AddAsync">Add app</MudButton>
+        }
+        else
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => Dialog.Close(DialogResult.Ok(_preset.Name))">I've copied it</MudButton>
+        }
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private AppPreset _preset = AppPreset.All[0];
+    private string? _address;
+    private string? _clientId = AppPreset.All[0].ClientId;
+    private string? _groups;
+    private string? _error;
+    private bool _busy;
+    private IReadOnlyList<Apps.AppSetting>? _done;
+
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    /// <summary>Saves the app and makes its secret: what to type into the app, or what went wrong.</summary>
+    [Parameter, EditorRequired]
+    public Func<AppPreset, string, string, IReadOnlyList<string>, Task<(IReadOnlyList<Apps.AppSetting>? Settings, string? Error)>> AddApp { get; set; } = default!;
+
+    private bool Ready => !string.IsNullOrWhiteSpace(_address) && !string.IsNullOrWhiteSpace(_clientId) && Groups.Count > 0;
+
+    private List<string> Groups => [.. (_groups ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+
+    private void Choose(AppPreset preset)
+    {
+        _preset = preset;
+        _clientId = preset.ClientId;
+    }
+
+    private async Task AddAsync()
+    {
+        if (_busy || !Ready)
+        {
+            return;
+        }
+
+        if (AppPreset.Address(_address) is not { } address)
+        {
+            _error = $"Enter only the start of the app's address, like {_preset.AddressExample}: https:// (http only for localhost), the name and any port, with no page, ? or # after it. For an app served under a folder, add it to the list by hand.";
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            (_done, _error) = await AddApp(_preset, address, _clientId!.Trim(), Groups);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CopyAsync(string value)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("ship.copyText", value);
+            Snackbar.Add("Copied.", Severity.Info);
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("The browser didn't allow copying. Select the text and copy it.", Severity.Warning);
+        }
+    }
+}

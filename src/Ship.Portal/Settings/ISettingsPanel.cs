@@ -40,6 +40,7 @@ public sealed record SettingsLink(string Label, string Href, string? Icon = null
 /// <summary>A button that runs something and reports how it went. With an input label, the admin is asked for one value first.</summary>
 /// <param name="NeedsSavedSettings">When true, the button waits until unsaved changes are saved (it would test the old ones).</param>
 /// <param name="Live">It does real work rather than test something (for example sending reminders), so the admin is asked first.</param>
+/// <param name="Changes">It changes settings through its own dialog, so inside a home portal's frame it needs the same step-up as <paramref name="Live"/>.</param>
 public sealed record SettingsPanelAction(
     string Label,
     Func<SettingsPanelContext, string?, CancellationToken, Task<SettingsActionResult>> RunAsync,
@@ -47,4 +48,5 @@ public sealed record SettingsPanelAction(
     string? InputLabel = null,
     string? InputType = null,
     bool NeedsSavedSettings = true,
-    bool Live = false);
+    bool Live = false,
+    bool Changes = false);
