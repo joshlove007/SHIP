@@ -148,6 +148,49 @@ public class ConnectAppTests
     }
 
     [Fact]
+    public async Task A_deleted_OU_is_made_again_with_a_note_and_one_SHIP_didnt_make_is_refused()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        var ct = TestContext.Current.CancellationToken;
+        var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
+        using var scope = portal.Factory.Services.CreateScope();
+        var connector = scope.ServiceProvider.GetRequiredService<AppConnector>();
+        var josh = (await broker.SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, AdminSession, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, josh.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
+
+        Assert.NotNull((await connector.CreateAsync(principal, "Jellyfin", ct)).App);
+        foreach (var dn in portal.Directory.ObjectDistinguishedNames().Where(dn => dn.Contains("OU=SHIP Apps,", StringComparison.Ordinal)).ToList())
+        {
+            portal.Directory.Delete(portal.Directory.Object(dn).Id);
+        }
+
+        var again = await connector.CreateAsync(principal, "Gitea", ct);
+
+        Assert.True(again.App is not null, $"{again.ErrorCode}: {again.ErrorMessage}");
+        Assert.Contains(again.App.Notes, note => note.StartsWith("The SHIP Apps OU SHIP made before no longer exists", StringComparison.Ordinal));
+        Assert.Contains(again.App.Notes, note => note.StartsWith("The SHIP App Readers group SHIP made before no longer exists", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_OU_SHIP_didnt_make_gets_no_app_accounts()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        var ct = TestContext.Current.CancellationToken;
+        portal.Directory.AddOu("OU=SHIP Apps," + FakeDirectory.DomainDn);
+        var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
+        using var scope = portal.Factory.Services.CreateScope();
+        var connector = scope.ServiceProvider.GetRequiredService<AppConnector>();
+        var josh = (await broker.SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, AdminSession, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, josh.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
+
+        var outcome = await connector.CreateAsync(principal, "Jellyfin", ct);
+
+        Assert.Null(outcome.App);
+        Assert.StartsWith("There's already an OU called SHIP Apps that SHIP didn't make", outcome.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(outcome.Made);
+    }
+
+    [Fact]
     public async Task The_page_is_at_its_stable_address_and_never_shows_a_password_before_one_is_made()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);

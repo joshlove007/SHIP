@@ -136,7 +136,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddSingleton<AppAccountRecords>();
         services.AddSingleton<AppAccountGuard>();
         services.AddSingleton<AppAccountRegistrar>();
-        services.AddSingleton<Operations.IBrokerOperation, AppAccountRecordOperation>();
+        services.AddSingleton<Operations.IBrokerOperation, AppAccountGetOperation>();
         services.AddSetup();
         services.AddPwmImport();
         return services;

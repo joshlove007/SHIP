@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
+using Ship.Broker.Core.AdminCreate;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
 
@@ -51,22 +52,74 @@ public class AppAccountTests
         Assert.True(Records(null, "not a guid").IsAppAccount(FakeDirectory.Josh.DistinguishedName, [], _ => null));
     }
 
-    [Fact]
-    public async Task Recording_takes_only_the_top_level_OU_and_the_group_in_it()
+    private async Task<Guid> CreateAsync(SessionRequest session, AdminNewObjectKind kind, Guid parent, string name, params Guid[] members)
     {
-        _directory.AddGroup(971, "SHIP App Readers");
-        _directory.AddOu("OU=SHIP Apps,OU=Staff,DC=example,DC=test");
+        var request = new AdminCreateRequest(session, kind, parent.ToString("D"), name,
+            Group: kind == AdminNewObjectKind.Group ? new AdminNewGroup($"g{_groups++}", AdminNewGroupScope.Global, true) : null,
+            Ou: kind == AdminNewObjectKind.OrganizationalUnit ? new AdminNewOu() : null,
+            Members: [.. members.Select(id => id.ToString("D"))]);
+        var response = await Broker.SendAsync(_time, AdminCreateOperations.Create, request);
+        Assert.True(response.Success, response.ErrorMessage);
+        return response.PayloadAs<AdminCreateResult>()!.Created.Id;
+    }
+
+    private int _groups;
+
+    private async Task<AppAccountObjects> RecordedAsync(SessionRequest session) =>
+        (await Broker.SendAsync(_time, AppAccountOperations.Get, session)).PayloadAs<AppAccountObjects>()!;
+
+    [Fact]
+    public async Task An_OU_and_group_that_were_already_there_are_never_taken_by_their_names()
+    {
+        _directory.AddAppReaders();
         var session = await Broker.SignInAsync(_time);
 
-        var nothing = (await Broker.SendAsync(_time, AppAccountOperations.Record, session)).PayloadAs<AppAccountObjects>();
-        var (ou, readers, _) = _directory.AddAppReaders();
-        var found = (await Broker.SendAsync(_time, AppAccountOperations.Record, session)).PayloadAs<AppAccountObjects>();
+        Assert.Equal(new AppAccountObjects(null, null), await RecordedAsync(session));
+    }
 
-        Assert.Equal(new AppAccountObjects(null, null), nothing);
-        Assert.Equal(new AppAccountObjects(ou, readers), found);
-        // Recorded: a rename elsewhere doesn't change the answer.
+    [Fact]
+    public async Task The_OU_and_group_are_recorded_when_SHIP_creates_them_and_only_those()
+    {
+        var session = await Broker.SignInAsync(_time);
+
+        await CreateAsync(session, AdminNewObjectKind.OrganizationalUnit, FakeDirectory.StaffOuId, AppAccounts.OuName);
+        await CreateAsync(session, AdminNewObjectKind.Group, FakeDirectory.GroupsOuId, AppAccounts.GroupName);
+        Assert.Equal(new AppAccountObjects(null, null), await RecordedAsync(session));
+
+        var ou = await CreateAsync(session, AdminNewObjectKind.OrganizationalUnit, FakeDirectory.DomainId, AppAccounts.OuName);
+        var group = await CreateAsync(session, AdminNewObjectKind.Group, ou, AppAccounts.GroupName);
+        Assert.Equal(new AppAccountObjects(ou, group), await RecordedAsync(session));
+
+        // A rename outside SHIP changes nothing.
         _directory.Object(ou).DistinguishedName = "OU=Apps,DC=example,DC=test";
-        Assert.Equal(found, (await Broker.SendAsync(_time, AppAccountOperations.Record, session)).PayloadAs<AppAccountObjects>());
+        Assert.Equal(new AppAccountObjects(ou, group), await RecordedAsync(session));
+    }
+
+    [Fact]
+    public async Task A_group_created_with_members_is_not_recorded()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var ou = await CreateAsync(session, AdminNewObjectKind.OrganizationalUnit, FakeDirectory.DomainId, AppAccounts.OuName);
+
+        await CreateAsync(session, AdminNewObjectKind.Group, ou, AppAccounts.GroupName, FakeDirectory.Ann.Summary.Id);
+
+        Assert.Equal(new AppAccountObjects(ou, null), await RecordedAsync(session));
+    }
+
+    [Fact]
+    public async Task A_deleted_OU_or_group_reads_as_gone_and_its_replacement_is_recorded()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var ou = await CreateAsync(session, AdminNewObjectKind.OrganizationalUnit, FakeDirectory.DomainId, AppAccounts.OuName);
+        var group = await CreateAsync(session, AdminNewObjectKind.Group, ou, AppAccounts.GroupName);
+
+        _directory.Delete(group);
+        _directory.Delete(ou);
+        Assert.Equal(new AppAccountObjects(null, null, OuGone: true, GroupGone: true), await RecordedAsync(session));
+
+        var newOu = await CreateAsync(session, AdminNewObjectKind.OrganizationalUnit, FakeDirectory.DomainId, AppAccounts.OuName);
+        var newGroup = await CreateAsync(session, AdminNewObjectKind.Group, newOu, AppAccounts.GroupName);
+        Assert.Equal(new AppAccountObjects(newOu, newGroup), await RecordedAsync(session));
     }
 
     [Fact]

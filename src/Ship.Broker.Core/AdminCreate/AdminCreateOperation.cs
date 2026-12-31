@@ -14,7 +14,7 @@ namespace Ship.Broker.Core.AdminCreate;
 /// a user disabled, then its password, then its final flags, deleted again if a step fails, and the groups last.
 /// </summary>
 public sealed partial class AdminCreateOperation(
-    AdminObjectActions actions, AdminObjects objects, AdminTemplates templates, IAdminCreateDirectory directory, AdminObjectCreation creation, ILogger<AdminCreateOperation> logger)
+    AdminObjectActions actions, AdminObjects objects, AdminTemplates templates, IAdminCreateDirectory directory, AdminObjectCreation creation, AppAccountRegistrar appAccounts, ILogger<AdminCreateOperation> logger)
     : IDirectoryWriteOperation
 {
     public string Name => AdminCreateOperations.Create;
@@ -219,9 +219,29 @@ public sealed partial class AdminCreateOperation(
         }
 
         creation.Created(admin, kind, input.Name, created, container, detailText);
+        // A group made with members already in it is never taken: they would stop being able to sign in.
+        if (members.Count == 0 && !await RecordAppAccountsAsync(input, parent.DistinguishedName, created, what))
+        {
+            notes.Add("SHIP couldn't record this as holding app accounts, so accounts in it could sign in to SHIP. Delete it, check policy.json and the broker's event log, then try again.");
+        }
 
         var summary = await creation.ReadCreatedAsync(admin, created) ?? new AdminObjectSummary(created, Kind(input.Kind), input.Name, dn, container);
         return BrokerResponse.Ok(request.Id, new AdminCreateResult(summary, outcomes, notes));
+    }
+
+    private async Task<bool> RecordAppAccountsAsync(AdminCreateRequest input, string parent, Guid created, string what)
+    {
+        try
+        {
+            return await appAccounts.RecordCreatedAsync(input.Kind, input.Name, parent, created, CancellationToken.None);
+        }
+#pragma warning disable CA1031 // The object is made, so a failure here is a note on the result, never "not created".
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogAppAccountsNotRecorded(logger, ex, what);
+            return false;
+        }
     }
 
     /// <summary>
@@ -341,6 +361,9 @@ public sealed partial class AdminCreateOperation(
 
         return ids;
     }
+
+    [LoggerMessage(EventId = 8061, Level = LogLevel.Warning, Message = "{What} was created, but couldn't be recorded as holding app accounts.")]
+    private static partial void LogAppAccountsNotRecorded(ILogger logger, Exception exception, string what);
 
     [LoggerMessage(EventId = 7258, Level = LogLevel.Warning, Message = "Admin {Admin}: {What} is protected from accidental deletion, but Everyone wasn't denied deleting children of its parent {Parent}: {Reason}.")]
     private static partial void LogParentNotProtected(ILogger logger, Exception? exception, string admin, string what, string parent, string reason);
