@@ -37,8 +37,8 @@ internal sealed record QuickGroupOutcome(AdminObjectSummary? Group, bool Created
 internal sealed record HomeGroupStatus(HomeGroup Group, AdminObjectSummary? Existing);
 
 /// <summary>
-/// One-step group creation for the Groups page: a global security group named by the admin, in the domain's Users container
-/// (or the top of the domain when there is none), through the broker's ordinary create call, so the admin's own rights and
+/// One-step group creation for the Groups page: a global security group named by the admin, in the domain's Groups OU, else its
+/// Users container (or the top of the domain when there is neither), through the broker's ordinary create call, so the admin's own rights and
 /// recent sign-in apply. Adding members, nesting groups and removing them stay on the group's own page.
 /// </summary>
 internal sealed class QuickGroups(AdminClient admin)
@@ -46,6 +46,7 @@ internal sealed class QuickGroups(AdminClient admin)
     public const int MaxNameLength = 64;
     public const int MaxDescriptionLength = 1024;
     private const string UsersContainer = "Users";
+    private const string GroupsOu = "Groups";
 
     /// <summary>What's wrong with a group name, or null.</summary>
     public static string? NameProblem(string? name) =>
@@ -66,6 +67,18 @@ internal sealed class QuickGroups(AdminClient admin)
         var text = sam.ToString().TrimEnd('.', ' ');
         return text.Length == 0 ? "group" : text;
     }
+
+    /// <summary>
+    /// The container a quick group goes in: the top-level OU named Groups when there is one, else the Users container, else the
+    /// top of the domain. <paramref name="inGroupsSearch"/> and <paramref name="inUsersSearch"/> are the domain's children matching each name.
+    /// </summary>
+    internal static AdminObjectSummary ParentFor(IEnumerable<AdminObjectSummary> inGroupsSearch, IEnumerable<AdminObjectSummary> inUsersSearch, AdminObjectSummary root) =>
+        inGroupsSearch.FirstOrDefault(IsGroupsOu)
+        ?? inUsersSearch.FirstOrDefault(item => item.Kind == AdminObjectKind.Container && string.Equals(item.Name, UsersContainer, StringComparison.OrdinalIgnoreCase))
+        ?? root;
+
+    private static bool IsGroupsOu(AdminObjectSummary item) =>
+        item.Kind == AdminObjectKind.OrganizationalUnit && string.Equals(item.Name, GroupsOu, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Which of the suggested groups exist, found by exact name among the domain's groups.</summary>
     public async Task<BrokerResult<IReadOnlyList<HomeGroupStatus>>> HomeGroupsAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
@@ -127,14 +140,17 @@ internal sealed class QuickGroups(AdminClient admin)
             return new QuickGroupOutcome(null, false, AdminCreateErrorCodes.InvalidFields, problem);
         }
 
-        var domain = await admin.GetChildrenAsync(user, null, true, false, UsersContainer, 0, AdminChildrenRequest.DefaultPageSize, cancellationToken);
+        var domain = await admin.GetChildrenAsync(user, null, true, false, GroupsOu, 0, AdminChildrenRequest.DefaultPageSize, cancellationToken);
         if (domain.Value?.Parent is not { } root)
         {
             return new QuickGroupOutcome(null, false, domain.ErrorCode, domain.ErrorMessage);
         }
 
-        var users = domain.Value.Items.FirstOrDefault(item => item.Kind == AdminObjectKind.Container && string.Equals(item.Name, UsersContainer, StringComparison.OrdinalIgnoreCase));
-        var parent = users ?? root;
+        // Where groups live is up to the directory: an OU called Groups when there is one (SHIP Directory makes it), else the Users container.
+        var users = domain.Value.Items.Any(item => IsGroupsOu(item))
+            ? null
+            : (await admin.GetChildrenAsync(user, null, true, false, UsersContainer, 0, AdminChildrenRequest.DefaultPageSize, cancellationToken)).Value?.Items;
+        var parent = ParentFor(domain.Value.Items, users ?? [], root);
         var text = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
         if (text is { Length: > MaxDescriptionLength })
         {

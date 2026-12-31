@@ -72,7 +72,8 @@ public class QuickGroupsTests
         Assert.True(quick.Created);
         Assert.Equal("Movie Night", quick.Group!.Name);
         Assert.Equal(AdminObjectKind.Group, quick.Group.Kind);
-        Assert.Contains(portal.Directory.ObjectDistinguishedNames(), dn => dn.StartsWith("CN=Movie Night,", StringComparison.Ordinal));
+        // The domain has a top-level Groups OU, so that's where quick groups go (not the Users container).
+        Assert.Contains(portal.Directory.ObjectDistinguishedNames(), dn => dn.StartsWith("CN=Movie Night,OU=Groups,", StringComparison.Ordinal));
         Assert.False(duplicate.Succeeded);
         Assert.Equal(AdminCreateErrorCodes.NameTaken, duplicate.ErrorCode);
         Assert.False(bad.Succeeded);
@@ -83,6 +84,24 @@ public class QuickGroupsTests
         Assert.All(second, outcome => Assert.False(outcome.Created));
         Assert.All(second, outcome => Assert.True(outcome.Succeeded));
         Assert.All(after.Value!, status => Assert.NotNull(status.Existing));
+    }
+
+    private static AdminObjectSummary Item(AdminObjectKind kind, string name) =>
+        new(Guid.NewGuid(), kind, name, $"{(kind == AdminObjectKind.OrganizationalUnit ? "OU" : "CN")}={name},DC=example,DC=test", "example.test");
+
+    [Fact]
+    public void A_quick_group_goes_in_the_Groups_OU_when_there_is_one_else_the_Users_container_else_the_top()
+    {
+        var root = Item(AdminObjectKind.Domain, "example.test");
+        var groups = Item(AdminObjectKind.OrganizationalUnit, "Groups");
+        var users = Item(AdminObjectKind.Container, "Users");
+
+        Assert.Same(groups, QuickGroups.ParentFor([groups], [users], root));
+        Assert.Same(groups, QuickGroups.ParentFor([Item(AdminObjectKind.OrganizationalUnit, "Groups and more"), groups], [], root));
+        Assert.Same(users, QuickGroups.ParentFor([], [users], root));
+        // Something that merely contains the word isn't it, and neither is a container (or another kind) of that name.
+        Assert.Same(users, QuickGroups.ParentFor([Item(AdminObjectKind.OrganizationalUnit, "Groups and more"), Item(AdminObjectKind.Container, "Groups")], [users], root));
+        Assert.Same(root, QuickGroups.ParentFor([], [Item(AdminObjectKind.OrganizationalUnit, "Users")], root));
     }
 
     [Fact]

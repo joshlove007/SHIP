@@ -52,7 +52,7 @@ settings and is written to the event log (event 8050). Nothing is deleted either
 ## Groups, and the groups for HomePort
 
 **Groups** has a **Quick group** box in both modes: type a name (and what it is for, if you like) and press **Create group**.
-It makes a security group in the Users container. Open the group afterwards to add people, or other groups, on its
+It makes a security group in the Groups OU if the directory has one, otherwise the Users container. Open the group afterwards to add people, or other groups, on its
 **Members** tab; a person's own page has a **Member of** tab to add them to groups, the other way round. Groups inside groups
 work the same way (add a group as a member), and removing is the same list with a tick box.
 
