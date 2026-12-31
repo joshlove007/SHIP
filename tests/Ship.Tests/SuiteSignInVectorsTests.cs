@@ -13,7 +13,13 @@ namespace Ship.Tests;
 /// </summary>
 public sealed class SuiteSignInVectorsTests
 {
+    private const string OldCopy = "docs/suite/";
+    private const string Pinned = "tests/Ship.Tests/TestData/OwnWaters/";
+
     private static readonly Lazy<IReadOnlyList<JsonElement>> Files = new(() =>
+        [.. new[] { OldCopy, Pinned }.Select(folder => JsonElement.Parse(File.ReadAllText(InRepository(folder + "sign-in-vectors.json"))))]);
+
+    private static string InRepository(string path)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (!File.Exists(Path.Combine(directory!.FullName, "Ship.slnx")))
@@ -21,9 +27,27 @@ public sealed class SuiteSignInVectorsTests
             directory = directory.Parent;
         }
 
-        string[] paths = ["docs/suite/sign-in-vectors.json", "tests/Ship.Tests/TestData/OwnWaters/sign-in-vectors.json"];
-        return [.. paths.Select(path => JsonElement.Parse(File.ReadAllText(Path.Combine(directory.FullName, path))))];
-    });
+        return Path.Combine(directory.FullName, path);
+    }
+
+    // HomePort still reads SHIP's copy, so it mustn't drift from the one OwnWaters keeps.
+    [Fact]
+    public void The_old_vectors_are_byte_for_byte_OwnWaters() =>
+        Assert.Equal(File.ReadAllBytes(InRepository(Pinned + "sign-in-vectors.json")), File.ReadAllBytes(InRepository(OldCopy + "sign-in-vectors.json")));
+
+    [Fact]
+    public void The_old_profile_is_OwnWaters_plus_the_moved_note()
+    {
+        // Line endings aside: a checkout may rewrite a text file's.
+        var lines = File.ReadAllText(InRepository(OldCopy + "sign-in-profile.md")).ReplaceLineEndings("\n").Split('\n').ToList();
+        var note = lines.FindIndex(line => line.StartsWith("> **Moved.**", StringComparison.Ordinal));
+        Assert.True(note >= 0, "The old profile has to say it moved.");
+        var length = lines.Skip(note).TakeWhile(line => line.StartsWith('>')).Count();
+        // The note and the blank line after it.
+        lines.RemoveRange(note, length + 1);
+
+        Assert.Equal(File.ReadAllText(InRepository(Pinned + "sign-in-profile.md")).ReplaceLineEndings("\n"), string.Join('\n', lines));
+    }
 
     private static IEnumerable<JsonElement> Cases(string section) =>
         Files.Value.SelectMany(file => file.GetProperty(section).EnumerateArray());
