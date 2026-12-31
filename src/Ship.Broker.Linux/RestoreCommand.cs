@@ -120,7 +120,16 @@ internal static class RestoreCommand
         }
 
         // Files made since the backup are kept, unless the keys they're sealed with are about to change.
-        var keysChange = KeyFiles.Any(name => targets.TryGetValue(name, out var key) && !IsAlready(key.Path, key.Content));
+        bool Changes(string name) => targets.TryGetValue(name, out var key) && !IsAlready(key.Path, key.Content);
+        var masterChanges = Changes("master.key");
+        var authenticatorKeyChanges = Changes("authenticator-key.bin");
+        var pepperChanges = Changes("answer-pepper.bin");
+
+        // Everything sealed here needs the master key; authenticators and answers also need a key of their own.
+        bool Unreadable(string name) => IsSealed(name) &&
+            (masterChanges ||
+             (authenticatorKeyChanges && name.StartsWith("authenticators/", StringComparison.Ordinal)) ||
+             (pepperChanges && name.StartsWith("responses/", StringComparison.Ordinal)));
         var written = new List<string>();
         var policyKept = false;
         try
@@ -152,14 +161,11 @@ internal static class RestoreCommand
                 }
             }
 
-            if (keysChange)
+            foreach (var entry in current.Where(entry => !targets.ContainsKey(entry.Name) && Unreadable(entry.Name)))
             {
-                foreach (var entry in current.Where(entry => !targets.ContainsKey(entry.Name) && IsSealed(entry.Name)))
-                {
-                    written.Add(entry.Name);
-                    File.Delete(source.PathOf(entry.Name)!);
-                    output.WriteLine($"Removed {entry.Name}: it was made since the backup and can't be read with the backup's keys.");
-                }
+                written.Add(entry.Name);
+                File.Delete(source.PathOf(entry.Name)!);
+                output.WriteLine($"Removed {entry.Name}: it was made since the backup and can't be read with the backup's keys.");
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -179,8 +185,6 @@ internal static class RestoreCommand
         output.WriteLine("The portal pairing isn't in a backup: on a new computer, run ship-broker enroll with a token from the portal.");
         return policyKept ? 3 : 0;
     }
-
-    private static readonly string[] KeyFiles = ["master.key", "authenticator-key.bin", "answer-pepper.bin"];
 
     private static bool IsSealed(string name) => name.EndsWith(".bin", StringComparison.Ordinal);
 

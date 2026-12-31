@@ -13,6 +13,7 @@ internal sealed class LinuxBackupSource(BrokerFolder folder) : IBackupSource
     private static readonly string[] Files =
     [
         "master.key", "answer-pepper.bin", "authenticator-key.bin", "mail-password.bin", "queries.json", "reminders.json", "cleanup.json", "family.json",
+        "offboard.json", "invites.json",
     ];
 
     private static readonly string[] Folders = ["authenticators", "responses", "push"];

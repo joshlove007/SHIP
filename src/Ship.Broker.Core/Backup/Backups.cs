@@ -56,7 +56,7 @@ public sealed partial class Backups(IBackupSource source, IOptionsMonitor<Backup
 
                 // Only the default folder is made by the broker. Any other was made by someone at the broker's computer, so a
                 // setting alone can't have it create folders or write where nobody meant it to.
-                if (!string.IsNullOrWhiteSpace(current.Folder) && (BackupPolicy.IsSystemFolder(folder) || !Directory.Exists(folder)))
+                if (!string.IsNullOrWhiteSpace(current.Folder) && (!Directory.Exists(folder) || BackupPolicy.IsSystemFolder(BackupPolicy.FollowLinks(folder))))
                 {
                     const string Missing = "Make the backup folder on the broker's computer first (system folders aren't allowed).";
                     LogRefusedFolder(logger, folder, trigger);
