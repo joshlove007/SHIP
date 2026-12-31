@@ -5,7 +5,10 @@ controller and SHIP's [Linux broker](linux-broker.md) together, set up for a hom
 SHIP's setup page like any other broker. It's the "SHIP Directory compose profile" the Linux broker issue (#322) asked for: SHIP
 itself never becomes an LDAP server, the directory is Samba's.
 
-The broker is built from this repository (a pinned tag of it), so the image and SHIP agree on the version.
+The broker is built from this repository when the image is built. Nothing pins the version: the image takes SHIP's `main` unless
+it's given another ref (`SHIP_REF`), and until the [Linux broker](linux-broker.md) is merged into `main`, SHIP Directory's builds
+take its branch, `feature/linux-broker-ci`. The broker and the portal must be the same version, so check what an image carries:
+`docker exec ship-directory cat /usr/share/ship-directory/ship-commit.txt`.
 
 **Where it runs matters.** The point of a broker is that the portal holds no directory credential, which only helps if the
 directory isn't on the same host as the portal ([where to run what](wiki/Where-to-run-what.md)). A home lab that runs both on one NAS
