@@ -214,13 +214,14 @@ public class SetupHomeNetworkTests
     private static Task<string> SetupPageAsync(string peer, string? forwardedFor = null, params (string Key, string Value)[] settings) =>
         SetupPageAsync(peer, forwardedFor, null, settings);
 
-    private static async Task<string> SetupPageAsync(string peer, string? forwardedFor, string? host, (string Key, string Value)[] settings)
+    private static async Task<string> SetupPageAsync(string peer, string? forwardedFor, string? host, (string Key, string Value)[] settings, Action<Ship.Portal.Settings.ShipModeStore>? chooseMode = null)
     {
         using var factory = new PortalFactory(settings)
         {
             TestServices = services => services.AddSingleton<IStartupFilter>(new PeerFilter(IPAddress.Parse(peer))),
         };
         using var client = factory.CreateClient();
+        chooseMode?.Invoke(factory.Services.GetRequiredService<Ship.Portal.Settings.ShipModeStore>());
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/setup", UriKind.Relative));
         if (forwardedFor is not null)
         {
@@ -237,6 +238,25 @@ public class SetupHomeNetworkTests
     }
 
     [Fact]
+    public async Task Choosing_the_built_in_directory_pairs_its_broker_instead_of_asking_for_a_domain_controller()
+    {
+        var builtIn = await SetupPageAsync("192.168.1.20", null, null, [], modes => modes.Save(new Ship.Portal.Settings.ModeChoice(Ship.Portal.Settings.ShipMode.Home, Ship.Portal.Settings.DirectorySource.BuiltIn)));
+        var fullDc = await SetupPageAsync("192.168.1.20", null, null, [], modes => modes.Save(new Ship.Portal.Settings.ModeChoice(Ship.Portal.Settings.ShipMode.Home, Ship.Portal.Settings.DirectorySource.BuiltIn, true)));
+        var existing = await SetupPageAsync("192.168.1.20", null, null, [], modes => modes.Save(new Ship.Portal.Settings.ModeChoice(Ship.Portal.Settings.ShipMode.Home)));
+
+        Assert.Contains("Connect SHIP to the directory", builtIn, StringComparison.Ordinal);
+        Assert.Contains("You chose the directory for apps", builtIn, StringComparison.Ordinal);
+        Assert.Contains("Also let Windows PCs join", builtIn, StringComparison.Ordinal);
+        Assert.DoesNotContain("Your domain controller", builtIn, StringComparison.Ordinal);
+        // No pairing command until asked for; how to read the first account's password is there from the start.
+        Assert.DoesNotContain("ship-broker enroll", builtIn, StringComparison.Ordinal);
+        Assert.Contains("/data/secrets/users/", builtIn, StringComparison.Ordinal);
+        Assert.Contains("You chose the full domain controller", fullDc, StringComparison.Ordinal);
+        Assert.DoesNotContain("Connect SHIP to the directory", existing, StringComparison.Ordinal);
+        Assert.Contains("Your domain controller", existing, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_setup_page_skips_the_code_at_home_and_asks_for_it_otherwise()
     {
         var home = await SetupPageAsync("192.168.1.20");
@@ -248,6 +268,10 @@ public class SetupHomeNetworkTests
         Assert.Contains("You're on the same network as SHIP", home, StringComparison.Ordinal);
         Assert.Contains("Install the broker", home, StringComparison.Ordinal);
         Assert.DoesNotContain("Setup code", home, StringComparison.Ordinal);
+        // A fresh install starts as Company AD, so nothing about the home view or the built-in directory shows until it's chosen.
+        Assert.Contains("Who is SHIP for?", home, StringComparison.Ordinal);
+        Assert.DoesNotContain("Set up a built-in directory", home, StringComparison.Ordinal);
+        Assert.DoesNotContain("Who is SHIP for?", internet, StringComparison.Ordinal);
         Assert.Contains("You're on the same network as SHIP", nas, StringComparison.Ordinal);
         foreach (var page in new[] { internet, proxied, always })
         {
