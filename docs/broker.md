@@ -3243,7 +3243,7 @@ The files go to `C:\ProgramData\SHIP Broker\backups`, or a local folder you name
 pair and set the public key as described for the [Linux broker](linux-broker.md#backups).
 
 In a backup: `policy.json`, the authenticator key, the security answer pepper, the saved SMTP password and push tokens, per-user
-authenticators, answers and push destinations, and the queries, reminders, cleanup and family files. The secrets are unsealed
+authenticators, answers and push destinations, and the queries, reminders, cleanup, family, offboarding and invite files. The secrets are unsealed
 from DPAPI into the encrypted file and sealed again by whichever DC restores it. Not in it: the "Sign in with SHIP" signing keys,
 the pairing with the portal, the session and "Wasn't me" keys and used-link lists. Active Directory itself is backed up your
 usual way.
@@ -3739,6 +3739,7 @@ an object's history or activity doesn't name it as a target.
 | 8009 | Error | Settings were saved, but a feature's own audit event for the change (such as 8410) couldn't be written |
 | 8010 | Information | At startup after an update, "Everything works inside the portal" was turned on for a Dock host an admin had paired with the console and the account and password pages: the host, the admin who paired it, and how to turn it off (once per host) |
 | 8011 | Warning | `policy.json` couldn't be written for that upgrade, so nothing changed; the next start tries again |
+| 8012 | Information | An admin downloaded SHIP's settings as a file (Settings > Export and import) |
 | 8020 | Information | (Portal) An admin changed the site's look in Settings › General: which of the site name, tagline, accent color and home portal link changed, and the home portal link's origin now (never its path or query, which can hold a share token) |
 | 8021 | Information | (Portal) An admin paired a Dock host on SHIP's pairing page: its origin and name, the approved capabilities and surfaces, what its search covers, whether the console is allowed, whether the account and password pages are, and whether everything works inside it |
 | 8022 | Information | (Portal) An admin unpaired a Dock host in Settings, Docking |

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Backup;
@@ -9,7 +10,7 @@ using Ship.Broker.Linux.Storage;
 namespace Ship.Tests.Backup;
 
 /// <summary>Encrypted backups of a Linux broker's folder, and restoring one.</summary>
-public sealed class BackupTests : IDisposable
+public sealed partial class BackupTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("ship-backup-").FullName;
     private readonly RSA _key = RSA.Create(3072);
@@ -124,6 +125,73 @@ public sealed class BackupTests : IDisposable
         Assert.Equal(0, Restore(file!.Path, _key, out _));
 
         Assert.True(File.Exists(_folder.In("authenticators/S-2.bin")));
+    }
+
+    [Fact]
+    public void A_key_change_only_removes_what_that_key_protects()
+    {
+        Put("authenticator-key.bin", "old");
+        var (file, _) = Create().Backups.Run("test");
+        Put("authenticator-key.bin", "new");
+        Put("authenticators/S-2.bin", "made later");
+        Put("responses/S-2.bin", "made later");
+        Put("mail-password.bin", "made later");
+        Put("push-ntfy-token.bin", "made later");
+
+        Assert.Equal(0, Restore(file!.Path, _key, out _));
+
+        Assert.False(File.Exists(_folder.In("authenticators/S-2.bin")));
+        Assert.True(File.Exists(_folder.In("responses/S-2.bin")));
+        Assert.True(File.Exists(_folder.In("mail-password.bin")));
+        Assert.True(File.Exists(_folder.In("push-ntfy-token.bin")));
+    }
+
+    // The pairing, the signing keys, session and link keys and their used lists (made again), the activity log, and names
+    // that aren't state: the manifest inside a backup, the lock, a restore's copies and the backups themselves.
+    private static readonly string[] LeftOut =
+    [
+        "broker.json", "identity.pfx", "identity.txt", "oidc-keys.json", "ticket-key.bin", "secure-link-key.bin", "secure-links-used.json",
+        "reset-tokens-used.bin", "registration-proofs-used.bin", "backup.json", "policy.restored.json", "running.lock",
+        "oidc", "activity", "backups",
+    ];
+
+    // Read from the source, so a state file added later can't be left out of backups without anyone deciding to.
+    [Theory]
+    [InlineData("Ship.Broker.Linux")]
+    [InlineData("Ship.Broker")]
+    public void Every_file_and_folder_a_broker_keeps_is_backed_up_or_left_out_on_purpose(string broker)
+    {
+        var root = RepositoryRoot();
+        var names = new[] { "Ship.Broker.Core", broker }
+            .SelectMany(project => Directory.EnumerateFiles(Path.Combine(root, "src", project), "*.cs", SearchOption.AllDirectories))
+            .Where(path => !path.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj"))
+            .SelectMany(path => StateName().Matches(File.ReadAllText(path)))
+            .Select(match => match.Groups["file"].Success ? match.Groups["file"].Value : match.Groups["folder"].Value)
+            .ToHashSet(StringComparer.Ordinal);
+        var linux = broker == "Ship.Broker.Linux";
+        BackupFolder source = linux ? new LinuxBackupSource(_folder) : new WindowsFolder(_folder.Path, 1);
+
+        // Only the Linux broker has these; the core names them for restores.
+        string[] notHere = linux ? [] : ["master.key", "ldap.json"];
+
+        Assert.Contains("offboard.json", names);
+        Assert.Contains("authenticators", names);
+        Assert.DoesNotContain(names, name => !LeftOut.Contains(name) && !notHere.Contains(name) &&
+            source.PathOf(name) is null && source.PathOf(name + "/S-1.bin") is null);
+    }
+
+    [GeneratedRegex(@"""(?<file>[A-Za-z0-9_][A-Za-z0-9._-]*\.(json|bin|key|pfx|txt|pem|db|jsonl|lock))""|(\bIn\(|BrokerDataDirectory\.Path, )""(?<folder>[A-Za-z0-9_-]+)""\)")]
+    private static partial Regex StateName();
+
+    private static string RepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(directory!.FullName, "Ship.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory.FullName;
     }
 
     [Fact]

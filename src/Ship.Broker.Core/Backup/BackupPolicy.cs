@@ -61,6 +61,25 @@ public sealed class BackupPolicy : IValidatableObject
         }
     }
 
+    /// <summary><paramref name="folder"/> with every symbolic link or junction on the way replaced by where it leads.</summary>
+    /// <exception cref="IOException">The links go round in a circle.</exception>
+    internal static string FollowLinks(string folder, int depth = 0)
+    {
+        var full = Path.GetFullPath(folder);
+        var current = Path.GetPathRoot(full)!;
+        foreach (var part in full[current.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            var info = new DirectoryInfo(current);
+            if (info.LinkTarget is not null && info.ResolveLinkTarget(returnFinalTarget: true) is { } target)
+            {
+                current = depth < 16 ? FollowLinks(target.FullName, depth + 1) : throw new IOException("The folder has too many links in it.");
+            }
+        }
+
+        return current;
+    }
+
     /// <summary>Whether <paramref name="folder"/> is a drive's or the file system's root, or belongs to the operating system.</summary>
     internal static bool IsSystemFolder(string folder)
     {

@@ -28,6 +28,8 @@ public class FramedStepUpOrderTests
         ["Components/Settings/SettingsPanelView.razor"] = "Confirm ConfirmDangerous",
         // The broker authorizes each section; the import authorizes the look itself and checks the host before each save.
         ["Components/Settings/PwmImportSettings.razor"] = "ConfirmDangerous",
+        // Importing a settings file is settings.update section by section, and checks the host before each save.
+        ["Components/Settings/SettingsTransferPanel.razor"] = "ConfirmDangerous",
         // The portal's own changes; the logo upload's endpoint authorizes it.
         ["Components/Settings/GeneralSettings.razor"] = "ConfirmDangerous ConfirmPortalChange",
         ["Components/Settings/ModeSettings.razor"] = "ConfirmPortalChange",

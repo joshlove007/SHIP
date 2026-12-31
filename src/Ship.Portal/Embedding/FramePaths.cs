@@ -85,11 +85,12 @@ internal static class FramePaths
     /// <item><c>broker</c> and <c>DirectLdap</c>: the connection to the domain controller, its pairing and certificate.</item>
     /// <item><c>import</c>: importing a PWM configuration, which can change any of the above.</item>
     /// <item><c>Backup</c>: whose key can open the backups of SHIP's keys.</item>
+    /// <item><c>transfer</c>: importing a settings file, which can change any of the above.</item>
     /// </list>
     /// A section this list doesn't know as routine (<see cref="FramableSettings"/>) counts as one of these too.
     /// </summary>
     internal static readonly IReadOnlyList<string> TrustSettings =
-        ["Dock", "Admin", "EntraSignIn", "OidcClients", "Authenticator", "AuditForwarding", "general", "Notifications", "broker", "DirectLdap", "import", "Backup"];
+        ["Dock", "Admin", "EntraSignIn", "OidcClients", "Authenticator", "AuditForwarding", "general", "Notifications", "broker", "DirectLdap", "import", "transfer", "Backup"];
 
     /// <summary>The Settings sections a host allowed both the console and account pages may show: every other known section.</summary>
     internal static readonly IReadOnlyList<string> FramableSettings =

@@ -163,7 +163,8 @@ a schedule. The portal only sends the command and shows the file's name, size an
 3. Copy the files to another machine. The newest **Backups to keep** stay in the folder.
 
 In a backup: `policy.json`, `ldap.json`, `master.key`, the authenticator key and security answer pepper, the saved SMTP password
-and push tokens, per-user authenticators, answers and push destinations, and the queries, reminders, cleanup and family files.
+and push tokens, per-user authenticators, answers and push destinations, and the queries, reminders, cleanup, family, offboarding
+and invite files.
 Not in it: the "Sign in with SHIP" signing keys (apps pin the new one), the pairing with the portal (pair again), the session and
 "Wasn't me" keys and used-link lists (made again), and the activity log. The directory itself isn't SHIP's data: back up your
 domain controllers (or Samba) too. The service account's password file is outside the data folder and isn't in a

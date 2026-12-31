@@ -126,7 +126,16 @@ public static class BackupRestore
         }
 
         // Files made since the backup are kept, unless the keys they're sealed with are about to change.
-        var keysChange = KeyFiles.Any(name => restored.TryGetValue(name, out var content) && !IsAlready(target, name, target.PathOf(name)!, content));
+        bool Changes(string name) => restored.TryGetValue(name, out var content) && !IsAlready(target, name, target.PathOf(name)!, content);
+        var masterChanges = Changes("master.key");
+        var authenticatorKeyChanges = Changes("authenticator-key.bin");
+        var pepperChanges = Changes("answer-pepper.bin");
+
+        // Everything sealed with a Linux broker's master key needs it; authenticators and answers also need a key of their own.
+        bool Unreadable(string name) => name.EndsWith(".bin", StringComparison.Ordinal) &&
+            (masterChanges ||
+             (authenticatorKeyChanges && name.StartsWith("authenticators/", StringComparison.Ordinal)) ||
+             (pepperChanges && name.StartsWith("responses/", StringComparison.Ordinal)));
         var written = new List<string>();
         var policyKept = false;
         try
@@ -156,14 +165,11 @@ public static class BackupRestore
                 }
             }
 
-            if (keysChange)
+            foreach (var name in current.Where(name => !restored.ContainsKey(name) && Unreadable(name)))
             {
-                foreach (var name in current.Where(name => !restored.ContainsKey(name) && name.EndsWith(".bin", StringComparison.Ordinal)))
-                {
-                    written.Add(name);
-                    File.Delete(target.PathOf(name)!);
-                    output.WriteLine($"Removed {name}: it was made since the backup and can't be read with the backup's keys.");
-                }
+                written.Add(name);
+                File.Delete(target.PathOf(name)!);
+                output.WriteLine($"Removed {name}: it was made since the backup and can't be read with the backup's keys.");
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
@@ -183,8 +189,6 @@ public static class BackupRestore
         output.WriteLine("The portal pairing isn't in a backup: on a new computer, run ship-broker enroll with a token from the portal.");
         return policyKept ? 3 : 0;
     }
-
-    private static readonly string[] KeyFiles = ["master.key", "authenticator-key.bin", "answer-pepper.bin"];
 
     // Undoes what was written or removed, as far as it can: a full disk may stop this too, and then the copies are still there.
     private static void PutBack(BackupFolder target, string aside, IReadOnlyList<string> before, List<string> written, TextWriter error)
