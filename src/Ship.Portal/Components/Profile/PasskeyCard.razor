@@ -15,7 +15,7 @@
 <MudPaper Class="pa-6 ship-card" Outlined="true" id="passkeys">
     <div class="ship-card-header">
         <MudText Typo="Typo.h6" HtmlTag="h2">Passkeys</MudText>
-        @if (Embed is null && !_naming)
+        @if (!Framed && !_naming)
         {
             <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Fingerprint"
                        Disabled="_busy" OnClick="StartAdding">Add a passkey</MudButton>
@@ -46,7 +46,7 @@
                     <MudText Typo="Typo.caption" Color="Color.Warning" Class="d-block">Made for another address, so it no longer works. Remove it and add a new one.</MudText>
                 }
             </div>
-            @if (Embed is null)
+            @if (!Framed)
             {
                 <MudIconButton data-guard="passkeys" Icon="@Icons.Material.Outlined.Delete" Color="Color.Error" Disabled="_busy"
                                aria-label="@($"Remove the passkey {passkey.Name}")" OnClick="() => RemoveAsync(passkey)" />
@@ -59,7 +59,7 @@
         <MudText Class="mud-text-secondary">You have no passkeys.</MudText>
     }
 
-    @if (Embed is not null)
+    @if (Framed)
     {
         <MudButton Variant="Variant.Outlined" Color="Color.Primary" Class="mt-3" Href="/me#passkeys" Target="_blank"
                    EndIcon="@Icons.Material.Outlined.OpenInNew">Open in SHIP</MudButton>
@@ -96,6 +96,9 @@
     [CascadingParameter]
     private EmbedStart? Embed { get; set; }
 
+    // Every page has an EmbedStart; only Framed says a home portal is showing it.
+    private bool Framed => Embed?.Framed == true;
+
     private IJSObjectReference? _module;
     private string? _name;
     private string? _error;
@@ -120,7 +123,7 @@
 
     private async Task AddAsync()
     {
-        if (_busy || Embed is not null)
+        if (_busy || Framed)
         {
             return;
         }
@@ -187,7 +190,7 @@
 
     private async Task RemoveAsync(PasskeyItem passkey)
     {
-        if (Embed is not null || !EnsureRecentSignIn() ||
+        if (Framed || !EnsureRecentSignIn() ||
             !await GuardedConfirmDialog.AskAsync(Dialogs, "Remove this passkey?",
                 $"{passkey.Name} will no longer be kept for your account. You can also delete it on the device itself.", "Remove", "passkeys"))
         {

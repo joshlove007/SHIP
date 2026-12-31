@@ -234,8 +234,6 @@ public class DevHarness
             });
         // Groups, computers and OUs come with the fake directory; one big group shows ranged membership and paging.
         portal.Directory.AddBigGroup(2500);
-        // Passkeys are kept by objectGUID.
-        portal.Directory.Replace(FakeDirectory.Jordan with { ObjectGuid = Guid.NewGuid() });
         // Everyone so far signed in lately; the stale accounts are the ones the samples below add.
         portal.Directory.MarkAllSignedIn(DateTimeOffset.UtcNow.AddDays(-2));
         // WS-ANN has a Windows LAPS password (encrypted, decrypted "as the admin") and two BitLocker keys; DC01 has one key SHIP won't show.
@@ -305,6 +303,8 @@ public class DevHarness
         }
 
         await cleanup!.RunAsync(Ship.Channel.AdminCleanupTrigger.Schedule, TestContext.Current.CancellationToken);
+        // Passkeys are kept by objectGUID.
+        portal.Directory.Replace(FakeDirectory.Jordan with { ObjectGuid = Guid.NewGuid() });
         await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
     }
 
