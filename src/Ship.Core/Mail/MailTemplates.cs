@@ -175,7 +175,7 @@ public static class MailTemplates
         new(
             MailTemplateKind.SecurityNotice,
             "Security notice",
-            "Sent after a change to an account its owner should know about: a new password, recovery email, mobile phone, authenticator app or security questions, an unlock or a sign-in from a new browser. Settings, Notifications says which.",
+            "Sent after a change to an account its owner should know about: a new password, recovery email, mobile phone, authenticator app or security questions, an unlock, a lockout or a sign-in from a new browser. Settings, Notifications says which.",
             "{Event}",
             "Hi {DisplayName},\n\n" +
             "{What}\n\n" +

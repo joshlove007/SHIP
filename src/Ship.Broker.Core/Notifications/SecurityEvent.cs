@@ -44,4 +44,7 @@ public enum SecurityEvent
 
     /// <summary>The owner confirmed or removed a push channel (ntfy, Gotify, Pushover, Telegram, Signal) in My profile.</summary>
     PushChannelChanged,
+
+    /// <summary>The directory locked the account after too many wrong passwords.</summary>
+    AccountLocked,
 }

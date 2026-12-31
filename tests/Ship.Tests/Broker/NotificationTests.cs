@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Testing;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
@@ -178,6 +179,90 @@ public sealed class NotificationTests : IDisposable
         Assert.Contains("contact your administrator", reset.TextBody, StringComparison.Ordinal);
         Assert.Equal("Your password was set", linked.Subject);
         Assert.Contains($"jordan.langley was set on 2026-12-17 12:00 UTC from {Ip} with a set-password link the helpdesk (Kim Helpdesk) sent.", linked.TextBody, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_lockout_is_told_once_with_a_link_to_unlock()
+    {
+        var account = _directory.Add("-1300", "pat.locked", "pat@personal.example");
+        var lockouts = Service<LockoutNotices>();
+        StartWorker();
+        _directory.Lockouts.Add(new LockedAccount(account.Sid, account.SamAccountName, _time.GetUtcNow()));
+
+        await lockouts.CheckAsync(TestContext.Current.CancellationToken);
+        var mail = await _mailer.NextAsync();
+        _time.Advance(TimeSpan.FromMinutes(1));
+        await lockouts.CheckAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(("pat@personal.example", "Your account was locked"), (mail.To, mail.Subject));
+        Assert.Contains($"{Portal}/forgot", mail.TextBody, StringComparison.Ordinal);
+        Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 6207);
+    }
+
+    [Fact]
+    public async Task Someone_locked_out_again_after_an_hour_is_told_again()
+    {
+        var account = _directory.Add("-1301", "sam.locked", "sam@personal.example");
+        var lockouts = Service<LockoutNotices>();
+        void Lock() => _directory.Lockouts.Add(new LockedAccount(account.Sid, account.SamAccountName, _time.GetUtcNow()));
+
+        Lock();
+        await lockouts.CheckAsync(TestContext.Current.CancellationToken);
+        _time.Advance(TimeSpan.FromMinutes(30));
+        Lock();
+        await lockouts.CheckAsync(TestContext.Current.CancellationToken);
+        _time.Advance(TimeSpan.FromMinutes(31));
+        Lock();
+        await lockouts.CheckAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, _logs.GetSnapshot().Count(record => record.Id.Id == 6207));
+    }
+
+    [Fact]
+    public async Task A_spray_past_one_checks_limit_is_told_over_the_following_checks()
+    {
+        var lockouts = Service<LockoutNotices>();
+        for (var i = 0; i < LockoutNotices.MaxPerCheck + 5; i++)
+        {
+            _directory.Lockouts.Add(new LockedAccount($"S-1-5-21-100-200-300-{5000 + i}", $"user{i}", _time.GetUtcNow()));
+        }
+
+        await lockouts.CheckAsync(TestContext.Current.CancellationToken);
+        var first = _logs.GetSnapshot().Count(record => record.Id.Id == 6207);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        await lockouts.CheckAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal((LockoutNotices.MaxPerCheck, LockoutNotices.MaxPerCheck + 5), (first, _logs.GetSnapshot().Count(record => record.Id.Id == 6207)));
+    }
+
+    [Fact]
+    public void A_policy_that_turned_new_browser_notices_off_keeps_them_off()
+    {
+        _policy["Notifications:NewSignIn"] = "false";
+
+        Assert.False(Service<IOptionsMonitor<NotificationsPolicy>>().CurrentValue.IsOn(SecurityEvent.NewSignIn));
+        Assert.True(new NotificationsPolicy().IsOn(SecurityEvent.NewSignIn));
+    }
+
+    [Fact]
+    public async Task Lockouts_from_before_the_broker_started_are_never_asked_for()
+    {
+        var lockouts = Service<LockoutNotices>();
+        var started = _time.GetUtcNow();
+
+        await lockouts.CheckAsync(TestContext.Current.CancellationToken);
+
+        Assert.All(_directory.LockoutSearches, since => Assert.True(since >= started));
+    }
+
+    [Fact]
+    public async Task With_lockout_notices_off_the_directory_is_not_asked()
+    {
+        _policy["Notifications:AccountLocked"] = "false";
+
+        await Service<LockoutNotices>().CheckAsync(TestContext.Current.CancellationToken);
+
+        Assert.Empty(_directory.LockoutSearches);
     }
 
     [Fact]

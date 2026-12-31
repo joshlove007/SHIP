@@ -518,7 +518,8 @@ Here is a complete example with every section. Copy the parts you need:
     "AuthenticatorChanged": true,
     "SecurityQuestionsChanged": true,
     "AccountUnlocked": true,
-    "NewSignIn": false,
+    "AccountLocked": true,
+    "NewSignIn": true,
     "RemindersEnabled": true,
     "ReminderDays": [ "14", "7", "3", "1" ],
     "ReminderTime": "08:00",
@@ -1312,7 +1313,8 @@ administrator, plus `ContactText`).
 | `SecurityQuestionsChanged` | `true` | Security questions were saved in My profile, or an admin or the helpdesk cleared them |
 | `AccountUnlocked` | `true` | An admin (in the console, or with a bulk action) or the helpdesk unlocked the account |
 | `PasswordReset` | `true` | The helpdesk reset the password (generated or typed), or the owner set one with a set-password link the helpdesk sent; the notice names the helpdesk user |
-| `NewSignIn` | `false` | Someone signed in with a browser the portal hasn't seen the account in before. The portal remembers, in an encrypted cookie that lasts 400 days, hashes of the accounts that signed in with each browser (up to 20); clearing cookies makes a browser new again |
+| `AccountLocked` | `true` | The directory locked the account after too many wrong passwords, from anywhere (Windows, a phone's saved password, SHIP). The broker looks for new lockouts every minute (`lockoutTime`; `pwdAccountLockedTime` on OpenLDAP), tells each account at most once an hour and never about lockouts from before it started. The message links to Forgot password, where the person may be able to get back in, as their recovery profile allows |
+| `NewSignIn` | `true` | Someone signed in with a browser the portal hasn't seen the account in before. The portal remembers, in an encrypted cookie that lasts 400 days, hashes of the accounts that signed in with each browser (up to 20); clearing cookies makes a browser new again |
 | `RemindersEnabled` | `false` | Sends password expiry reminders once a day. Needs `PortalAddress` and `ReminderOus` |
 | `ReminderDays` | `[ "14", "7", "3", "1" ]` | How many days before expiry reminders go out (1 to 90, up to 10 of them). Each person gets each one at most once per password |
 | `ReminderTime` | `"08:00"` | When the daily run starts, as hours:minutes on a 24-hour clock in the time zone of the DC (of the container in direct LDAP mode). If the broker was stopped then, the day's run starts when it starts again |
@@ -3395,6 +3397,7 @@ an object's history or activity doesn't name it as a target.
 | 6204 | Warning | No security notice was queued because the `Notifications` section can't be used |
 | 6205 | Error | Looking up the account for a security notice failed, so it wasn't sent |
 | 6206 | Error | The notifications background work failed (sending a notice, or checking whether reminders are due), including the exception; it carries on |
+| 6207 | Information | An account was locked out and a security notice was queued for its owner |
 | 6210 | Information | A run of password expiry reminders started (daily, or from Settings), with how many it will send |
 | 6211 | Information | A run finished: how many were sent, sent to only some of their addresses, failed, skipped because the password expired meanwhile, already reminded, without an address, left for the next run, and accounts read |
 | 6212 | Warning | A run was refused, with the reason (turned off, mail isn't set up, the section can't be used, a group in `ReminderGroups` wasn't found, a run is already going) |

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Ship.Broker.Core.Notifications;
 using Ship.Ldap.Client;
 
@@ -39,6 +40,27 @@ internal sealed partial class LdapDirectory : INotificationDirectory
             }
 
             return new ExpiryScan(found, scanned, Truncated: false);
+        }, cancellationToken);
+
+    public Task<IReadOnlyList<LockedAccount>> FindLockedOutAsync(DateTimeOffset since, int max, CancellationToken cancellationToken) =>
+        AsServiceAccount<IReadOnlyList<LockedAccount>>(async session =>
+        {
+            // A permanent lock (OpenLDAP's "disabled") is dated long ago, so it never counts.
+            var locked = _ad
+                ? $"(lockoutTime>={since.UtcDateTime.ToFileTimeUtc()})"
+                : $"(pwdAccountLockedTime>={since.UtcDateTime.ToString("yyyyMMddHHmmss'Z'", CultureInfo.InvariantCulture)})";
+            var attribute = _ad ? "lockoutTime" : "pwdAccountLockedTime";
+            var found = new List<LockedAccount>();
+            foreach (var entry in await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{UsersFilter}{locked})", [.. AccountAttributes, attribute], max, cancellationToken))
+            {
+                if (!IsServiceAccount(entry) && (_ad ? FileTime(entry.Text(attribute)) : GeneralizedTime(entry.Text(attribute))) is { } at)
+                {
+                    var account = await ToSignInAccountAsync(session, entry, cancellationToken);
+                    found.Add(new LockedAccount(account.Sid, account.SamAccountName, at));
+                }
+            }
+
+            return found;
         }, cancellationToken);
 
     public Task<NotificationContact?> FindContactAsync(string sid, CancellationToken cancellationToken) =>

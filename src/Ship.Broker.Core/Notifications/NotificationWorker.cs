@@ -10,7 +10,8 @@ namespace Ship.Broker.Core.Notifications;
 /// asked for them. Stops when <see cref="RunAsync"/>'s token is cancelled.
 /// </summary>
 public sealed partial class NotificationWorker(
-    NotificationOutbox queue, SecurityNoticeSender sender, ExpiryReminders reminders, TimeProvider timeProvider, ILogger<NotificationWorker> logger)
+    NotificationOutbox queue, SecurityNoticeSender sender, ExpiryReminders reminders, LockoutNotices lockouts, TimeProvider timeProvider,
+    ILogger<NotificationWorker> logger)
 {
     /// <summary>Notices sent at once, so one waiting to be retried doesn't hold up the rest.</summary>
     public const int Senders = 2;
@@ -85,6 +86,15 @@ public sealed partial class NotificationWorker(
     {
         while (true)
         {
+            try
+            {
+                await lockouts.CheckAsync(stoppingToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogFailed(logger, ex, "checking for locked out accounts");
+            }
+
             try
             {
                 if (_runNow.Reader.TryRead(out _))

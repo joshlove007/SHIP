@@ -22,7 +22,9 @@ public static class NotificationMail
         var (subject, what) = Describe(notice, name);
 
         var forgot = policy.Portal is { } portal ? new Uri(portal, "forgot").ToString() : null;
-        var advice = notice.Admin is not null
+        var advice = notice.Kind == SecurityEvent.AccountLocked
+            ? LockedAdvice(forgot)
+            : notice.Admin is not null
             ? "If you didn't expect this, contact your administrator."
             : "If that was you, there's nothing else to do. If it wasn't, someone may be using your account: change your password right away" +
               (forgot is null ? string.Empty : " (or reset it if you can't sign in)") + " and contact your administrator.";
@@ -37,10 +39,17 @@ public static class NotificationMail
             [MailTemplates.Event] = subject,
             [MailTemplates.What] = what,
             [MailTemplates.Advice] = advice,
-            [MailTemplates.ResetLink] = notice.Admin is null ? forgot : null,
+            // A lockout's link is in its advice, which says what it's for.
+            [MailTemplates.ResetLink] = notice.Admin is null && notice.Kind != SecurityEvent.AccountLocked ? forgot : null,
             [MailTemplates.ContactText] = contactText,
         });
     }
+
+    /// <summary>What to do about a lockout, with where to do it when the portal's address is set.</summary>
+    internal static string LockedAdvice(string? forgot) =>
+        (forgot is null ? "You may be able to get back in with Forgot password on the sign-in page" : $"You may be able to get back in yourself at {forgot}") +
+        " (that depends on what your administrator allows). Some directories also unlock accounts by themselves after a while; otherwise ask your administrator." +
+        " If this wasn't you or one of your devices, tell your administrator.";
 
     /// <summary>The notice's subject and what happened, in one sentence: for the email, and for a push channel.</summary>
     internal static (string Subject, string What) Describe(SecurityNotice notice, string name)
@@ -62,6 +71,8 @@ public static class NotificationMail
             SecurityEvent.SecurityQuestionsSaved => ("Your security questions were changed", $"The security questions of your account {name} were saved on {when}{from}."),
             SecurityEvent.SecurityQuestionsCleared => ("Your security questions were cleared", $"The security questions of your account {name} were cleared on {when}{by}. You can set new ones in My profile."),
             SecurityEvent.AccountUnlocked => ("Your account was unlocked", $"Your account {name} was unlocked on {when}{by}."),
+            SecurityEvent.AccountLocked => ("Your account was locked",
+                $"Your account {name} was locked on {when} after too many wrong passwords. A phone or computer with an old password can do this, and so can someone guessing."),
             SecurityEvent.NewSignIn => ("New sign-in to your account",
                 $"Someone signed in to your account {name} on {when}{from} with a browser it hasn't been used with before{(notice.Browser is { } browser ? $" ({browser})" : string.Empty)}."),
             SecurityEvent.PasswordReset => ("Your password was reset", $"The password of your account {name} was reset on {when}{by}."),

@@ -21,6 +21,7 @@ internal static class NotificationServices
         services.AddSingleton<SecurityNotices>();
         services.AddSingleton<SecurityNoticeSender>();
         services.AddSingleton<ExpiryReminders>();
+        services.AddSingleton<LockoutNotices>();
         services.AddSingleton<NotificationWorker>();
         services.AddSingleton<IBrokerOperation, NewSignInNoticeOperation>();
         services.AddSingleton<ISettingsAction, ReminderPreviewAction>();

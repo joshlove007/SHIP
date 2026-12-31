@@ -43,6 +43,17 @@ internal sealed partial class FakeDirectory : INotificationDirectory
         return Task.FromResult(new ExpiryScan(found, found.Count, Truncated: false));
     }
 
+    /// <summary>Lockouts the directory reports, and since when each search asked.</summary>
+    public List<LockedAccount> Lockouts { get; } = [];
+
+    public List<DateTimeOffset> LockoutSearches { get; } = [];
+
+    public Task<IReadOnlyList<LockedAccount>> FindLockedOutAsync(DateTimeOffset since, int max, CancellationToken cancellationToken)
+    {
+        LockoutSearches.Add(since);
+        return Task.FromResult<IReadOnlyList<LockedAccount>>([.. Lockouts.Where(locked => locked.LockedAt >= since).Take(max)]);
+    }
+
     public Task<NotificationContact?> FindContactAsync(string sid, CancellationToken cancellationToken)
     {
         if (FailContactLookups)

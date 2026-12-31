@@ -60,6 +60,37 @@ internal sealed partial class ActiveDirectory : INotificationDirectory
             return new ExpiryScan(found, scanned, Truncated: false);
         }), cancellationToken);
 
+    public Task<IReadOnlyList<LockedAccount>> FindLockedOutAsync(DateTimeOffset since, int max, CancellationToken cancellationToken) =>
+        Task.Run<IReadOnlyList<LockedAccount>>(() => AsBroker(connection =>
+        {
+            var request = new SearchRequest(_baseDn.Value,
+                $"(&(objectCategory=person)(objectClass=user)(lockoutTime>={since.UtcDateTime.ToFileTimeUtc()}))",
+                SearchScope.Subtree, [.. AccountAttributes, "lockoutTime"]);
+            var paging = new PageResultRequestControl(NotificationPageSize);
+            request.Controls.Add(paging);
+            var found = new List<LockedAccount>();
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var response = (SearchResponse)connection.SendRequest(request);
+                foreach (SearchResultEntry entry in response.Entries)
+                {
+                    if (found.Count < max && FileTime(Text(entry, "lockoutTime")) is { } at)
+                    {
+                        var account = ToAccount(entry);
+                        found.Add(new LockedAccount(account.Sid, account.SamAccountName, at));
+                    }
+                }
+
+                if (found.Count >= max || response.Controls.OfType<PageResultResponseControl>().FirstOrDefault()?.Cookie is not { Length: > 0 } cookie)
+                {
+                    return found;
+                }
+
+                paging.Cookie = cookie;
+            }
+        }), cancellationToken);
+
     public Task<NotificationContact?> FindContactAsync(string sid, CancellationToken cancellationToken) =>
         Task.Run(() => NormalizeSid(sid) is { } normalized
             ? AsBroker(connection => FindUserBySid(connection, normalized, ContactAttributes) is { } entry
