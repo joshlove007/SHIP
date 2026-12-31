@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "name": "SHIP Directory",
+  "image": "joshlove007/ship-directory",
+  "intro": "SHIP Directory is a home directory in one container: the accounts and groups for your household, and the small SHIP broker that lets SHIP manage them. You choose below how much of a network citizen it should be. You can change your mind later.",
+  "pairing": {
+    "title": "Connect SHIP to the directory",
+    "steps": [
+      "Start the SHIP Directory container.",
+      "In SHIP's setup, choose the broker and copy the pairing command it shows.",
+      "Run it on the machine that runs the container: docker exec ship-directory ship-broker enroll <the token from SHIP>",
+      "SHIP shows the directory as connected within a few seconds."
+    ],
+    "command": "docker exec ship-directory ship-broker enroll {token}",
+    "containerName": "ship-directory",
+    "waitSeconds": 10
+  },
+  "profiles": [
+    {
+      "id": "apps",
+      "default": true,
+      "title": "Directory for apps",
+      "summary": "A home directory your apps can sign in against. Programs like HomePort, Jellyfin or Nextcloud look people up over secure LDAP, and SHIP manages the accounts.",
+      "adds": [
+        "One place for everyone's account and password",
+        "Secure LDAP for your apps, with a read-only account for each one",
+        "Groups to start with: HomePort Admins, HomePort Users and SHIP Admins"
+      ],
+      "costs": [
+        "Nothing extra to set up: no special network and no address of its own",
+        "Windows PCs can't join it, and Group Policy doesn't apply",
+        "It uses two ports on your server, 389 and 636. If your NAS already uses them, pick others (for example 3890 and 6360) when you start the container"
+      ],
+      "ports": ["389/tcp", "636/tcp"],
+      "network": "bridge",
+      "needs": [],
+      "switchLater": "You can switch to the full domain controller later. Your accounts, groups and passwords stay as they are: you change the container's network settings and restart it.",
+      "composeFile": "compose.yaml",
+      "environment": { "SD_PROFILE": "apps" }
+    },
+    {
+      "id": "dc",
+      "default": false,
+      "title": "Full domain controller",
+      "summary": "Everything above, plus what Windows needs: DNS, Kerberos sign-in and file shares. Windows PCs can join the domain, people sign in to them with their SHIP password, and Group Policy works.",
+      "adds": [
+        "Windows PCs can join the domain and use their SHIP account",
+        "Group Policy, and shared folders (SMB)",
+        "Its own DNS for your home domain"
+      ],
+      "costs": [
+        "It needs its own IP address on your network, because it serves DNS, Kerberos and SMB on ports your server already uses (53, 88, 445 and others)",
+        "That takes a Docker macvlan network, and your server itself can't talk to the container until you add one more step (a small 'shim' on the server, shown below)",
+        "Your PCs must use the directory's address for DNS",
+        "It's a real domain controller, so there's more to look after. Only turn it on if you want Windows PCs to join"
+      ],
+      "ports": ["53/tcp", "53/udp", "88/tcp", "88/udp", "123/udp", "135/tcp", "137/udp", "138/udp", "139/tcp", "389/tcp", "389/udp", "445/tcp", "464/tcp", "464/udp", "636/tcp", "3268/tcp", "3269/tcp", "49152-65535/tcp"],
+      "network": "macvlan",
+      "needs": [
+        {
+          "id": "ip",
+          "env": "SD_IP",
+          "label": "An IP address for the directory",
+          "hint": "A free address on your home network, outside the range your router hands out. It will be the directory's address for good, so write it down.",
+          "example": "192.168.1.53"
+        },
+        {
+          "id": "subnet",
+          "env": "SD_SUBNET",
+          "label": "Your network",
+          "hint": "The address range of your home network, as the router shows it, written with a slash and a number.",
+          "example": "192.168.1.0/24"
+        },
+        {
+          "id": "gateway",
+          "env": "SD_GATEWAY",
+          "label": "Your router's address",
+          "hint": "The address of your router. It's also where the directory sends names that aren't yours (like the internet) by default.",
+          "example": "192.168.1.1"
+        },
+        {
+          "id": "parent",
+          "env": "SD_PARENT",
+          "label": "The server's network connection",
+          "hint": "The name of the network connection on your server that is plugged into that network. On Linux, run 'ip link' to see them. On a Synology it is often eth0, or ovs_eth0 when Open vSwitch is on.",
+          "example": "eth0"
+        }
+      ],
+      "hostShim": {
+        "title": "Let your server reach the directory",
+        "why": "Docker keeps a macvlan container apart from the machine it runs on, in both directions: your server (and anything running on it, like SHIP) can't reach the directory at its new address, and the directory can't reach the server, which is where SHIP's broker connects to. You fix both by giving the server a second, small connection to that network.",
+        "steps": [
+          "Pick a spare address for the server's shim, different from the directory's, for example 192.168.1.54.",
+          "Run these on the server, with your own names and addresses: ip link add ship-shim link eth0 type macvlan mode bridge; ip addr add 192.168.1.54/32 dev ship-shim; ip link set ship-shim up; ip route add 192.168.1.53/32 dev ship-shim",
+          "Make that run again at every start: on a Synology add it as a Task Scheduler task that runs at boot, on other systems as a systemd service or a network script.",
+          "Check it from the server: ping 192.168.1.53"
+        ],
+        "doc": "docs/full-domain-controller.md"
+      },
+      "switchLater": "You can switch back to the directory for apps at any time: your accounts, groups and passwords stay as they are. Remove the macvlan network, publish ports 389 and 636 instead, and restart.",
+      "composeFile": "compose.full-dc.yaml",
+      "environment": { "SD_PROFILE": "dc" }
+    }
+  ]
+}
