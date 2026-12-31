@@ -264,7 +264,7 @@ feed yet and answers `503`.
 ## Signing in (suite profile)
 
 The apps in the suite (SHIP, HomePort, Rigging and any that join) follow one written sign-in profile instead of sharing
-a library: [suite/sign-in-profile.md](suite/sign-in-profile.md), with test vectors in
-[suite/sign-in-vectors.json](suite/sign-in-vectors.json) that each app runs in its own tests. SHIP's tests check the LDAP
+a library: [the sign-in profile](https://github.com/joshlove007/OwnWaters/blob/main/docs/suite/sign-in-profile.md) in OwnWaters, with test vectors in
+[sign-in-vectors.json](https://github.com/joshlove007/OwnWaters/blob/main/docs/suite/sign-in-vectors.json) that each app runs in its own tests. SHIP's tests check the LDAP
 escaping and objectGUID vectors against SHIP's code. It isn't part of SHIP's contract version: it describes what an
 app signing people in through SHIP (once SHIP is an OpenID Connect provider), Entra or LDAP should check.
