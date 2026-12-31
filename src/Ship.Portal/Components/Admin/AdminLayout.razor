@@ -14,15 +14,18 @@
 {
     case State.Loading:
         @* The shell's shape at once, with placeholders: no links until the broker says this person may use the console. *@
-        <div class="ship-admin-shell" aria-busy="true">
-            <div class="ship-admin-side ship-admin-side-loading" aria-hidden="true">
-                <div class="ship-admin-rail">
-                    @for (var i = 0; i < 6; i++)
-                    {
-                        <MudSkeleton SkeletonType="SkeletonType.Text" Height="36px" Class="mx-2" />
-                    }
+        <div class="ship-admin-shell @(Sidebar ? "tree-only" : null)" aria-busy="true">
+            @if (!Sidebar)
+            {
+                <div class="ship-admin-side ship-admin-side-loading" aria-hidden="true">
+                    <div class="ship-admin-rail">
+                        @for (var i = 0; i < 6; i++)
+                        {
+                            <MudSkeleton SkeletonType="SkeletonType.Text" Height="36px" Class="mx-2" />
+                        }
+                    </div>
                 </div>
-            </div>
+            }
             <div class="ship-admin-main">
                 <MudSkeleton SkeletonType="SkeletonType.Text" Width="220px" Height="44px" />
                 <MudSkeleton SkeletonType="SkeletonType.Text" Width="60%" Class="mb-4" />
@@ -45,8 +48,8 @@
                          rel="noopener" Class="ship-link">How to fix it</MudLink>
             </MudAlert>
         }
-        <div class="ship-admin-shell">
-            <AdminRail Sections="VisibleSections" ObjectsOffered="ObjectsOffered || ObjectsLimited">
+        <div class="ship-admin-shell @(Sidebar ? "tree-only" : null)">
+            <AdminRail Sections="VisibleSections" ObjectsOffered="ObjectsOffered || ObjectsLimited" TreeOnly="Sidebar">
                 <More>
                     @if (_isHelpdesk)
                     {
@@ -128,17 +131,7 @@
     // And the pages under an object or a user that it refuses, by how their address ends.
     private static readonly string[] NeedFullObjectsEndings = ["/delegate", "/copy"];
 
-    // Home mode already has Connect an app among its people and groups; Company AD gets it under Manage.
-    private IReadOnlyList<AdminSection> ModeSections =>
-        (Modes.IsHome
-            ? AdminShell.SectionsFor(Modes.Current.Mode, _capabilities?.FamilyAccountsOn == true)
-            : [.. AdminShell.Sections, AdminShell.ConnectApp with { Group = "Manage" }])
-            .Where(section => section.Href != AdminShell.PendingAccountsSection || _capabilities?.RegistrationApprovalOn == true)
-            .ToList();
-
-    private IReadOnlyList<AdminSection> VisibleSections =>
-        ObjectsOffered ? ModeSections
-        : ModeSections.Where(section => (ObjectsLimited ? AdminShell.OfferedWithLimitedObjects : AdminShell.OfferedWithoutObjects).Contains(section.Href)).ToList();
+    private IReadOnlyList<AdminSection> VisibleSections => AdminShell.VisibleSectionsFor(Modes.Current.Mode, _capabilities);
 
     private bool NeedsObjects
     {
@@ -155,6 +148,15 @@
 
     [CascadingParameter]
     private HttpContext? HttpContext { get; set; }
+
+    [CascadingParameter]
+    private LayoutStart? LayoutChoice { get; set; }
+
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
+    // The sidebar layout lists the console's sections itself; only the location tree stays beside the page.
+    private bool Sidebar => LayoutChoice?.Sidebar == true && Embed?.Framed != true;
 
     private State _state;
     private AdminCapabilities? _capabilities;

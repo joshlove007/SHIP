@@ -78,6 +78,19 @@ internal sealed class LinuxBackupSource(BrokerFolder folder) : BackupFolder(fold
         }
     }
 
+    public override void UndoBeforeRestore(string aside)
+    {
+        if (Directory.Exists(Path.Combine(aside, "oidc")))
+        {
+            Directory.Move(Path.Combine(aside, "oidc"), folder.In("oidc"));
+        }
+
+        if (File.Exists(Path.Combine(aside, "oidc-keys.json")))
+        {
+            File.Move(Path.Combine(aside, "oidc-keys.json"), folder.In("oidc-keys.json"));
+        }
+    }
+
     private static void CreateParent(string path)
     {
         var parent = Path.GetDirectoryName(path)!;

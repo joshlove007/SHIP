@@ -62,6 +62,25 @@ public sealed class AdminShell : IDisposable
                 _ => section with { Group = AdvancedGroup },
             }).Prepend(ConnectApp).OrderBy(section => section.Group == AdvancedGroup ? 1 : 0).ThenBy(section => section.Href == ConnectApp.Href ? 2 : 0)];
 
+    /// <summary>
+    /// The sections an admin's menu lists: <see cref="SectionsFor"/> in this mode (Company AD gets Connect an app under
+    /// Manage), Pending accounts only while new accounts need approval, and only what this directory connection offers.
+    /// </summary>
+    public static IReadOnlyList<AdminSection> VisibleSectionsFor(ShipMode mode, AdminCapabilities? capabilities)
+    {
+        var sections = (mode == ShipMode.Home
+                ? SectionsFor(mode, capabilities?.FamilyAccountsOn == true)
+                : [.. Sections, ConnectApp with { Group = "Manage" }])
+            .Where(section => section.Href != PendingAccountsSection || capabilities?.RegistrationApprovalOn == true);
+        if (capabilities?.DirectoryObjects == false)
+        {
+            var offered = capabilities.ObjectsLimited ? OfferedWithLimitedObjects : OfferedWithoutObjects;
+            sections = sections.Where(section => offered.Contains(section.Href));
+        }
+
+        return [.. sections];
+    }
+
     /// <summary>The sections offered in direct LDAP mode (no broker): users, and Activity, which says why it's empty.</summary>
     public static readonly IReadOnlyList<string> OfferedWithoutObjects = ["/admin/users", PendingAccountsSection, "/admin/activity"];
 

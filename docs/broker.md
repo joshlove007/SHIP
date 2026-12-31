@@ -832,9 +832,13 @@ emailed code, never for protected accounts. That's how recovery has always worke
 | `Allows` | `PasswordOrUnlock` | What a finished recovery may do: `PasswordOrUnlock` (choose a new password, or just unlock and keep it), `PasswordOnly`, or `UnlockOnly` (see [Just unlocking](#just-unlocking)) |
 | `UnlockOnReset` | `true` | Clears a lockout when the password is reset. With `PasswordOrUnlock`, unlocking without a new password is offered only while this is on |
 | `NotifyOnReset` | `true` | Tells the owner after a reset (an email to the recovery address, if there is one) or an unlock (the "account unlocked" [security notice](#notifications-security-notices-and-password-expiry-reminders)), so they notice one they didn't make |
+| `RequireSetup` | `false` | Asks people to set recovery up after signing in (see [Setting up at sign-in](#setting-up-at-sign-in)) |
+| `SetupSkips` | `3` | How many sign-ins may put it off (0 to 20) |
+| `ReconfirmSetupYearly` | `true` | Asks once a year whether it's still right. Only used with `RequireSetup` |
 
 Each profile has a `Name` (for the event log) and the same method settings (`EmailCode`, `PushCode`, `SecurityQuestions`,
-`Authenticator`, `MinimumOptionalMethods`, `CorrectAnswersRequired`, `Allows`, `UnlockOnReset`, `NotifyOnReset`), plus who it's for:
+`Authenticator`, `MinimumOptionalMethods`, `CorrectAnswersRequired`, `Allows`, `UnlockOnReset`, `NotifyOnReset`,
+`RequireSetup`, `SetupSkips`, `ReconfirmSetupYearly`), plus who it's for:
 
 | Profile setting | Default | Meaning |
 |---|---|---|
@@ -862,6 +866,22 @@ Set a user's recovery email in ADUC (Attribute Editor, `otherMailbox`) or with P
 ```powershell
 Set-ADUser jane.doe -Add @{ otherMailbox = 'jane@personal.example' }
 ```
+
+#### Setting up at sign-in
+
+With `RequireSetup` on for a profile, a person it applies to who couldn't recover with what they have now is stopped on a
+**Set up account recovery** page after signing in (with a password or Microsoft). It lists the profile's methods, judged by
+the same rules recovery uses. **Not now** works `SetupSkips` times (once per session); after that the session can only
+open set-up, My profile, Change password, the admin and help desk pages and Settings (each still with its own access
+check) until it's done. Signing out always works. An app that asks for a silent sign-in meanwhile is told
+`interaction_required`, and any other sign-in request goes to the set-up page first and then on to the app. The skips come back once it's complete. With
+`ReconfirmSetupYearly`, the same page asks once a year whether what's set up is still right.
+
+Nobody is asked for something they can't do: recovery turned off, an account recovery never serves (such as an admin no
+profile allows), or a required method that can't be set up here (no mail, a recovery email people can't edit, or security
+questions, authenticator apps or push channels turned off; event 6121). This is a reminder, not an access check: if the
+broker can't check it, sign-in goes on (event 6122). Silent sign-ins, a new sign-in an app asked for, and a home portal's
+cards, pairing page and sign-in popup are never stopped. The skips and dates are kept in `recovery-setup.dat` in the broker's data folder (event 6120 if it can't be used).
 
 #### Just unlocking
 
@@ -3685,6 +3705,7 @@ an object's history or activity doesn't name it as a target.
 | 7900 | Information | A backup was written, with the file, its size, the public key's fingerprint and whether it was scheduled |
 | 7901 | Error | A backup failed, including the exception |
 | 7902 | Warning | An old backup couldn't be deleted |
+| 7904 | Error | A backup wasn't written because its folder doesn't exist or is a system folder |
 | 7903 | Warning | Another process holds the data folder's running lock: a second broker or a restore |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |

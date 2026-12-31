@@ -1,5 +1,6 @@
 <CascadingValue Value="new ThemeStart(DarkMode, ThemeChosen)" IsFixed="true">
     <CascadingValue Value="new EmbedStart(Framed, ConsoleAllowed, AccountAllowed, AccountConsoleAllowed, HostOrigin, FullAppAllowed)" IsFixed="true">
+        <CascadingValue Value="new Layout.LayoutStart(Sidebar)" IsFixed="true">
         <Router AppAssembly="typeof(Program).Assembly" NotFoundPage="typeof(Pages.NotFound)">
             <Found Context="routeData">
                 <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
@@ -10,6 +11,7 @@
                 <FocusOnNavigate RouteData="routeData" Selector="h1" />
             </Found>
         </Router>
+        </CascadingValue>
     </CascadingValue>
 </CascadingValue>
 
@@ -25,6 +27,10 @@
     /// <summary>True when a home portal asked for the page in a frame (see <see cref="EmbedStart"/>).</summary>
     [Parameter]
     public bool Framed { get; set; }
+
+    /// <summary>True when the signed-in person chose the sidebar layout.</summary>
+    [Parameter]
+    public bool Sidebar { get; set; }
 
     /// <summary>True when the frame's page is one the browser only shows to hosts allowed the console.</summary>
     [Parameter]

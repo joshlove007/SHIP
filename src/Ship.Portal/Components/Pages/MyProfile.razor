@@ -274,6 +274,26 @@ else
         <MudItem xs="12">
             <SessionsCard User="_user" />
         </MudItem>
+
+        @if (Surface is null && Embed?.Framed != true)
+        {
+            <MudItem xs="12">
+                <MudPaper Class="pa-6 ship-card" Outlined="true" id="appearance">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Appearance</MudText>
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3" id="ship-layout-label">
+                        Layout: where the menu is. This is your own choice; nobody else's screen changes.
+                    </MudText>
+                    <form method="post" action="/layout" class="ship-layout-form">
+                        <AntiforgeryToken />
+                        <input type="hidden" name="returnUrl" value="/me#appearance" />
+                        <div role="group" aria-label="Layout" class="ship-theme-choices">
+                            <button type="submit" name="layout" value="top" class="ship-account-static-item ship-theme-choice" aria-pressed="@(LayoutChoice?.Sidebar == true ? "false" : "true")">Top bar</button>
+                            <button type="submit" name="layout" value="sidebar" class="ship-account-static-item ship-theme-choice" aria-pressed="@(LayoutChoice?.Sidebar == true ? "true" : "false")">Sidebar</button>
+                        </div>
+                    </form>
+                </MudPaper>
+            </MudItem>
+        }
         }
 
         @* Docked in a portal allowed the account pages (html[data-ship-docked]), SHIP has no chrome of its own, so signing out
@@ -323,6 +343,9 @@ else
 
     [CascadingParameter]
     private EmbedStart? Embed { get; set; }
+
+    [CascadingParameter]
+    private Ship.Portal.Components.Layout.LayoutStart? LayoutChoice { get; set; }
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;

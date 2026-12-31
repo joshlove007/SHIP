@@ -14,7 +14,7 @@ internal static class RestoreCommand
         }
         catch (InvalidOperationException ex)
         {
-            error.WriteLine(ex.Message);
+            error.WriteLine($"Nothing was restored: {ex.Message}");
             return 2;
         }
 

@@ -1,6 +1,7 @@
 @inject FrameAncestors Ancestors
 @inject DockHosts Hosts
 @inject BrandingStore Branding
+@inject Ship.Portal.Preferences.LayoutPreferences Layouts
 <!DOCTYPE html>
 <html lang="en" data-theme="@(_dark ? ThemePreference.Dark : ThemePreference.Light)" data-ship-embed="@(_framed ? "framed" : null)"
       data-ship-dock-hosts="@(_framed ? DockHostsJson : null)" data-ship-console-origins="@(_framed ? JsonSerializer.Serialize(Ancestors.ConsoleOrigins) : null)"
@@ -24,6 +25,7 @@
     <meta name="theme-color" content="@PwaEndpoints.ThemeColor" />
     <link rel="stylesheet" href="@Assets["_content/MudBlazor/MudBlazor.min.css"]" />
     <link rel="stylesheet" href="@Assets["app.css"]" />
+    <link rel="stylesheet" href="@Assets["ow-sidebar.css"]" />
     <link rel="stylesheet" href="@Assets["Ship.Portal.styles.css"]" />
     <HeadOutlet @rendermode="PageRenderMode" />
     @if (_framed)
@@ -38,7 +40,7 @@
 @* In a frame, every link is a full page load (not Blazor's fetch), so each page is asked for as a frame again and renders
    without SHIP's top bar. *@
 <body data-enhance-nav="@(_framed ? "false" : null)">
-    <Routes @rendermode="PageRenderMode" DarkMode="_dark" ThemeChosen="_themeChosen" Framed="_framed" ConsoleAllowed="_frame.ConsoleAllowed"
+    <Routes @rendermode="PageRenderMode" DarkMode="_dark" ThemeChosen="_themeChosen" Sidebar="_sidebar" Framed="_framed" ConsoleAllowed="_frame.ConsoleAllowed"
             AccountAllowed="_frame.AccountAllowed" AccountConsoleAllowed="_frame.AccountConsoleAllowed" HostOrigin="@_frame.HostOrigin"
             FullAppAllowed="_frame.FullAppAllowed" />
     <ReconnectModal />
@@ -62,6 +64,7 @@
 
     private bool _dark;
     private bool _themeChosen;
+    private bool _sidebar;
     private bool _framed;
     private FrameDecision _frame = new(string.Empty);
 
@@ -88,6 +91,8 @@
         _dark = ThemePreference.IsDark(HttpContext.Request.Cookies);
         _themeChosen = ThemePreference.Chosen(HttpContext.Request.Cookies) is not null;
         _framed = DockEndpoints.IsFramed(HttpContext.Request, Ancestors);
+        _sidebar = !_framed && HttpContext.User.Identity?.IsAuthenticated == true &&
+                   Layouts.For(HttpContext.User, HttpContext.Request.Cookies) == Sidebar.OwLayoutChoice.Sidebar;
         // What the CSP sent with this page lets in (SecurityHeaders decided it for this request); outside a frame, nothing.
         if (_framed)
         {
