@@ -39,7 +39,7 @@
     {
         <OverviewTile Title="Kids" Icon="@Icons.Material.Outlined.FamilyRestroom" Href="/admin/family" Load="KidsAsync" />
     }
-    @if (Offered && (DockHosts.Current.Count > 0 || Branding.Current.HomePortal is not null))
+    @if ((Offered || Capabilities?.ObjectsLimited == true) && (DockHosts.Current.Count > 0 || Branding.Current.HomePortal is not null))
     {
         <HomeGroupsCard Compact="true" />
     }
