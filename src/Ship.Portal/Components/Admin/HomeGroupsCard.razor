@@ -1,0 +1,142 @@
+@inherits AdminPageBase
+@using Ship.Portal.Apps
+@inject QuickGroups Groups
+
+@* Home mode: the six groups that line up with HomePort's levels, and one button to make the ones that are missing. *@
+
+<MudPaper Class="pa-4 mb-4" Outlined="true">
+    <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="mb-1">Groups for HomePort</MudText>
+    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+        HomePort gives people a level: Admin, Co-Admin, Super User, Power User, User or Guest. In HomePort, link each level to the SHIP group of the same
+        name, then put people in the group for the level they should have.
+    </MudText>
+
+    @if (_status is null && _error is null)
+    {
+        <ListSkeleton Rows="4" />
+    }
+    else if (_status is not null)
+    {
+        <MudSimpleTable Dense="true" Elevation="0">
+            <thead>
+                <tr><th>HomePort level</th><th>SHIP group</th><th>State</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var item in _status)
+                {
+                    <tr>
+                        <td>@item.Group.Level<div class="ship-admin-sub">@item.Group.Description</div></td>
+                        <td>
+                            @if (item.Existing is { } existing)
+                            {
+                                <a href="@AdminObjectUi.Href(existing.Id)">@item.Group.Name</a>
+                            }
+                            else
+                            {
+                                @item.Group.Name
+                            }
+                        </td>
+                        <td>@(item.Existing is null ? "Not made yet" : "Ready")</td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+
+        @if (_status.Any(item => item.Existing is null))
+        {
+            <div class="ship-form-actions">
+                <MudButton data-guard="admin" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="CreateAsync" StartIcon="@Icons.Material.Outlined.GroupAdd">
+                    @(_busy ? "Creating…" : "Create the missing groups")
+                </MudButton>
+            </div>
+        }
+        else
+        {
+            <MudText Typo="Typo.body2" Class="mt-2">All six groups are there. Open one to add its people.</MudText>
+        }
+    }
+
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true" Class="mt-2">
+            @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadAsync">Try again</MudButton>
+        </MudAlert>
+    }
+</MudPaper>
+
+@code {
+    private IReadOnlyList<HomeGroupStatus>? _status;
+    private string? _error;
+    private bool _busy;
+    private int _generation;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var generation = ++_generation;
+        _error = null;
+        var user = await GetUserAsync();
+        var result = await Groups.HomeGroupsAsync(user, CancellationToken.None);
+        if (generation != _generation)
+        {
+            return;
+        }
+
+        if (result.Value is { } status)
+        {
+            _status = status;
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private async Task CreateAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            if (!await EnsureRecentSignInAsync(false) || !await ConfirmAgainAsync(stepUp: false))
+            {
+                return;
+            }
+
+            var user = await GetUserAsync();
+            var outcomes = await Groups.CreateHomeGroupsAsync(user, CancellationToken.None);
+            var made = outcomes.Where(outcome => outcome.Created).Select(outcome => outcome.Group!.Name).ToList();
+            if (made.Count > 0)
+            {
+                await RecordFramedAsync($"created the HomePort groups {string.Join(", ", made)}");
+                DirectoryChanges.Notify();
+            }
+
+            var refused = outcomes.FirstOrDefault(outcome => !outcome.Succeeded);
+            if (refused is not null && TryHandleSessionError(user, refused.ErrorCode))
+            {
+                return;
+            }
+
+            await LoadAsync();
+            if (refused is not null)
+            {
+                // What was made is kept and said; the rest says why it wasn't.
+                _error = (made.Count > 0 ? $"Made {string.Join(", ", made)}. " : string.Empty) + ShipText.Describe(refused.ErrorCode, refused.ErrorMessage);
+            }
+            else if (made.Count > 0)
+            {
+                Snackbar.Add($"Made {made.Count} group{(made.Count == 1 ? string.Empty : "s")}.", Severity.Success);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
