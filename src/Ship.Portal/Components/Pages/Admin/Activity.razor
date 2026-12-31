@@ -35,7 +35,7 @@
                 <MudSelectItem T="AdminActivityOutcome?" Value="@outcome">@ActivityCsv.Outcome(outcome)</MudSelectItem>
             }
         </MudSelect>
-        <MudTextField T="string" @bind-Value="_actor" Label="Performed by" Placeholder="Part of the username who did it" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
+        <MudTextField T="string" @bind-Value="_actor" Label="Performed by" Placeholder="Part of their username" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
                       UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
         <MudTextField T="string" @bind-Value="_text" Label="Event text" Placeholder="Words in the event" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
                       UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off" })" />

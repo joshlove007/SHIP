@@ -13,7 +13,7 @@ public static class ObservabilityServices
     /// <see cref="AuditForwarder.RunAsync"/> in the background.
     /// </summary>
     public static AuditForwardingLoggerProvider LoggerProvider(IServiceProvider services) =>
-        new(() => services.GetService<AuditForwarder>());
+        new(() => services.GetService<AuditForwarder>(), () => services.GetService<Alerts.RecoveryRefusals>());
 
     /// <summary>
     /// Audit forwarding to syslog and the counts behind the portal's metrics. The host may register an

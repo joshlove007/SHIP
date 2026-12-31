@@ -70,3 +70,18 @@ internal sealed partial class FakeDirectory : INotificationDirectory
                 Mail.TryGetValue(sid, out var mail) ? mail : null));
     }
 }
+
+internal sealed partial class FakeDirectory
+{
+    /// <summary>Group SID to its members, as the admin alerts read them.</summary>
+    public Dictionary<string, List<GroupMember>> AlertGroups { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Groups whose members can't be read.</summary>
+    public HashSet<string> AlertGroupThrows { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public Task<IReadOnlyList<GroupMember>?> FindGroupMembersAsync(string groupSid, int max, CancellationToken cancellationToken) =>
+        AlertGroupThrows.Contains(groupSid) ? throw new InvalidOperationException("The connection to the DC dropped.") :
+        Task.FromResult<IReadOnlyList<GroupMember>?>(AlertGroups.TryGetValue(groupSid, out var members) ? [.. members.Take(max)] : null);
+
+    public Task<string?> FindDomainSidAsync(CancellationToken cancellationToken) => Task.FromResult<string?>(DomainSid);
+}

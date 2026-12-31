@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Alerts;
 using Ship.Broker.Core.Operations;
 
 namespace Ship.Broker.Core.Observability;
@@ -12,7 +13,7 @@ namespace Ship.Broker.Core.Observability;
 /// <param name="forwarder">
 /// Found on first use rather than injected, because the forwarder logs through the logger factory this provider is part of.
 /// </param>
-public sealed class AuditForwardingLoggerProvider(Func<AuditForwarder?> forwarder) : ILoggerProvider, ISupportExternalScope
+public sealed class AuditForwardingLoggerProvider(Func<AuditForwarder?> forwarder, Func<RecoveryRefusals?>? refusals = null) : ILoggerProvider, ISupportExternalScope
 {
     [ThreadStatic]
     private static bool t_resolving;
@@ -73,6 +74,19 @@ public sealed class AuditForwardingLoggerProvider(Func<AuditForwarder?> forwarde
         }
     }
 
+    // Looked up on each use: the counter has no dependencies, so this can't recurse into logging.
+    private RecoveryRefusals? Refusals()
+    {
+        try
+        {
+            return refusals?.Invoke();
+        }
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
+    }
+
     internal static AuditSeverity? SeverityOf(LogLevel level) => level switch
     {
         LogLevel.Information => AuditSeverity.Information,
@@ -91,6 +105,12 @@ public sealed class AuditForwardingLoggerProvider(Func<AuditForwarder?> forwarde
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
+            // Admin alerts count these, whether or not anything is forwarded.
+            if (RecoveryRefusals.Counts(eventId.Id))
+            {
+                provider.Refusals()?.Record();
+            }
+
             if (eventId.Id <= 0 || SeverityOf(logLevel) is not { } severity || provider.Forwarder() is not { } forwarder || !forwarder.Wants(eventId.Id, severity))
             {
                 return;
