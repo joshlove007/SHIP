@@ -1,0 +1,591 @@
+@page "/admin/users/new"
+@implements IDisposable
+@inject ShipModeStore Modes
+@inject BrokerClient Broker
+@inject FamilyClient Family
+
+@* Home mode's one-screen "Add a person": a name, a username SHIP suggests, a password and whether it's a child. SHIP picks
+   where the account goes and which groups it joins (see PersonSetup), and creates it as the admin like the New wizard. *@
+
+<ShipPageTitle Text="Add a person · Directory admin" />
+
+<div class="ship-admin-form">
+    <ShipPageHeader Title="Add a person" Crumbs="@([("People", "/admin/users")])">An account for someone at home to sign in with.</ShipPageHeader>
+
+    @if (_done is { } done)
+    {
+        <MudPaper Class="pa-6" Outlined="true">
+            <MudAlert Severity="@(done.Notes.Count == 0 ? Severity.Success : Severity.Warning)" Class="mb-4">
+                @done.Name's account is ready@(done.Notes.Count == 0 ? "." : $", but {string.Join("; ", done.Notes)}. You can fix that on their page.")
+            </MudAlert>
+            <dl class="ship-details">
+                <dt>Username</dt>
+                <dd>@done.Username</dd>
+                <dt>Sign-in name</dt>
+                <dd>@done.SignInName</dd>
+            </dl>
+            <MudStack Row="true" Spacing="2" Class="mt-4" Wrap="Wrap.Wrap">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@($"/admin/users/{done.Id:D}")">Open their page</MudButton>
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.ContentCopy" OnClick="CopyPasswordAsync">Copy the password</MudButton>
+                <MudButton Variant="Variant.Text" OnClick="StartOver">Add another person</MudButton>
+            </MudStack>
+        </MudPaper>
+    }
+    else if (_loadError is not null)
+    {
+        <MudAlert Severity="Severity.Error">
+            @_loadError <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadAsync">Try again</MudButton>
+        </MudAlert>
+    }
+    else if (Setup is not { } setup)
+    {
+        <ListSkeleton Rows="4" />
+    }
+    else
+    {
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Class="mb-4">@_error</MudAlert>
+        }
+
+        <MudPaper Class="pa-6" Outlined="true">
+            <form @onsubmit="CreateAsync" @onsubmit:preventDefault="true" novalidate>
+                <fieldset class="ship-fieldset" disabled="@_busy" aria-busy="@(_busy ? "true" : "false")">
+                    <MudGrid Spacing="2">
+                        <MudItem xs="12" sm="6">
+                            <MudTextField T="string" Value="_first" ValueChanged="value => NameChanged(() => _first = value)" Label="First name" Variant="Variant.Outlined"
+                                          Immediate="true" MaxLength="64" AutoFocus="true" UserAttributes="Off"
+                                          Error="@(FirstProblem is not null)" ErrorText="@FirstProblem" />
+                        </MudItem>
+                        <MudItem xs="12" sm="6">
+                            <MudTextField T="string" Value="_last" ValueChanged="value => NameChanged(() => _last = value)" Label="Last name" Variant="Variant.Outlined"
+                                          Immediate="true" MaxLength="64" UserAttributes="Off" />
+                        </MudItem>
+                        <MudItem xs="12">
+                            <MudTextField T="string" Value="_username" ValueChanged="UsernameEdited" Label="Username" Variant="Variant.Outlined" Immediate="true"
+                                          MaxLength="20" UserAttributes="Off" Error="@(UsernameProblem is not null)" ErrorText="@UsernameProblem"
+                                          HelperText="@(string.IsNullOrEmpty(_username) ? "Filled in from their name; change it if you like." : $"They sign in as {_username} or {_username}@{Suffix}.")" />
+                        </MudItem>
+                        <MudItem xs="12">
+                            <MudSwitch T="bool" Value="_child" ValueChanged="ChildChanged" Color="Color.Primary" Label="Is this a child?" Disabled="@(!FamilyOn)" />
+                            @if (!FamilyOn)
+                            {
+                                <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">
+                                    @if (Capabilities?.ObjectsLimited == true)
+                                    {
+                                        <span>Children's accounts, with parents and sign-in hours, aren't available with this directory connection.</span>
+                                    }
+                                    else
+                                    {
+                                        <span>For parents and sign-in hours, <MudLink Href="/settings/Family" Typo="Typo.caption">turn on family accounts</MudLink> first.</span>
+                                    }
+                                </MudText>
+                            }
+                        </MudItem>
+
+                        @if (_child)
+                        {
+                            @if (setup.Family is not { } family)
+                            {
+                                <MudItem xs="12">
+                                    <MudAlert Severity="Severity.Error" Dense="true">
+                                        @(setup.FamilyError ?? "SHIP couldn't read the family settings.")
+                                        <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadAsync">Try again</MudButton>
+                                    </MudAlert>
+                                </MudItem>
+                            }
+                            else if (setup.Kid is not { Ou: not null } kid)
+                            {
+                                <MudItem xs="12">
+                                    <MudAlert Severity="Severity.Error" Dense="true">
+                                        SHIP can't find where children's accounts go. Check <MudLink Href="/settings/Family">the family settings</MudLink>.
+                                    </MudAlert>
+                                </MudItem>
+                            }
+                            else
+                            {
+                                @if (kid.TemplateProblem is { } problem)
+                                {
+                                    <MudItem xs="12"><MudAlert Severity="Severity.Warning" Dense="true">The @family.Template template for children can't be used right now: @problem</MudAlert></MudItem>
+                                }
+                                <MudItem xs="12">
+                                    <MudText Typo="Typo.subtitle2" HtmlTag="h2">Parent</MudText>
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+                                        <MudText>@(_parents.Count == 0 ? "Nobody yet" : string.Join(", ", _parents.Select(parent => parent.Name)))</MudText>
+                                        <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="PickParentsAsync">@(_parents.Count == 0 ? "Choose a parent" : "Change")</MudButton>
+                                    </MudStack>
+                                </MudItem>
+                                @if (family.Schedules.Count > 0)
+                                {
+                                    <MudItem xs="12">
+                                        <MudText Typo="Typo.subtitle2" HtmlTag="h2">When they can sign in</MudText>
+                                        @foreach (var schedule in family.Schedules)
+                                        {
+                                            <MudCheckBox T="bool" Value="!_offSchedules.Contains(schedule.Name)" ValueChanged="on => ToggleSchedule(schedule.Name, on)" Color="Color.Primary"
+                                                         Dense="true" Label="@($"{schedule.Name}: {schedule.Description}")" />
+                                        }
+                                        @if (Schedules.Count == 0)
+                                        {
+                                            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Any time of day.</MudText>
+                                        }
+                                    </MudItem>
+                                }
+                            }
+                        }
+
+                        <MudItem xs="12">
+                            <PersonSignInFields Password="@_password" PasswordChanged="value => _password = value" MustChange="_mustChange" MustChangeChanged="value => _mustChange = value"
+                                                OfferMustChange="!_child" Check="Check" Copy="CopyPasswordAsync" OnRetry="LoadPolicyAsync"
+                                                Error="@(_tried && string.IsNullOrEmpty(_password) ? "Choose a password." : null)" />
+                        </MudItem>
+                    </MudGrid>
+
+                    @if (Warned)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">This password breaks the password rules, as listed above. You can still use it.</MudAlert>
+                    }
+                    @if (JoinedGroups is { Length: > 0 } joins)
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">They'll join @joins.</MudText>
+                    }
+
+                    <div class="ship-wizard-actions">
+                        <span></span>
+                        <MudButton data-guard="create" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PersonAdd"
+                                   Disabled="@(_busy || (_child && setup.Kid is not { Ou: not null }))">
+                            @(_busy ? "Adding…" : Warned ? "Add anyway" : "Add person")
+                        </MudButton>
+                    </div>
+                </fieldset>
+            </form>
+        </MudPaper>
+    }
+</div>
+
+@code {
+    /// <summary>What the broker said about this directory, read once per visit.</summary>
+    public sealed record AddPersonSetup(
+        AdminCreateOptions Options, AdminObjectSummary? AdultPlace, AdminObjectSummary? Everyone, FamilyAdminOverview? Family, string? FamilyError)
+    {
+        internal KidPlacement? Kid => Family is null ? null : PersonSetup.PlaceKid(Family, Options);
+    }
+
+    private sealed record Added(Guid Id, string Name, string Username, string SignInName, string Password, List<string> Notes);
+
+    private sealed record Draft(string? First, string? Last, string? Username, bool UsernameTyped, bool Child, bool MustChange, List<string> OffSchedules, List<AdminObjectSummary> Parents);
+
+    private static readonly Dictionary<string, object?> Off = new() { ["autocomplete"] = "off", ["spellcheck"] = "false" };
+
+    [PersistentState]
+    public AddPersonSetup? Setup { get; set; }
+
+    private PasswordPolicy? _policy;
+    private string? _first;
+    private string? _last;
+    private string? _username;
+    private bool _usernameTyped;
+    private bool _child;
+    private bool _mustChange = true;
+    private readonly HashSet<string> _offSchedules = [];
+    private List<AdminObjectSummary> _parents = [];
+    private string? _password;
+    private PasswordRefusal? _refusal;
+    private bool _warnsOnly;
+    private bool _busy;
+    private bool _tried;
+    private string? _error;
+    private string? _loadError;
+    private string? _nameClash;
+    private string? _usernameClash;
+    private Added? _done;
+    private int _checkVersion;
+    private CancellationTokenSource? _checkDelay;
+    private bool _disposed;
+
+    private bool FamilyOn => Capabilities?.FamilyAccountsOn == true;
+
+    private string DisplayName => PersonSetup.DisplayName(_first, _last);
+
+    private string Suffix => (_child ? Setup?.Kid?.UpnSuffix : null) ?? Setup?.Options.UpnSuffixes.FirstOrDefault() ?? string.Empty;
+
+    private List<string> Schedules => [.. Setup?.Family?.Schedules.Select(schedule => schedule.Name).Where(name => !_offSchedules.Contains(name)) ?? []];
+
+    private Guid? Parent => _child ? Setup?.Kid?.Ou : Setup?.AdultPlace?.Id;
+
+    // A kid made from a template joins the template's groups; everyone else joins the household's group, when it's there.
+    private AdminTemplateInfo? KidTemplate =>
+        _child && Setup?.Kid?.Template is { } name ? Setup.Options.Templates.FirstOrDefault(template => template.Name == name) : null;
+
+    private string JoinedGroups => KidTemplate is { } template
+        ? string.Join(", ", template.Groups.Select(group => group.Name))
+        : Setup?.Everyone?.Name ?? string.Empty;
+
+    private PasswordCheck Check => new(_policy, _password, _username, DisplayName, ForSomeoneElse: true)
+    {
+        AsksTwice = false,
+        Refusal = _refusal,
+        Names = string.Join("\n", _username, DisplayName, _first, _last),
+    };
+
+    // The broker warned about this very password: adding again uses it anyway.
+    private bool Warned => _warnsOnly && _refusal is { } refusal && string.Equals(refusal.Password, _password, StringComparison.Ordinal);
+
+    private string? FirstProblem => _tried && string.IsNullOrWhiteSpace(_first) ? "Enter their first name." : _nameClash;
+
+    private string? UsernameProblem =>
+        _usernameClash ??
+        (Malformed(_username) ? "Use letters, numbers, dots and hyphens, without spaces."
+            : _tried && string.IsNullOrWhiteSpace(_username) ? "Enter a username." : null);
+
+    private static bool Malformed(string? username) =>
+        username?.Trim() is { Length: > 0 } name &&
+        (name.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || "\"/\\[]:;|=,+*?<>@".Contains(c)) || name.EndsWith('.'));
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Modes.IsHome)
+        {
+            Navigation.NavigateTo(AdminCreateUi.Href(AdminNewObjectKind.User), replace: true);
+            return;
+        }
+
+        if (Setup is null)
+        {
+            await LoadAsync();
+        }
+
+        await LoadPolicyAsync();
+    }
+
+    private async Task LoadPolicyAsync() => _policy = (await Broker.GetPasswordPolicyAsync(CancellationToken.None)).Value;
+
+    private async Task LoadAsync()
+    {
+        _loadError = null;
+        var user = await GetUserAsync();
+        var options = await Admin.GetCreateOptionsAsync(user, AdminNewObjectKind.User, null, CancellationToken.None);
+        if (options.Value is not { } offered)
+        {
+            Fail(options.ErrorCode, options.ErrorMessage);
+            return;
+        }
+
+        var people = await Admin.GetChildrenAsync(user, null, true, false, PersonSetup.PeopleOu, 0, AdminChildrenRequest.DefaultPageSize, CancellationToken.None);
+        if (people.Value?.Parent is not { } root)
+        {
+            Fail(people.ErrorCode, people.ErrorMessage);
+            return;
+        }
+
+        var users = await Admin.GetChildrenAsync(user, null, true, false, PersonSetup.UsersContainer, 0, AdminChildrenRequest.DefaultPageSize, CancellationToken.None);
+        if (users.Value is not { } containers)
+        {
+            Fail(users.ErrorCode, users.ErrorMessage);
+            return;
+        }
+
+        FamilyAdminOverview? family = null;
+        string? familyError = null;
+        if (FamilyOn)
+        {
+            var overview = await Family.GetOverviewAsync(user, CancellationToken.None);
+            family = overview.Value;
+            familyError = family is null ? ShipText.Describe(overview.ErrorCode, overview.ErrorMessage) : null;
+        }
+
+        // A group that would make everyone added a protected account isn't joined behind the admin's back.
+        var groups = await Admin.SearchObjectsAsync(user, PersonSetup.EveryoneGroup, AdminObjectFilter.Group, 0, CancellationToken.None, pageSize: 50);
+        if (groups.Value is not { } found)
+        {
+            Fail(groups.ErrorCode, groups.ErrorMessage);
+            return;
+        }
+
+        var everyone = found.Items.FirstOrDefault(item => item.Kind == AdminObjectKind.Group && !item.IsProtected &&
+            string.Equals(item.Name, PersonSetup.EveryoneGroup, StringComparison.OrdinalIgnoreCase));
+        Setup = new AddPersonSetup(offered, PersonSetup.AdultPlace(people.Value.Items, containers.Items, root, family?.KidOus ?? []), everyone, family, familyError);
+
+        void Fail(string? code, string? message)
+        {
+            if (!TryHandleSessionError(user, code))
+            {
+                _loadError = ShipText.Describe(code, message);
+            }
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || !Modes.IsHome)
+        {
+            return;
+        }
+
+        // Back from a sign-in this form sent the admin to: what they had typed (not the password) comes back.
+        if (SavedDrafts.Take<Draft>(await GetUserAsync(), DraftPage) is { } draft)
+        {
+            (_first, _last, _username, _usernameTyped, _child, _mustChange, _parents) =
+                (draft.First, draft.Last, draft.Username, draft.UsernameTyped, draft.Child && FamilyOn, draft.MustChange, draft.Parents);
+            _offSchedules.UnionWith(draft.OffSchedules);
+            Snackbar.Add("Welcome back. What you typed is still here, except the password: type it again.", Severity.Info);
+            ScheduleCheck();
+            StateHasChanged();
+            return;
+        }
+
+        // Adding a person needs a recent sign-in at the end: ask now, before anything is typed.
+        await EnsureRecentSignInOnOpenAsync();
+    }
+
+    private void KeepDraft(System.Security.Claims.ClaimsPrincipal user) =>
+        SavedDrafts.Save(user, DraftPage, new Draft(_first, _last, _username, _usernameTyped, _child, _mustChange, [.. _offSchedules], _parents));
+
+    private void NameChanged(Action set)
+    {
+        set();
+        if (!_usernameTyped)
+        {
+            Suggest();
+        }
+
+        ScheduleCheck();
+    }
+
+    private void Suggest() => _username = PersonSetup.SuggestUsername(Setup?.Family?.UsernameScheme, _first, _last);
+
+    // A username the admin typed is theirs: names edited afterwards no longer replace it (clearing it lets them again).
+    private void UsernameEdited(string? value)
+    {
+        _username = value;
+        _usernameTyped = !string.IsNullOrWhiteSpace(value);
+        ScheduleCheck();
+    }
+
+    private void ChildChanged(bool child)
+    {
+        _child = child;
+        ScheduleCheck();
+    }
+
+    private void ToggleSchedule(string name, bool on)
+    {
+        if (on)
+        {
+            _offSchedules.Remove(name);
+        }
+        else
+        {
+            _offSchedules.Add(name);
+        }
+    }
+
+    private async Task PickParentsAsync()
+    {
+        if (Setup?.Family is not { } family)
+        {
+            return;
+        }
+
+        var picked = await PickAsync("Choose the parent", "Choose", [AdminObjectFilter.User], multiple: family.ParentAttribute != "manager");
+        if (picked.Count > 0)
+        {
+            _parents = picked;
+        }
+    }
+
+    private Task CopyPasswordAsync() =>
+        (_done?.Password ?? _password) is { Length: > 0 } password ? CopyAsync(password, "Password copied.") : Task.CompletedTask;
+
+    private void ScheduleCheck()
+    {
+        // The names changed, so what was said about the old ones no longer counts, and an answer still on its way is dropped.
+        (_nameClash, _usernameClash) = (null, null);
+        _checkVersion++;
+        _checkDelay?.Cancel();
+        _checkDelay?.Dispose();
+        _checkDelay = null;
+        if (!_disposed)
+        {
+            _checkDelay = new CancellationTokenSource();
+            _ = CheckLaterAsync(_checkDelay.Token);
+        }
+    }
+
+    private async Task CheckLaterAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(400), Time, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        await InvokeAsync(async () =>
+        {
+            if (!_disposed)
+            {
+                await CheckNamesAsync();
+                StateHasChanged();
+            }
+        });
+    }
+
+    /// <summary>
+    /// Asks the broker whether the names are free. A suggested username that's taken gets a number; a typed one says so.
+    /// False when something is taken, the broker couldn't say, or the names changed meanwhile.
+    /// </summary>
+    private async Task<bool> CheckNamesAsync()
+    {
+        if (Parent is not { } parent || DisplayName.Length == 0 || string.IsNullOrWhiteSpace(_username) || Malformed(_username))
+        {
+            return true;
+        }
+
+        var version = ++_checkVersion;
+        var wanted = _username.Trim();
+        var user = await GetUserAsync();
+        for (var number = 1; number <= 9; number++)
+        {
+            var username = number == 1 ? wanted : PersonSetup.Numbered(wanted, number);
+            var result = await Admin.CheckNamesAsync(user, AdminNewObjectKind.User, parent, DisplayName, username, $"{username}@{Suffix}", null, CancellationToken.None);
+            if (version != _checkVersion)
+            {
+                return false;
+            }
+
+            if (result.Value is not { } check)
+            {
+                if (!TryHandleSessionError(user, result.ErrorCode, KeepDraft))
+                {
+                    _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+                }
+
+                return false;
+            }
+
+            _nameClash = check.Clashes.Any(clash => clash.Field == "name") ? $"There's already someone called {DisplayName}. Add a middle initial or a nickname." : null;
+            var taken = check.Clashes.Any(clash => clash.Field is "samAccountName" or "userPrincipalName");
+            if (!taken)
+            {
+                (_username, _usernameClash) = (username, null);
+                return _nameClash is null;
+            }
+
+            if (_usernameTyped)
+            {
+                break;
+            }
+        }
+
+        _usernameClash = "That username is taken. Choose another.";
+        return false;
+    }
+
+    private async Task CreateAsync()
+    {
+        if (_busy || _done is not null || Setup is not { } setup)
+        {
+            return;
+        }
+
+        _tried = true;
+        _error = null;
+        if (string.IsNullOrWhiteSpace(_first) || string.IsNullOrWhiteSpace(_username) || string.IsNullOrEmpty(_password) || UsernameProblem is not null)
+        {
+            return;
+        }
+
+        var child = _child;
+        _busy = true;
+        try
+        {
+            if (!await EnsureRecentSignInAsync(required: true, KeepDraft) || !await StillSetsPasswordsHereAsync() || !await ConfirmAgainAsync(stepUp: false))
+            {
+                return;
+            }
+
+            _checkDelay?.Cancel();
+            if (!await CheckNamesAsync())
+            {
+                return;
+            }
+
+            if (Parent is not { } parent)
+            {
+                _error = "SHIP couldn't find anywhere to put this account.";
+                return;
+            }
+
+            var display = DisplayName;
+            var username = _username!.Trim();
+            var suffix = Suffix;
+            var password = _password;
+            var template = KidTemplate?.Name;
+            var request = new AdminCreateRequest(
+                new SessionRequest(string.Empty, string.Empty),
+                AdminNewObjectKind.User,
+                parent.ToString("D"),
+                display,
+                template,
+                User: new AdminNewUser(_first.Trim(), null, string.IsNullOrWhiteSpace(_last) ? null : _last.Trim(), display, username, suffix, username, null,
+                    password, MustChangePassword: !child && _mustChange, PasswordNeverExpires: false, Disabled: false,
+                    Warned ? [.. _refusal!.Problems.Select(problem => problem.Code)] : null),
+                MemberOf: template is null && setup.Everyone is { } everyone ? [everyone.Id.ToString("D")] : null);
+
+            var user = await GetUserAsync();
+            var result = await Admin.CreateAsync(user, request, CancellationToken.None);
+            if (result.Value is not { } created)
+            {
+                if (TryHandleSessionError(user, result.ErrorCode, KeepDraft))
+                {
+                    return;
+                }
+
+                if (result.ErrorCode is PasswordQualityErrorCodes.Warning or PasswordQualityErrorCodes.NotAllowed && result.PasswordProblems is { Count: > 0 } problems)
+                {
+                    _refusal = Check.Refuse(password, problems);
+                    _warnsOnly = result.ErrorCode == PasswordQualityErrorCodes.Warning;
+                    _error = _warnsOnly ? null : ShipText.PasswordRefusedMessage(problems);
+                    return;
+                }
+
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+                return;
+            }
+
+            DirectoryChanges.Notify();
+            await RecordFramedAsync(child ? $"created the kid's account {created.Created.Name}" : $"created {created.Created.Name}");
+            // The account exists from here on: what follows can only add to it, and says so when it doesn't.
+            var notes = child
+                ? await PersonSetup.FinishKidAsync(Family, user, created.Created, [.. _parents.Select(item => item.Id)], Schedules, RecordFramedAsync)
+                : [];
+            notes.AddRange(created.Groups.Where(group => !group.Done).Select(group => $"joining {group.Name} failed"));
+            notes.AddRange(created.Notes);
+            _done = new Added(created.Created.Id, display, username, $"{username}@{suffix}", password, notes);
+            _password = null;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void StartOver()
+    {
+        (_first, _last, _username, _usernameTyped, _child, _mustChange, _password, _refusal, _warnsOnly, _tried, _error, _done) =
+            (null, null, null, false, false, true, null, null, false, false, null, null);
+        _offSchedules.Clear();
+        _parents = [];
+        (_nameClash, _usernameClash) = (null, null);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _checkDelay?.Cancel();
+        _checkDelay?.Dispose();
+        _checkDelay = null;
+    }
+}

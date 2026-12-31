@@ -3,6 +3,7 @@
 @using Ship.Core.Naming
 @implements IDisposable
 @inject BrokerClient Broker
+@inject ShipModeStore Modes
 
 @* The New wizard for users, groups, OUs, contacts and computers: names (checked as they're typed), then what the kind needs
    (a password, members, groups), then a review. The broker checks everything again and creates it as the admin. *@
@@ -653,6 +654,13 @@ else
 
         if (_kind is not { } current)
         {
+            return;
+        }
+
+        // Home mode adds people on one screen. A container already chosen (New in an OU) still means the wizard.
+        if (current == AdminNewObjectKind.User && In is null && Modes.IsHome)
+        {
+            Navigation.NavigateTo("/admin/users/new", replace: true);
             return;
         }
 

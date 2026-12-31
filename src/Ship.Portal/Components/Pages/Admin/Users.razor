@@ -15,7 +15,7 @@
         @* A limited connection (the Linux broker) creates users too. *@
         @if (Capabilities?.DirectoryObjects != false || Capabilities.ObjectsLimited)
         {
-            <MudButton Href="@AdminCreateUi.Href(AdminNewObjectKind.User)" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PersonAdd">@(Modes.IsHome ? "New person" : "New user")</MudButton>
+            <MudButton Href="@(Modes.IsHome ? "/admin/users/new" : AdminCreateUi.Href(AdminNewObjectKind.User))" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PersonAdd">@(Modes.IsHome ? "Add a person" : "New user")</MudButton>
         }
     </Actions>
 </ShipPageHeader>

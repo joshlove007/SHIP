@@ -16,6 +16,17 @@ Installs from before this existed stay in **Company AD** and look exactly as the
   stolen admin password is not enough. Nothing is saved until you press Save. Anyone may still use Microsoft sign-in instead
   if you set that up under Settings, Sign in with Microsoft.
 
+## Adding a person
+
+**People, Add a person** is one screen: their name, a username SHIP suggests (with a number added if it's taken), a password,
+and **Is this a child?** You don't choose where the account goes. SHIP puts it in the top-level OU called **People** (SHIP
+Directory has one), otherwise the Users container, and adds them to **HomePort Users** when that group exists. It is created
+as you, so your own directory rights decide whether it works.
+
+For a child, turn on family accounts first (Settings, Family accounts). The account then goes in the kids' OUs, you can pick
+their parent and the hours they may sign in, and a template set for new kids is used. Creating a user in a chosen OU (from
+Browse, under Advanced) still opens the full New user wizard.
+
 ## First setup
 
 Setup asks **Who is SHIP for?** while it is open. Choose **Home and homelab** and it asks where your people and groups live:

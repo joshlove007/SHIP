@@ -47,7 +47,7 @@ internal static class FramePaths
     /// Pages that take a password for someone else (a new or copied user, a kid's account) and Settings: framed only for hosts
     /// allowed both the console and the account and password pages. Copying a user is matched separately.
     /// </summary>
-    private static readonly string[] AccountConsoleAreas = ["/admin/new", "/admin/family"];
+    private static readonly string[] AccountConsoleAreas = ["/admin/new", "/admin/users/new", "/admin/family"];
 
     /// <summary>
     /// Pages that take a password: framed only for hosts allowed the account and password pages. For any other host a frame
