@@ -38,7 +38,7 @@ public sealed partial class AdminCreateOperation(
             return refusal!;
         }
 
-        if (AdminCreateOperation.Unavailable(objects, directory, request, admin) is { } unavailable)
+        if (AdminCreateOperation.Unavailable(objects, directory, request, admin, input.Kind) is { } unavailable)
         {
             return unavailable;
         }
@@ -276,10 +276,15 @@ public sealed partial class AdminCreateOperation(
             $"The OU is protected, but SHIP couldn't also deny deleting children in {summary.Name}, as ADUC does ({(outcome == AdminChangeOutcome.AccessDenied ? "you can't change its permissions" : "the directory reported an error")}). Someone allowed to delete objects in {summary.Name} can still delete this OU.");
     }
 
-    /// <summary>The refusal where objects can't be created (direct LDAP mode); null where they can.</summary>
-    internal static BrokerResponse? Unavailable(AdminObjects objects, IAdminCreateDirectory directory, BrokerRequest request, AdminSession admin) =>
+    /// <summary>
+    /// The refusal where objects can't be created (direct LDAP mode), or this kind can't: a limited connection (the Linux broker)
+    /// doesn't make computer accounts. Null where it can.
+    /// </summary>
+    internal static BrokerResponse? Unavailable(AdminObjects objects, IAdminCreateDirectory directory, BrokerRequest request, AdminSession admin, AdminNewObjectKind kind) =>
         objects.Unavailable(request, admin) ??
-        (directory.IsAvailable ? null : BrokerResponse.Fail(request.Id, AdminErrorCodes.ObjectsUnavailable, AdminObjects.UnavailableMessage));
+        (!directory.IsAvailable ? BrokerResponse.Fail(request.Id, AdminErrorCodes.ObjectsUnavailable, AdminObjects.UnavailableMessage)
+            : objects.IsLimited && kind == AdminNewObjectKind.Computer ? objects.NotOffered(request, admin)
+            : null);
 
     /// <summary>The names to check for this request; only the ones its kind has.</summary>
     internal static AdminNameQuery NameQuery(AdminCreateRequest input, string parent) =>

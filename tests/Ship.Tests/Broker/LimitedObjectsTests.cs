@@ -2,6 +2,7 @@ using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.AdminCreate;
 using Ship.Channel;
+using Ship.Portal.Components.Admin;
 
 namespace Ship.Tests.Broker;
 
@@ -80,6 +81,33 @@ public class LimitedObjectsTests
         Assert.True(options.Success, options.ErrorMessage);
         Assert.True(created.Success, created.ErrorMessage);
         Assert.Contains(_directory.CreateCalls, call => call.StartsWith("add ", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task Computer_accounts_are_not_created_on_a_limited_connection()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var ou = Id(FakeDirectory.GroupsOuId);
+
+        var refused = new[]
+        {
+            await SendAsync(AdminCreateOperations.Options, new AdminCreateOptionsRequest(session, AdminNewObjectKind.Computer, ou)),
+            await SendAsync(AdminCreateOperations.CheckNames, new AdminNameCheckRequest(session, AdminNewObjectKind.Computer, ou, "PC1", "PC1")),
+            await SendAsync(AdminCreateOperations.Create, new AdminCreateRequest(session, AdminNewObjectKind.Computer, ou, "PC1", Computer: new AdminNewComputer("PC1"))),
+        };
+
+        Assert.All(refused, response => Assert.Equal(AdminErrorCodes.ObjectsUnavailable, response.ErrorCode));
+        Assert.Empty(_directory.CreateCalls);
+    }
+
+    [Fact]
+    public void The_New_menu_leaves_computers_out_on_a_limited_connection()
+    {
+        var limited = new AdminCapabilities(true, true, null, true, DirectoryObjects: false, ObjectsLimited: true);
+
+        Assert.DoesNotContain(AdminNewObjectKind.Computer, AdminCreateUi.Offered(AdminCreateUi.Kinds, limited));
+        Assert.Contains(AdminNewObjectKind.Group, AdminCreateUi.Offered(AdminCreateUi.Kinds, limited));
+        Assert.Contains(AdminNewObjectKind.Computer, AdminCreateUi.Offered(AdminCreateUi.Kinds, null));
     }
 
     [Fact]

@@ -72,7 +72,7 @@ If you can install the broker, prefer it.
   or is nested in, one of `DirectLdap:ProtectedGroups` (or is nested in a group marked `adminCount=1`) keeps its members: change those with
   the directory's own tools. A new OU isn't protected from accidental deletion (that needs writing permissions), and "User must
   change password at next sign-in" works only where the service account can read the new account's permissions. The attribute editor,
-  permissions, history, copy, rename, move, delete, queries, import, computers and stale accounts stay refused. In direct LDAP mode inside
+  permissions, history, copy, rename, move, delete, queries, import, computers (also creating computer accounts) and stale accounts stay refused. In direct LDAP mode inside
   the portal, and over OpenLDAP, the console is users only, as below.
 - **The admin console manages users only.** Groups, computers, OUs, the domain tree and the All attributes editor read and
   change things as the admin, through S4U, so Active Directory's own permissions decide what each admin sees and edits.
