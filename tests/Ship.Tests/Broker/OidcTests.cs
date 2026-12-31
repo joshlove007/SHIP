@@ -654,6 +654,29 @@ public class OidcTests
     }
 
     [Fact]
+    public async Task Every_id_token_carries_auth_time_and_a_microsoft_second_factor_shows_as_mfa()
+    {
+        var (broker, _) = await SignerAsync();
+        var tickets = _services!.GetRequiredService<Ship.Broker.Core.Sessions.SessionTicketService>();
+        var account = FakeDirectory.Josh with { ObjectGuid = JoshGuid };
+        var now = _time.GetUtcNow();
+        SessionRequest Session(DateTimeOffset? signedInAt, Ship.Broker.Core.Sessions.SecondFactorProof? second = null) =>
+            new(tickets.Issue(account, TestBroker.PortalSession, "entra", signedInAt, second).Ticket, TestBroker.PortalSession);
+
+        // Entra did the second factor itself (amr mfa): no code from SHIP, and still pwd and mfa, acr mfa and an auth_time.
+        var entraMfa = await SignAsync(broker, Session(now, new Ship.Broker.Core.Sessions.SecondFactorProof(false, now)));
+        // Entra didn't say when the person signed in: no token, rather than one with an invented time.
+        var unknownTime = await SignAsync(broker, Session(null));
+
+        Assert.True(entraMfa.Success, entraMfa.ErrorMessage);
+        var claims = JsonNode.Parse(Base64Url.DecodeFromChars(entraMfa.PayloadAs<OidcIdTokenResult>()!.IdToken.Split('.')[1]))!;
+        Assert.Equal("mfa", claims["acr"]!.GetValue<string>());
+        Assert.Equal(["pwd", "mfa"], claims["amr"]!.AsArray().Select(value => value!.GetValue<string>()));
+        Assert.Equal(now.ToUnixTimeSeconds(), claims["auth_time"]!.GetValue<long>());
+        Assert.Equal(OidcErrorCodes.LoginRequired, unknownTime.ErrorCode);
+    }
+
+    [Fact]
     public async Task Signing_reads_the_accounts_state_now_and_refuses_an_expired_or_unreadable_one()
     {
         var (broker, session) = await SignerAsync();

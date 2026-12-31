@@ -185,11 +185,18 @@ public sealed partial class OidcIdTokenOperation(
             }
         }
 
+        // Every ID token carries auth_time (suite sign-in profile 1.2), so a session that doesn't know when the person signed in (a
+        // Microsoft sign-in without Entra's auth_time claim) can't get one: guessing would let an old sign-in look new.
+        if (ticket.AuthTime is not { } authTime)
+        {
+            return Refuse(request, OidcErrorCodes.LoginRequired, account, client.ClientId, "the session doesn't know when the person signed in (Entra sent no auth_time)");
+        }
+
         // Tickets keep whole seconds, so ages are compared in whole seconds too. max_age=0 asks for a sign-in made for this
         // request, which a ticket can't show (even one from this second): the portal signs the person in again and then asks
         // with the time since.
         var nowSeconds = now.ToUnixTimeSeconds();
-        if (input.MaxAge is { } maxAge && (maxAge == 0 || ticket.AuthTime is not { } signedInAt || nowSeconds - signedInAt.ToUnixTimeSeconds() > maxAge))
+        if (input.MaxAge is { } maxAge && (maxAge == 0 || nowSeconds - authTime.ToUnixTimeSeconds() > maxAge))
         {
             return Refuse(request, OidcErrorCodes.LoginRequired, account, client.ClientId, "the sign-in is older than max_age");
         }
@@ -216,11 +223,8 @@ public sealed partial class OidcIdTokenOperation(
             ["nonce"] = input.Nonce,
             ["amr"] = new JsonArray([.. ticket.Amr.Select(method => (JsonNode)JsonValue.Create(method))]),
             ["acr"] = ticket.HasMfa ? AcrMfa : AcrPassword,
+            ["auth_time"] = authTime.ToUnixTimeSeconds(),
         };
-        if (ticket.AuthTime is { } authTime)
-        {
-            claims["auth_time"] = authTime.ToUnixTimeSeconds();
-        }
 
         foreach (var (name, value) in person.Claims)
         {

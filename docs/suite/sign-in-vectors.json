@@ -1,6 +1,6 @@
 {
   "profile": "suite-sign-in",
-  "version": "1.1",
+  "version": "1.2",
   "notes": "See sign-in-profile.md section 7. A case lists only what differs from its section's base; a claim set to null means remove it. Times are Unix seconds.",
   "idToken": {
     "context": {
@@ -334,6 +334,37 @@
         "maxAge": 0,
         "claims": {
           "auth_time": 1767003600
+        },
+        "expect": {
+          "reject": "auth-time"
+        }
+      },
+      {
+        "name": "prompt=login and a sign-in made after the request started",
+        "prompt": "login",
+        "requestedAt": 1766999980,
+        "claims": {
+          "auth_time": 1766999990
+        },
+        "expect": "accept"
+      },
+      {
+        "name": "prompt=login and a sign-in from before the request started",
+        "prompt": "login",
+        "requestedAt": 1766999980,
+        "claims": {
+          "auth_time": 1766999800
+        },
+        "expect": {
+          "reject": "auth-time"
+        }
+      },
+      {
+        "name": "prompt=login and no auth_time",
+        "prompt": "login",
+        "requestedAt": 1766999980,
+        "claims": {
+          "auth_time": null
         },
         "expect": {
           "reject": "auth-time"

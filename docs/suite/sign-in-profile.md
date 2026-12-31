@@ -1,6 +1,6 @@
 # Suite sign-in profile
 
-**Version 1.1, 2026-12-22.** Apache-2.0, like the Dock protocol.
+**Version 1.2, 2026-12-30.** Apache-2.0, like the Dock protocol.
 
 This is the shared rulebook for how the apps in Josh's suite sign people in: SHIP, HomePort, Rigging, and any app that
 wants to join. Each app keeps its own sign-in code; this document and [`sign-in-vectors.json`](sign-in-vectors.json)
@@ -51,7 +51,7 @@ After the signature checks out against the provider's JWKS, the app MUST check a
 | `nbf`, if present, is not after now plus 60 s | `not-yet-valid` |
 | `nonce` is present and equals the one sent | `nonce` |
 | `sub` is present and not empty | `subject` |
-| `auth_time`, if present, is not after now plus 60 s. When the app sent `max_age`: `auth_time` is present, and now − `auth_time` ≤ `max_age` + 60 s | `auth-time` |
+| `auth_time`, if present, is not after now plus 60 s. When the app sent `max_age`: `auth_time` is present, and now − `auth_time` ≤ `max_age` + 60 s. When the app sent `prompt=login` (or `max_age=0`): `auth_time` is present and not before the moment the app started this request, minus 60 s | `auth-time` |
 | For an admin sign-in (§2.3): proof of a second factor | `mfa-required` |
 
 ### 2.3 Admins need a second factor
@@ -174,6 +174,24 @@ what the break-glass admin (§5) is for.
 Entra doesn't promise rules 3 and 4, so for Entra, `access_denied` means "sign in again" unless an app adds its own account
 check (Microsoft Graph, say).
 
+### 2.8 What a provider in the suite sends (SHIP)
+
+A provider that follows this profile (SHIP) MUST, in every ID token it signs:
+
+- **Carry `auth_time`**: when the person last entered their credentials, and for a sign-in finished with a second step, when
+  that step finished. A provider that doesn't know when (a Microsoft sign-in whose token had no `auth_time`) refuses
+  with `login_required` rather than sending a token without it or inventing a time. Apps still accept a missing `auth_time`
+  from other providers (§2.2) unless they sent `max_age` or `prompt=login`.
+- **Show a second factor in `amr`** whenever one happened: `mfa` is in the list (and `acr` is `mfa`) after a code from an
+  authenticator app (`pwd`, `otp`, `mfa`), and after Microsoft's own second factor (`pwd`, `mfa`). Never `mfa` when none was
+  proved.
+- **Make `prompt=login` and `max_age=0` a genuinely new sign-in**: the person signs in again for this request, and both the
+  first step (the password, or the sign-in at Microsoft) and the finished sign-in are after the request was made. An older
+  session, an older single sign-on at Microsoft, or a sign-in that a second step merely finished is never new. Otherwise the
+  answer is `login_required`.
+- **Filter `groups` per client.** Only the groups the client's admin allowed (SHIP's `GroupClaimFilter`) appear, so an app
+  never sees more than its own sign-in is meant to show it. §2.5 still applies when the list is cut short.
+
 ## 3. PKCE
 
 `code_verifier`: 43 to 128 characters from `A-Z a-z 0-9 - . _ ~`, with at least 256 bits of randomness.
@@ -232,6 +250,7 @@ Each case fails at most one rule, so the reason is unambiguous.
   and objects aren't merged further), and a key set to `null` is **removed**.
 - `admin: true` means the sign-in would grant an admin role (§2.3).
 - `maxAge` is the `max_age` the app sent, or `null` for none.
+- `prompt` is the `prompt` the app sent, or `null`; `requestedAt` is the Unix time the app started the request (§2.2), used with `prompt: "login"`.
 - In `groupMapping`, `issuer` is the source (`context.defaultIssuer` when absent; `ldap` for LDAP sign-in), and the
   case is looked up in that source's table in `context.maps`.
 - In `renewal`:
@@ -256,6 +275,9 @@ DN and objectGUID vectors against SHIP's own code.
 
 ## Changes
 
+- **1.2** (2026-12-30): §2.8, what a provider in the suite sends: `auth_time` always, `mfa` in `amr` whenever a second factor
+  happened (Microsoft's included), `prompt=login` and `max_age=0` force a genuinely new sign-in, and `groups` is filtered per
+  client. §2.2 gets the `prompt=login` rule for `auth_time`; three `idToken` vectors cover it.
 - **1.1** (2026-12-22): §2.7, renewal with `prompt=none`: the provider's rules for `id_token_hint`, including
   `login_required` when someone else is signed in, and how the app maps each answer. `renewal` vectors.
 - **1** (2026-12-22): first version.
