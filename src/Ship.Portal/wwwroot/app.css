@@ -1702,12 +1702,12 @@ img.ship-avatar {
 
 .ship-admin-nav-advanced > summary::after,
 .ship-settings-nav-advanced > summary::after {
-  content: " B8";
+  content: " \25B8";
 }
 
 .ship-admin-nav-advanced[open] > summary::after,
 .ship-settings-nav-advanced[open] > summary::after {
-  content: " BE";
+  content: " \25BE";
 }
 
 .ship-admin-nav-advanced > summary:focus-visible,
