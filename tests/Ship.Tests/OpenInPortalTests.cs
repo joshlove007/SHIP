@@ -51,14 +51,20 @@ public class OpenInPortalTests
 
         var response = await client.SendAsync(request, Ct);
         // The page on the way to the portal: its target stands in for a redirect's Location.
-        if (response.StatusCode == HttpStatusCode.OK && response.Content.Headers.ContentType?.MediaType == "text/html" &&
-            Refresh.Match(await response.Content.ReadAsStringAsync(Ct)) is { Success: true } refresh)
+        if (await LeavingToAsync(response) is { } target)
         {
-            response.Headers.Location = new Uri(WebUtility.HtmlDecode(refresh.Groups[1].Value), UriKind.RelativeOrAbsolute);
+            response.Headers.Location = target;
         }
 
         return response;
     }
+
+    /// <summary>Where the page on the way to the portal goes on to, or null when the answer isn't that page.</summary>
+    internal static async Task<Uri?> LeavingToAsync(HttpResponseMessage response) =>
+        response.StatusCode == HttpStatusCode.OK && response.Content.Headers.ContentType?.MediaType == "text/html" &&
+        Refresh.Match(await response.Content.ReadAsStringAsync(Ct)) is { Success: true } refresh
+            ? new Uri(WebUtility.HtmlDecode(refresh.Groups[1].Value), UriKind.RelativeOrAbsolute)
+            : null;
 
     private static readonly Regex Refresh = new("<meta http-equiv=\"refresh\" content=\"3;url=([^\"]*)\">", RegexOptions.None, TimeSpan.FromSeconds(1));
 
