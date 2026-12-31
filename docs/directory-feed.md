@@ -109,9 +109,9 @@ All calls are `GET` under `/api/directory/v1` and answer `200` with JSON.
 
 - **The cursor is opaque.** An app stores it as it is and never builds, reads or compares one. `changes` without a `cursor` is
   `400`: the start is always a snapshot.
-- **Full resync needed.** A cursor that's too old (SHIP keeps changes for at least 24 hours), isn't one SHIP made, or belongs to
-  an earlier arrangement (the admin changed the app's allowed groups or group filter, SHIP's broker changed domain controller,
-  or SHIP was reset) gets **`410 Gone`** with `{ "error": "resync_required" }`. The app then runs `snapshot` and carries on from
+- **Full resync needed.** A cursor that's too old (SHIP keeps changes for 24 hours), isn't one SHIP made, or belongs to
+  an earlier arrangement (the admin changed the app's allowed groups or group filter, or the SHIP broker restarted: it keeps its
+  comparison in memory) gets **`410 Gone`** with `{ "error": "resync_required" }`. The app then runs `snapshot` and carries on from
   its cursor. It never guesses.
 - **Order.** Within a call a group may come before the people it names, or the other way round. An app resolves `id`
   references after the call, not during it. A change to someone's enabled or locked state is always its own item, so an app can
@@ -124,8 +124,9 @@ All calls are `GET` under `/api/directory/v1` and answer `200` with JSON.
 ## Building it (small steps, each its own PR)
 
 1. This document.
-2. The broker reads: a change scan of people and groups (by the domain controller's change counter, with removals read from
-   deleted objects, and the per-app scope), the cursor and the `410` rules, tested against the fake directory. The reads sit
+2. The broker reads: SHIP reads every person and group (at most every 10 seconds), works out what the app sees and compares it
+   with the last read, so a change is whatever differs, with no dependence on a directory's change counters. The cursor and the
+   `410` rules are kept in memory, tested against a fake directory. The reads sit
    behind an interface (`IDirectoryFeedSource`) so another kind of broker can implement them too. No portal endpoints yet.
 3. The app's switch in Settings, Apps, and the `client_credentials` grant for `ship.directory.read`.
 4. `/api/directory/v1/snapshot` and `/changes` on the portal. Then the integration contract goes to version 4 and
