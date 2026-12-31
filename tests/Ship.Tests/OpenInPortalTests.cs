@@ -400,6 +400,13 @@ public class OpenInPortalTests
     }
 
     [Theory]
+    [InlineData("#SHIP")]
+    [InlineData("/#SHIP")]
+    [InlineData("/tab/#SHIP")]
+    public void A_policy_or_the_settings_form_keeps_a_hash_link_as_the_tabs_path(string typed) =>
+        Assert.Equal("/tab/SHIP", new DockHost { Tab = typed }.Tab);
+
+    [Theory]
     [InlineData("#")]
     [InlineData("#/tab/SHIP")]
     [InlineData("/#//evil.example")]

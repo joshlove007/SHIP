@@ -209,7 +209,7 @@
                     </span>
                     <input type="text" id="ship-tab" name="@DockRoutes.TabField" value="@(_current?.Tab ?? DockTab.Default)" aria-describedby="ship-tab-hint"
                            maxlength="@DockTab.MaxLength" pattern="@DockTab.HtmlPattern" spellcheck="false" autocomplete="off" />
-                    <p class="ship-connect-tab-error" id="ship-tab-error" role="alert" hidden>Use the tab's path, like /tab/SHIP. No # or ? in it.</p>
+                    <p class="ship-connect-tab-error" id="ship-tab-error" role="alert" hidden>@DockTab.Problem</p>
                 </div>
 
                 <div class="ship-connect-buttons">

@@ -13,6 +13,9 @@ public static partial class DockTab
 
     public const int MaxLength = 200;
 
+    /// <summary>What to say when <see cref="IsValid"/> refuses a tab.</summary>
+    public const string Problem = "Use the tab's path, like /tab/SHIP. No # or ? in it.";
+
     private const string Characters = "A-Za-z0-9._~!$&'\\(\\)*+,;=:@%\\/\\-";
 
     /// <summary>The same rule for an input's <c>pattern</c> attribute.</summary>

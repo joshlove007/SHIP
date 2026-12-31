@@ -121,6 +121,9 @@ public enum SettingEditorKind
 
     /// <summary>Text compared exactly, case included (for example redirect URIs): a list may hold two that differ only in case.</summary>
     ExactText,
+
+    /// <summary>A tab's path on a docked portal: a hash link to it (<c>/#SHIP</c>) is turned into the path.</summary>
+    PortalTab,
 }
 
 /// <summary>Payload of <see cref="SettingsOperations.Get"/>.</summary>
