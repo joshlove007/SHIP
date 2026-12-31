@@ -88,7 +88,8 @@ internal static class BrokerServices
     /// the policy file. Registered before the broker core, which otherwise keeps it in memory (and would remind again after a restart).
     /// </summary>
     public static IServiceCollection AddReminderStateFile(this IServiceCollection services) =>
-        services.AddSingleton<IReminderStateStore>(new ReminderStateFile(Path.Combine(BrokerDataDirectory.Path, "reminders.json"), BrokerDataDirectory.Protect));
+        services.AddSingleton<IReminderStateStore>(new ReminderStateFile(Path.Combine(BrokerDataDirectory.Path, "reminders.json"), BrokerDataDirectory.Protect))
+            .AddSingleton(new Ship.Broker.Core.Alerts.AlertStateStore(new ReminderStateFile(Path.Combine(BrokerDataDirectory.Path, "alerts.json"), BrokerDataDirectory.Protect)));
 
     /// <summary>
     /// What scheduled stale account cleanup remembers (who was warned when, and its latest reports), in <c>cleanup.json</c> in
@@ -137,6 +138,7 @@ internal static class BrokerServices
     {
         services.AddMailPasswordStore(MailPassword.Open());
         services.AddPushSecretStores(MailPassword.OpenPushToken);
+        Ship.Broker.Core.Alerts.AlertServices.AddAlertWebhookSecret(services, MailPassword.OpenPushToken("alert-webhook-secret.bin"));
         services.AddSingleton<IBrokerMailer>(provider =>
         {
             var policy = provider.GetRequiredService<IOptionsMonitor<MailPolicy>>();

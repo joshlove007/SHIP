@@ -1,4 +1,6 @@
 using System.Globalization;
+using Ship.Broker.Core.DirectoryText;
+using Ship.Ldap.Filters;
 using Ship.Broker.Core.Notifications;
 using Ship.Ldap.Client;
 
@@ -61,6 +63,32 @@ internal sealed partial class LdapDirectory : INotificationDirectory
             }
 
             return found;
+        }, cancellationToken);
+
+    public Task<IReadOnlyList<GroupMember>?> FindGroupMembersAsync(string groupSid, int max, CancellationToken cancellationToken) =>
+        AsServiceAccount<IReadOnlyList<GroupMember>?>(async session =>
+        {
+            // OpenLDAP has no privileged groups to watch in Active Directory's sense.
+            if (!_ad || SidText.ToBytes(groupSid) is not { } bytes)
+            {
+                return null;
+            }
+
+            var group = await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&(objectCategory=group)(objectSid={Escape(bytes)}))", ["objectSid"], 1, cancellationToken);
+            if (group.Count != 1)
+            {
+                return null;
+            }
+
+            // Primary group members aren't in the group's member list. Built-in groups (S-1-5-32) can't be one.
+            var filter = $"(memberOf:{OpenLdapFilter.InChainRule}:={LdapFilter.Escape(group[0].DistinguishedName)})";
+            if (!groupSid.StartsWith("S-1-5-32-", StringComparison.Ordinal))
+            {
+                filter = $"(|{filter}(primaryGroupID={groupSid[(groupSid.LastIndexOf('-') + 1)..]}))";
+            }
+
+            var members = await session.SearchAsync(BaseDn, LdapScope.Subtree, filter, ["objectSid", "sAMAccountName"], max, cancellationToken);
+            return [.. members.Select(entry => new GroupMember(ReadSid(entry), entry.Text("sAMAccountName") ?? entry.DistinguishedName))];
         }, cancellationToken);
 
     public Task<NotificationContact?> FindContactAsync(string sid, CancellationToken cancellationToken) =>

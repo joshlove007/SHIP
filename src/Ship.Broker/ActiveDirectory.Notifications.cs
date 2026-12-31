@@ -1,5 +1,6 @@
 using System.DirectoryServices.Protocols;
 using Ship.Broker.Core;
+using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.Notifications;
 
 namespace Ship.Broker;
@@ -90,6 +91,50 @@ internal sealed partial class ActiveDirectory : INotificationDirectory
                 paging.Cookie = cookie;
             }
         }), cancellationToken);
+
+    public Task<IReadOnlyList<GroupMember>?> FindGroupMembersAsync(string groupSid, int max, CancellationToken cancellationToken) =>
+        Task.Run(() => NormalizeSid(groupSid) is { } sid
+            ? AsBroker<IReadOnlyList<GroupMember>?>(connection =>
+            {
+                var group = (SearchResponse)connection.SendRequest(new SearchRequest($"<SID={sid}>", "(objectClass=group)", SearchScope.Base, "distinguishedName"));
+                if (group.Entries.Count != 1)
+                {
+                    return null;
+                }
+
+                // Primary group members aren't in the group's member list. Built-in groups (S-1-5-32) can't be one.
+                var filter = $"(memberOf:1.2.840.113556.1.4.1941:={LdapFilter.Escape((string)group.Entries[0].Attributes["distinguishedName"][0])})";
+                if (!sid.StartsWith("S-1-5-32-", StringComparison.Ordinal))
+                {
+                    filter = $"(|{filter}(primaryGroupID={sid[(sid.LastIndexOf('-') + 1)..]}))";
+                }
+
+                var request = new SearchRequest(_baseDn.Value, $"(&(!(objectClass=group)){filter})", SearchScope.Subtree, AccountAttributes);
+                var paging = new PageResultRequestControl(NotificationPageSize);
+                request.Controls.Add(paging);
+                var found = new List<GroupMember>();
+                while (true)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var response = (SearchResponse)connection.SendRequest(request);
+                    foreach (SearchResultEntry entry in response.Entries)
+                    {
+                        if (found.Count < max)
+                        {
+                            var account = ToAccount(entry);
+                            found.Add(new GroupMember(account.Sid, account.SamAccountName));
+                        }
+                    }
+
+                    if (found.Count >= max || response.Controls.OfType<PageResultResponseControl>().FirstOrDefault()?.Cookie is not { Length: > 0 } cookie)
+                    {
+                        return found;
+                    }
+
+                    paging.Cookie = cookie;
+                }
+            })
+            : null, cancellationToken);
 
     public Task<NotificationContact?> FindContactAsync(string sid, CancellationToken cancellationToken) =>
         Task.Run(() => NormalizeSid(sid) is { } normalized
