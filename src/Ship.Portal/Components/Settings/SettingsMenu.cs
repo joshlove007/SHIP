@@ -14,6 +14,8 @@ public static class SettingsMenu
     public const string Broker = "broker";
     public const string Import = "import";
 
+    public const string Transfer = "transfer";
+
     /// <summary>The group headings, in menu order.</summary>
     public static readonly IReadOnlyList<string> Groups =
     [
@@ -69,6 +71,7 @@ public static class SettingsMenu
         [Broker] = ("Directory connection", Icons.Material.Outlined.Lan, "broker domain controller dc connection channel certificate ldap"),
         ["DirectLdap"] = ("Directory connection", Icons.Material.Outlined.Cable, "direct ldap service account ldaps"),
 
+        [Transfer] = (Advanced, Icons.Material.Outlined.ImportExport, "export import backup copy restore settings file json diff compare migrate"),
         [Import] = (Advanced, Icons.Material.Outlined.UploadFile, "pwm import migrate migration configuration"),
     };
 
