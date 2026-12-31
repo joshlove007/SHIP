@@ -77,6 +77,20 @@ public sealed class AccountNameGenerator
             {
                 builder.Append(lower);
             }
+            else
+            {
+                // Letters that don't split into a plain letter and an accent.
+                builder.Append(lower switch
+                {
+                    'ø' => "o",
+                    'ł' => "l",
+                    'ß' => "ss",
+                    'æ' => "ae",
+                    'đ' => "d",
+                    'þ' => "th",
+                    _ => string.Empty,
+                });
+            }
         }
 
         return builder.ToString();
