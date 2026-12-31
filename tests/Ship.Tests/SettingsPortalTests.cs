@@ -156,9 +156,9 @@ public class SettingsPortalTests
 
         // Each section sits under the heading of the job it's for, in the menu and in the phone's list.
         Assert.True(At(">Sign-in & security<") < At("href=\"/settings/Authenticator\""));
-        Assert.True(At(">Admin console<") < At("href=\"/settings/AdminDelegation\""));
+        Assert.True(At(">Directory<") < At("href=\"/settings/AdminDelegation\""));
         Assert.True(At(">Email & notifications<") < At("href=\"/settings/Mail\""));
-        Assert.True(At("href=\"/settings/Mail\"") < At(">Directory connection<"));
+        Assert.True(At("href=\"/settings/Mail\"") < At(">Directory<"));
         Assert.Contains("<optgroup label=\"Email & notifications\">", page, StringComparison.Ordinal);
 
         // Tests and previews come first; what does real work is set apart after them.
