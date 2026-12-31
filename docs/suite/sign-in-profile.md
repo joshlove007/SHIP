@@ -182,9 +182,10 @@ A provider that follows this profile (SHIP) MUST, in every ID token it signs:
   that step finished. A provider that doesn't know when (a Microsoft sign-in whose token had no `auth_time`) refuses
   with `login_required` rather than sending a token without it or inventing a time. Apps still accept a missing `auth_time`
   from other providers (§2.2) unless they sent `max_age` or `prompt=login`.
-- **Show a second factor in `amr`** whenever one happened: `mfa` is in the list (and `acr` is `mfa`) after a code from an
-  authenticator app (`pwd`, `otp`, `mfa`), and after Microsoft's own second factor (`pwd`, `mfa`). Never `mfa` when none was
-  proved.
+- **Show a second factor in `amr`** whenever one it relies on happened: `mfa` is in the list (and `acr` is `mfa`) after a
+  code from an authenticator app (`pwd`, `otp`, `mfa`), and after Microsoft's own second factor (`pwd`, `mfa`) when the
+  provider is set to trust it (SHIP's `TrustEntraMfa`, on by default). With that trust off, Microsoft's second factor adds
+  nothing: the token says `pwd` unless the provider asked for a code of its own. Never `mfa` when none was proved.
 - **Make `prompt=login` and `max_age=0` a genuinely new sign-in**: the person signs in again for this request, and both the
   first step (the password, or the sign-in at Microsoft) and the finished sign-in are after the request was made. An older
   session, an older single sign-on at Microsoft, or a sign-in that a second step merely finished is never new. Otherwise the
@@ -276,7 +277,7 @@ DN and objectGUID vectors against SHIP's own code.
 ## Changes
 
 - **1.2** (2026-12-30): §2.8, what a provider in the suite sends: `auth_time` always, `mfa` in `amr` whenever a second factor
-  happened (Microsoft's included), `prompt=login` and `max_age=0` force a genuinely new sign-in, and `groups` is filtered per
+  happened (Microsoft's included when the provider trusts it), `prompt=login` and `max_age=0` force a genuinely new sign-in, and `groups` is filtered per
   client. §2.2 gets the `prompt=login` rule for `auth_time`; three `idToken` vectors cover it.
 - **1.1** (2026-12-22): §2.7, renewal with `prompt=none`: the provider's rules for `id_token_hint`, including
   `login_required` when someone else is signed in, and how the app maps each answer. `renewal` vectors.
