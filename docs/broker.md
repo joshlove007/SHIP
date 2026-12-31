@@ -720,6 +720,13 @@ Here is a complete example with every section. Copy the parts you need:
 
 ### PasswordRules: rules for new passwords
 
+Two kinds of rule, and only one holds everywhere:
+
+| | Where it's set | Where it's enforced |
+|---|---|---|
+| The directory's own password policy (in Active Directory, the domain and fine-grained policies) | The directory; with the Windows broker also Directory admin, Password policies | **By the directory, wherever a password is changed.** An admin reset in ADUC or PowerShell still has to meet length and complexity, but skips history and minimum age |
+| `PasswordRules` (this section) | Settings, Password rules | **Only in SHIP**: Ctrl+Alt+Del, ADUC and other directory tools don't apply them. Admin resets in SHIP follow `AdminResets`, which only warns by default |
+
 The domain's password policy (length, complexity, history) always applies. These rules come on top, wherever someone
 chooses a new password in SHIP: changing their password, a forgotten password, self-registration, and the passwords admins
 choose for others (resets, new users from the New user wizard, and Copy) as `AdminResets` says. Every rule is off until you

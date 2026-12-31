@@ -105,6 +105,11 @@ seasons with years, a minimum strength, and a **breached-password check** agains
 characters of the password's SHA-1 hash leave the DC) or an offline copy. The checklist under every password field
 shows them as people type.
 
+These extra rules are **enforced only in SHIP**: Windows sign-in screens, ADUC and other directory tools don't apply
+them, and by default an admin reset in SHIP is only warned. The directory's own password policy (on Active Directory,
+the domain and fine-grained policies) is enforced by the directory wherever people change their password; an admin reset
+in ADUC or PowerShell still has to meet length and complexity, but skips history and minimum age.
+
 ![Change password with the live checklist](images/change-password.png)
 
 ## When it doesn't work
