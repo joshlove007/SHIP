@@ -34,6 +34,7 @@ internal static partial class OidcEndpoints
         builder.Services.AddSingleton(new OidcIssuer(hosting.PublicUrl));
         builder.Services.AddSingleton<OidcKeyCache>();
         builder.Services.AddSingleton<OidcGrants>();
+        builder.Services.AddSingleton<OidcFeedTokenLimiter>();
         builder.Services.AddSingleton<OidcReauthentication>();
         builder.Services.AddShipOidcUserInfo();
         builder.Services.AddScoped<ISettingsPanel, OidcSettingsPanel>();

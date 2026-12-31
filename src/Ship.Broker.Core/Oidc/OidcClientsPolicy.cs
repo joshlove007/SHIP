@@ -90,10 +90,18 @@ public sealed class OidcClient : IValidatableObject
     public bool HomePortal { get; set; }
 
     /// <summary>
+    /// The app may read the directory feed (docs/directory-feed.md): the people and groups it may see, read-only, with its own
+    /// client secret and the scope <c>ship.directory.read</c>. Off unless an admin turns it on; confidential apps only (it needs a
+    /// secret), and only for the same people and groups its sign-in shows it.
+    /// </summary>
+    [Display(Name = "Directory feed (read-only)", Description = "Lets this app read the people and groups it may see (the same ones as its sign-in: who may sign in, and its group filter) with its own client secret, for apps that keep their own user list. Read-only. Off unless you turn it on, and turning it off ends access at once.", Order = 11)]
+    public bool DirectoryFeed { get; set; }
+
+    /// <summary>
     /// The SHA-256 of the app's client secret, as 64 lowercase hex digits. The broker makes the secret (256 random bits) and
     /// shows it once; only this hash is kept. Set with New secret in Settings, never typed.
     /// </summary>
-    [Display(Name = "Client secret (SHA-256)", Description = "Set with New secret below this list. SHIP keeps only this hash, never the secret.", Order = 11)]
+    [Display(Name = "Client secret (SHA-256)", Description = "Set with New secret below this list. SHIP keeps only this hash, never the secret.", Order = 12)]
     [SettingEditor(SettingEditor.ReadOnly)]
     [RegularExpression("^[0-9a-f]{64}$", ErrorMessage = "This isn't a SHA-256 hash SHIP made. Use New secret.")]
     public string? ClientSecretHash { get; set; }
@@ -160,6 +168,16 @@ public sealed class OidcClient : IValidatableObject
         else if (AllowedScopes.Contains(OidcScopes.Groups, StringComparer.Ordinal) && GroupClaimFilter.Count == 0)
         {
             yield return new ValidationResult("Name the groups the app may see, since it may ask for groups.", [nameof(GroupClaimFilter)]);
+        }
+
+        if (DirectoryFeed && GroupClaimFilter.Count == 0)
+        {
+            yield return new ValidationResult("Name the groups the app may see before it can read the directory feed.", [nameof(DirectoryFeed)]);
+        }
+
+        if (DirectoryFeed && string.IsNullOrEmpty(ClientSecretHash))
+        {
+            yield return new ValidationResult("Only an app with a client secret can read the directory feed. Make its secret first.", [nameof(DirectoryFeed)]);
         }
     }
 

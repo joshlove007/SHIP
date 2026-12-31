@@ -42,6 +42,13 @@ public static class OidcOperations
     /// app's (compared with its stored hash in constant time). Anonymous: the token endpoint's client authentication.
     /// </summary>
     public const string AuthenticateClient = "oidc.clients.authenticate";
+
+    /// <summary>
+    /// <see cref="OidcFeedAuthorizeRequest"/> → <see cref="OidcFeedAuthorizeResult"/>: whether a client secret is the app's AND an admin
+    /// turned the directory feed on for it (docs/directory-feed.md), and if so the broker's short-lived proof for the feed. Anonymous:
+    /// the token endpoint's client credentials grant.
+    /// </summary>
+    public const string AuthorizeFeed = "oidc.feed.authorize";
 }
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to the OpenID Connect provider.</summary>
@@ -88,6 +95,9 @@ public static class OidcErrorCodes
 
     /// <summary>Userinfo without the broker's own proof for this person, app and scopes (forged, expired, or the broker restarted).</summary>
     public const string InvalidUserInfoProof = "oidc_invalid_userinfo_proof";
+
+    /// <summary>The app's secret is right, but an admin hasn't turned the directory feed on for it.</summary>
+    public const string FeedNotAllowed = "oidc_feed_not_allowed";
 }
 
 /// <summary>Where a signing key is in its life.</summary>
@@ -193,3 +203,17 @@ public sealed record OidcClientAuthenticateRequest(string ClientId, string Secre
 
 /// <summary>The app whose secret checked out.</summary>
 public sealed record OidcClientAuthenticateResult(string ClientId);
+
+/// <summary>Payload of <see cref="OidcOperations.AuthorizeFeed"/>.</summary>
+public sealed record OidcFeedAuthorizeRequest(string ClientId, string Secret)
+{
+    public override string ToString() => $"{nameof(OidcFeedAuthorizeRequest)} {{ ClientId = {ClientId} }}";
+}
+
+/// <summary>An app whose secret checked out and that may read the directory feed.</summary>
+/// <param name="Proof">The broker's permission to read the feed as this app, kept with the access token and never given to the app.
+/// Every feed read needs it, so a portal that was taken over can't read the feed for an app that never asked.</param>
+public sealed record OidcFeedAuthorizeResult(string ClientId, string Proof)
+{
+    public override string ToString() => $"{nameof(OidcFeedAuthorizeResult)} {{ ClientId = {ClientId} }}";
+}
