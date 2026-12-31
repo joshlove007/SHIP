@@ -214,6 +214,14 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
         return id;
     }
 
+    /// <summary>Adds an empty OU.</summary>
+    public Guid AddOu(string distinguishedName)
+    {
+        var id = ObjectId(Interlocked.Increment(ref _nextCreated));
+        _objects.Add(Container(id, distinguishedName, "organizationalUnit"));
+        return id;
+    }
+
     /// <summary>Adds an object of a class SHIP doesn't know, such as BitLocker recovery information under a computer.</summary>
     public Guid AddChildObject(string distinguishedName, string objectClass)
     {

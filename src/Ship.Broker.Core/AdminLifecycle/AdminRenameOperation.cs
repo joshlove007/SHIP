@@ -156,6 +156,13 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IDirec
                 "it would change the name Admin:Group uses");
         }
 
+        if (renames && AdminMoves.PutsAdminInAppOu(state, admin, $"{AdminLifecycleText.Rdn(rdnType, name)},{AdminLifecycleText.Parent(dn)}"))
+        {
+            return actions.Refuse(request, admin, Action, state, AdminErrorCodes.SelfAction,
+                "Accounts in the SHIP Apps OU can't sign in to SHIP, so this name would lock you out. Choose another one.",
+                "it would put the admin's own account in the app accounts OU");
+        }
+
         if (newSam is not null && kind == AdminObjectKind.User && AdminSelfChanges.IsSelf(admin, state.Id, state.Details.Sid) &&
             AdminSelfChanges.NameRefusal(admin, newSam) is { } badName)
         {

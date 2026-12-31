@@ -65,8 +65,8 @@ public sealed class AdminMoves(AdminLifecycleActions actions)
                 "it would change the DN Admin:Group uses"), false);
         }
 
-        // Everything in the SHIP Apps OU is refused at sign-in, so moving yourself there (or an OU you're in) would lock you out.
-        if (AppAccounts.IsInAppOu(destinationDn) && IsOrHoldsAdmin(state, admin))
+        // Also catches an OU named SHIP Apps, with the admin inside, moved up to the domain root.
+        if (PutsAdminInAppOu(state, admin, $"{AdminDirectoryText.SplitRdns(dn)[0]},{destinationDn}"))
         {
             return ((AdminErrorCodes.SelfAction, "Accounts in the SHIP Apps OU can't sign in to SHIP, so you can't move yourself into it.",
                 "admin tried to move themselves into the app accounts OU"), false);
@@ -112,6 +112,31 @@ public sealed class AdminMoves(AdminLifecycleActions actions)
         }
 
         return outcome;
+    }
+
+    /// <summary>
+    /// Whether giving <paramref name="state"/> the DN <paramref name="newDn"/> (a move or a rename) would leave the admin's own
+    /// account in the <c>SHIP Apps</c> OU, which is refused at sign-in: it is the admin, or an OU or container the admin is in.
+    /// </summary>
+    public static bool PutsAdminInAppOu(AdminObjectState state, AdminSession admin, string newDn)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(newDn);
+        if (!IsOrHoldsAdmin(state, admin))
+        {
+            return false;
+        }
+
+        if (AdminSelfChanges.IsSelf(admin, state.Details.Summary.Kind, state.Id, state.Details.Sid))
+        {
+            return AppAccounts.IsInAppOu(newDn);
+        }
+
+        // The admin keeps the part of its DN below the OU, on top of the OU's new DN.
+        var mine = AdminDirectoryText.SplitRdns(admin.Account.DistinguishedName);
+        var below = mine.Take(mine.Count - AdminDirectoryText.SplitRdns(state.Entry.DistinguishedName).Count);
+        return AppAccounts.IsInAppOu(string.Join(',', below.Append(newDn)));
     }
 
     /// <summary>The admin's own account, or an OU or container it's in.</summary>
