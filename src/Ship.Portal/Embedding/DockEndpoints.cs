@@ -129,6 +129,20 @@ internal static partial class DockEndpoints
                 ["minHeight"] = 200,
                 ["subjects"] = Strings([DockProtocol.SubjectKinds.User]),
             },
+            [DockProtocol.SurfaceNames.AdminGroup] = new JsonObject
+            {
+                ["path"] = DockRoutes.SurfacePath(DockProtocol.SurfaceNames.AdminGroup),
+                ["minHeight"] = 200,
+                ["subjects"] = Strings([DockProtocol.SubjectKinds.Group]),
+            },
+        };
+        // Dock 1.4 §11.5: links only. Each page authorizes whoever arrives and changes nothing by being opened.
+        manifest["manage"] = new JsonObject
+        {
+            [DockProtocol.ManageNames.User] = $"/admin/users/{DockProtocol.ManageNames.IdPlaceholder}",
+            [DockProtocol.ManageNames.Group] = $"/admin/objects/{DockProtocol.ManageNames.IdPlaceholder}",
+            [DockProtocol.ManageNames.NewUser] = Components.Admin.AdminCreateUi.Href(Channel.AdminNewObjectKind.User),
+            [DockProtocol.ManageNames.NewGroup] = Components.Admin.AdminCreateUi.Href(Channel.AdminNewObjectKind.Group),
         };
         manifest["status"] = new JsonObject { ["path"] = DockStatusEndpoints.Path };
         manifest["pairing"] = new JsonObject { ["url"] = DockRoutes.PairingPath };
@@ -196,11 +210,11 @@ internal static partial class DockEndpoints
         var ticked = context.Request.Form[DockRoutes.ApproveField].Select(value => value ?? string.Empty).ToHashSet(StringComparer.Ordinal);
         IReadOnlyList<string> approved = [.. request.Capabilities.Where(ticked.Contains)];
         // Surfaces count only with the surfaces capability approved, and only the ones the host asked for and the admin ticked;
-        // admin.user only with the admin console allowed too (SHIP never serves it to a host without the console).
+        // admin.user and admin.group only with the admin console allowed too (SHIP never serves them to a host without the console).
         var tickedSurfaces = context.Request.Form[DockRoutes.SurfaceField].Select(value => value ?? string.Empty).ToHashSet(StringComparer.Ordinal);
         var allowConsole = console == "on";
         IReadOnlyList<string> approvedSurfaces = approved.Contains(DockProtocol.Capabilities.Surfaces)
-            ? [.. request.Surfaces.Where(tickedSurfaces.Contains).Where(surface => allowConsole || surface != DockProtocol.SurfaceNames.AdminUser)]
+            ? [.. request.Surfaces.Where(tickedSurfaces.Contains).Where(surface => allowConsole || !DockProtocol.SurfaceNames.NeedsConsole(surface))]
             : [];
         var directorySearch = directory == "on" && approved.Contains(DockProtocol.Capabilities.Search);
         var accountPages = accountField == "on";

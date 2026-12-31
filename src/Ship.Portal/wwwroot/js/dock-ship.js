@@ -263,8 +263,8 @@
     publish(frame.page(), true);
   };
 
-  // dock:context (§8.1): for this surface only; a subject must be { kind: 'user', id: <lower-case objectGUID> }, a subject
-  // of the wrong type drops the message, and one of a kind SHIP doesn't know counts as none. A hint: the live page reads it
+  // dock:context (§8.1): for this surface only; a subject must be { kind: 'user', id: <lower-case objectGUID> } ('group' for
+  // admin.group), a subject of the wrong type drops the message, and one of a kind the surface doesn't take counts as none. A hint: the live page reads it
   // with the signed-in person's rights.
   const contexts = transport.limiter(...dock.rates.navigate);
   let lastContext;
@@ -279,7 +279,8 @@
       return;
     }
 
-    const id = subject && subject.kind === dock.subjectUser && dock.objectGuid.test(subject.id) ? subject.id : null;
+    const kind = surface === dock.groupSurface ? dock.subjectGroup : dock.subjectUser;
+    const id = subject && subject.kind === kind && dock.objectGuid.test(subject.id) ? subject.id : null;
     // The same subject again changes nothing; a new one at most 4 times a second (each is a directory read).
     if (id === lastContext || !contexts()) {
       return;

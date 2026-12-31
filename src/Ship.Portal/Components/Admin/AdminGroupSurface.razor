@@ -1,0 +1,89 @@
+@inherits AdminPageBase
+
+@* The admin.group surface (Dock 1.1 §8.3, since 1.4): one group inside a home portal's group editor. The group is the host's
+   dock:context subject, a hint: it's read as the signed-in admin, through the same read as /admin/objects/{id}, and anything
+   that can't be read, doesn't exist or isn't a group shows the same "Not available here". Nothing is changed from here:
+   "Members" and "Manage in SHIP" open the group's own page, with its rules and step-up. *@
+
+@if (_loading)
+{
+    <ListSkeleton Rows="2" />
+}
+else if (_details is not { Group: { } group } details || details.Summary.Id != Id)
+{
+    <MudText Typo="Typo.body2" Class="mud-text-secondary ship-surface-none">Not available here.</MudText>
+}
+else
+{
+    var summary = details.Summary;
+    var readOnly = details.IsCritical || summary.IsProtected;
+    <div class="ship-surface-user">
+        <MudText Typo="Typo.subtitle1" HtmlTag="h1">@summary.Name</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">@(group.IsSecurity ? "Security" : "Distribution") group · @AdminObjectUi.Scope(group.Scope)</MudText>
+        <dl class="ship-details mt-2">
+            <dt>Description</dt>
+            <dd><DetailValue Value="@summary.Description" /></dd>
+            <dt>Direct members</dt>
+            <dd>@group.MemberCount@(group.MemberCountTruncated ? "+" : null)</dd>
+        </dl>
+        @if (readOnly)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                @(details.IsCritical ? "This is a system group. SHIP never changes it." : "This is a protected group. Changes to it happen in SHIP itself.")
+            </MudText>
+        }
+        <div class="ship-surface-actions mt-2">
+            @if (!readOnly)
+            {
+                <MudButton Href="@($"{PagePath}?tab=members")" Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                           StartIcon="@Icons.Material.Outlined.Groups">Members</MudButton>
+            }
+            @if (!readOnly || FrameHost.FullApp)
+            {
+                <MudButton Href="@PagePath" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small">Manage in SHIP</MudButton>
+            }
+            else
+            {
+                <MudButton Href="@PagePath" Target="_blank" Rel="noopener" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                           EndIcon="@Icons.Material.Outlined.OpenInNew">Manage in SHIP</MudButton>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>The subject from the host's dock:context.</summary>
+    [Parameter, EditorRequired]
+    public Guid Id { get; set; }
+
+    private AdminObjectDetails? _details;
+    private Guid? _readId;
+    private bool _loading = true;
+
+    private string PagePath => $"/admin/objects/{Id:D}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Once per subject, whatever the read found: re-renders never read the directory again.
+        if (_readId == Id)
+        {
+            return;
+        }
+
+        var id = Id;
+        _readId = id;
+        _loading = true;
+        _details = null;
+        var principal = await GetUserAsync();
+        var result = await Admin.GetObjectAsync(principal, id, CancellationToken.None);
+        if (id != Id)
+        {
+            // The host moved on to another group meanwhile.
+            return;
+        }
+
+        // Anything but the group itself (not found, no rights, another kind of object, an error) is the same neutral answer.
+        _details = result.Value is { Summary.Kind: AdminObjectKind.Group } value && value.Summary.Id == id ? value : null;
+        _loading = false;
+    }
+}
