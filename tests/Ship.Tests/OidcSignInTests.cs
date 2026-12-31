@@ -127,6 +127,50 @@ public class OidcSignInTests
         return (query["code"], browser);
     }
 
+    private static Dictionary<string, string?> RecoveryRequired(int skips) => new()
+    {
+        ["Recovery:Enabled"] = "true",
+        ["Recovery:EmailCode"] = "Off",
+        ["Recovery:SecurityQuestions"] = "Required",
+        ["Recovery:RequireSetup"] = "true",
+        ["Recovery:SetupSkips"] = skips.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        ["SecurityQuestions:Enabled"] = "true",
+    };
+
+    [Fact]
+    public async Task A_session_held_for_recovery_set_up_answers_a_silent_request_and_goes_to_the_page_otherwise()
+    {
+        await using var portal = await StartAsync(extraPolicy: RecoveryRequired(skips: 1));
+        // One skip: the first sign-in isn't held, so it can get the ID token a silent request needs.
+        var (code, first) = await CodeAsync(portal);
+        using var app = portal.Factory.CreateClient();
+        using var token = await TokenAsync(app, code, _verifier);
+        var idToken = JsonNode.Parse(await token.Content.ReadAsStringAsync(Ct))!["id_token"]!.GetValue<string>();
+        var page = await first.GetStringAsync(new Uri("/recovery-setup?returnUrl=%2F", UriKind.Relative), Ct);
+        using var skipped = await RecoverySetupPortalTests.PostFormAsync(first, page, "/auth/recovery-setup/skip", "/");
+
+        using var held = await SignedInAsync(portal);
+        using var silent = await held.GetAsync(new Uri(Authorize($"&prompt=none&id_token_hint={idToken}"), UriKind.Relative), Ct);
+        Assert.Equal("interaction_required", Query(silent)["error"]);
+        using var shown = await held.GetAsync(new Uri(Authorize(), UriKind.Relative), Ct);
+        Assert.StartsWith("/recovery-setup?returnUrl=%2Foidc%2Fauthorize", shown.Headers.Location?.OriginalString, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_new_sign_in_an_app_asked_for_is_not_stopped_for_recovery_set_up()
+    {
+        await using var portal = await StartAsync(extraPolicy: RecoveryRequired(skips: 0));
+        using var browser = await SignedInAsync(portal);
+        using var asked = await browser.GetAsync(new Uri(Authorize("&prompt=login"), UriKind.Relative), Ct);
+        var signIn = asked.Headers.Location!.OriginalString;
+        var returnUrl = QueryHelpers.ParseQuery(signIn[signIn.IndexOf('?', StringComparison.Ordinal)..])["returnUrl"].ToString();
+
+        using var signedIn = await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password, returnUrl);
+        Assert.Equal(returnUrl, signedIn.Headers.Location?.OriginalString);
+        using var answered = await browser.GetAsync(new Uri(returnUrl, UriKind.Relative), Ct);
+        Assert.True(Query(answered).ContainsKey("code"));
+    }
+
     [Fact]
     public async Task A_signed_in_person_gets_a_code_the_app_swaps_once_for_a_signed_id_token()
     {

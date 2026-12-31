@@ -280,7 +280,7 @@ public sealed partial class AdminCreateOperation(
         if (AdminObjectText.IsCriticalObject(summary.Kind, parent.DistinguishedName, sid, summary.SamAccountName, parent.Number("userAccountControl"), DirectoryText.AccountAttributeText.IsCriticalSystemObject(parent.Text("isCriticalSystemObject"))))
         {
             return (", not through its parent",
-                $"SHIP never changes {summary.Name} itself, so it didn't also deny deleting its children there, as ADUC does. Someone allowed to delete objects in {summary.Name} can still delete this OU; ticking the protection again in ADUC adds that.");
+                $"Optional: for full protection, tick \"Protect from accidental deletion\" on this OU again in ADUC. SHIP never changes {summary.Name} itself, so someone allowed to delete objects there could still delete it.");
         }
 
         AdminChangeOutcome outcome;
