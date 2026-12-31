@@ -303,7 +303,8 @@
         string? Problem = null,
         DateTimeOffset? RecentSignInUntil = null,
         string? Error = null,
-        bool DirectoryObjects = true);
+        bool DirectoryObjects = true,
+        bool FamilyOn = false);
 
     [Parameter]
     public string? Section { get; set; }
@@ -451,7 +452,7 @@
     }
 
     private MenuEntry Entry(string key, string title, string? description) =>
-        new(key, $"/settings/{Uri.EscapeDataString(key)}", title, description, SettingsMenu.IconOf(key), SettingsMenu.GroupOf(key, Modes.Current.Mode), []);
+        new(key, $"/settings/{Uri.EscapeDataString(key)}", title, description, SettingsMenu.IconOf(key), SettingsMenu.GroupOf(key, Modes.Current.Mode, View?.FamilyOn == true), []);
 
     private bool Searching => !string.IsNullOrWhiteSpace(_search);
 
@@ -611,14 +612,14 @@
                 }
 
                 // Only the open section's details are kept, so the state handed to the interactive session stays small.
-                View = new SettingsView(Gate.Allowed, overview.Sections, key is null ? null : overview.Details.FirstOrDefault(), overview.Problem, overview.RecentSignInUntil, DirectoryObjects: allowed.DirectoryObjects);
+                View = new SettingsView(Gate.Allowed, overview.Sections, key is null ? null : overview.Details.FirstOrDefault(), overview.Problem, overview.RecentSignInUntil, DirectoryObjects: allowed.DirectoryObjects, FamilyOn: allowed.FamilyAccountsOn);
             }
             else if (!TryHandleSessionError(result.ErrorCode))
             {
                 View = new SettingsView(Gate.Allowed, View?.Sections ?? [], null, null, allowed.RecentSignInUntil,
                     result.ErrorCode == SettingsErrorCodes.UnknownSection
                         ? "There's no such settings section. Pick one from the list."
-                        : ShipText.Describe(result.ErrorCode, "The settings couldn't be loaded. Try again in a moment."), allowed.DirectoryObjects);
+                        : ShipText.Describe(result.ErrorCode, "The settings couldn't be loaded. Try again in a moment."), allowed.DirectoryObjects, allowed.FamilyAccountsOn);
             }
         }
         finally
@@ -627,6 +628,21 @@
             {
                 _loading = false;
             }
+        }
+    }
+
+    // Turning family accounts on or off moves their entry in the menu.
+    private async Task RefreshFamilyAsync(string saved)
+    {
+        if (!string.Equals(saved, "Family", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        Admin.Forget(_user);
+        if ((await Admin.GetCapabilitiesAsync(_user, CancellationToken.None)).Value is { } capabilities && View is { } view)
+        {
+            View = view with { FamilyOn = capabilities.FamilyAccountsOn };
         }
     }
 
@@ -790,6 +806,7 @@
                     _draftFor = null;
                     await PrepareSectionAsync();
                     Snackbar.Add("Saved. The changes apply right away.", Severity.Success);
+                    await RefreshFamilyAsync(details.Key);
                     break;
                 case { Errors: { Count: > 0 } errors }:
                     foreach (var error in errors)
@@ -930,6 +947,7 @@
                     _draftFor = null;
                     await PrepareSectionAsync();
                     Snackbar.Add("Reset. The defaults apply right away.", Severity.Success);
+                    await RefreshFamilyAsync(details.Key);
                     break;
                 case { Errors: { Count: > 0 } errors }:
                     Snackbar.Add(string.Join(" ", errors.Select(error => error.Message).Distinct()), Severity.Warning);

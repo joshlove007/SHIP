@@ -85,8 +85,15 @@ public static class SettingsMenu
         "Helpdesk", "ProofOfWork", "SecureAccount", "People",
     };
 
-    /// <summary>The section's group heading in <paramref name="mode"/>: Home mode moves the enterprise sections under Advanced.</summary>
-    public static string GroupOf(string key, ShipMode mode) => mode == ShipMode.Home && HomeAdvanced.Contains(key) ? Advanced : GroupOf(key);
+    /// <summary>
+    /// The section's group heading in <paramref name="mode"/>: Home mode moves the enterprise sections under Advanced, and brings
+    /// Family accounts (otherwise there) up into the menu while they're on.
+    /// </summary>
+    public static string GroupOf(string key, ShipMode mode, bool familyOn = false) =>
+        mode != ShipMode.Home ? GroupOf(key)
+        : familyOn && string.Equals(key, "Family", StringComparison.OrdinalIgnoreCase) ? "Registration & profile"
+        : HomeAdvanced.Contains(key) ? Advanced
+        : GroupOf(key);
 
     /// <summary>The section keys Home mode moves under Advanced.</summary>
     internal static IReadOnlyCollection<string> HomeAdvancedKeys => HomeAdvanced;

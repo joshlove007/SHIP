@@ -1,4 +1,5 @@
 using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.Family;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Sessions;
 using Ship.Channel;
@@ -6,7 +7,7 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Admin;
 
 /// <summary><see cref="AdminOperations.Capabilities"/>: whether this session may use the console. Non-admins get a "no", not an error.</summary>
-public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects objects, EntraSignInTimeStatus signInTime) : IBrokerOperation
+public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects objects, EntraSignInTimeStatus signInTime, FamilyGate family, FamilyKids kids) : IBrokerOperation
 {
     public string Name => AdminOperations.Capabilities;
 
@@ -24,6 +25,8 @@ public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects obje
         }
 
         var isAdmin = access == AdminAccess.Admin;
+        // An unusable Family section reads as off here, like on Home; it never breaks the console.
+        var familyPolicy = family.PolicyOrNull;
         return BrokerResponse.Ok(request.Id, new AdminCapabilities(
             isAdmin,
             access != AdminAccess.ConsoleDisabled,
@@ -34,6 +37,8 @@ public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects obje
             ObjectsLimited: objects.IsLimited,
             MicrosoftSignInTimeMissing: isAdmin && signInTime.Missing,
             FreshSignInNotAsked: !gate.Policy.RequireFreshSignIn,
-            StrictRecentSignInUntil: isAdmin ? gate.StrictRecentSignInUntil(session!.Ticket) : null));
+            StrictRecentSignInUntil: isAdmin ? gate.StrictRecentSignInUntil(session!.Ticket) : null,
+            FamilyAccountsOn: isAdmin && familyPolicy?.Enabled == true && kids.Directory.FamilyAvailable,
+            FamilyParentIsManager: familyPolicy?.ParentAttribute != FamilyParentLink.Secretary));
     }
 }

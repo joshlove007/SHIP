@@ -49,6 +49,67 @@ public class HomeModeConsoleTests
     }
 
     [Fact]
+    public void Family_joins_the_main_menus_in_home_mode_only_while_family_accounts_are_on()
+    {
+        string Group(ShipMode mode, bool familyOn) => AdminShell.SectionsFor(mode, familyOn).Single(section => section.Href == "/admin/family").Group;
+
+        Assert.Equal("People and groups", Group(ShipMode.Home, familyOn: true));
+        Assert.Equal(AdminShell.AdvancedGroup, Group(ShipMode.Home, familyOn: false));
+        Assert.Same(AdminShell.Sections, AdminShell.SectionsFor(ShipMode.CompanyAd, familyOn: true));
+        Assert.Equal(["/admin/users", "/admin/groups", "/admin/family", "/admin/apps/connect"],
+            AdminShell.SectionsFor(ShipMode.Home, familyOn: true).Where(section => section.Group != AdminShell.AdvancedGroup).Select(section => section.Href));
+
+        Assert.Equal("Registration & profile", SettingsMenu.GroupOf("Family", ShipMode.Home, familyOn: true));
+        Assert.Equal("Advanced", SettingsMenu.GroupOf("Family", ShipMode.Home, familyOn: false));
+        Assert.Equal("Advanced", SettingsMenu.GroupOf("Family", ShipMode.CompanyAd, familyOn: true));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Home_mode_drops_the_company_fields_from_a_user_and_follows_family_accounts(bool familyOn)
+    {
+        var policy = new Dictionary<string, string?>(AdminPolicy);
+        if (familyOn)
+        {
+            policy["Family:Enabled"] = "true";
+            policy["Family:KidOus:0"] = "OU=Kids," + FakeDirectory.DomainDn;
+        }
+
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        var ct = TestContext.Current.CancellationToken;
+        var user = $"/admin/users/{FakeDirectory.Ann.Summary.Id:D}";
+        async Task<string> GetAsync(string path) => WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(path, UriKind.Relative), ct));
+
+        var companyUser = await GetAsync(user);
+        var companyTab = await GetAsync(user + "?tab=organization");
+        portal.Factory.Services.GetRequiredService<ShipModeStore>().Save(new ModeChoice(ShipMode.Home));
+        var homeUser = await GetAsync(user);
+        var homeTab = await GetAsync(user + "?tab=organization");
+        var settings = await GetAsync("/settings");
+
+        Assert.Contains("Contact & organization", companyUser, StringComparison.Ordinal);
+        Assert.Contains("<dt>Job title</dt>", companyUser, StringComparison.Ordinal);
+        Assert.Contains("Direct reports", companyTab, StringComparison.Ordinal);
+
+        Assert.DoesNotContain("Contact & organization", homeUser, StringComparison.Ordinal);
+        Assert.DoesNotContain("Job title", homeUser, StringComparison.Ordinal);
+        Assert.DoesNotContain("Department", homeUser, StringComparison.Ordinal);
+        Assert.Contains("<dt>First name</dt>", homeUser, StringComparison.Ordinal);
+        Assert.Contains("<dt>Last name</dt>", homeUser, StringComparison.Ordinal);
+        Assert.Contains("Parent", homeTab, StringComparison.Ordinal);
+        Assert.Contains("Children", homeTab, StringComparison.Ordinal);
+        Assert.DoesNotContain("Job title", homeTab, StringComparison.Ordinal);
+        Assert.DoesNotContain("Company", homeTab, StringComparison.Ordinal);
+
+        // Family's entries are above Advanced only while family accounts are on.
+        Assert.Equal(familyOn, homeUser.IndexOf("href=\"/admin/family\"", StringComparison.Ordinal) < homeUser.IndexOf(">Advanced<", StringComparison.Ordinal));
+        Assert.Equal(familyOn, settings.IndexOf("href=\"/settings/Family\"", StringComparison.Ordinal) < settings.IndexOf(">Advanced<", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Home_mode_starts_the_authenticator_step_with_codes_required_for_admins_and_nothing_else()
     {
         var defaults = SetupWizard.HomeDefaults(SetupWizard.Authenticator, ShipMode.Home);

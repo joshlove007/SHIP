@@ -1,5 +1,6 @@
 @page "/admin/users/{Id:guid}"
 @inject BrokerClient Broker
+@inject Ship.Portal.Settings.ShipModeStore Modes
 @inject Ship.Portal.Profile.EnrolledAuthenticators EnrolledAuthenticators
 @inject SessionActivity Activity
 @implements IDisposable
@@ -143,6 +144,13 @@ else
                         <MudPaper Class="pa-6 ship-card" Outlined="true">
                             <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Account</MudText>
                             <dl class="ship-details">
+                                @if (Modes.IsHome)
+                                {
+                                    <dt>First name</dt>
+                                    <dd><DetailValue Value="@user.GivenName" /></dd>
+                                    <dt>Last name</dt>
+                                    <dd><DetailValue Value="@user.Surname" /></dd>
+                                }
                                 <dt>Username</dt>
                                 <dd>@user.Summary.SamAccountName</dd>
                                 <dt>Sign-in name</dt>
@@ -211,23 +219,26 @@ else
                         </MudPaper>
                     </MudItem>
 
-                    <MudItem xs="12" md="6">
-                        <MudPaper Class="pa-6 ship-card" Outlined="true">
-                            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Organization</MudText>
-                            <dl class="ship-details">
-                                <dt>First name</dt>
-                                <dd><DetailValue Value="@user.GivenName" /></dd>
-                                <dt>Last name</dt>
-                                <dd><DetailValue Value="@user.Surname" /></dd>
-                                <dt>Job title</dt>
-                                <dd><DetailValue Value="@user.Title" /></dd>
-                                <dt>Department</dt>
-                                <dd><DetailValue Value="@user.Department" /></dd>
-                                <dt>Company</dt>
-                                <dd><DetailValue Value="@user.Company" /></dd>
-                            </dl>
-                        </MudPaper>
-                    </MudItem>
+                    @if (!Modes.IsHome)
+                    {
+                        <MudItem xs="12" md="6">
+                            <MudPaper Class="pa-6 ship-card" Outlined="true">
+                                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Organization</MudText>
+                                <dl class="ship-details">
+                                    <dt>First name</dt>
+                                    <dd><DetailValue Value="@user.GivenName" /></dd>
+                                    <dt>Last name</dt>
+                                    <dd><DetailValue Value="@user.Surname" /></dd>
+                                    <dt>Job title</dt>
+                                    <dd><DetailValue Value="@user.Title" /></dd>
+                                    <dt>Department</dt>
+                                    <dd><DetailValue Value="@user.Department" /></dd>
+                                    <dt>Company</dt>
+                                    <dd><DetailValue Value="@user.Company" /></dd>
+                                </dl>
+                            </MudPaper>
+                        </MudItem>
+                    }
 
                     @if (ObjectsOffered)
                     {
@@ -333,7 +344,9 @@ else
     private bool ObjectsOffered => Capabilities?.DirectoryObjects != false;
 
     private IReadOnlyList<(string Key, string Label)> Sections =>
-        ObjectsOffered ? AllSections : AllSections.Where(section => section.Key is "overview" or "groups").ToList();
+        !ObjectsOffered ? AllSections.Where(section => section.Key is "overview" or "groups").ToList()
+        : Modes.IsHome ? [.. AllSections.Select(section => section.Key == "organization" ? (section.Key, "Contact") : section)]
+        : AllSections;
 
     private string CurrentTab => Sections.FirstOrDefault(section => string.Equals(section.Key, Tab, StringComparison.OrdinalIgnoreCase)).Key ?? "overview";
     /// <summary>Reads the user again after a change made in the Groups or All attributes tab, or a rename or move.</summary>
