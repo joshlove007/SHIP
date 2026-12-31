@@ -86,11 +86,13 @@ internal static class ShipText
         _ => Unit((int)length.TotalDays, "day"),
     };
 
-    private static string Unit(int count, string unit) => $"{count} {unit}{(count == 1 ? string.Empty : "s")}";
+    private static string Unit(int count, string unit) => $"{count} {(count == 1 ? unit : Plural(unit))}";
+
+    private static string Plural(string unit) => unit == "person" ? "people" : unit + "s";
 
     /// <summary>What a search found, for screen readers: "No users found.", "1 user found.", "50 users found, and more on the next page."</summary>
     public static string Found(int count, bool more, string unit) =>
-        count == 0 ? $"No {unit}s found." : $"{Unit(count, unit)} found{(more ? ", and more on the next page" : string.Empty)}.";
+        count == 0 ? $"No {Plural(unit)} found." : $"{Unit(count, unit)} found{(more ? ", and more on the next page" : string.Empty)}.";
 
     /// <summary>"JL" for "Jordan Langley".</summary>
     public static string Initials(string? displayName)
