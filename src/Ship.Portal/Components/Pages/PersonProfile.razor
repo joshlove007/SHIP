@@ -146,7 +146,7 @@ else
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 
 
-    // Read while prerendering and handed to the interactive session, so one visit asks the broker once.
+    // Kept across a reconnect, so one visit asks the broker once.
     [PersistentState]
     public PersonDetails? Details { get; set; }
 
@@ -175,6 +175,13 @@ else
     {
         if (Details?.Person.Id == Id)
         {
+            return;
+        }
+
+        if (!RendererInfo.IsInteractive)
+        {
+            // A plain GET (a prefetch, an image, a frame) only gets the shell: the lookup, and its audit event, wait for
+            // the page really opened in a browser.
             return;
         }
 

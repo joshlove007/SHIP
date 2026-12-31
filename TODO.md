@@ -51,9 +51,9 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
       attribute editor without S4U are a follow-up)
 - [~] "Install the broker for me" over WinRM from the setup page (HTTPS first with certificate confirmation, HTTP with
       message encryption only when allowed; NTLM from .NET itself, no Kerberos libraries in the container)
-- [~] Dock status reads (Dock 1.2 §8.4): `GET /api/dock/v1/status` for paired hosts granted `status`; self for anyone,
+- [x] Dock status reads (Dock 1.2 §8.4): `GET /api/dock/v1/status` for paired hosts granted `status`; self for anyone,
       others for admins and the helpdesk (within its rules) where the host may show the console; one batch LDAP search
-      as the person (S4U). Next: a label for `status` on the pairing page, and a live test of the batch search on the DC
+      as the person (S4U)
 
 ## Next up (wave 4 candidates, best value first)
 
@@ -198,8 +198,8 @@ Beyond:
       password reset tokens and registration email proofs survive a restart too, still once each: their used lists are kept
       in `reset-tokens-used.bin` and `registration-proofs-used.bin` (hashes and expiry only, fail closed, 5235 to 5240; #348)
 - [~] S2 Ticket v2 (`t2.`): records `amr` (`pwd`, `otp`, `mfa`), the objectGUID and when a second factor was proven, and the
-      portal keeps them as session claims for step-up and the OIDC provider (still to build); `t1.` is read for one release
-- [~] S4 OpenID Connect provider, signing key (part 1 of a stack): the broker makes an RSA-3072 key in the DC's machine key
+      portal keeps them as session claims for step-up and the OIDC provider (still to build); `t1.` is no longer read
+- [x] S4 OpenID Connect provider, signing key (part 1 of a stack): the broker makes an RSA-3072 key in the DC's machine key
       store (non-exportable, `oidc-keys.json` says which is current), publishes it with `kid` = RFC 7638 thumbprint
       (`oidc.keys`), and rotates it in two steps (`oidc.keys.prepare`, `oidc.keys.switch` after `KeyAnnouncePeriod`, the old
       key kept for `RetiredKeyPeriod`). Off until `OidcClients:Issuer` is set; refused in direct LDAP mode; events 8400 to
@@ -220,9 +220,9 @@ Beyond:
       up), and the Entra certificate is made only by Settings' Create certificate. Over https the session, second-step,
       Microsoft flow and antiforgery cookies are `__Host-` cookies, so sibling hosts can't toss them (one sign-out on upgrade).
       Admin downloads (CSV and LDIF exports, the cleanup report) are form posts with antiforgery, and the BitLocker key ID
-      search runs on Find, not from the address (#344). Still to do: pages that record a "looked at" event while the server
-      renders a GET (Activity, stale accounts, Reports, a cleanup report)
-- [~] Dock 1.1 surfaces for SHIP 1.3: the manifest lists `surfaces` (`admin.user` takes `user` subjects), and pairing
+      search runs on Find, not from the address (#344). Pages that record a "looked at" event (Activity, stale accounts,
+      Reports, a cleanup report, a helpdesk card, a person's card) load only once the page is open in a browser (#356)
+- [x] Dock 1.1 surfaces for SHIP 1.3: the manifest lists `surfaces` (`admin.user` takes `user` subjects), and pairing
       approves each surface per host (`Dock:Hosts[].Surfaces`, `admin.user` only with the console) and returns
       `surfaces=`; the three surface pages (`/dock/surface/...`) with their own handshake, `dock:resize`, `dock:open` and
       `dock:context`, built from My profile's cards and the user page's actions. Account and password pages start unticked
@@ -318,6 +318,7 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 
 ## Live tests owed on the DC
 
+- [ ] Dock status reads: the batch search behind `GET /api/dock/v1/status`, as the person (S4U)
 - [ ] Docked full app in HomePort: after upgrading the broker, event 8010 and "on" in Settings, Docking; every section,
       BitLocker search, LAPS reveal, delete and bulk in the frame with the code prompt and security phrase; CSV download and
       copy buttons; HomePort's address bar never shows a `t=`, `code=` or `returnUrl=`
@@ -459,7 +460,7 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Issue #12: retire PWM (confidential flag on pwm* attributes, remove pwm account and container, rotate noreply)
 - [ ] Re-enter the SMTP password on the demo broker after Settings lands (new endpoint binding)
 - [ ] Tear down the live demo on WIN25VM01 when Josh is done
-- [ ] Stop reading `t1.` session tickets in the release after S2 (SessionTicketService.PrefixV1)
+- [x] Stop reading `t1.` session tickets in the release after S2 (SessionTicketService.PrefixV1)
 - [x] Forgot password reset tokens and registration email proofs still end at a broker restart: their used lists are now
       kept on disk (#348)
 - [ ] Offer the Renew-Certificate.ps1 fix (re-apply MailPlus package certificate assignments)

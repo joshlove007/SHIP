@@ -14,6 +14,7 @@
 @inject TimeProvider Time
 @inject IEnumerable<ISettingsPanel> Panels
 @inject Ship.Portal.DirectLdap.LdapModeStore LdapMode
+@inject ShipModeStore Modes
 @inject ClientAddress Address
 @inject DockHosts DockHosts
 @inject ILogger<DockPairing> DockLogger
@@ -80,20 +81,23 @@
                     }
                     @foreach (var group in menu.GroupBy(entry => entry.Group))
                     {
+                        // Home mode folds Advanced away, unless it's being searched or the admin is in one of its sections.
+                        @if (group.Key == SettingsMenu.AdvancedGroup && Modes.IsHome && !Searching)
+                        {
+                            <details class="ship-settings-nav-advanced" open="@(group.Any(entry => entry.Key is { } key && IsCurrent(key)))">
+                                <summary class="ship-settings-nav-group">@group.Key</summary>
+                                @foreach (var entry in group)
+                                {
+                                    @MenuLink(entry)
+                                }
+                            </details>
+                            continue;
+                        }
+
                         <div class="ship-settings-nav-group">@group.Key</div>
                         @foreach (var entry in group)
                         {
-                            var current = entry.Key is { } key && IsCurrent(key);
-                            <a href="@entry.Href" class="ship-settings-link @(current ? "active" : null)" aria-current="@(current ? "page" : null)" title="@entry.Description">
-                                <MudIcon Icon="@entry.Icon" Size="Size.Small" aria-hidden="true" />
-                                <span class="ship-settings-link-text">
-                                    <span>@entry.Title</span>
-                                    @if (entry.Hits.Count > 0)
-                                    {
-                                        <span class="ship-settings-hits">@string.Join(" · ", entry.Hits)</span>
-                                    }
-                                </span>
-                            </a>
+                            @MenuLink(entry)
                         }
                     }
                 </nav>
@@ -115,6 +119,7 @@
                 else if (IsCurrent(GeneralKey))
                 {
                     <GeneralSettings User="_user" />
+                    <ModeSettings User="_user" />
                 }
                 else if (IsCurrent(BrokerKey) && LdapMode.IsConfigured)
                 {
@@ -262,6 +267,17 @@
 }
 
 @code {
+    private RenderFragment MenuLink(MenuEntry entry) => @<a href="@entry.Href" class="ship-settings-link @(entry.Key is { } key && IsCurrent(key) ? "active" : null)" aria-current="@(entry.Key is { } key2 && IsCurrent(key2) ? "page" : null)" title="@entry.Description">
+        <MudIcon Icon="@entry.Icon" Size="Size.Small" aria-hidden="true" />
+        <span class="ship-settings-link-text">
+            <span>@entry.Title</span>
+            @if (entry.Hits.Count > 0)
+            {
+                <span class="ship-settings-hits">@string.Join(" · ", entry.Hits)</span>
+            }
+        </span>
+    </a>;
+
     private const string GeneralKey = SettingsMenu.General;
     private const string BrokerKey = SettingsMenu.Broker;
     private const string ImportKey = SettingsMenu.Import;
@@ -434,8 +450,8 @@
         }
     }
 
-    private static MenuEntry Entry(string key, string title, string? description) =>
-        new(key, $"/settings/{Uri.EscapeDataString(key)}", title, description, SettingsMenu.IconOf(key), SettingsMenu.GroupOf(key), []);
+    private MenuEntry Entry(string key, string title, string? description) =>
+        new(key, $"/settings/{Uri.EscapeDataString(key)}", title, description, SettingsMenu.IconOf(key), SettingsMenu.GroupOf(key, Modes.Current.Mode), []);
 
     private bool Searching => !string.IsNullOrWhiteSpace(_search);
 
@@ -512,6 +528,7 @@
         _state = new SettingsEditState { SearchAsync = SearchDirectoryAsync };
         _state.Changed += OnChanged;
         Address.Reconnected += OnReconnected;
+        Modes.Changed += OnChanged;
     }
 
     // The connection may now come from another network: ask the broker again before anything stays on screen. A section's
@@ -1021,6 +1038,7 @@
 
     public void Dispose()
     {
+        Modes.Changed -= OnChanged;
         if (_state is not null)
         {
             _state.Changed -= OnChanged;

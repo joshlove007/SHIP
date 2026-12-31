@@ -69,7 +69,8 @@ public class HygienePortalTests
         var csv = await export.Content.ReadAsStringAsync(ct);
         using var invalid = await PortalWithBroker.PostDownloadAsync(browser, "/admin/stale/export?inactive=1");
 
-        Assert.Contains("=Long Gone", WebUtility.HtmlDecode(page), StringComparison.Ordinal);
+        // A plain GET gets the shell only: the search (and its audit event) waits for the interactive page.
+        Assert.DoesNotContain("Long Gone", WebUtility.HtmlDecode(page), StringComparison.Ordinal);
         Assert.Contains("<form method=\"post\" action=\"/admin/stale/export\"", page, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, export.StatusCode);
         Assert.Contains("no-store", export.Headers.CacheControl?.ToString(), StringComparison.Ordinal);
@@ -88,7 +89,7 @@ public class HygienePortalTests
     }
 
     [Fact]
-    public async Task A_partial_stale_address_fills_the_rest_of_the_form_from_the_settings_the_list_used()
+    public async Task A_stale_address_fills_in_the_form_it_gave()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: new Dictionary<string, string?>(AdminPolicy)
         {
@@ -100,11 +101,12 @@ public class HygienePortalTests
 
         var page = await browser.GetStringAsync(new Uri("/admin/stale?inactive=120", UriKind.Relative), TestContext.Current.CancellationToken);
 
-        // The address gave the inactive days; the list took the rest from the settings, and so does the form.
+        // The address gave the inactive days. The rest comes from the settings once the list is loaded, which a plain GET
+        // doesn't do.
         var values = System.Text.RegularExpressions.Regex.Matches(page, "<input[^>]*type=\"number\"[^>]*>|<input[^>]*inputmode=\"numeric\"[^>]*>")
             .Select(match => System.Text.RegularExpressions.Regex.Match(match.Value, "value=\"([^\"]*)\"").Groups[1].Value)
             .ToList();
-        Assert.Equal(["120", "45"], values);
+        Assert.Equal("120", values[0]);
     }
 
     [Fact]
@@ -121,7 +123,7 @@ public class HygienePortalTests
         var enrollment = await download.Content.ReadAsStringAsync(ct);
         using var badScope = await PortalWithBroker.PostDownloadAsync(browser, "/admin/reports/enrollment/export?scope=nope");
 
-        Assert.Contains("Recovery email", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("Recovery email", page, StringComparison.Ordinal);
         Assert.StartsWith("\"OU\",\"Users\",\"Recovery email\"", enrollment.TrimStart('\uFEFF'), StringComparison.Ordinal);
         Assert.Contains("\"All users\",", enrollment, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.BadRequest, badScope.StatusCode);

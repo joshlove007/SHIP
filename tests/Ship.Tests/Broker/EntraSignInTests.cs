@@ -50,6 +50,13 @@ public class EntraSignInTests
         _directory.GroupMembers["Entra Users"] = [FakeDirectory.Josh.Sid];
     }
 
+    private Dictionary<string, object> WithAuthTime()
+    {
+        var claims = Claims();
+        claims["auth_time"] = _time.GetUtcNow().ToUnixTimeSeconds();
+        return claims;
+    }
+
     private Dictionary<string, object> ClaimsWithoutSid()
     {
         var claims = Claims();
@@ -513,6 +520,11 @@ public class EntraSignInTests
         var capabilities = (await Broker.SendAsync(_time, AdminOperations.Capabilities, Session(response))).PayloadAs<AdminCapabilities>()!;
         Assert.True(capabilities.IsAdmin);
         Assert.Null(capabilities.RecentSignInUntil);
+        // Admins are told the app registration lacks the claim, until a token has it.
+        Assert.True(capabilities.MicrosoftSignInTimeMissing);
+        var later = await SignInAsync(WithAuthTime());
+        var after = (await Broker.SendAsync(_time, AdminOperations.Capabilities, Session(later))).PayloadAs<AdminCapabilities>()!;
+        Assert.False(after.MicrosoftSignInTimeMissing);
     }
 
     [Fact]

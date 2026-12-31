@@ -1,0 +1,252 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Security.Cryptography;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Operations;
+using Ship.Channel;
+
+namespace Ship.Broker.Core.DirectoryFeed;
+
+/// <summary>
+/// The directory feed (suite contract C24, docs/directory-feed.md): a snapshot of what one app may see, and the changes since
+/// a cursor. SHIP reads the directory in full (at most every <see cref="MinimumReadInterval"/>), works out what the app sees and
+/// compares it with the last read, so a change is whatever differs: a person enabled, locked or renamed, a group's members, someone
+/// entering or leaving the app's scope, a deletion. That needs no change counters, so it works the same for any directory behind
+/// <see cref="IDirectoryFeedSource"/>. The comparison and its log are kept in memory, so a restart (or a changed scope) ends every
+/// cursor and the app starts again from a snapshot, as the contract says it must be ready to.
+/// </summary>
+public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvider time, ILogger<DirectoryFeed> logger)
+{
+    public const int DefaultPageSize = 200;
+    public const int MaxPageSize = 500;
+    public const int MaxLogEntries = 200_000;
+    public static readonly TimeSpan MinimumReadInterval = TimeSpan.FromSeconds(10);
+    public static readonly TimeSpan LogRetention = TimeSpan.FromHours(24);
+
+    private const string CursorPrefix = "c1";
+    private const string PagePrefix = "s1";
+
+    private readonly ConcurrentDictionary<string, State> _states = new(StringComparer.Ordinal);
+
+    /// <summary>What a call came to: a page, or why there isn't one.</summary>
+    public sealed record Outcome(DirectoryFeedPage? Page, string? ErrorCode)
+    {
+        public static Outcome Of(DirectoryFeedPage page) => new(page, null);
+
+        public static Outcome Failed(string code) => new(null, code);
+    }
+
+    /// <summary>
+    /// Adds the feed. A directory with no <see cref="IDirectoryFeedSource"/> (direct LDAP mode, for now) gets one that can't
+    /// read, so the feed answers "unavailable" there.
+    /// </summary>
+    public static void Register(IServiceCollection services)
+    {
+        services.TryAddSingleton<IDirectoryFeedSource, NoDirectoryFeedSource>();
+        services.AddSingleton<DirectoryFeed>();
+        services.AddSingleton<IBrokerOperation>(provider => ActivatorUtilities.CreateInstance<DirectoryFeedOperation>(provider, DirectoryFeedOperations.Snapshot));
+        services.AddSingleton<IBrokerOperation>(provider => ActivatorUtilities.CreateInstance<DirectoryFeedOperation>(provider, DirectoryFeedOperations.Changes));
+    }
+
+    /// <summary>
+    /// A page of everything the app sees now. <paramref name="page"/> is the previous page's <c>Next</c>, or null for the first.
+    /// The cursor is taken before the first page is read and repeated on every page, so changes made while the app pages through
+    /// are in its first <see cref="ChangesAsync"/>. Throws <see cref="DirectoryFeedUnreadableException"/> when the directory can't be read.
+    /// </summary>
+    public async Task<Outcome> SnapshotAsync(DirectoryFeedScope scope, string? page, int limit, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        limit = Math.Clamp(limit, 1, MaxPageSize);
+        var state = await RefreshedAsync(scope, cancellationToken);
+        lock (state.Gate)
+        {
+            long seq;
+            Guid? after = null;
+            if (page is null)
+            {
+                seq = state.Seq;
+            }
+            else if (!TryParse(page, PagePrefix, state, out seq, out var rest) || !Guid.TryParseExact(rest, "D", out var last))
+            {
+                return Outcome.Failed(DirectoryFeedErrorCodes.ResyncRequired);
+            }
+            else
+            {
+                after = last;
+            }
+
+            var ordered = state.Current.Keys
+                .Where(id => after is null || Compare(id, after.Value) > 0)
+                .OrderBy(id => id, Comparer<Guid>.Create(Compare))
+                .Take(limit + 1)
+                .ToList();
+            var more = ordered.Count > limit;
+            var taken = ordered.Take(limit).ToList();
+            var next = more ? $"{PagePrefix}.{state.Epoch}.{seq.ToString(CultureInfo.InvariantCulture)}.{taken[^1]:D}" : null;
+            return Outcome.Of(new DirectoryFeedPage([.. taken.Select(id => state.Current[id].Item)], next, Cursor(state, seq), more));
+        }
+    }
+
+    /// <summary>What changed since <paramref name="cursor"/>; a cursor SHIP doesn't recognise, or has forgotten, needs a snapshot.</summary>
+    public async Task<Outcome> ChangesAsync(DirectoryFeedScope scope, string cursor, int limit, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(cursor);
+        limit = Math.Clamp(limit, 1, MaxPageSize);
+        var state = await RefreshedAsync(scope, cancellationToken);
+        lock (state.Gate)
+        {
+            if (!TryParse(cursor, CursorPrefix, state, out var seq, out var rest) || rest.Length != 0 || seq < state.BaseSeq || seq > state.Seq)
+            {
+                return Outcome.Failed(DirectoryFeedErrorCodes.ResyncRequired);
+            }
+
+            var changes = state.Log.Where(entry => entry.Seq > seq).Take(limit + 1).ToList();
+            var more = changes.Count > limit;
+            changes = [.. changes.Take(limit)];
+            var newest = changes.Count == 0 ? state.Seq : changes[^1].Seq;
+            return Outcome.Of(new DirectoryFeedPage([.. changes.Select(entry => entry.Item)], null, Cursor(state, newest), more));
+        }
+    }
+
+    private async Task<State> RefreshedAsync(DirectoryFeedScope scope, CancellationToken cancellationToken)
+    {
+        var fingerprint = scope.Fingerprint;
+        var state = _states.AddOrUpdate(
+            scope.ClientId,
+            _ => new State(fingerprint),
+            (_, existing) => existing.Fingerprint == fingerprint ? existing : new State(fingerprint));
+        await state.Reading.WaitAsync(cancellationToken);
+        try
+        {
+            var now = time.GetUtcNow();
+            if (state.Refreshed is { } last && now >= last && now - last < MinimumReadInterval)
+            {
+                return state;
+            }
+
+            IReadOnlyList<FeedSourceUser> users;
+            IReadOnlyList<FeedSourceGroup> groups;
+            try
+            {
+                users = await source.ReadUsersAsync(cancellationToken);
+                groups = await source.ReadGroupsAsync(cancellationToken);
+            }
+#pragma warning disable CA1031 // Whatever went wrong, there's no answer rather than a list that may be cut short.
+            catch (Exception ex) when (ex is not OperationCanceledException and not DirectoryFeedUnreadableException)
+#pragma warning restore CA1031
+            {
+                LogUnreadable(logger, ex, scope.ClientId);
+                throw new DirectoryFeedUnreadableException("The directory couldn't be read.", ex);
+            }
+
+            var model = DirectoryFeedModel.Compute(users, groups, scope);
+            lock (state.Gate)
+            {
+                Apply(state, model, now);
+                state.Refreshed = now;
+            }
+
+            return state;
+        }
+        finally
+        {
+            state.Reading.Release();
+        }
+    }
+
+    // What differs from the last read becomes log entries, in an order that doesn't matter to the app (it resolves ids afterwards).
+    private static void Apply(State state, DirectoryFeedModel.Result model, DateTimeOffset now)
+    {
+        foreach (var (id, item) in model.Items)
+        {
+            if (state.Current.TryGetValue(id, out var old) && Same(old.Item, item))
+            {
+                continue;
+            }
+
+            var stamped = item with { ChangedAt = now };
+            state.Current[id] = new Entry(stamped);
+            state.Log.Add(new LogEntry(++state.Seq, now, stamped));
+        }
+
+        foreach (var id in state.Current.Keys.Where(id => !model.Items.ContainsKey(id)).ToList())
+        {
+            var old = state.Current[id].Item;
+            var exists = old.Type == DirectoryFeedTypes.User ? model.ExistingUsers.Contains(id) : model.ExistingGroups.Contains(id);
+            state.Current.Remove(id);
+            state.Log.Add(new LogEntry(++state.Seq, now, new DirectoryFeedItem(
+                old.Type, id, Deleted: true, Reason: exists ? DirectoryFeedReasons.OutOfScope : DirectoryFeedReasons.Deleted, ChangedAt: now)));
+        }
+
+        // Old entries go, but the log keeps what an app that was away a day would still need.
+        var drop = 0;
+        while (drop < state.Log.Count && (now - state.Log[drop].At > LogRetention || state.Log.Count - drop > MaxLogEntries))
+        {
+            drop++;
+        }
+
+        if (drop > 0)
+        {
+            state.BaseSeq = state.Log[drop - 1].Seq;
+            state.Log.RemoveRange(0, drop);
+        }
+    }
+
+    // Everything but when SHIP saw it; the member lists by value, as records compare lists by reference.
+    private static bool Same(DirectoryFeedItem old, DirectoryFeedItem item) =>
+        old with { ChangedAt = null, Members = null, MemberGroups = null } == item with { ChangedAt = null, Members = null, MemberGroups = null } &&
+        (old.Members ?? []).SequenceEqual(item.Members ?? []) && (old.MemberGroups ?? []).SequenceEqual(item.MemberGroups ?? []);
+
+    private static string Cursor(State state, long seq) => $"{CursorPrefix}.{state.Epoch}.{seq.ToString(CultureInfo.InvariantCulture)}";
+
+    // "c1.<epoch>.<seq>" or "s1.<epoch>.<seq>.<id>": false for anything else, or another arrangement's epoch.
+    private static bool TryParse(string value, string prefix, State state, out long seq, out string rest)
+    {
+        seq = 0;
+        rest = string.Empty;
+        var parts = value.Split('.', 4);
+        if (value.Length > 200 || parts.Length < 3 || parts[0] != prefix || parts[1] != state.Epoch ||
+            !long.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out seq))
+        {
+            return false;
+        }
+
+        rest = parts.Length == 4 ? parts[3] : string.Empty;
+        return true;
+    }
+
+    // Guids by their text, so the order is the one the app sees and stays the same from one page to the next.
+    private static int Compare(Guid left, Guid right) => string.CompareOrdinal(left.ToString("D"), right.ToString("D"));
+
+    [LoggerMessage(EventId = 8450, Level = LogLevel.Warning, Message = "The directory feed for {Client} couldn't read the directory, so it has no answer.")]
+    private static partial void LogUnreadable(ILogger logger, Exception exception, string client);
+
+    private sealed record Entry(DirectoryFeedItem Item);
+
+    private sealed record LogEntry(long Seq, DateTimeOffset At, DirectoryFeedItem Item);
+
+    private sealed class State(string fingerprint)
+    {
+        public string Fingerprint { get; } = fingerprint;
+
+        // New with every arrangement and every start, so an older cursor never matches.
+        public string Epoch { get; } = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8));
+
+        public Lock Gate { get; } = new();
+
+        public SemaphoreSlim Reading { get; } = new(1, 1);
+
+        public Dictionary<Guid, Entry> Current { get; } = [];
+
+        public List<LogEntry> Log { get; } = [];
+
+        public long Seq { get; set; }
+
+        public long BaseSeq { get; set; }
+
+        public DateTimeOffset? Refreshed { get; set; }
+    }
+}

@@ -105,6 +105,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddObservability(policy);
         services.AddEntraSignIn(policy);
         services.AddOidc(policy);
+        Ship.Broker.Core.DirectoryFeed.DirectoryFeed.Register(services);
         services.AddRegistration(policy);
         services.AddQuestions(policy);
         services.AddAuthenticator(policy);
@@ -132,6 +133,11 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddPeople(policy);
         services.AddAppTiles(policy);
         services.AddSettings();
+        services.AddBrokerPolicy<AppAccountsPolicy>(policy, AppAccountsPolicy.SectionName);
+        services.AddSingleton<AppAccountRecords>();
+        services.AddSingleton<AppAccountGuard>();
+        services.AddSingleton<AppAccountRegistrar>();
+        services.AddSingleton<Operations.IBrokerOperation, AppAccountGetOperation>();
         services.AddSetup();
         services.AddPwmImport();
         return services;

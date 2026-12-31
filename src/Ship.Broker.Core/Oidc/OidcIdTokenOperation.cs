@@ -47,6 +47,9 @@ public sealed partial class OidcIdTokenOperation(
 
     private const long MaxMaxAgeSeconds = 10L * 365 * 24 * 3600;
 
+    // Room for Microsoft's clock against the broker's when judging a Microsoft sign-in's time against the demand.
+    private const long FirstProofClockAllowanceSeconds = 5;
+
     // An app gets the token back as id_token_hint (at most MaxHintLength), usually in an address that has to hold the rest of
     // the request too.
     private const int MaxIdTokenLength = OidcIdTokenRequest.MaxHintLength - 2048;
@@ -201,6 +204,15 @@ public sealed partial class OidcIdTokenOperation(
             return Refuse(request, OidcErrorCodes.LoginRequired, account, client.ClientId, "the sign-in is older than max_age");
         }
 
+        // A new sign-in was demanded: its first proof (the password, or Microsoft's sign-in) has to be newer than the demand too.
+        // The check above goes by the finished sign-in, and a code entered after the demand moves that, which must not make a
+        // Microsoft sign-in from before the demand count as new. An unknown first proof never does.
+        if (input.SignedInWithin is { } within &&
+            (ticket.SignedInAt is not { } firstProof || nowSeconds - firstProof.ToUnixTimeSeconds() > within + FirstProofClockAllowanceSeconds))
+        {
+            return Refuse(request, OidcErrorCodes.LoginRequired, account, client.ClientId, "the first step of the sign-in was made before the app asked for a new one");
+        }
+
         var wantsMfa = client.RequireMfa || input.AcrValues?.Contains(AcrMfa, StringComparer.Ordinal) == true;
         if (wantsMfa && (!ticket.HasMfa || (input.MaxAge is { } mfaAge && (ticket.MfaAt is not { } mfaAt || nowSeconds - mfaAt.ToUnixTimeSeconds() > mfaAge))))
         {
@@ -275,6 +287,7 @@ public sealed partial class OidcIdTokenOperation(
         OidcAuthorizeRules.IsValidRequest(input.ClientId, input.RedirectUri, input.Scopes, input.IdTokenHint) &&
         input.Nonce is { Length: > 0 and <= OidcIdTokenRequest.MaxNonceLength } nonce && !nonce.Any(char.IsControl) &&
         input.MaxAge is null or (>= 0 and <= MaxMaxAgeSeconds) &&
+        input.SignedInWithin is null or (>= 0 and <= MaxMaxAgeSeconds) &&
         (input.AcrValues is null || (input.AcrValues.Count <= OidcIdTokenRequest.MaxAcrValues && input.AcrValues.All(value => value is { Length: > 0 and <= 32 })));
 
     // True when a member of any group, false when of none, null when one couldn't be read and none said yes: unread is never "no".

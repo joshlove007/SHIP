@@ -29,7 +29,7 @@ internal sealed class FakeLdapServer : ILdapConnector
     {
         Flavor = flavor;
         ServiceDn = serviceDn ?? (IsAd ? $"CN=svc-ship,OU=Service,{BaseDn}" : $"uid=svc-ship,ou=service,{BaseDn}");
-        Add(BaseDn, ("objectClass", ["top", "domain"]), ("minPwdLength", ["8"]), ("pwdProperties", ["1"]), ("pwdHistoryLength", ["24"]),
+        Add(BaseDn, ("objectClass", ["top", "domain", "domainDNS"]), ("minPwdLength", ["8"]), ("pwdProperties", ["1"]), ("pwdHistoryLength", ["24"]),
             ("minPwdAge", ["-864000000000"]), ("maxPwdAge", ["-36288000000000"]));
         if (IsAd)
         {
@@ -41,6 +41,9 @@ internal sealed class FakeLdapServer : ILdapConnector
     }
 
     public DirectoryFlavor Flavor { get; }
+
+    /// <summary>Each entry's nTSecurityDescriptor, by DN; an Active Directory user without one set here lets itself change its password.</summary>
+    public Dictionary<string, byte[]> Dacls { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public bool IsAd => Flavor != DirectoryFlavor.OpenLdap;
 
@@ -86,6 +89,8 @@ internal sealed class FakeLdapServer : ILdapConnector
     public List<string> BoundAs { get; } = [];
 
     public FakeEntry this[string dn] => _entries[LdapDn.Normalize(dn)];
+
+    public bool Exists(string dn) => _entries.ContainsKey(LdapDn.Normalize(dn));
 
     public FakeEntry Add(string dn, params (string Name, string[] Values)[] attributes)
     {
@@ -212,6 +217,46 @@ internal sealed class FakeLdapServer : ILdapConnector
 
             return new Session(this, dn) { BindPolicy = policy };
         }
+    }
+
+    private int _nextRid = 2000;
+
+    private void Complete(FakeEntry entry, string rdn)
+    {
+        var name = rdn[(rdn.IndexOf('=', StringComparison.Ordinal) + 1)..];
+        entry.Set("name", name);
+        entry.Set(rdn[..rdn.IndexOf('=', StringComparison.Ordinal)].ToLowerInvariant(), name);
+        var kind = entry.Text("objectClass") ?? string.Empty;
+        string[] chain = kind switch
+        {
+            "user" => ["top", "person", "organizationalPerson", "user"],
+            _ => ["top", kind],
+        };
+        entry.Set("objectClass", chain);
+        entry.Set("objectCategory", kind == "user" ? "person" : kind);
+        if (kind is "user" or "group")
+        {
+            entry.SetBytes("objectSid", SidText.ToBytes($"{DomainSid}-{_nextRid++}")!);
+        }
+
+        if (kind == "user")
+        {
+            entry.Set("primaryGroupID", "513");
+            entry.Set("pwdLastSet", "0");
+        }
+    }
+
+    /// <summary>A self-relative descriptor whose only entry lets Everyone change the password.</summary>
+    private static byte[] AllowsPasswordChange()
+    {
+        byte[] everyone = [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+        var ace = new byte[8 + everyone.Length];
+        ace[2] = (byte)ace.Length;
+        ace[5] = 0x01; // ADS_RIGHT_DS_CONTROL_ACCESS (0x100): every extended right, no object type.
+        everyone.CopyTo(ace, 8);
+        byte[] acl = [4, 0, (byte)(8 + ace.Length), 0, 1, 0, 0, 0, .. ace];
+        byte[] header = [1, 0, 0x04, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0];
+        return [.. header, .. acl];
     }
 
     /// <summary>The domain's (or ppolicy's) rule in this fake: at least 8 characters.</summary>
@@ -465,6 +510,46 @@ internal sealed class FakeLdapServer : ILdapConnector
             return Search(baseDn, scope, filter, attributes, sizeLimit);
         }
 
+        /// <summary>As Active Directory with the extended DN control: member, memberOf and managedBy values as &lt;GUID=...&gt;;&lt;SID=...&gt;;DN.</summary>
+        public async Task<IReadOnlyList<LdapEntry>> SearchExtendedAsync(
+            string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit, CancellationToken cancellationToken)
+        {
+            var found = await SearchAsync(baseDn, scope, filter, attributes, sizeLimit, cancellationToken);
+            if (!server.IsAd)
+            {
+                return found;
+            }
+
+            lock (server._gate)
+            {
+                // The entry's own DN comes back extended too.
+                return [.. found.Select(entry => new LdapEntry(Encoding.UTF8.GetString(Extended(entry.DistinguishedName)), entry.AttributeNames.ToDictionary(
+                    name => name,
+                    name => (IReadOnlyList<byte[]>)(DnAttributes.Contains(name) ? [.. entry.Bytes(name).Select(value => Extended(Encoding.UTF8.GetString(value)))] : entry.Bytes(name)),
+                    StringComparer.OrdinalIgnoreCase)))];
+            }
+        }
+
+        public Task<byte[]?> ReadDaclAsync(string distinguishedName, CancellationToken cancellationToken)
+        {
+            lock (server._gate)
+            {
+                _ = server.Find(distinguishedName);
+                return Task.FromResult<byte[]?>(server.Dacls.GetValueOrDefault(LdapDn.Normalize(distinguishedName)) ?? (server.IsAd ? AllowsPasswordChange() : null));
+            }
+        }
+
+        private byte[] Extended(string dn)
+        {
+            if (!server._entries.TryGetValue(LdapDn.Normalize(dn), out var target) || target.Bytes("objectGUID") is not [var guid, ..])
+            {
+                return Encoding.UTF8.GetBytes(dn);
+            }
+
+            var sid = target.Bytes("objectSid") is [var sidBytes, ..] ? $"<SID={SidText.FromBytes(sidBytes)}>;" : string.Empty;
+            return Encoding.UTF8.GetBytes($"<GUID={new Guid(guid):D}>;{sid}{dn}");
+        }
+
         private IReadOnlyList<LdapEntry> Search(string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit)
         {
             var parsed = LdapFilterParser.Parse(filter);
@@ -536,6 +621,10 @@ internal sealed class FakeLdapServer : ILdapConnector
 
                 if (server.IsAd)
                 {
+                    // As in Active Directory and Samba, the parent must be there, and the server fills in what follows from the class and name.
+                    var parts = LdapDn.Split(distinguishedName);
+                    _ = server.Find(string.Join(',', parts.Skip(1)));
+                    server.Complete(entry, parts[0]);
                     entry.SetBytes("objectGUID", Guid.NewGuid().ToByteArray());
                 }
                 else

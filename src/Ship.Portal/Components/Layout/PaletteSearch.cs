@@ -32,7 +32,8 @@ internal sealed class PaletteSearch(AdminClient admin, HelpdeskClient helpdesk, 
             isAdmin && capabilities!.DirectoryObjects,
             isAdmin && capabilities!.AllowProtectedAccounts,
             (await helpdeskTask).Value?.IsHelpdesk == true,
-            (await peopleTask).Value?.Enabled == true);
+            (await peopleTask).Value?.Enabled == true,
+            isAdmin && !capabilities!.DirectoryObjects && capabilities.ObjectsLimited);
         return (access, isAdmin ? AdminPins.KeyFor(user) : null);
     }
 

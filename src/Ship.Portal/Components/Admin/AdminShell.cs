@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Routing;
 using MudBlazor;
 using Ship.Channel;
+using Ship.Portal.Settings;
 
 namespace Ship.Portal.Components.Admin;
 
@@ -31,8 +32,37 @@ public sealed class AdminShell : IDisposable
         new("/admin/password-policies", "Password policies", Icons.Material.Outlined.Policy, "Manage"),
     ];
 
+    /// <summary>
+    /// "Connect an app" (a read-only LDAP account for an app). Its address is stable: other apps link to it. Home mode puts it in
+    /// the menu; in Company AD the page is still there at its address, just not in the menu.
+    /// </summary>
+    public static readonly AdminSection ConnectApp = new("/admin/apps/connect", "Connect an app", Icons.Material.Outlined.Cable, "People and groups");
+
+    /// <summary>The heading the rest of the console sits under in Home mode.</summary>
+    public const string AdvancedGroup = "Advanced";
+
+    /// <summary>
+    /// The sections as the menu shows them in <paramref name="mode"/>. Company AD gets <see cref="Sections"/> as they are. Home
+    /// puts people and groups up front under friendly names and everything else, deleting nothing, under Advanced.
+    /// </summary>
+    public static IReadOnlyList<AdminSection> SectionsFor(ShipMode mode) =>
+        mode != ShipMode.Home
+            ? Sections
+            : [.. Sections.Select(section => section.Href switch
+            {
+                "/admin/users" => section with { Label = "People", Group = "People and groups" },
+                "/admin/groups" => section with { Group = "People and groups" },
+                _ => section with { Group = AdvancedGroup },
+            }).Prepend(ConnectApp).OrderBy(section => section.Group == AdvancedGroup ? 1 : 0).ThenBy(section => section.Href == ConnectApp.Href ? 2 : 0)];
+
     /// <summary>The sections offered in direct LDAP mode (no broker): users, and Activity, which says why it's empty.</summary>
     public static readonly IReadOnlyList<string> OfferedWithoutObjects = ["/admin/users", "/admin/activity"];
+
+    /// <summary>
+    /// The sections offered when the broker offers objects only in part (<see cref="AdminCapabilities.ObjectsLimited"/>, the Linux
+    /// broker): users, groups, the tree, Connect an app (which only creates and joins), and Activity, which says why it's empty. The rest of the object pages are refused there.
+    /// </summary>
+    public static readonly IReadOnlyList<string> OfferedWithLimitedObjects = ["/admin/users", "/admin/groups", "/admin/browse", "/admin/activity", "/admin/apps/connect"];
 
     public const string BrowseSection = "/admin/browse";
 
@@ -188,7 +218,7 @@ public sealed class AdminShell : IDisposable
     };
 
     /// <summary>A section's name, for links back to it.</summary>
-    public static string LabelOf(string? section) => Sections.FirstOrDefault(item => item.Href == section)?.Label ?? "Directory admin";
+    public static string LabelOf(string? section) => Sections.Append(ConnectApp).FirstOrDefault(item => item.Href == section)?.Label ?? "Directory admin";
 
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => Sync();
 
@@ -312,7 +342,7 @@ public sealed class AdminShell : IDisposable
         Guid.TryParse(a[(a.LastIndexOf('/') + 1)..], out var first) && Guid.TryParse(b[(b.LastIndexOf('/') + 1)..], out var second) && first == second;
 
     private static string? SectionOfList(string path) =>
-        Sections.FirstOrDefault(section => path.Equals(section.Href, StringComparison.OrdinalIgnoreCase) ||
+        Sections.Append(ConnectApp).FirstOrDefault(section => path.Equals(section.Href, StringComparison.OrdinalIgnoreCase) ||
                                            path.StartsWith(section.Href + "/", StringComparison.OrdinalIgnoreCase))?.Href;
 
     private static string? SectionOfTransient(string path)

@@ -14,7 +14,7 @@ namespace Ship.Broker.Core.AdminCreate;
 /// a user disabled, then its password, then its final flags, deleted again if a step fails, and the groups last.
 /// </summary>
 public sealed partial class AdminCreateOperation(
-    AdminObjectActions actions, AdminObjects objects, AdminTemplates templates, IAdminCreateDirectory directory, AdminObjectCreation creation, ILogger<AdminCreateOperation> logger)
+    AdminObjectActions actions, AdminObjects objects, AdminTemplates templates, IAdminCreateDirectory directory, AdminObjectCreation creation, AppAccountRegistrar appAccounts, ILogger<AdminCreateOperation> logger)
     : IDirectoryWriteOperation
 {
     public string Name => AdminCreateOperations.Create;
@@ -38,7 +38,7 @@ public sealed partial class AdminCreateOperation(
             return refusal!;
         }
 
-        if (AdminCreateOperation.Unavailable(objects, directory, request, admin) is { } unavailable)
+        if (AdminCreateOperation.Unavailable(objects, directory, request, admin, input.Kind) is { } unavailable)
         {
             return unavailable;
         }
@@ -173,19 +173,27 @@ public sealed partial class AdminCreateOperation(
 
         // The object exists from here on, so these steps don't stop when the portal gives up.
         var start = input.User is { } newUser ? new AdminObjectCreation.UserStart(newUser.Password, AdminNewObjects.FinalUserFlags(newUser), newUser.MustChangePassword) : null;
-        var (failed, protectionUnverified) = await creation.FinishAsync(request, admin, created, dn, what, start, protect: input.Ou is { ProtectFromAccidentalDeletion: true });
+        // A limited connection can't write permissions, so an OU is made unprotected there and the admin is told.
+        var wantsProtection = input.Ou is { ProtectFromAccidentalDeletion: true };
+        var protect = wantsProtection && !objects.IsLimited;
+        var (failed, protectionUnverified) = await creation.FinishAsync(request, admin, created, dn, what, start, protect);
         if (failed is not null)
         {
             return failed;
         }
 
         var notes = Notes(input);
+        if (wantsProtection && !protect)
+        {
+            notes.Add("This directory connection can't set permissions, so the OU isn't protected from accidental deletion.");
+        }
+
         if (protectionUnverified)
         {
             notes.Add("SHIP protected the OU from accidental deletion, but couldn't read its permissions back to check it. Check its Security tab in ADUC (Everyone denied Delete and Delete subtree).");
         }
         string? parentProtection = null;
-        if (input.Ou is { ProtectFromAccidentalDeletion: true })
+        if (protect)
         {
             (parentProtection, var note) = await ProtectThroughParentAsync(admin, parent, what);
             if (note is not null)
@@ -205,7 +213,7 @@ public sealed partial class AdminCreateOperation(
             details.Add("disabled");
         }
 
-        if (input.Ou is { ProtectFromAccidentalDeletion: true })
+        if (protect)
         {
             details.Add($"protected from accidental deletion{(protectionUnverified ? " (written, not checked)" : string.Empty)}{parentProtection}");
         }
@@ -219,9 +227,29 @@ public sealed partial class AdminCreateOperation(
         }
 
         creation.Created(admin, kind, input.Name, created, container, detailText);
+        // A group made with members already in it is never taken: they would stop being able to sign in.
+        if (members.Count == 0 && !await RecordAppAccountsAsync(input, parent.DistinguishedName, created, what))
+        {
+            notes.Add("SHIP couldn't record this as holding app accounts, so accounts in it could sign in to SHIP. Delete it, check policy.json and the broker's event log, then try again.");
+        }
 
         var summary = await creation.ReadCreatedAsync(admin, created) ?? new AdminObjectSummary(created, Kind(input.Kind), input.Name, dn, container);
         return BrokerResponse.Ok(request.Id, new AdminCreateResult(summary, outcomes, notes));
+    }
+
+    private async Task<bool> RecordAppAccountsAsync(AdminCreateRequest input, string parent, Guid created, string what)
+    {
+        try
+        {
+            return await appAccounts.RecordCreatedAsync(input.Kind, input.Name, parent, created, CancellationToken.None);
+        }
+#pragma warning disable CA1031 // The object is made, so a failure here is a note on the result, never "not created".
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogAppAccountsNotRecorded(logger, ex, what);
+            return false;
+        }
     }
 
     /// <summary>
@@ -268,10 +296,15 @@ public sealed partial class AdminCreateOperation(
             $"The OU is protected, but SHIP couldn't also deny deleting children in {summary.Name}, as ADUC does ({(outcome == AdminChangeOutcome.AccessDenied ? "you can't change its permissions" : "the directory reported an error")}). Someone allowed to delete objects in {summary.Name} can still delete this OU.");
     }
 
-    /// <summary>The refusal where objects can't be created (direct LDAP mode); null where they can.</summary>
-    internal static BrokerResponse? Unavailable(AdminObjects objects, IAdminCreateDirectory directory, BrokerRequest request, AdminSession admin) =>
+    /// <summary>
+    /// The refusal where objects can't be created (direct LDAP mode), or this kind can't: a limited connection (the Linux broker)
+    /// doesn't make computer accounts. Null where it can.
+    /// </summary>
+    internal static BrokerResponse? Unavailable(AdminObjects objects, IAdminCreateDirectory directory, BrokerRequest request, AdminSession admin, AdminNewObjectKind kind) =>
         objects.Unavailable(request, admin) ??
-        (directory.IsAvailable ? null : BrokerResponse.Fail(request.Id, AdminErrorCodes.ObjectsUnavailable, AdminObjects.UnavailableMessage));
+        (!directory.IsAvailable ? BrokerResponse.Fail(request.Id, AdminErrorCodes.ObjectsUnavailable, AdminObjects.UnavailableMessage)
+            : objects.IsLimited && kind == AdminNewObjectKind.Computer ? objects.NotOffered(request, admin)
+            : null);
 
     /// <summary>The names to check for this request; only the ones its kind has.</summary>
     internal static AdminNameQuery NameQuery(AdminCreateRequest input, string parent) =>
@@ -341,6 +374,9 @@ public sealed partial class AdminCreateOperation(
 
         return ids;
     }
+
+    [LoggerMessage(EventId = 8061, Level = LogLevel.Warning, Message = "{What} was created, but couldn't be recorded as holding app accounts.")]
+    private static partial void LogAppAccountsNotRecorded(ILogger logger, Exception exception, string what);
 
     [LoggerMessage(EventId = 7258, Level = LogLevel.Warning, Message = "Admin {Admin}: {What} is protected from accidental deletion, but Everyone wasn't denied deleting children of its parent {Parent}: {Reason}.")]
     private static partial void LogParentNotProtected(ILogger logger, Exception? exception, string admin, string what, string parent, string reason);

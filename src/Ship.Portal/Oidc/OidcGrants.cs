@@ -16,9 +16,20 @@ internal sealed record OidcCodeGrant(
     public override string ToString() => $"{nameof(OidcCodeGrant)} {{ ClientId = {ClientId} }}";
 }
 
-/// <summary>What an access token stands for, for userinfo: the person, the app and the broker's proof, for five minutes.</summary>
-internal sealed record OidcAccessGrant(string ClientId, string Subject, IReadOnlyList<string> Scopes, DateTimeOffset ExpiresAt, string? UserInfoProof = null)
+/// <summary>
+/// What an access token stands for, for five minutes. For userinfo (the default): the person, the app and the broker's proof. For the
+/// directory feed (<see cref="FeedAudience"/>): the app and the broker's feed proof, with no person. A token is only good for the
+/// audience it was made for.
+/// </summary>
+internal sealed record OidcAccessGrant(
+    string ClientId, string Subject, IReadOnlyList<string> Scopes, DateTimeOffset ExpiresAt, string? UserInfoProof = null, string Audience = OidcAccessGrant.UserInfoAudience)
 {
+    public const string UserInfoAudience = "userinfo";
+    public const string FeedAudience = "directory-feed";
+
+    /// <summary>The only scope of the client credentials grant.</summary>
+    public const string FeedScope = "ship.directory.read";
+
     public override string ToString() => $"{nameof(OidcAccessGrant)} {{ ClientId = {ClientId} }}";
 }
 
@@ -54,9 +65,12 @@ internal sealed class OidcGrants(TimeProvider time)
     public string? IssueAccessToken(Func<DateTimeOffset, OidcAccessGrant> grant) =>
         Issue(_accessTokens, MaxAccessTokens, grant(time.GetUtcNow() + AccessTokenLifetime), entry => entry.ExpiresAt);
 
-    /// <summary>The access token's grant while it's live, or null.</summary>
-    public OidcAccessGrant? FindAccessToken(string token) =>
-        _accessTokens.TryGetValue(Key(token), out var grant) && grant.ExpiresAt > time.GetUtcNow() ? grant : null;
+    /// <summary>The access token's grant while it's live, or null. Only userinfo's: a directory feed token is no use here.</summary>
+    public OidcAccessGrant? FindAccessToken(string token) => FindAccessToken(token, OidcAccessGrant.UserInfoAudience);
+
+    /// <summary>The access token's grant while it's live and made for <paramref name="audience"/>, or null.</summary>
+    public OidcAccessGrant? FindAccessToken(string token, string audience) =>
+        _accessTokens.TryGetValue(Key(token), out var grant) && grant.ExpiresAt > time.GetUtcNow() && grant.Audience == audience ? grant : null;
 
     private string? Issue<T>(ConcurrentDictionary<string, T> table, int max, T grant, Func<T, DateTimeOffset> expires)
     {

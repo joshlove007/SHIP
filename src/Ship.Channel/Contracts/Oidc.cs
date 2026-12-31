@@ -42,6 +42,13 @@ public static class OidcOperations
     /// app's (compared with its stored hash in constant time). Anonymous: the token endpoint's client authentication.
     /// </summary>
     public const string AuthenticateClient = "oidc.clients.authenticate";
+
+    /// <summary>
+    /// <see cref="OidcFeedAuthorizeRequest"/> → <see cref="OidcFeedAuthorizeResult"/>: whether a client secret is the app's AND an admin
+    /// turned the directory feed on for it (docs/directory-feed.md), and if so the broker's short-lived proof for the feed. Anonymous:
+    /// the token endpoint's client credentials grant.
+    /// </summary>
+    public const string AuthorizeFeed = "oidc.feed.authorize";
 }
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to the OpenID Connect provider.</summary>
@@ -88,6 +95,9 @@ public static class OidcErrorCodes
 
     /// <summary>Userinfo without the broker's own proof for this person, app and scopes (forged, expired, or the broker restarted).</summary>
     public const string InvalidUserInfoProof = "oidc_invalid_userinfo_proof";
+
+    /// <summary>The app's secret is right, but an admin hasn't turned the directory feed on for it.</summary>
+    public const string FeedNotAllowed = "oidc_feed_not_allowed";
 }
 
 /// <summary>Where a signing key is in its life.</summary>
@@ -145,6 +155,10 @@ public sealed record OidcClientSecretResult(string ClientId, string Secret)
 /// <param name="Nonce">The app's <c>nonce</c>, copied into the token.</param>
 /// <param name="MaxAge">The app's <c>max_age</c> in seconds, if it sent one.</param>
 /// <param name="AcrValues">The app's <c>acr_values</c>, if it sent any (<c>mfa</c> asks for a second factor).</param>
+/// <param name="SignedInWithin">Where a new sign-in was demanded (<c>prompt=login</c>, <c>max_age=0</c>): how many seconds ago at most the
+/// session's first proof (a password, or Microsoft's own sign-in) was made, which is when the demand was made. Apart from
+/// <paramref name="MaxAge"/>, which goes by the finished sign-in's time: a code entered after the demand moves that, but
+/// must not make an older first proof count as new.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 /// <param name="RedirectUri">Where the code goes: refused unless it's exactly one the app registered.</param>
 /// <param name="Scopes">The scopes the app asked for: <c>openid</c> and only ones it may have.</param>
@@ -158,7 +172,8 @@ public sealed record OidcIdTokenRequest(
     string Nonce,
     long? MaxAge = null,
     IReadOnlyList<string>? AcrValues = null,
-    string? IdTokenHint = null)
+    string? IdTokenHint = null,
+    long? SignedInWithin = null)
 {
     public const int MaxNonceLength = 256;
     public const int MaxAcrValues = 5;
@@ -193,3 +208,17 @@ public sealed record OidcClientAuthenticateRequest(string ClientId, string Secre
 
 /// <summary>The app whose secret checked out.</summary>
 public sealed record OidcClientAuthenticateResult(string ClientId);
+
+/// <summary>Payload of <see cref="OidcOperations.AuthorizeFeed"/>.</summary>
+public sealed record OidcFeedAuthorizeRequest(string ClientId, string Secret)
+{
+    public override string ToString() => $"{nameof(OidcFeedAuthorizeRequest)} {{ ClientId = {ClientId} }}";
+}
+
+/// <summary>An app whose secret checked out and that may read the directory feed.</summary>
+/// <param name="Proof">The broker's permission to read the feed as this app, kept with the access token and never given to the app.
+/// Every feed read needs it, so a portal that was taken over can't read the feed for an app that never asked.</param>
+public sealed record OidcFeedAuthorizeResult(string ClientId, string Proof)
+{
+    public override string ToString() => $"{nameof(OidcFeedAuthorizeResult)} {{ ClientId = {ClientId} }}";
+}

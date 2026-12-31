@@ -39,6 +39,7 @@ internal sealed partial class LdapDirectory : IAccountDirectory
     private readonly IOptionsMonitor<AdminPolicy> _admin;
     private readonly TimeProvider _time;
     private readonly ILogger<LdapDirectory> _logger;
+    private readonly AppAccountRecords _appAccounts;
     private volatile ServiceAccountIdentity? _serviceAccount;
     private long _serviceAccountRetryAt;
     private volatile UniqueMemberIndex? _uniqueMembers;
@@ -46,6 +47,7 @@ internal sealed partial class LdapDirectory : IAccountDirectory
     private Task<UniqueMemberIndex>? _uniqueMembersRefresh;
     private int _uniqueMemberScans;
     private readonly bool _ad;
+    private readonly bool _objects;
     private readonly string _dnsDomain;
     private readonly Lock _suffixGate = new();
     private (string[] Suffixes, DateTimeOffset NextRead) _forestSuffixes = ([], DateTimeOffset.MinValue);
@@ -57,8 +59,10 @@ internal sealed partial class LdapDirectory : IAccountDirectory
         IOptionsMonitor<RegistrationPolicy> registration,
         IOptionsMonitor<DirectLdapPolicy> policy,
         IOptionsMonitor<AdminPolicy> admin,
+        LdapHostOptions host,
         TimeProvider time,
-        ILogger<LdapDirectory> logger)
+        ILogger<LdapDirectory> logger,
+        AppAccountRecords appAccounts)
     {
         _settings = settings;
         _connector = connector;
@@ -67,7 +71,9 @@ internal sealed partial class LdapDirectory : IAccountDirectory
         _admin = admin;
         _time = time;
         _logger = logger;
+        _appAccounts = appAccounts;
         _ad = settings.IsActiveDirectory;
+        _objects = _ad && host.LimitedObjects;
         _dnsDomain = settings.DnsDomain ?? settings.Server;
     }
 
@@ -84,14 +90,14 @@ internal sealed partial class LdapDirectory : IAccountDirectory
     private string[] IdentityAttributes => _ad ? ["objectGUID", "objectSid", "userAccountControl"] : ["entryUUID", "pwdAccountLockedTime"];
 
     private string[] AccountAttributes => _ad
-        ? ["objectGUID", "objectSid", "sAMAccountName", "userPrincipalName", "displayName", "userAccountControl"]
+        ? ["objectGUID", "objectSid", "sAMAccountName", "userPrincipalName", "displayName", "userAccountControl", "memberOf"]
         : ["entryUUID", "uid", "mail", "displayName", "cn", "pwdAccountLockedTime"];
 
     public Task<DirectoryAccount?> FindByLoginAsync(string login, CancellationToken cancellationToken) =>
-        AsServiceAccount(async session => await FindUserByLoginAsync(session, login, AccountAttributes, cancellationToken) is { } entry ? ToAccount(entry) : null, cancellationToken);
+        AsServiceAccount(async session => await FindUserByLoginAsync(session, login, AccountAttributes, cancellationToken) is { } entry ? await ToSignInAccountAsync(session, entry, cancellationToken) : null, cancellationToken);
 
     public Task<DirectoryAccount?> FindBySidAsync(string sid, CancellationToken cancellationToken) =>
-        AsServiceAccount(async session => await FindUserBySidAsync(session, sid, AccountAttributes, cancellationToken) is { } entry ? ToAccount(entry) : null, cancellationToken);
+        AsServiceAccount(async session => await FindUserBySidAsync(session, sid, AccountAttributes, cancellationToken) is { } entry ? await ToSignInAccountAsync(session, entry, cancellationToken) : null, cancellationToken);
 
     public Task<PersonNames> ReadNamesAsync(DirectoryAccount account, CancellationToken cancellationToken) =>
         AsServiceAccount(async session => await FindUserBySidAsync(session, account.Sid, ["givenName", "sn"], cancellationToken) is { } entry

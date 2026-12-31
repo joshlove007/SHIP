@@ -157,6 +157,13 @@ else
             return;
         }
 
+        if (!RendererInfo.IsInteractive)
+        {
+            // A plain GET (the link in an email, a prefetch, an image) only gets the shell: the report, and its audit
+            // event, wait for the page really opened in a browser.
+            return;
+        }
+
         await LoadAsync();
     }
 

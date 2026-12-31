@@ -637,8 +637,33 @@ public sealed class EntraSignInPortalTests : IDisposable
         using var back = await LoadAsync(browser, callback.Headers.Location!.OriginalString, site: "cross-site");
 
         Assert.Equal("/me", callback.Headers.Location?.OriginalString);
-        Assert.StartsWith($"{PortalOrigin}/tab/SHIP?at=", back.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.StartsWith($"{PortalOrigin}/tab/SHIP?at=", (await OpenInPortalTests.LeavingToAsync(back))?.OriginalString, StringComparison.Ordinal);
         Assert.Equal(signedInToMicrosoft, callback.Headers.GetValues("Set-Cookie").Any(cookie => cookie.StartsWith("ship.session=", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Admins_are_told_when_Microsoft_sends_no_sign_in_time(bool sent)
+    {
+        var policy = FakeEntra.Policy();
+        policy["Admin:Group"] = FakeDirectory.AdminGroup;
+        await using var portal = await StartAsync(policy);
+        _server.ChangeClaims = claims =>
+        {
+            if (!sent)
+            {
+                claims.Remove("auth_time");
+            }
+        };
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+        var authorize = await StartSignInAsync(browser);
+        using var callback = await CallbackAsync(browser, $"?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}");
+
+        var users = await browser.GetStringAsync(new Uri("/admin/users", UriKind.Relative), ct);
+
+        Assert.Equal(!sent, users.Contains("Add the auth_time optional claim to your app registration", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -701,7 +726,8 @@ public sealed class EntraSignInPortalTests : IDisposable
 
         Assert.Equal("/me", callback.Headers.Location?.OriginalString);
         Assert.Equal(HttpStatusCode.OK, back.StatusCode);
-        Assert.StartsWith("https://homepage.example.com/tab/SHIP?at=", later.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.Null(await OpenInPortalTests.LeavingToAsync(back));
+        Assert.StartsWith("https://homepage.example.com/tab/SHIP?at=", (await OpenInPortalTests.LeavingToAsync(later))?.OriginalString, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -17,7 +17,7 @@ namespace Ship.Broker.Core.Admin;
 /// SHIP Admins), is refused, and so is one where that can't be told (<see cref="AdminGroupRoutes"/>).
 /// </remarks>
 public sealed class AdminMembershipChangeOperation(
-    AdminObjectActions actions, AdminObjects objects, AdminGroupRoutes routes, AdminConsoleAccess access, MustChangeMembers mustChange) : IDirectoryWriteOperation
+    AdminObjectActions actions, AdminObjects objects, AdminGroupRoutes routes, AdminConsoleAccess access, MustChangeMembers mustChange, AppAccountGuard appAccounts) : IDirectoryWriteOperation
 {
     public string Name => AdminObjectOperations.ChangeMembership;
 
@@ -88,6 +88,22 @@ public sealed class AdminMembershipChangeOperation(
             {
                 return actions.Refuse(request, admin, action, group, AdminErrorCodes.SelfAction,
                     "You can't remove yourself from the group that runs the directory admin console. Ask another admin.", "admin tried to remove themselves from the admin group");
+            }
+
+            if (input.Add && appAccounts.IsReadersGroup(group.Id))
+            {
+                if (members.Any(member => AdminSelfChanges.IsSelf(admin, member.Details.Summary.Kind, member.Id, member.Details.Sid)))
+                {
+                    return actions.Refuse(request, admin, action, group, AdminErrorCodes.SelfAction, AppAccounts.SelfJoinMessage, "admin tried to add themselves to the app readers group");
+                }
+
+                foreach (var member in members)
+                {
+                    if (await appAccounts.JoinProblemAsync(group.Id, member.Entry.DistinguishedName, cancellationToken) is { } problem)
+                    {
+                        return actions.Refuse(request, admin, action, group, AdminErrorCodes.WrongKind, problem, "only the app accounts may join the app readers group");
+                    }
+                }
             }
 
             if (actions.Check(request, admin, group, action, needsRecentSignIn: false) is { } refused)

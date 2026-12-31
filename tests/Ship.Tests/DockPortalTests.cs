@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core.PasswordPolicies;
 using Ship.Broker.Core.Settings;
 using Ship.Core.Dock;
 using Ship.Portal.Components.Layout;
@@ -164,6 +165,12 @@ public class DockPortalTests
         {
             Assert.Null(manifest[name]);
             example.Remove(name);
+        }
+
+        // Section icons (1.3) are optional, and SHIP doesn't serve any yet.
+        foreach (var section in example["sections"]!.AsArray())
+        {
+            section!.AsObject().Remove("icon");
         }
 
         example["capabilities"] = new JsonArray([.. example["capabilities"]!.AsArray().Select(c => c!.GetValue<string>()).Where(c => !planned.Contains(c)).Select(c => (JsonNode?)c)]);
@@ -1013,6 +1020,48 @@ public class DockPortalTests
         var user = Assert.Single(await UsersAsync(response))!.AsObject();
 
         Assert.Equal(enabled, user["recoveryReady"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task A_lockout_ends_when_it_began_plus_the_duration_that_applies_and_is_left_out_when_that_is_unknown()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(PolicyWithStatusHosts()));
+        using var browser = await SignInAsync(portal);
+        var bob = FakeDirectory.LockedBob.Summary.Id;
+        var since = FakeDirectory.LockedBob.LockedOutSince!.Value;
+
+        async Task<JsonObject> BobAsync()
+        {
+            using var response = await StatusAsync(browser, Console, $"ids={bob:D}");
+            return Assert.Single(await UsersAsync(response))!.AsObject();
+        }
+
+        // The domain's 2 hours when no fine-grained policy applies.
+        var domain = await BobAsync();
+        Assert.True(domain["locked"]!.GetValue<bool>());
+        Assert.Equal(since.AddHours(2), DateTimeOffset.Parse(domain["lockedUntil"]!.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture), TimeSpan.FromSeconds(1));
+
+        // A policy that applies sets its own duration, whatever the domain says.
+        portal.Directory.AddPasswordSettings(990, "Short lockouts", 1, (PasswordSettingsText.LockoutDuration, "-36000000000"));
+        portal.Directory.Object(bob).Values[PasswordSettingsText.Resultant] = ["CN=Short lockouts," + FakeDirectory.PasswordSettingsContainerDn];
+        var own = await BobAsync();
+        Assert.Equal(since.AddHours(1), DateTimeOffset.Parse(own["lockedUntil"]!.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture), TimeSpan.FromSeconds(1));
+
+        // Until an admin unlocks it, or a policy that applies but can't be read: no end is given, never the domain's.
+        portal.Directory.Object(bob).Values[PasswordSettingsText.Resultant] = ["CN=Gone," + FakeDirectory.PasswordSettingsContainerDn];
+        var unreadable = await BobAsync();
+        portal.Directory.AddPasswordSettings(991, "Until unlocked", 2, (PasswordSettingsText.LockoutDuration, long.MinValue.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        portal.Directory.Object(bob).Values[PasswordSettingsText.Resultant] = ["CN=Until unlocked," + FakeDirectory.PasswordSettingsContainerDn];
+        var never = await BobAsync();
+        portal.Directory.Object(bob).Values.Remove(PasswordSettingsText.Resultant);
+        portal.Directory.DomainLockoutDuration = null;
+        var noDomain = await BobAsync();
+
+        Assert.True(unreadable["locked"]!.GetValue<bool>());
+        Assert.False(unreadable.ContainsKey("lockedUntil"));
+        Assert.False(never.ContainsKey("lockedUntil"));
+        Assert.True(noDomain["locked"]!.GetValue<bool>());
+        Assert.False(noDomain.ContainsKey("lockedUntil"));
     }
 
     [Fact]

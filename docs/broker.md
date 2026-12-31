@@ -180,6 +180,17 @@ accounts or disabled accounts, with a password or with Microsoft, and they can't
 Administrator is what password spraying goes after, because it never locks out. Its password still works everywhere else
 (RSAT, WinRM, Remote Desktop); only SHIP refuses it.
 
+The read-only bind accounts that **Connect an app** makes for LDAP apps are refused the same way, by every route: password
+sign-in, Microsoft sign-in, "Sign in with SHIP" (OpenID Connect), changing a password, authenticator codes and password
+recovery. An account counts when it is inside the OU, or a direct member of the group, that the broker recorded by
+objectGUID in the [`AppAccounts`](#appaccounts-the-app-accounts-ou-and-group) section of `policy.json`. Names don't
+matter: renaming them changes nothing, and another OU or group called `SHIP Apps` or `SHIP App Readers` has no effect.
+Both are checked, because an account may have been moved, or another one added to the group by hand. SHIP won't rename or
+move the recorded OU or group, only lets what is inside the OU join the group (never your own account), and won't move your
+own account into the OU. The account's password still works for what it is for: an app's LDAP bind, which SHIP isn't part
+of. SHIP doesn't set `userWorkstations` or `logonHours` on these accounts, because the directory can apply both to an LDAP
+bind too.
+
 A password sign-in for these accounts gets exactly the answer a wrong password gets ("That username and password didn't
 work"), so the public page can't be used to find out which accounts exist or may sign in. The broker records the real
 reason: event 1002, `Sign-in refused for 'Administrator': account may not use SHIP.` A Microsoft sign-in that matches one
@@ -412,6 +423,7 @@ Here is a complete example with every section. Copy the parts you need:
 
 ```json
 {
+  "AppAccounts": { "Ou": "3f0f6c2e-6a55-4a41-9f0e-3c1c6c6f2b11", "Group": "8b2a1d7c-0c0e-4a1a-9d55-6f3f2a9e4c20" },
   "Registration": {
     "Enabled": true,
     "CreateIn": "OU=Registered,DC=example,DC=com",
@@ -1497,7 +1509,7 @@ Microsoft sign-in that asked for MFA is `pwd mfa`, proven at its `auth_time`, as
 The portal keeps these with the session for later features (step-up for framed pages, an OIDC provider's `amr`, `acr` and
 `auth_time`). When a code from the authenticator app finishes a sign-in whose password (or Microsoft authentication) was
 at most 2 minutes old, the ticket also records that moment, which only the ID token's `auth_time` and `max_age` use.
-Tickets issued by the version before (`t1.`) are still accepted for one release, as "no second factor known".
+Tickets from before that (`t1.`) are no longer accepted: they lived 8 hours, so anyone still holding one signs in again.
 
 ### Admin: the directory admin console
 
@@ -2767,7 +2779,8 @@ Each host:
 
 With `OpenInside`, the portal answers a top-level page load (`GET` with `Sec-Fetch-Dest: document`, or the service
 worker's `empty` with `Sec-Fetch-Mode: navigate`) of Home, My profile, People, My family, the helpdesk or the admin
-console with a redirect to `{Origin}{Tab}?at={the page, percent-encoded}`. The target is only ever built from this entry.
+console with a short page that says it is going to the portal, offers **Stay here**, and after 3 seconds goes to
+`{Origin}{Tab}?at={the page, percent-encoded}`. The target is only ever built from this entry.
 Where everything works inside the portal (`FullApp` with both grants), every SHIP page goes, Settings and setup included
 (Change password only for someone signed in to SHIP); sign-in and its steps, forgotten password or username, registration,
 set-password and "Wasn't me" links, surfaces and SHIP's frame and error pages stay. It isn't done for:
@@ -2782,7 +2795,8 @@ set-password and "Wasn't me" links, surfaces and SHIP's frame and error pages st
 - the first app page within a minute of signing in on SHIP (the one-use `ship-signed-in-here` cookie; the way back from
   Microsoft has no SHIP `Referer`);
 - the same page asked for again within 15 seconds (the `ship-opened-inside` cookie), so the two can't loop;
-- after `?standalone=1`, for the rest of the browser session (the `ship-standalone` cookie; `?standalone=0` ends it).
+- after `?standalone=1`, or `dock_standalone=1` (the **Stay here** link, and a portal's "Open in a new window", Dock 1.3
+  §9.1), for the rest of the browser session (the `ship-standalone` cookie; `?standalone=0` ends it).
 
 Each change to it is recorded with events 8031 and 8032 (besides 8001).
 
@@ -2825,8 +2839,10 @@ has `AllowConsole` (within `Ship__Hosting__FrameScope`) and the person is an adm
 the helpdesk (accounts in its scope it may act on, never protected ones). Those are read as the person (S4U) in one LDAP
 search, an OR of `objectGUID` matches. Whether each is protected (adminCount, or a protected group), ready for recovery
 (it has everything its recovery profile needs, as Forgotten passwords' **Check a user** decides) and has an authenticator
-app is read with the broker's rights, as the admin and helpdesk pages do. `lockedUntil` isn't given yet: a fine-grained
-password policy can set its own lockout duration, and whether one applies can't be told reliably with the person's rights. Anything else is left out without an error, and what couldn't be read is left out of that
+app is read with the broker's rights, as the admin and helpdesk pages do. `lockedUntil` (when a lockout began plus how long it lasts) uses the fine-grained
+password policy that applies (msDS-ResultantPSO, read with the broker's rights) or else the domain's lockout duration. It's left out when the
+duration can't be read, when a policy applies but can't be read (never the domain's duration instead), when a lockout lasts until an admin
+unlocks it, and in direct LDAP mode with OpenLDAP. Anything else is left out without an error, and what couldn't be read is left out of that
 account's answer (event 8040).
 ### EntraSignIn: sign in with Microsoft
 
@@ -2864,7 +2880,8 @@ How it's protected:
   a member of a protected group, nested included) or a member of the SHIP admin group, and needs `AllowedGroups`.
 - **Recent sign-ins.** The session's sign-in time is the token's `auth_time`, so the admin console's
   `ProtectedActionMaxSignInAge` applies to Entra sign-ins too. Signing in again for a protected action makes Microsoft ask
-  for credentials again. A token without `auth_time` never counts as recent.
+  for credentials again. A token without `auth_time` never counts as recent (and apps that sign in with SHIP get no ID
+  token from such a sign-in), and admins are shown a warning with the steps to add the claim until a token has it (kept in memory until the broker restarts).
 - Events 1101 to 1107 record every Entra sign-in and refusal. They name the account (or the Entra UPN when no account
   matched) and never contain the token.
 
@@ -2897,6 +2914,7 @@ Each app:
 | `GroupClaimFilter` | `[]` | The only groups the app may see in the `groups` claim. Required when `groups` is allowed, so no app learns all of someone's groups |
 | `RequireMfa` | `false` | Only sign-ins that proved a second factor may use the app |
 | `HomePortal` | `false` | This app is the home portal (at most one app) |
+| `DirectoryFeed` | `false` | The app may read the read-only [directory feed](directory-feed.md) (the people and groups its sign-in shows it) with its own client secret and the scope `ship.directory.read`, for apps that keep their own user list. One switch in Settings, Apps; off ends access at the next token and the next read. Needs a client secret and a `GroupClaimFilter` |
 | `ClientSecretHash` | none | The SHA-256 (64 lowercase hex digits) of the app's client secret. Only **New secret** sets it: the broker makes 256 random bits, saves their hash, and the portal shows the secret once, then forgets it. Settings refuses any other hash, so a secret is never chosen or typed. A hash of a value that random isn't itself a secret, so it lives here. To change an app's client ID, remove it and add it again with a new secret |
 
 An app without a secret can't sign anyone in. New secret replaces the old secret at once. Events 8410 to 8416 record
@@ -2979,6 +2997,40 @@ forwarding is turned off, aren't sent; the event log still has them.
 **Send test event** (in Settings) sends one message with the saved settings, on a connection of its own, with event ID
 8306 and `outcome="test"`, and shows the result. It changes nothing and doesn't use the queue; events 8304 and 8305 record
 that an admin sent one and whether it failed. It works before `Enabled` is turned on, so the server can be checked first.
+### AppAccounts: the app accounts OU and group
+
+The broker writes this section itself; there is no Settings page for it, and there is no need to edit it.
+
+```json
+"AppAccounts": { "Ou": "3f0f6c2e-6a55-4a41-9f0e-3c1c6c6f2b11", "Group": "8b2a1d7c-0c0e-4a1a-9d55-6f3f2a9e4c20" }
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Ou` | none | objectGUID of the `SHIP Apps` OU. Every account inside it is refused at sign-in (see [Accounts that can't sign in](#accounts-that-cant-sign-in)) |
+| `Group` | none | objectGUID of the `SHIP App Readers` group. Its direct members are refused too |
+
+SHIP records each one **when it creates it**: the OU when an OU called `SHIP Apps` is created at the top of the domain,
+the group when a group called `SHIP App Readers` is created in that OU without members (event 8060, or 8061 if it
+couldn't). **Connect an app** creates both before it makes the first account. An OU or group that was already there is never
+taken because of its name, since everything inside would stop being able to sign in: Connect an app then says so and makes
+nothing, until you rename or delete it, or write its objectGUID here yourself. When a recorded object has been deleted,
+Connect an app creates and records a new one and says so.
+
+This applies the same way on a Windows broker, on the Linux broker (in its `policy.json`) and in direct LDAP mode (in
+`/config/policy.json`). OpenLDAP uses the entry's `entryUUID`. A directory that sets the OU and group up itself, as SHIP
+Directory does, has to write this section too, or its app accounts are not refused.
+
+**The record doesn't travel on its own.** A new or replaced broker (Windows to Linux, say) starts with its own
+`policy.json`, and direct LDAP mode with `/config/policy.json`. Direct LDAP mode never writes this section, because it can't
+create the OU or group. Copy the `AppAccounts` section from the old file, or add it with the two objectGUIDs
+(`Get-ADOrganizationalUnit -Filter "Name -eq 'SHIP Apps'"` and `Get-ADGroup ship-app-readers` show them; in OpenLDAP use
+`entryUUID`). Until then the app accounts can sign in to SHIP, and the admin console warns about it whenever it finds a
+`SHIP Apps` OU at the top of the domain or a `SHIP App Readers` group with neither on record.
+
+A value here that isn't an objectGUID refuses **every** account, so that a typo can't let an app account in. A broker older
+than this section refuses everything while it is in the file, so remove it before going back to one.
+
 ### DirectLdap: direct LDAP mode only
 
 Only in [direct LDAP mode](ldap.md), where the portal reaches the directory itself with a service account and its policy is
@@ -3199,7 +3251,10 @@ an object's history or activity doesn't name it as a target.
 | 3212 | Warning | Direct LDAP: an account's groups nest deeper than 10 levels or number more than 2000, so they count as unknown: the account counts as protected, and admin, recovery-profile and sign-in group checks for it are refused |
 | 3213 | Warning | Direct LDAP (OpenLDAP): `uniqueMember` values couldn't be used. Either a value that could name an account (or a group it's in) can't be read (not a DN, or a malformed unique identifier `dn#'bits'B`): that account's groups count as unknown, other accounts aren't affected. Or the read of all of them found more than 1,000,000 values or took over 2 minutes: everyone's groups count as unknown until a later read succeeds. Accounts whose groups are unknown count as protected, and group checks for them are refused |
 | 3214 | Warning | Direct LDAP: an account's groups count as unknown for another reason: it has more than 20 `uid` values or a `gidNumber` that isn't a number (OpenLDAP), or, when `tokenGroups` can't be read (Active Directory, Samba), its primary group can't be told (no readable `primaryGroupID`) or found by its SID, or a group it's in (or its primary group is in) has no readable `objectSid` or a `tokenGroups` value isn't a SID; in OpenLDAP, a `posixAccount` without a readable numeric `gidNumber` or an account whose `objectClass` can't be read. The account counts as protected, and group checks for it are refused |
+| 3221 | Warning | Linux broker (or another broker over LDAP): a change to an object was refused because this directory connection only changes who is in a group |
+| 3222 | Warning | Linux broker (or another broker over LDAP): changing a group's members was refused because it is, or is nested in, a protected group, or that couldn't be told |
 | **3300s** | | **Remote install** ("Install it for me" on the setup page). Written by the portal to its own log (`docker logs ship`), not to the DC |
+| 3220 | Information | The Linux broker started: its version, the kind of directory, server, port, encryption, service account and password file ([linux-broker.md](linux-broker.md)). 3001 to 3006, 3202 and 3208 are written by it too, with the meanings above (3001: its data folder is a link or not its own, or its pairing files can't be read; 3003: the pinned certificate isn't in `identity.pfx`; 3202: the directory settings can't be used, and it exits) |
 | 3301 | Information | A remote install started: the DC, the account it signs in with and the browser's address |
 | 3302 | Information | The installer finished on the DC with exit code 0, and whether it ran over HTTPS or HTTP |
 | 3303 | Warning | A remote install failed, with the reason (no HTTPS and HTTP not allowed, the sign-in was refused, the certificate changed, the installer's exit code, a timeout) |
@@ -3380,7 +3435,7 @@ an object's history or activity doesn't name it as a target.
 | **7250s** | | **Creating objects** |
 | 7250 | Information | An admin created a user, group, OU, contact or computer: its name, objectGUID and container, the template it came from, and whether it's disabled or protected from accidental deletion. Groups it joined are 7101 events |
 | 7251 | Warning | Creating an object was refused, with the reason (invalid fields, a name in use, the container, the template, an old sign-in for a new user, or Active Directory said no). A member or group to join that's refused (critical, protected, old sign-in, the wrong kind of object) is a 7102 event, as in the Members tab |
-| 7252 | Warning | Active Directory refused creating an object or a step after it (password, flags, protection, removing it again), with its result code and message |
+| 7252 | Warning | Active Directory (or, for the Linux broker, the directory over LDAP) refused creating an object or a step after it (password, flags, protection, removing it again), with its result code and message |
 | 7253 | Warning | The domain refused a new user's password; the user was removed again |
 | 7254 | Error | A step after creating an object failed (its password or flags, or protection); it's being removed |
 | 7255 | Critical | An object was created but couldn't be finished or removed. Delete it by hand |
@@ -3554,7 +3609,10 @@ an object's history or activity doesn't name it as a target.
 | 8035 | Information | (Portal) An admin turned on "Show the security phrase inside the portal" for a Dock host in Settings, Docking |
 | 8036 | Information | (Portal) An admin turned it off |
 | 8040 | Warning | A Dock status read couldn't read something for an account (its recovery and authenticator status); that part is left out of the answer |
+| 8050 | Information | (Portal) SHIP's mode changed (Home and homelab or Company AD, and for Home whether the directory is an existing one or the built-in one, and whether that one is a full domain controller): who changed it, from setup or Settings, and the choice before and after |
 | **8100s** | | **Importing settings from PWM** |
+| 8060 | Information | The broker recorded which OU or group holds the app accounts in `policy.json` |
+| 8061 | Warning | The app accounts OU or group was created but couldn't be recorded |
 | 8101 | Information | An admin uploaded a PWM configuration in Settings (Import from PWM): how many SHIP settings it can set and how many PWM settings it can't import. Nothing is saved until the admin imports (event 8001) |
 | 8102 | Warning | A PWM import was refused, with the reason (not a PWM configuration, a DTD, sign-in too old) |
 | **8200s** | | **App tiles** (8200 to 8219; 8210 to 8219 are written by the portal to its own log, `docker logs ship`) |
@@ -3601,6 +3659,13 @@ an object's history or activity doesn't name it as a target.
 | 8426 | Warning | The claims of an account couldn't be read (the profile, a role or group), so nothing was sent to the app |
 | 8427 | Warning | Recovery readiness or authenticator enrolment couldn't be read, so the app isn't told it |
 | 8428 | Warning | An ID token was too long to come back as `id_token_hint`, so the groups (and if need be the profile and email claims) were left out of it; userinfo has them |
+| 8450 | Warning | The directory feed couldn't read the directory (cut short or unreadable), so it has no answer |
+| 8451 | Warning | An admin turned an app's directory feed on or off (naming the admin and the app) |
+| 8452 | Information | An app was given a token for the directory feed |
+| 8453 | Warning | An app asked for the directory feed with its right secret while the feed is off for it |
+| 8454 | Warning | The token endpoint refused a client secret for an app's directory feed |
+| 8455 | Information | An app read the directory feed (a snapshot page or changes, how many items, never what was in them) |
+| 8456 | Warning | A directory feed read was refused: no live proof from the app's token, or an admin turned the feed off |
 | 8440 | Warning | (Portal) The signing keys couldn't be read from the broker, with why; the last key set read is served for at most an hour. Once per outage |
 | 8441 | Warning | (Portal) The provider (discovery, key set, sign-in, userinfo, sign-out) answers 404, with why (`Ship__Hosting__PublicUrl` not set or not a valid issuer, or the broker's issuer differs from it). Once per reason |
 | **9000s** | | **People search** |
