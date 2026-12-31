@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Settings;
+using Ship.Channel;
 
 namespace Ship.Broker.Core.Queries;
 
@@ -77,7 +78,9 @@ public sealed class QueriesPolicy : IValidatableObject
     /// <summary>Whether bulk actions may set <paramref name="attribute"/> at all, whatever the list says.</summary>
     public static bool MayBulkSet(string attribute) =>
         !NeverBulk.Contains(attribute) && !AdminAttributeRules.NeverWrite.Contains(attribute) && !AdminAttributeRules.NeverRead.Contains(attribute) &&
-        !AdminAttributeRules.NeedRecentSignIn.Contains(attribute) && !AdminPolicy.NotForSecrets.Contains(attribute);
+        // The mobile number needs a recent sign-in, which every bulk request has, so it may still be set in bulk.
+        (!AdminAttributeRules.NeedRecentSignIn.Contains(attribute) || string.Equals(attribute, ProfileAttributes.Mobile, StringComparison.OrdinalIgnoreCase)) &&
+        !AdminPolicy.NotForSecrets.Contains(attribute);
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {

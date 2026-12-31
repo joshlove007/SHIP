@@ -173,6 +173,26 @@ public class ContactVerificationTests
     }
 
     [Fact]
+    public async Task An_old_sign_in_cant_change_remove_or_confirm_the_recovery_email()
+    {
+        var session = await Broker.SignInAsync(_time);
+        Assert.True((await SendProfileCodeAsync(session)).Success);
+        var code = FakeMailer.CodeIn(await _mailer.NextAsync());
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        var confirmed = await ConfirmProfileAsync(session, code);
+        var sent = await SendProfileCodeAsync(session, "other@new.example");
+        var cleared = await SendAsync(ProfileOperations.Update, new ProfileUpdateRequest(session, new Dictionary<string, string?> { ["otherMailbox"] = "" }));
+
+        Assert.Equal(ProfileErrorCodes.ReauthenticationRequired, confirmed.ErrorCode);
+        Assert.Equal(ProfileErrorCodes.ReauthenticationRequired, sent.ErrorCode);
+        Assert.Equal(ProfileErrorCodes.ReauthenticationRequired, cleared.ErrorCode);
+        Assert.Empty(_directory.WriteAttempts);
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync()); // Only the code sent while the sign-in was recent.
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 5007);
+    }
+
+    [Fact]
     public async Task Codes_are_limited_per_address_and_per_account()
     {
         var session = await Broker.SignInAsync(_time);
@@ -196,7 +216,8 @@ public class ContactVerificationTests
 
         Assert.Equal(BrokerErrorCodes.Throttled, (await SendProfileCodeAsync(session, "josh.last@new.example")).ErrorCode);
         _time.Advance(ContactCodeThrottle.Window);
-        Assert.True((await SendProfileCodeAsync(session, "josh.last@new.example")).Success);
+        // The hour is longer than a sign-in stays recent.
+        Assert.True((await SendProfileCodeAsync(await Broker.SignInAsync(_time), "josh.last@new.example")).Success);
     }
 
     [Fact]

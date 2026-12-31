@@ -58,7 +58,7 @@ public sealed class RecoveryPolicy : IValidatableObject
     public IReadOnlyList<RecoveryProfile> Profiles { get; set; } = [];
 
     /// <summary>For accounts no profile matches: a code emailed to the recovery address. Default: required.</summary>
-    [Display(Name = "Code by email", GroupName = DefaultProfileName, Order = 20)]
+    [Display(Name = "Code by email", Description = "Goes to the recovery email. Changing that in My profile needs a recent sign-in (Profile editing settings).", GroupName = DefaultProfileName, Order = 20)]
     public RecoveryMethodUse EmailCode { get; set; } = RecoveryMethodUse.Required;
 
     /// <summary>For accounts no profile matches: a code sent to the user's confirmed push channel. Default: off.</summary>
