@@ -18,15 +18,9 @@ internal sealed partial class ActiveDirectory : IDirectoryFeedSource
             var request = new SearchRequest(_baseDn.Value, AdminDirectoryText.AllUsersFilter, SearchScope.Subtree, [.. AdminSummaryAttributes, "primaryGroupID", "memberOf"]);
             var paging = new PageResultRequestControl(FeedPageSize);
             request.Controls.Add(paging);
-            // Records that can't be read would make every account an app's, and the feed would tell the app everyone was removed.
-            if (!_appAccounts.Read().Readable)
-            {
-                throw new DirectoryFeedUnreadableException("Which accounts are apps' couldn't be read.");
-            }
-
-            // The app accounts' OU and group are looked up once a read: one that's gone mustn't be looked for again for every person.
-            var appDns = new Dictionary<Guid, string?>();
-            string? AppDn(Guid id) => appDns.TryGetValue(id, out var known) ? known : appDns[id] = DnOf(id);
+            // Read once for the whole list. A record that can't be read would make every account an app's, and the feed would tell
+            // the app everyone was removed.
+            var isApp = _appAccounts.ForOnePass(DnOf) ?? throw new DirectoryFeedUnreadableException("Which accounts are apps' couldn't be read.");
 
             var users = new List<FeedSourceUser>();
             while (true)
@@ -47,9 +41,14 @@ internal sealed partial class ActiveDirectory : IDirectoryFeedSource
                         throw new DirectoryFeedUnreadableException("An account's primary group couldn't be read.");
                     }
 
-                    var summary = ToAdminSummary(entry);
-                    users.Add(new FeedSourceUser(summary.Id, summary.SamAccountName, summary.DisplayName, summary.Mail, (control & AccountDisabled) == 0, summary.LockedOut,
-                        $"{domain.Value}-{primaryGroup}", _appAccounts.IsAppAccount(entry.DistinguishedName, Texts(entry, "memberOf"), AppDn)));
+                    // Not ToAdminSummary: that reads the app accounts' record again for each account.
+                    if (Bytes(entry, "objectGUID") is not { Length: 16 } guid || Text(entry, "sAMAccountName") is not { Length: > 0 } sam)
+                    {
+                        throw new DirectoryFeedUnreadableException("An account couldn't be read.");
+                    }
+
+                    users.Add(new FeedSourceUser(new Guid(guid), sam, Text(entry, "displayName") ?? sam, Text(entry, "mail"), (control & AccountDisabled) == 0, IsLockedOut(entry),
+                        $"{domain.Value}-{primaryGroup}", new SecurityIdentifier(sid, 0).Value, isApp(entry.DistinguishedName, Texts(entry, "memberOf"))));
                 }
 
                 if (users.Count > DirectoryFeedLimits.MaxUsers)

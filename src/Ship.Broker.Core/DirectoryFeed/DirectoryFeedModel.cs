@@ -19,8 +19,9 @@ internal static class DirectoryFeedModel
         var groupsById = WithPrimaryMembers(usersById.Values, groups);
 
         var inScope = scope.Everyone ? usersById.Keys.ToHashSet() : PeopleOf(scope.AllowedGroups, usersById, groupsById);
+        // Nor the built-in Administrator and Guest, by their SIDs (names can be changed).
         // Nor the accounts "Connect an app" makes, which are apps' and not people's: SHIP signs none of them in.
-        inScope.RemoveWhere(id => usersById[id].AppAccount || string.Equals(usersById[id].SamAccountName, Krbtgt, StringComparison.OrdinalIgnoreCase));
+        inScope.RemoveWhere(id => usersById[id].AppAccount || IsBuiltIn(usersById[id].Sid) || string.Equals(usersById[id].SamAccountName, Krbtgt, StringComparison.OrdinalIgnoreCase));
 
         var items = new Dictionary<Guid, DirectoryFeedItem>();
         foreach (var id in inScope)
@@ -69,6 +70,9 @@ internal static class DirectoryFeedModel
 
         return new Result(items, usersById.Keys.ToHashSet(), groupsById.Keys.ToHashSet());
     }
+
+    // The domain's SID with the well-known RID 500 (Administrator) or 501 (Guest), the same in Active Directory and Samba.
+    private static bool IsBuiltIn(string sid) => sid.Split('-') is ["S", "1", "5", "21", _, _, _, "500" or "501"];
 
     // The people who are members, nested groups counting, of any allowed group. An allowed group that can't be found is
     // never "nobody": the sign-in treats unknown membership as unknown, and so does the feed.

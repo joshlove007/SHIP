@@ -4,7 +4,9 @@ using System.Security.Cryptography;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Oidc;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Settings;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.DirectoryFeed;
@@ -46,8 +48,29 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
     {
         services.TryAddSingleton<IDirectoryFeedSource, NoDirectoryFeedSource>();
         services.AddSingleton<DirectoryFeed>();
+        services.AddSingleton<ISettingsNotice, DirectoryFeedNotice>();
         services.AddSingleton<IBrokerOperation>(provider => ActivatorUtilities.CreateInstance<DirectoryFeedOperation>(provider, DirectoryFeedOperations.Snapshot));
         services.AddSingleton<IBrokerOperation>(provider => ActivatorUtilities.CreateInstance<DirectoryFeedOperation>(provider, DirectoryFeedOperations.Changes));
+    }
+
+    /// <summary>
+    /// The apps among <paramref name="clients"/> whose last read found a group their settings name that doesn't resolve, with that
+    /// group, for Settings. One whose settings changed since, or whose feed was turned off, isn't listed.
+    /// </summary>
+    public IReadOnlyList<(OidcClient Client, string Group)> Unresolved(IReadOnlyList<OidcClient> clients)
+    {
+        ArgumentNullException.ThrowIfNull(clients);
+        var found = new List<(OidcClient, string)>();
+        foreach (var client in clients)
+        {
+            if (client is { DirectoryFeed: true } && _states.TryGetValue(client.ClientId, out var state) && state.Unresolved is { } group &&
+                state.Fingerprint == DirectoryFeedScope.For(client).Fingerprint)
+            {
+                found.Add((client, group));
+            }
+        }
+
+        return found;
     }
 
     /// <summary>
@@ -237,10 +260,17 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
         return true;
     }
 
+    // Before the arrangement was part of them, cursors and page tokens carried 16 hex digits alone. An app holding one may have
+    // been sent entries the feed no longer lists (app accounts, Administrator and Guest), so it's told to start over for that.
     // Every cursor and page token carries the arrangement it was made under, so a changed one can be told from the rest
     // (too old, from before a restart, or not SHIP's at all), even after a restart.
     private static string ResyncCode(State state, string value) =>
-        value.Split('.') is [_, var epoch, ..] && epoch.Split('-') is [{ Length: 16 } fingerprint, { Length: 16 }] && fingerprint != state.Fingerprint
+        value.Split('.') is [CursorPrefix or PagePrefix, var epoch, _, ..] && epoch.Split('-') switch
+        {
+            [{ Length: 16 } old] => old.All(char.IsAsciiHexDigitLower),
+            [{ Length: 16 } fingerprint, { Length: 16 }] => fingerprint != state.Fingerprint,
+            _ => false,
+        }
             ? DirectoryFeedErrorCodes.FilterChanged
             : DirectoryFeedErrorCodes.ResyncRequired;
 

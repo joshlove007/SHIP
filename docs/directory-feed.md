@@ -22,8 +22,13 @@ rule as the sign-in: **an app never sees more than its own sign-in would show it
 - **A group that can't be resolved is an error, never a removal.** Every group the app's settings name (who may sign in, and
   `GroupClaimFilter`) must resolve to exactly one group. One that was renamed, deleted or never existed makes every call answer
   `503` with `{ "error": "group_unresolved" }` and no data. The app keeps what it has and tries again. An admin puts the group's
-  name back, or corrects the app's settings in Settings, Apps (which is a `filter_changed` resync, below). SHIP's sign-in refuses
-  in the same case. The broker's log names the group (event 8457).
+  name back, or corrects the app's settings in Settings, Apps (which is a `filter_changed` resync, below). Sign-in is affected
+  less: people in another of the app's allowed groups still sign in while one of them is missing, and a missing
+  `GroupClaimFilter` group only refuses sign-ins that ask for the `groups` scope.
+  **While the feed answers `group_unresolved`, disables and lockouts don't reach the app.** The answer has `Retry-After: 60`, as
+  only an admin can put it right. It never names the group: Settings,
+  Apps shows a warning with the app and the group, at the top and on the app itself (as of the app's last read), and the broker's
+  log has it too (event 8457).
 - **Additive.** New fields may appear; apps ignore fields they don't know. Nothing is renamed or removed within version 1.
 
 ## Who may read it, and how
@@ -83,13 +88,13 @@ Never in the feed: passwords or hashes, security answers, authenticator or recov
 the groups a person is in beyond the groups below, or any attribute beyond this table.
 
 **Who's in it:** the members of the app's `AllowedGroups` (nested membership counting), or, when the app is open to everyone,
-every person account in the domain (user objects; never computers or managed service accounts). Both ways:
+every person account in the domain (user objects; never computers or managed service accounts). Either way:
 
 - **Disabled people stay in the feed**, with `"enabled": false`. Disabling someone is never a removal.
-- **"Everyone" includes service accounts** that are ordinary user accounts, and the built-in `Administrator` and `Guest`, though
-  SHIP's own sign-in never lets those two in. An app that shouldn't list them names groups instead of "everyone".
-- **Never in it:** `krbtgt`, and the app accounts "Connect an app" makes (the SHIP Apps OU and SHIP App Readers group). Those are
-  an app's way to read the directory over LDAP, not people, and SHIP signs none of them in.
+- **"Everyone" includes service accounts** that are ordinary user accounts.
+- **Never in it:** the built-in `Administrator` and `Guest` (known by `objectSid`: the domain's SID with RID 500 or 501, whatever
+  they're called, in Active Directory and Samba alike), `krbtgt`, and the app accounts "Connect an app" makes (the SHIP Apps OU and SHIP App Readers group). Those are
+  an app's way to read the directory over LDAP, not people, and SHIP signs none of these in.
 
 A person who stops qualifying (removed from the allowed groups) is sent as a removal, like a deletion, with
 `"reason": "out-of-scope"`.
@@ -132,7 +137,8 @@ All calls are `GET` under `/api/directory/v1` and answer `200` with JSON.
   `400`: the start is always a snapshot.
 - **Full resync needed.** A cursor or page token SHIP can't go on from gets **`410 Gone`** with
   `{ "error": "resync_required", "reason": … }`. The app then runs `snapshot` and carries on from its cursor. It never guesses.
-  `reason` is `filter_changed` (an admin changed who may sign in to the app, or its group filter) or `cursor_expired` (anything
+  `reason` is `filter_changed` (an admin changed who may sign in to the app, or its group filter; also every cursor made by a
+  SHIP from before app accounts, `Administrator` and `Guest` were left out, so that an app that was sent them drops them) or `cursor_expired` (anything
   else: older than the 24 hours of changes SHIP keeps, from before the SHIP broker restarted, as it keeps its comparison in
   memory, or not one SHIP made). A page token has no timer of its own: it expires when its snapshot's cursor would, or on one of
   those changes.

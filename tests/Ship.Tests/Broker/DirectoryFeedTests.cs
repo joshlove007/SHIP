@@ -1,7 +1,12 @@
 using System.Globalization;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core;
 using Ship.Broker.Core.DirectoryFeed;
+using Ship.Broker.Core.Oidc;
+using Ship.Broker.Core.Settings;
 using Ship.Channel;
 
 namespace Ship.Tests.Broker;
@@ -43,7 +48,8 @@ public class DirectoryFeedTests
     private static string Sid(Guid group) => "S-1-5-21-1-2-3-" + int.Parse(group.ToString("N")[20..], CultureInfo.InvariantCulture);
 
     private static FeedSourceUser User(Guid id, string sam, bool enabled = true, bool locked = false, Guid? primaryGroup = null) =>
-        new(id, sam, sam.ToUpperInvariant(), $"{sam}@example.test", enabled, locked, Sid(primaryGroup ?? DomainUsers));
+        new(id, sam, sam.ToUpperInvariant(), $"{sam}@example.test", enabled, locked, Sid(primaryGroup ?? DomainUsers),
+            "S-1-5-21-1-2-3-" + (1000 + int.Parse(id.ToString("N")[20..], CultureInfo.InvariantCulture)));
 
     private async Task<(List<DirectoryFeedItem> Items, string Cursor)> SnapshotAsync(DirectoryFeedScope? scope = null, int limit = 100)
     {
@@ -336,6 +342,90 @@ public class DirectoryFeedTests
         Assert.False(Assert.Single(items, item => item.Id == Ann).Enabled);
         Assert.DoesNotContain(items, item => item.Id == Bob);
         Assert.Null((await ChangesAsync(page.Cursor, new DirectoryFeedScope("homeport", true, ["everyone"], ["Family"]))).Page!.Totals);
+    }
+
+    [Fact]
+    public async Task The_built_in_administrator_and_guest_are_left_out_by_their_sids_never_by_name()
+    {
+        _source.Users =
+        [
+            User(Ann, "renamed-admin") with { Sid = "S-1-5-21-1-2-3-500" },
+            User(Bob, "renamed-guest") with { Sid = "S-1-5-21-1-2-3-501" },
+            User(Cy, "Administrator"),
+        ];
+
+        var (items, _) = await SnapshotAsync(new DirectoryFeedScope("homeport", true, ["everyone"], ["Family"]));
+
+        Assert.Equal([Cy], items.Where(item => item.Type == DirectoryFeedTypes.User).Select(item => item.Id));
+        // Nor through a group they're in.
+        var family = Assert.Single(items, item => item.Id == Family);
+        Assert.DoesNotContain(Ann, family.Members!);
+    }
+
+    [Theory]
+    [InlineData("c1.0123456789abcdef.5")]
+    [InlineData("c1.0123456789abcdef.0")]
+    public async Task A_cursor_from_before_the_upgrade_is_told_the_filter_changed(string cursor) =>
+        Assert.Equal(DirectoryFeedErrorCodes.FilterChanged, (await ChangesAsync(cursor)).ErrorCode);
+
+    [Fact]
+    public async Task Settings_names_the_app_and_group_that_dont_resolve_until_they_do()
+    {
+        var client = new OidcClient { ClientId = "homeport", Name = "HomePort", DirectoryFeed = true, AllowedGroups = ["Family"], GroupClaimFilter = ["Bosses"] };
+        var scope = DirectoryFeedScope.For(client);
+        Assert.Empty(_feed.Unresolved([client]));
+
+        await Assert.ThrowsAsync<DirectoryFeedGroupUnresolvedException>(() => _feed.SnapshotAsync(scope, null, 10, TestContext.Current.CancellationToken));
+
+        var notice = new DirectoryFeedNotice(_feed, new FixedPolicy(new OidcClientsPolicy { Clients = [client] }));
+        Assert.Contains("HomePort", notice.Warning, StringComparison.Ordinal);
+        Assert.Contains("Bosses", notice.Warning, StringComparison.Ordinal);
+        Assert.Equal("homeport", Assert.Single(((ISettingsNotice)notice).Rows).Value);
+
+        _source.Groups = [.. _source.Groups, new FeedSourceGroup(Id(30), "Bosses", "CN=Bosses,DC=example,DC=test", [], Sid(Id(30)))];
+        _time.Advance(TimeSpan.FromSeconds(11));
+        await SnapshotAsync(scope);
+        Assert.Null(notice.Warning);
+    }
+
+    [Fact]
+    public async Task An_app_account_record_that_goes_bad_halfway_through_a_read_removes_nobody()
+    {
+        var file = new InMemoryPolicyFile($$"""{ "AppAccounts": { "Ou": "{{Id(40):D}}" } }""");
+        var document = new BrokerPolicyDocument(file);
+        var records = new AppAccountRecords(document);
+        var source = new FakeSource { Groups = _source.Groups };
+        var feed = new DirectoryFeed(source, _time, NullLogger<DirectoryFeed>.Instance);
+        source.Users = [User(Ann, "ann"), User(Bob, "bob"), User(Cy, "cy")];
+        var first = (await feed.SnapshotAsync(Scope, null, 100, TestContext.Current.CancellationToken)).Page!;
+
+        // As the AD reader does it: the record is read once, then asked about each account, while a hand edit spoils it.
+        var isApp = records.ForOnePass(_ => "OU=SHIP Apps,DC=example,DC=test")!;
+        var people = source.Users.Select((user, index) =>
+        {
+            if (index == 1)
+            {
+                document.Apply(JsonNode.Parse("""{ "AppAccounts": { "Ou": "not a guid" } }""")!.AsObject(), null);
+                Assert.True(records.IsAppAccount("CN=bob,DC=example,DC=test", [], _ => null));
+            }
+
+            return user with { AppAccount = isApp($"CN={user.SamAccountName},DC=example,DC=test", []) };
+        }).ToList();
+        source.Users = people;
+        _time.Advance(TimeSpan.FromSeconds(11));
+
+        Assert.Empty((await feed.ChangesAsync(Scope, first.Cursor, 100, TestContext.Current.CancellationToken)).Page!.Items);
+        // The next read finds it unreadable and is refused.
+        Assert.Null(records.ForOnePass(_ => null));
+    }
+
+    private sealed class FixedPolicy(OidcClientsPolicy value) : IOptionsMonitor<OidcClientsPolicy>
+    {
+        public OidcClientsPolicy CurrentValue => value;
+
+        public OidcClientsPolicy Get(string? name) => value;
+
+        public IDisposable? OnChange(Action<OidcClientsPolicy, string?> listener) => null;
     }
 
     private sealed class FakeSource : IDirectoryFeedSource

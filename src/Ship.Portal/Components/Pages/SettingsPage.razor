@@ -208,17 +208,19 @@
                     {
                         <form @onsubmit="SubmitAsync">
                             <CascadingValue Value="_state" IsFixed="true">
-                                <MudPaper Class="pa-6" Outlined="true">
-                                    @if (IsMailTemplates(details))
-                                    {
-                                        <MailTemplatesEditor Section="details" Values="_draft" HasUnsavedChanges="IsDirty" NeedsSignIn="!HasRecentSignIn"
-                                                             SendTest="@(mail => RunBrokerActionAsync(details.Key, Ship.Core.Mail.MailTemplates.TestActionKey, mail, CancellationToken.None))" />
-                                    }
-                                    else
-                                    {
-                                        <SettingsFields Fields="details.Fields" Values="_draft" />
-                                    }
-                                </MudPaper>
+                                <CascadingValue Name="ShipRowWarnings" Value="details.RowWarnings">
+                                    <MudPaper Class="pa-6" Outlined="true">
+                                        @if (IsMailTemplates(details))
+                                        {
+                                            <MailTemplatesEditor Section="details" Values="_draft" HasUnsavedChanges="IsDirty" NeedsSignIn="!HasRecentSignIn"
+                                                                 SendTest="@(mail => RunBrokerActionAsync(details.Key, Ship.Core.Mail.MailTemplates.TestActionKey, mail, CancellationToken.None))" />
+                                        }
+                                        else
+                                        {
+                                            <SettingsFields Fields="details.Fields" Values="_draft" />
+                                        }
+                                    </MudPaper>
+                                </CascadingValue>
                             </CascadingValue>
 
                             @if (IsDirty)

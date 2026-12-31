@@ -96,7 +96,7 @@ internal static class DirectoryFeedEndpoints
                 DirectoryFeedErrorCodes.NotAllowed => Error("forbidden", StatusCodes.Status403Forbidden),
                 DirectoryFeedErrorCodes.ResyncRequired => Resync("cursor_expired"),
                 DirectoryFeedErrorCodes.FilterChanged => Resync("filter_changed"),
-                DirectoryFeedErrorCodes.GroupUnresolved => Error("group_unresolved", StatusCodes.Status503ServiceUnavailable),
+                DirectoryFeedErrorCodes.GroupUnresolved => GroupUnresolved(context),
                 OidcErrorCodes.NotConfigured or OidcErrorCodes.Unavailable => Results.NotFound(),
                 BrokerErrorCodes.InvalidRequest => Error("invalid_request", StatusCodes.Status400BadRequest),
                 _ => Error("temporarily_unavailable", StatusCodes.Status503ServiceUnavailable),
@@ -181,6 +181,13 @@ internal static class DirectoryFeedEndpoints
 
         var token = header[7..];
         return token.Length is > 0 and <= MaxTokenLength && token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ? token : null;
+    }
+
+    // Only an admin can put it right, so the app is asked to wait; the group's name stays with SHIP.
+    private static IResult GroupUnresolved(HttpContext context)
+    {
+        context.Response.Headers.RetryAfter = "60";
+        return Error("group_unresolved", StatusCodes.Status503ServiceUnavailable);
     }
 
     private static IResult Resync(string reason) =>

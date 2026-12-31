@@ -32,6 +32,10 @@
                     </div>
                 }
             </div>
+            @foreach (var warning in WarningsFor(item))
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Filled" Class="mb-3">@warning.Message</MudAlert>
+            }
             <SettingsFields Fields="Field.Fields ?? []" Values="item" Path="@($"{Path}[{index}]")" />
         </MudPaper>
     }
@@ -51,6 +55,9 @@
     [CascadingParameter]
     private SettingsEditState State { get; set; } = default!;
 
+    [CascadingParameter(Name = "ShipRowWarnings")]
+    private IReadOnlyList<SettingRowWarning>? RowWarnings { get; set; }
+
     [Parameter, EditorRequired]
     public SettingField Field { get; set; } = default!;
 
@@ -63,6 +70,9 @@
 
     [Parameter]
     public string? Error { get; set; }
+
+    private IEnumerable<SettingRowWarning> WarningsFor(JsonObject item) =>
+        (RowWarnings ?? []).Where(warning => warning.Setting == Path && SettingValueText.Text(item[warning.Field]) == warning.Value);
 
     // The first text setting (usually a name) labels each item.
     private string TitleOf(JsonObject item, int index) =>

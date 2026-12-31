@@ -241,7 +241,7 @@ Both answer `application/json` with `Cache-Control: no-store` and no CORS header
 is missing, bad or expired is `401`, an app whose feed was turned off is `403`, a cursor or page SHIP can't vouch for is `410` with
 `{ "error": "resync_required", "reason": "filter_changed" or "cursor_expired" }` (start with a snapshot), a malformed request `400`,
 over the limit (120 a minute for one app) `429` with `Retry-After`, and `503` when there's no complete answer:
-`{ "error": "group_unresolved" }` when a group the app's settings name doesn't resolve to exactly one group, else
+`{ "error": "group_unresolved" }` (with `Retry-After`) when a group the app's settings name doesn't resolve to exactly one group, else
 `temporarily_unavailable`. Both answer `404` while the provider is off and in direct LDAP mode; the Linux broker has no reader for the
 feed yet and answers `503`.
 

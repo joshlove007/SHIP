@@ -25,9 +25,10 @@ public interface IDirectoryFeedSource
 /// <summary>A person account as the directory has it.</summary>
 /// <param name="Id">The account's objectGUID (the feed's key).</param>
 /// <param name="Locked">Locked out now (a lockout that has timed out is not locked).</param>
+/// <param name="Sid">The account's objectSid: the built-in Administrator and Guest are left out by it.</param>
 /// <param name="AppAccount">One of the bind accounts "Connect an app" makes, which the feed leaves out.</param>
 /// <param name="PrimaryGroupSid">The objectSid of the account's primary group (primaryGroupID), which AD leaves out of <c>member</c>.</param>
-public sealed record FeedSourceUser(Guid Id, string SamAccountName, string? DisplayName, string? Mail, bool Enabled, bool Locked, string PrimaryGroupSid, bool AppAccount = false);
+public sealed record FeedSourceUser(Guid Id, string SamAccountName, string? DisplayName, string? Mail, bool Enabled, bool Locked, string PrimaryGroupSid, string Sid, bool AppAccount = false);
 
 /// <summary>
 /// A group with the members its <c>member</c> attribute lists, by objectGUID (people and groups alike; anything else is left

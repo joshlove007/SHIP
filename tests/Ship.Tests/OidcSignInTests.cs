@@ -698,7 +698,7 @@ public class OidcSignInTests
     {
         public Task<IReadOnlyList<Ship.Broker.Core.DirectoryFeed.FeedSourceUser>> ReadUsersAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<Ship.Broker.Core.DirectoryFeed.FeedSourceUser>>(
-                [new(FeedAnn, "ann", "Ann Example", "ann@example.test", true, false, "S-1-5-21-1-2-3-513"), new(FeedBob, "bob", "Bob Example", null, false, true, "S-1-5-21-1-2-3-513")]);
+                [new(FeedAnn, "ann", "Ann Example", "ann@example.test", true, false, "S-1-5-21-1-2-3-513", "S-1-5-21-1-2-3-1001"), new(FeedBob, "bob", "Bob Example", null, false, true, "S-1-5-21-1-2-3-513", "S-1-5-21-1-2-3-1002")]);
 
         public Task<IReadOnlyList<Ship.Broker.Core.DirectoryFeed.FeedSourceGroup>> ReadGroupsAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<Ship.Broker.Core.DirectoryFeed.FeedSourceGroup>>(
@@ -789,6 +789,7 @@ public class OidcSignInTests
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, unresolved.StatusCode);
         Assert.Equal("""{"error":"group_unresolved"}""", body!.ToJsonString());
+        Assert.Equal(TimeSpan.FromSeconds(60), unresolved.Headers.RetryAfter?.Delta);
         // The unresolved group still comes first: there's no answer to start again with yet.
         Assert.Equal(HttpStatusCode.ServiceUnavailable, changed.StatusCode);
         Assert.Equal("group_unresolved", reason!["error"]!.GetValue<string>());
@@ -806,6 +807,11 @@ public class OidcSignInTests
 
         Assert.Equal(HttpStatusCode.Gone, response.StatusCode);
         Assert.Equal("filter_changed", body!["reason"]!.GetValue<string>());
+
+        // A cursor from before the upgrade, when the feed still listed app accounts, Administrator and Guest.
+        var (old, upgraded) = await FeedGetAsync(app, token, "/api/directory/v1/changes?cursor=c1.0123456789abcdef.5");
+        Assert.Equal(HttpStatusCode.Gone, old.StatusCode);
+        Assert.Equal("filter_changed", upgraded!["reason"]!.GetValue<string>());
     }
 
     [Fact]

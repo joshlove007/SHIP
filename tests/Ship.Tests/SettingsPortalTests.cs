@@ -3,6 +3,9 @@ using System.Net.Http.Headers;
 using System.Reflection;
 using System.Security.Claims;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Ship.Broker.Core.DirectoryFeed;
+using Ship.Broker.Core.Oidc;
 using Ship.Portal.Auth;
 using Ship.Portal.Broker;
 using Ship.Portal.Components.Settings;
@@ -36,6 +39,44 @@ public class SettingsPortalTests
         file.Headers.ContentType = new MediaTypeHeaderValue("image/png");
         form.Add(file, BrandingEndpoints.LogoField, "logo.png");
         return await browser.PostAsync(new Uri(BrandingEndpoints.UploadPath, UriKind.Relative), form);
+    }
+
+    [Fact]
+    public async Task A_directory_feed_stopped_by_a_group_is_warned_about_on_the_apps_row_and_at_the_top()
+    {
+        var policy = new Dictionary<string, string?>(AdminPolicy)
+        {
+            ["OidcClients:Issuer"] = "https://ship.example.test",
+            ["OidcClients:Clients:0:ClientId"] = "homeport",
+            ["OidcClients:Clients:0:Name"] = "HomePort",
+            ["OidcClients:Clients:0:RedirectUris:0"] = "https://home.example.test/callback",
+            ["OidcClients:Clients:0:AllowedGroups:0"] = "everyone",
+            ["OidcClients:Clients:0:AllowedScopes:0"] = "openid",
+            ["OidcClients:Clients:0:GroupClaimFilter:0"] = "Bosses",
+            ["OidcClients:Clients:0:DirectoryFeed"] = "true",
+            ["OidcClients:Clients:0:ClientSecretHash"] = new string('a', 64),
+        };
+        IServiceProvider? broker = null;
+        await using var portal = await PortalWithBroker.StartAsync(
+            policy: policy,
+            brokerServices: services => services.AddSingleton<IDirectoryFeedSource>(new EmptyFeedSource()),
+            brokerBuilt: provider => broker = provider);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        var client = broker!.GetRequiredService<IOptionsMonitor<OidcClientsPolicy>>().CurrentValue.Clients[0];
+        await Assert.ThrowsAsync<DirectoryFeedGroupUnresolvedException>(() =>
+            broker!.GetRequiredService<DirectoryFeed>().SnapshotAsync(DirectoryFeedScope.For(client), null, 10, ct));
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/settings/OidcClients", UriKind.Relative), ct));
+
+        Assert.Equal(2, page.Split("The directory feed of HomePort has stopped").Length - 1);
+    }
+
+    private sealed class EmptyFeedSource : IDirectoryFeedSource
+    {
+        public Task<IReadOnlyList<FeedSourceUser>> ReadUsersAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<FeedSourceUser>>([]);
+
+        public Task<IReadOnlyList<FeedSourceGroup>> ReadGroupsAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<FeedSourceGroup>>([]);
     }
 
     [Fact]

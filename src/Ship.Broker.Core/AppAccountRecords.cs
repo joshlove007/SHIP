@@ -31,11 +31,30 @@ public sealed class AppAccountRecords(BrokerPolicyDocument document)
         ArgumentNullException.ThrowIfNull(memberOf);
         ArgumentNullException.ThrowIfNull(dnOf);
         var (readable, ou, group) = Read();
+        return !readable || Matches(ou, group, distinguishedName, memberOf, dnOf);
+    }
+
+    /// <summary>
+    /// <see cref="IsAppAccount"/> for one pass over many accounts, with the record read once and each DN looked up once, so a record
+    /// edited halfway through can't change the answer for those still to come. Null when the record can't be read: a list must then
+    /// be refused, not sent with everyone taken for an app's account.
+    /// </summary>
+    public Func<string, IReadOnlyCollection<string>, bool>? ForOnePass(Func<Guid, string?> dnOf)
+    {
+        ArgumentNullException.ThrowIfNull(dnOf);
+        var (readable, ou, group) = Read();
         if (!readable)
         {
-            return true;
+            return null;
         }
 
+        var found = new Dictionary<Guid, string?>();
+        string? Once(Guid id) => found.TryGetValue(id, out var known) ? known : found[id] = dnOf(id);
+        return (distinguishedName, memberOf) => Matches(ou, group, distinguishedName, memberOf, Once);
+    }
+
+    private static bool Matches(Guid? ou, Guid? group, string distinguishedName, IReadOnlyCollection<string> memberOf, Func<Guid, string?> dnOf)
+    {
         if (ou is { } container && dnOf(container) is { } ouDn && LdapDn.IsWithin(distinguishedName, ouDn))
         {
             return true;
