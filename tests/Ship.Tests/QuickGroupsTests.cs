@@ -11,7 +11,7 @@ using Ship.Tests.Hosting;
 
 namespace Ship.Tests;
 
-/// <summary>Making a group in one step, and the four groups Home mode suggests for HomePort's levels.</summary>
+/// <summary>Making a group in one step, and the six groups Home mode suggests for HomePort's levels.</summary>
 public class QuickGroupsTests
 {
     private const string AdminSession = "portal-session-quick-groups-0123";
@@ -21,8 +21,8 @@ public class QuickGroupsTests
     [Fact]
     public void The_suggested_groups_line_up_with_HomePorts_levels_by_name()
     {
-        Assert.Equal(["HomePort Admins", "HomePort Co-Admins", "HomePort Users", "HomePort Guests"], HomeGroups.Standard.Select(group => group.Name));
-        Assert.Equal(["Admin", "Co-Admin", "User", "Guest"], HomeGroups.Standard.Select(group => group.Level));
+        Assert.Equal(["HomePort Admins", "HomePort Co-Admins", "HomePort Super Users", "HomePort Power Users", "HomePort Users", "HomePort Guests"], HomeGroups.Standard.Select(group => group.Name));
+        Assert.Equal(["Admin", "Co-Admin", "Super User", "Power User", "User", "Guest"], HomeGroups.Standard.Select(group => group.Level));
         Assert.All(HomeGroups.Standard, group => Assert.Null(QuickGroups.NameProblem(group.Name)));
     }
 
@@ -77,9 +77,9 @@ public class QuickGroupsTests
         Assert.Equal(AdminCreateErrorCodes.NameTaken, duplicate.ErrorCode);
         Assert.False(bad.Succeeded);
         Assert.Equal(AdminCreateErrorCodes.InvalidFields, bad.ErrorCode);
-        Assert.Equal(4, first.Count);
+        Assert.Equal(6, first.Count);
         Assert.All(first, outcome => Assert.True(outcome.Created));
-        Assert.Equal(4, second.Count);
+        Assert.Equal(6, second.Count);
         Assert.All(second, outcome => Assert.False(outcome.Created));
         Assert.All(second, outcome => Assert.True(outcome.Succeeded));
         Assert.All(after.Value!, status => Assert.NotNull(status.Existing));

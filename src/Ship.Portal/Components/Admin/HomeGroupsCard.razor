@@ -2,12 +2,12 @@
 @using Ship.Portal.Apps
 @inject QuickGroups Groups
 
-@* Home mode: the four groups that line up with HomePort's levels, and one button to make the ones that are missing. *@
+@* Home mode: the six groups that line up with HomePort's levels, and one button to make the ones that are missing. *@
 
 <MudPaper Class="pa-4 mb-4" Outlined="true">
     <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="mb-1">Groups for HomePort</MudText>
     <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
-        HomePort gives people a level: Admin, Co-Admin, User or Guest. In HomePort, link each level to the SHIP group of the same
+        HomePort gives people a level: Admin, Co-Admin, Super User, Power User, User or Guest. In HomePort, link each level to the SHIP group of the same
         name, then put people in the group for the level they should have.
     </MudText>
 
@@ -52,7 +52,7 @@
         }
         else
         {
-            <MudText Typo="Typo.body2" Class="mt-2">All four groups are there. Open one to add its people.</MudText>
+            <MudText Typo="Typo.body2" Class="mt-2">All six groups are there. Open one to add its people.</MudText>
         }
     }
 

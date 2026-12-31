@@ -10,7 +10,8 @@ namespace Ship.Portal.Apps;
 internal sealed record HomeGroup(string Name, string Level, string Description);
 
 /// <summary>
-/// The groups Home mode suggests, one for each level HomePort lets people have. Each is linked in HomePort to the SHIP group
+/// The groups Home mode suggests, one for each level HomePort lets people have (Organizr's levels: Admin 0, Co-Admin 1, Super User 2,
+/// Power User 3, User 4, Guest 999). Each is linked in HomePort to the SHIP group
 /// of the same name, so they are plain security groups with exactly these names.
 /// </summary>
 internal static class HomeGroups
@@ -19,6 +20,8 @@ internal static class HomeGroups
     [
         new("HomePort Admins", "Admin", "Run HomePort: everything, including its settings and users."),
         new("HomePort Co-Admins", "Co-Admin", "Help run HomePort, with less than an Admin."),
+        new("HomePort Super Users", "Super User", "Trusted members of the household, with more than a Power User."),
+        new("HomePort Power Users", "Power User", "Members who get more than everyday access."),
         new("HomePort Users", "User", "Everyday members of the household."),
         new("HomePort Guests", "Guest", "Visitors, with the least access."),
     ];
@@ -76,7 +79,7 @@ internal sealed class QuickGroups(AdminClient admin)
                 return new BrokerResult<IReadOnlyList<HomeGroupStatus>>(null, result.ErrorCode, result.ErrorMessage);
             }
 
-            // More than a page of matches for a four-part name can't hold an exact one we'd miss: names that start with it sort together.
+            // A page of 50 by name is plenty to hold an exact match for one of these names.
             found.Add(new HomeGroupStatus(group, list.Items.FirstOrDefault(item => item.Kind == AdminObjectKind.Group && string.Equals(item.Name, group.Name, StringComparison.OrdinalIgnoreCase))));
         }
 
