@@ -308,7 +308,7 @@ else
                             <dd>@field.Value</dd>
                         }
                         <dt>Password set</dt>
-                        <dd>@ShipText.Date(card.PasswordLastSet)</dd>
+                        <dd>@(card.PasswordMustChange && card.PasswordLastSet is null ? "Set by an admin, must change at next sign-in" : ShipText.Date(card.PasswordLastSet))</dd>
                         <dt>Password expires</dt>
                         <dd>@(card.PasswordNeverExpires ? "Never" : card.PasswordMustChange ? "At next sign-in" : ShipText.Date(card.PasswordExpires, "Not known"))</dd>
                         @if (card.Summary.LockedOut && card.LockedOutSince is { } since)

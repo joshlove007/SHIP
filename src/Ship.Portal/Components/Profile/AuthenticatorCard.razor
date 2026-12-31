@@ -11,6 +11,7 @@
 @inject TimeProvider Time
 @inject FramedStepUp StepUp
 @inject FramedAuditor FramedAudit
+@inject Ship.Portal.Settings.ShipModeStore Modes
 
 <MudPaper Class="pa-6 ship-card" Outlined="true" id="authenticator">
     <div class="ship-card-header">
@@ -79,7 +80,7 @@
             else if (Status.Required && !Status.IsSet)
             {
                 <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mb-3">
-                    Your organization requires an authenticator app for your account@(Status.RequiredFrom is { } from ? $". Set one up by {from.AddDays(-1).ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture)}; after that you'll set it up while signing in." : ".")
+                    @(Modes.IsHome ? "SHIP" : "Your organization") requires an authenticator app for your account@(Status.RequiredFrom is { } from ? $". Set one up by {from.AddDays(-1).ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture)}; after that you'll set it up while signing in." : ".")
                 </MudAlert>
             }
 

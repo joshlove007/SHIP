@@ -188,7 +188,7 @@ else
                             <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Password and sign-in</MudText>
                             <dl class="ship-details">
                                 <dt>Last changed</dt>
-                                <dd>@ShipText.DateTime(user.PasswordLastSet)</dd>
+                                <dd>@(user.PasswordMustChange && user.PasswordLastSet is null ? "Set by an admin, must change at next sign-in" : ShipText.DateTime(user.PasswordLastSet))</dd>
                                 <dt>Expires</dt>
                                 <dd>@ExpiryText</dd>
                                 <dt>Account</dt>

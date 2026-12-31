@@ -134,7 +134,7 @@ public class PeoplePortalTests
     }
 
     [Fact]
-    public async Task When_people_search_is_off_home_says_coming_soon_and_the_page_says_its_off()
+    public async Task When_people_search_is_off_home_has_no_tile_for_it_and_the_page_says_its_off()
     {
         await using var portal = await PortalWithBroker.StartAsync();
         using var browser = await SignInAsync(portal);
@@ -145,7 +145,7 @@ public class PeoplePortalTests
 
         Assert.DoesNotContain("href=\"/people\"", home, StringComparison.Ordinal);
         Assert.DoesNotContain("aria-label=\"People\"", home, StringComparison.Ordinal);
-        Assert.Contains("Coming soon", home, StringComparison.Ordinal);
+        Assert.DoesNotContain("Look up ", home, StringComparison.Ordinal);
         Assert.Contains("People search is turned off", page, StringComparison.Ordinal);
         Assert.DoesNotContain("Alan Turing", page, StringComparison.Ordinal);
         Assert.Empty(portal.Directory.PeopleCalls);
@@ -161,7 +161,7 @@ public class PeoplePortalTests
 
         Assert.Contains("class=\"ship-tile-link\" href=\"/people\"", home, StringComparison.Ordinal);
         Assert.Contains("aria-label=\"People\"", home, StringComparison.Ordinal);
-        Assert.DoesNotContain("Coming soon", home, StringComparison.Ordinal);
+        Assert.Contains("Look up colleagues", home, StringComparison.Ordinal);
     }
 
     [Fact]

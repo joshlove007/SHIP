@@ -386,6 +386,8 @@ public class AdminPortalTests
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, objectPage.StatusCode);
         Assert.Contains(message, page, StringComparison.Ordinal);
+        // The browser tab is named too, so a screen reader has something to announce.
+        Assert.Contains($"<title>{message} ", page, StringComparison.Ordinal);
         Assert.DoesNotContain("Ann Example", page, StringComparison.Ordinal);
         // No console menu either: its links only come after the broker says yes.
         Assert.DoesNotContain("Directory admin sections", page, StringComparison.Ordinal);

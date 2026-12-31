@@ -250,7 +250,7 @@ html .mud-popover.mud-paper:not(.mud-tooltip, .mud-elevation-0) {
   transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
 }
 
-.ship-tile:not(.soon):hover {
+.ship-tile:hover {
   border-color: color-mix(in srgb, var(--mud-palette-primary) 55%, transparent);
   box-shadow: 0 10px 30px -14px rgba(15, 23, 42, .3);
   transform: translateY(-1px);
@@ -326,16 +326,6 @@ html .ship-tile-link:focus-visible {
 .ship-tile:hover .ship-tile-chevron {
   color: var(--mud-palette-primary);
   transform: translateX(2px);
-}
-
-.ship-tile.soon {
-  background: transparent;
-  border-style: dashed;
-}
-
-.ship-tile.soon .ship-tile-icon {
-  color: var(--mud-palette-text-secondary);
-  background: color-mix(in srgb, var(--mud-palette-text-secondary) 12%, transparent);
 }
 
 /* Phones: a compact list rather than tall cards. */
@@ -2316,7 +2306,17 @@ img.ship-avatar {
     color: var(--mud-palette-text-secondary);
   }
 
-  .ship-card-table .mud-table-body .mud-table-row:has(> .ship-card-main) > .mud-table-cell::before {
+  .ship-card-table:not(.ship-card-labeled) .mud-table-body .mud-table-row:has(> .ship-card-main) > .mud-table-cell::before {
+    content: none !important;
+    display: none;
+  }
+
+  /* Numbers and short values that say nothing without their column name keep it; the leading name needs none. */
+  .ship-card-labeled .mud-table-body .mud-table-row > .mud-table-cell:not(.ship-card-main)::before {
+    padding: 0 .5rem 0 0;
+  }
+
+  .ship-card-labeled .mud-table-body .mud-table-row > .mud-table-cell.ship-card-main::before {
     content: none !important;
     display: none;
   }

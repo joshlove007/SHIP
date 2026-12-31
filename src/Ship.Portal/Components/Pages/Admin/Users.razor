@@ -1,10 +1,11 @@
 @page "/admin/users"
 @using Ship.Portal.Queries
 @inject QueriesClient QueryCalls
+@inject Ship.Portal.Settings.ShipModeStore Modes
 
-<ShipPageTitle Text="Users · Directory admin" />
+<ShipPageTitle Text="@($"{(Modes.IsHome ? "People" : "Users")} · Directory admin")" />
 
-<ShipPageHeader Title="Users">
+<ShipPageHeader Title="@(Modes.IsHome ? "People" : "Users")">
     <ChildContent>Find someone by name, username, sign-in name or email, then open them or act on them from their row.</ChildContent>
     <Actions>
         @if (Capabilities?.DirectoryObjects != false)
@@ -14,7 +15,7 @@
         @* A limited connection (the Linux broker) creates users too. *@
         @if (Capabilities?.DirectoryObjects != false || Capabilities.ObjectsLimited)
         {
-            <MudButton Href="@AdminCreateUi.Href(AdminNewObjectKind.User)" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PersonAdd">New user</MudButton>
+            <MudButton Href="@AdminCreateUi.Href(AdminNewObjectKind.User)" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PersonAdd">@(Modes.IsHome ? "New person" : "New user")</MudButton>
         }
     </Actions>
 </ShipPageHeader>
@@ -27,7 +28,7 @@
     </MudAlert>
 }
 
-<SearchBar Value="@_query" ValueChanged="OnQueryChanged" Placeholder="Search users" Autofocus="true" />
+<SearchBar Value="@_query" ValueChanged="OnQueryChanged" Placeholder="@(Modes.IsHome ? "Search people" : "Search users")" Autofocus="true" />
 
 @if (Current is { Users.Count: > 0 } || Shortcuts.Count > 0)
 {
@@ -36,7 +37,7 @@
             @if (Current is { Users.Count: > 0 } shown)
             {
                 @* Phones show cards without column headings, so the sorting note is for wider screens. *@
-                <span>@(shown.Page > 0 || shown.HasMore ? $"Page {shown.Page + 1}: {shown.Users.Count} users." : $"{shown.Users.Count} {(shown.Users.Count == 1 ? "user" : "users")}.")</span>
+                <span>@(shown.Page > 0 || shown.HasMore ? $"Page {shown.Page + 1}: {Count(shown.Users.Count)}." : $"{Count(shown.Users.Count)}.")</span>
                 <span class="d-none d-sm-inline">@(shown.Page > 0 || shown.HasMore ? " Sorting a column orders this page only." : " Sort by name or location with the column headings.")</span>
             }
         </MudText>
@@ -63,7 +64,7 @@
 }
 
 @* Screen readers hear how many matched as the results change. *@
-<div class="ship-sr-only" role="status" aria-live="polite">@(_loading ? null : _error ?? (Current is { } found ? ShipText.Found(found.Users.Count, found.HasMore, "user") : null))</div>
+<div class="ship-sr-only" role="status" aria-live="polite">@(_loading ? null : _error ?? (Current is { } found ? ShipText.Found(found.Users.Count, found.HasMore, Modes.IsHome ? "person" : "user") : null))</div>
 
 <MudTable T="AdminUserSummary" Items="@(Results?.Users ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_loading && Results is not null)"
           Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" RowClassFunc="StaleClass" Class="ship-admin-table ship-card-table ship-users-table" RowsPerPage="AdminUserSearchRequest.MaxPageSize"
@@ -93,8 +94,7 @@
         <MudTd DataLabel="Status"><UserStatusChips Summary="context" /></MudTd>
         <MudTd DataLabel="Location" Class="ship-col-wide ship-card-hide ship-admin-sub-cell">@context.OrganizationalUnit</MudTd>
         <MudTd DataLabel="Email" Class="ship-col-wide ship-card-hide ship-admin-sub-cell">
-            @* The same address as the sign-in name isn't repeated. *@
-            <DetailValue Value="@(MailDiffers(context) ? context.Mail : null)" Empty="@(string.IsNullOrWhiteSpace(context.Mail) ? "Not set" : "Same as the sign-in name")" />
+            <DetailValue Value="@context.Mail" Empty="Not set" />
         </MudTd>
         <MudTd DataLabel="Actions" Class="ship-row-actions">
             @{ var row = context; }
@@ -193,11 +193,9 @@
         _catalog is { } catalog ? [.. StateQueries.Where(state => catalog.BuiltIn.Any(query => query.Id == state.Id && query.Unavailable is null))] : [];
 
 
-    private static string UserHref(AdminUserSummary user) => $"/admin/users/{user.Id:D}";
+    private string Count(int count) => $"{count} {(Modes.IsHome ? (count == 1 ? "person" : "people") : (count == 1 ? "user" : "users"))}";
 
-    /// <summary>Whether the email is worth its own column: it's set and isn't the sign-in name again.</summary>
-    internal static bool MailDiffers(AdminUserSummary user) =>
-        !string.IsNullOrWhiteSpace(user.Mail) && !string.Equals(user.Mail.Trim(), user.UserPrincipalName, StringComparison.OrdinalIgnoreCase);
+    private static string UserHref(AdminUserSummary user) => $"/admin/users/{user.Id:D}";
 
     private bool CanChange(AdminUserSummary user) => !user.IsProtected || Capabilities?.AllowProtectedAccounts != false;
 

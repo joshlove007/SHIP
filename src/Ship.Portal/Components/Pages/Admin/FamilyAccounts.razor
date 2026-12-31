@@ -201,7 +201,7 @@ else
                 }
                 else
                 {
-                    <span>@psoName doesn't exist yet. </span>
+                    <span>There's no password policy named @psoName yet. </span>
                     <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="() => CreatePolicyAsync(psoName)">Create it</MudButton>
                 }
             </dd>
@@ -218,7 +218,7 @@ else
     {
         <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">There are more accounts in the kids' OUs than SHIP lists; only the first are shown.</MudAlert>
     }
-    <MudTable T="FamilyKid" Items="overview.Kids" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Xs" Class="ship-card-table">
+    <MudTable T="FamilyKid" Items="overview.Kids" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Xs" Class="ship-card-table ship-card-labeled">
         <HeaderContent>
             <MudTh>Name</MudTh>
             <MudTh>Parents</MudTh>
