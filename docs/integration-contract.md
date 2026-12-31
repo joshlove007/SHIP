@@ -142,7 +142,9 @@ What a host may rely on besides the protocol itself:
   can tell the browser would refuse it (no host may frame it, or the host named by the `Referer` or the host hint may not),
   SHIP redirects to `/in-own-window?page=<path and query>` instead of leaving the frame blank. That page shows only a note
   and "Open in a new tab", which opens the original path at SHIP's own address. It has no other actions and never loads
-  the refused page into the frame.
+  the refused page into the frame. The link's path has no encoded or dot segments, the query is dropped except `tab`, and
+  the page sends `Referrer-Policy: no-referrer`. `HEAD` is redirected like `GET`. This is SHIP's own behaviour: nothing in
+  the Dock protocol changes.
 - **Console:** the admin console and the helpdesk only for hosts allowed it at pairing, within `Ship__Hosting__FrameScope`.
   For hosts allowed both the console and the account and password pages, also password resets for others, creating and
   copying users, kids' accounts and the Settings sections that don't change trust.

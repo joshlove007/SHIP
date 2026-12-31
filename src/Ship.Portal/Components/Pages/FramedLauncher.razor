@@ -13,7 +13,8 @@
 {
     @if (_admin)
     {
-        <FramedNotice CurrentPath="@target" />
+        @* SHIP's own address plus the checked path, never the value as it came in. *@
+        <FramedNotice CurrentPath="@Navigation.ToAbsoluteUri(target.TrimStart('/')).AbsoluteUri" />
     }
     else
     {
@@ -37,11 +38,15 @@
     protected override void OnInitialized()
     {
         var page = ShipAuthentication.SafeReturnUrl(Page);
-        _admin = FramePaths.IsAdminPage(page);
-        if (!_admin && !FramePaths.TakesPassword(page))
+        if (!FramePaths.TakesPassword(page))
         {
-            Navigation.NavigateTo("/", forceLoad: true);
-            return;
+            if (FramePaths.AdminOffer(Page) is not { } offer)
+            {
+                Navigation.NavigateTo("/", forceLoad: true);
+                return;
+            }
+
+            (page, _admin) = (offer, true);
         }
 
         // A browser that says it's loading the whole window goes straight to the page. A request that says nothing (a
