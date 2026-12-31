@@ -6,6 +6,8 @@ SHIP's normal setup puts a small broker service on a domain controller, so the w
 - you run **Samba AD** or **OpenLDAP**, where there's no Windows to install the broker on, or
 - you can't or won't install a service on your domain controllers.
 
+**Prefer a broker even on Samba or OpenLDAP?** The [Linux broker](linux-broker.md) runs this same code next to the directory and pairs with the portal like the Windows broker, so the portal holds no directory credential.
+
 In this mode the portal runs the same broker logic (Ship.Broker.Core, the code that decides who may do what) inside the
 container, and talks to the directory over LDAPS or StartTLS with a service account. Almost every page and feature works
 the same way ([what works differently](#what-works-differently)); what changes is whose rights the directory sees.
