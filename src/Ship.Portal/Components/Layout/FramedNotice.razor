@@ -14,7 +14,7 @@
                 : "For your security, this part of SHIP only works in its own window, where you can see its address.")
     </Subtitle>
     <ChildContent>
-        <a class="ship-auth-button ship-framed-open" href="@CurrentPath" target="_blank" rel="noopener">Open in a new tab</a>
+        <a class="ship-auth-button ship-framed-open" href="@CurrentPath" target="_blank" rel="noopener noreferrer">Open in a new tab</a>
         @if (Check is not null)
         {
             <span hidden data-ship-frame-check="@Check" data-ship-frame-page="@CurrentPath"></span>

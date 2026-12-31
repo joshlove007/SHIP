@@ -116,6 +116,15 @@ internal static class SecurityHeaders
                     context.Response.Redirect(plain);
                     return;
                 }
+
+                // A host's deep link to an admin page it may not show, or a reload of one, would be a blank rectangle.
+                if ((HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)) &&
+                    ancestors.WouldBeBlank(context.Request, decision) &&
+                    FramePaths.AdminOffer(path + context.Request.QueryString.Value) is { } offer)
+                {
+                    context.Response.Redirect($"{DockRoutes.LauncherPath}?{DockRoutes.LauncherPageParameter}={Uri.EscapeDataString(offer)}");
+                    return;
+                }
             }
 
             var headers = context.Response.Headers;
@@ -129,7 +138,11 @@ internal static class SecurityHeaders
             }
             headers.ContentSecurityPolicy = csp;
             headers.XContentTypeOptions = "nosniff";
-            headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+            // The offer of an admin page names it in this page's address, so its link sends no referrer at all.
+            headers["Referrer-Policy"] = path.Equals(DockRoutes.LauncherPath, StringComparison.OrdinalIgnoreCase) &&
+                                         FramePaths.AdminOffer(context.Request.Query[DockRoutes.LauncherPageParameter].ToString()) is not null
+                ? "no-referrer"
+                : "strict-origin-when-cross-origin";
             headers["Permissions-Policy"] = PermissionsPolicy;
             headers["Origin-Agent-Cluster"] = "?1";
             // Top-level pages get a browsing context group of their own (ignored inside frames). A sign-in popup opened from

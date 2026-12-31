@@ -689,6 +689,103 @@ public class FramedAccountTests
         Assert.False(await topLevel);
     }
 
+    [Theory]
+    // No host here has everything: these would be blank for all of them, a deep link or a reload alike.
+    [InlineData("/settings", null)]
+    [InlineData("/settings/general", Both)]
+    [InlineData("/setup/wizard", Both)]
+    // The host showing it isn't allowed the page, though another is.
+    [InlineData("/admin/users", Account)]
+    [InlineData("/settings/Mail", Console)]
+    public async Task An_admin_page_the_frame_may_not_show_offers_SHIPs_own_window_instead_of_a_blank_frame(string path, string? host)
+    {
+        await using var portal = await StartAsync();
+        using var client = portal.CreateBrowser();
+
+        using var direct = await HostLoadAsync(client, path, host);
+
+        Assert.Equal(HttpStatusCode.Redirect, direct.StatusCode);
+        var offer = direct.Headers.Location!.OriginalString;
+        Assert.Equal($"/in-own-window?page={Uri.EscapeDataString(path)}", offer);
+        using var page = await HostLoadAsync(client, offer, host);
+        var html = await page.Content.ReadAsStringAsync(Ct);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains(Account, AncestorsOf(Assert.Single(page.Headers.GetValues("Content-Security-Policy"))), StringComparison.Ordinal);
+        Assert.Contains("This page opens in its own window", html, StringComparison.Ordinal);
+        Assert.Contains($"href=\"{new Uri(client.BaseAddress!, path)}\" target=\"_blank\" rel=\"noopener noreferrer\"", html, StringComparison.Ordinal);
+        Assert.Equal("no-referrer", Assert.Single(page.Headers.GetValues("Referrer-Policy")));
+        // Nothing for frame.js to load by itself: where the browser doesn't name the host (no location.ancestorOrigins), it
+        // would go straight back to the refused page and leave the frame blank.
+        Assert.DoesNotContain("data-ship-frame-check", html, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/admin/users", Console)]
+    [InlineData("/settings/Mail", Both)]
+    [InlineData("/me", Plain)]
+    // A load that doesn't say who it's from, where some host is allowed the page: the browser decides, as before.
+    [InlineData("/admin/users", null)]
+    public async Task A_page_the_frame_may_show_is_served_as_before(string path, string? host)
+    {
+        await using var portal = await StartAsync();
+        using var client = portal.CreateBrowser();
+
+        using var direct = await HostLoadAsync(client, path, host);
+
+        Assert.DoesNotContain("/in-own-window", direct.Headers.Location?.OriginalString ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/admin/users", "/admin/users")]
+    [InlineData("/settings/Mail?tab=smtp", "/settings/Mail?tab=smtp")]
+    [InlineData("/admin/users/00000000-0000-0000-0000-000000000002?code=abc&tab=account&state=x#token", "/admin/users/00000000-0000-0000-0000-000000000002?tab=account")]
+    [InlineData("/setup/wizard?nonce=1&tab=a%2F..", "/setup/wizard")]
+    [InlineData("/settings/%2e%2e/set-password", null)]
+    [InlineData("/settings/%2E%2e/set-password", null)]
+    [InlineData("/settings/%252e%252e/set-password", null)]
+    [InlineData("/settings/../set-password", null)]
+    [InlineData("/admin/./users", null)]
+    [InlineData("/settings%2Fgeneral", null)]
+    [InlineData("/admin/%5C..%5Cme", null)]
+    [InlineData("/admin\\users", null)]
+    [InlineData("/admin//users", null)]
+    [InlineData("//evil.example/admin", null)]
+    [InlineData("https://evil.example/admin", null)]
+    [InlineData("/admin/%0d%0a", null)]
+    [InlineData("/me", null)]
+    [InlineData("/settingsx", null)]
+    public void The_offer_links_only_to_a_plain_admin_address(string asked, string? offered) =>
+        Assert.Equal(offered, Ship.Portal.Embedding.FramePaths.AdminOffer(asked));
+
+    [Fact]
+    public async Task An_offer_asked_for_by_a_crafted_address_goes_home_and_HEAD_is_redirected_like_GET()
+    {
+        await using var portal = await StartAsync();
+        using var client = portal.CreateBrowser();
+
+        using var crafted = await HostLoadAsync(client, $"/in-own-window?page={Uri.EscapeDataString("/settings/%2e%2e/set-password")}", Plain);
+        using var request = new HttpRequestMessage(HttpMethod.Head, new Uri("/settings", UriKind.Relative));
+        request.Headers.Add("Sec-Fetch-Dest", "iframe");
+        using var head = await client.SendAsync(request, Ct);
+
+        Assert.Equal("/", new Uri(client.BaseAddress!, crafted.Headers.Location!).AbsolutePath);
+        Assert.Equal("/in-own-window?page=%2Fsettings", head.Headers.Location?.OriginalString);
+    }
+
+    // A portal's own load of its frame: cross-site, naming itself in the Referer (or not at all).
+    private static async Task<HttpResponseMessage> HostLoadAsync(HttpClient client, string path, string? host)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(path, UriKind.Relative));
+        request.Headers.Add("Sec-Fetch-Dest", "iframe");
+        request.Headers.Add("Sec-Fetch-Site", "same-site");
+        if (host is not null)
+        {
+            request.Headers.Referrer = new Uri(host + "/");
+        }
+
+        return await client.SendAsync(request, Ct);
+    }
+
     /// <summary>Asks OwnWindowDialog.RefuseInFrameAsync, as the admin pages do before deleting, renaming, restoring or a bulk change.</summary>
     private sealed class RefusingHost : Microsoft.AspNetCore.Components.ComponentBase
     {

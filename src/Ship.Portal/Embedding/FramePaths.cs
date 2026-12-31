@@ -185,6 +185,55 @@ internal static class FramePaths
          ((TakesPassword(pathAndQuery) && !(accountPages && IsUnder(pathAndQuery, HostNavigablePasswordAreas))) ||
           ClassOf(pathAndQuery) is FrameClass.FullApp or FrameClass.AccountConsole));
 
+    /// <summary>The admin's pages: Settings, setup, the directory console and the helpdesk. Not email links, which carry a token.</summary>
+    public static bool IsAdminPage(string path) => IsUnder(path, [SettingsArea, "/setup", .. ConsoleAreas]);
+
+    /// <summary>
+    /// The address the "opens in its own window" offer may link to for <paramref name="pathAndQuery"/>: a plain path to one
+    /// of the admin's pages (<see cref="IsAdminPage"/>), keeping only a <c>tab</c> from the query. Null for anything else,
+    /// such as an encoded separator or a dot segment, which a browser would resolve to another page.
+    /// </summary>
+    public static string? AdminOffer(string? pathAndQuery)
+    {
+        if (string.IsNullOrEmpty(pathAndQuery))
+        {
+            return null;
+        }
+
+        var end = pathAndQuery.IndexOfAny(['?', '#']);
+        var path = end < 0 ? pathAndQuery : pathAndQuery[..end];
+        // Decoded until nothing changes, so nothing hides behind a second round of encoding.
+        while (true)
+        {
+            if (path.Contains("%2f", StringComparison.OrdinalIgnoreCase) || path.Contains("%5c", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            var decoded = Uri.UnescapeDataString(path);
+            if (decoded == path)
+            {
+                break;
+            }
+
+            path = decoded;
+        }
+
+        // Only the characters SHIP's own addresses use: no backslash, colon, percent or control character gets past this.
+        if (!path.StartsWith('/') || path.Contains("//", StringComparison.Ordinal) ||
+            !path.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '-' or '.' or '_' or '~') ||
+            path.Split('/').Any(segment => segment is "." or "..") || !IsAdminPage(path))
+        {
+            return null;
+        }
+
+        var tab = end >= 0 && pathAndQuery[end] == '?'
+            ? pathAndQuery[(end + 1)..].Split('#')[0].Split('&').FirstOrDefault(part =>
+                part.Length > 4 && part.StartsWith("tab=", StringComparison.Ordinal) && part[4..].All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+            : null;
+        return tab is null ? path : $"{path}?{tab}";
+    }
+
     /// <summary>The pages SHIP shows inside a home portal with the security phrase: trust, setup and account management.</summary>
     public static bool ShowsIdentityCue(string path) => IsUnder(path, [SettingsArea, "/setup", "/admin", "/me", "/password"]);
 

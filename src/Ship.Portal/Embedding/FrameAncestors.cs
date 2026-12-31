@@ -180,6 +180,53 @@ internal sealed class FrameAncestors
         };
     }
 
+    /// <summary>
+    /// Whether the browser would refuse the frame <paramref name="decision"/>'s page and leave it blank: an admin page that no
+    /// host may frame, or not the host showing it (as the frame's hint or the Referer of the host's own load says). Such a
+    /// request gets the page that offers SHIP's own window instead. A wrong answer here only shows that offer: it grants
+    /// nothing.
+    /// </summary>
+    public bool WouldBeBlank(Microsoft.AspNetCore.Http.HttpRequest request, FrameDecision decision)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(decision);
+        var path = request.Path.Value ?? "/";
+        if (!FramePaths.IsAdminPage(path))
+        {
+            return false;
+        }
+
+        var current = Current;
+        var allowed = FramePaths.ClassOf(path) switch
+        {
+            FrameClass.Console => current.Console,
+            FrameClass.AccountConsole => current.AccountConsole,
+            FrameClass.FullApp => current.FullApp,
+            _ => null,
+        };
+        // With nobody else allowed to frame SHIP, the offer couldn't show either.
+        if (allowed is null || decision.Hinted || current.All.Count == 0)
+        {
+            return false;
+        }
+
+        if (allowed.Count == 0)
+        {
+            return true;
+        }
+
+        var host = Uri.TryCreate(request.Headers.Referer.ToString(), UriKind.Absolute, out var referer) ? referer.GetLeftPart(UriPartial.Authority) : null;
+        if (host is null || !current.All.Contains(host, StringComparer.OrdinalIgnoreCase))
+        {
+            // A load the frame made itself (a reload of one, say) names SHIP there; its hint says which host it's in.
+            host = string.Equals(request.Headers["Sec-Fetch-Site"].ToString(), "same-origin", StringComparison.OrdinalIgnoreCase)
+                ? HintOf(request.Cookies[HostHintCookie])
+                : null;
+        }
+
+        return host is not null && current.All.Contains(host, StringComparer.OrdinalIgnoreCase) && !allowed.Contains(host, StringComparer.OrdinalIgnoreCase);
+    }
+
     // An origin exactly as browsers write it, or nothing.
     private static string? HintOf(string? value)
     {
