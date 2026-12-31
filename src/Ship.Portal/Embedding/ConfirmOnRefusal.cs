@@ -26,7 +26,8 @@ internal sealed class ConfirmOnRefusal : CircuitHandler
 
     public static bool IsRefusal(string? errorCode) => errorCode is AdminErrorCodes.ReauthenticationRequired or
         AuthenticatorErrorCodes.ReauthenticationRequired or ProfileErrorCodes.ReauthenticationRequired or
-        PushChannelErrorCodes.ReauthenticationRequired or QuestionsErrorCodes.ReauthenticationRequired;
+        PushChannelErrorCodes.ReauthenticationRequired or QuestionsErrorCodes.ReauthenticationRequired or
+        PasskeyErrorCodes.ReauthenticationRequired;
 
     /// <summary>Asks once, however many requests are waiting on it.</summary>
     public Task<InlineConfirmResult> AskAsync()

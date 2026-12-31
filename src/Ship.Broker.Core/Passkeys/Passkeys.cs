@@ -13,6 +13,9 @@ public sealed partial class Passkeys(
     SessionResolver sessions, IPasskeyStore store, Authenticators authenticators, IOptionsMonitor<PasskeyPolicy> policy, TimeProvider timeProvider,
     ILogger<Passkeys> logger)
 {
+    /// <summary>The "Every time" flow adding a passkey makes: from the challenge to the answer, one confirm.</summary>
+    public const string AddFlow = "passkey-add";
+
     public const int MaxPerAccount = 10;
 
     /// <summary>One change at a time, so two of them can't overwrite each other's.</summary>
@@ -27,8 +30,12 @@ public sealed partial class Passkeys(
 
     /// <summary>Whoever is signed in, when passkeys are on and, for a change, the sign-in is recent enough.</summary>
     /// <param name="change">What is being done, for the event log; null for reading.</param>
+    /// <param name="first">
+    /// Checked once the person is known and before the confirm, so a step that can't succeed anyway (a challenge that expired
+    /// or was used) says so rather than asking for a confirm first. Null to go on.
+    /// </param>
     public async Task<(PasskeyCaller? Caller, BrokerResponse? Refusal)> EnterAsync(
-        BrokerRequest request, SessionRequest? session, string? change, CancellationToken cancellationToken)
+        BrokerRequest request, SessionRequest? session, string? change, CancellationToken cancellationToken, Func<string, Guid, BrokerResponse?>? first = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (await sessions.ResolveSessionAsync(session, cancellationToken) is not { } resolved)
@@ -48,9 +55,15 @@ public sealed partial class Passkeys(
             return (null, Refuse(request, change, name, "the account's objectGUID isn't known", PasskeyErrorCodes.Unavailable, UnavailableMessage));
         }
 
+        if (first?.Invoke(name, user) is { } early)
+        {
+            return (null, early);
+        }
+
         var until = resolved.Ticket.RecentSignInUntil(ConfirmGroup.AccountSecurity, current.ChangeMaxSignInAge);
         var allowed = until is { } limit && Now <= limit ? until : null;
-        if (change is not null && allowed is null)
+        // A change uses the confirm up under Every time (one per action; adding one is a single flow, AddFlow).
+        if (change is not null && (allowed is null || !resolved.Ticket.IsRecentSignIn(ConfirmGroup.AccountSecurity, current.ChangeMaxSignInAge, Now)))
         {
             return (null, Refuse(request, change, name, "the sign-in is older than the policy allows for this",
                 PasskeyErrorCodes.ReauthenticationRequired, "For your security, sign in again before changing your passkeys."));
