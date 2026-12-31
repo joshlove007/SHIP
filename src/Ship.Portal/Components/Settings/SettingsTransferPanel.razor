@@ -14,12 +14,14 @@
 @inject FramedStepUp StepUp
 @inject FramedAuditor FramedAudit
 @inject FrameHost FrameHost
+@inject TimeProvider Time
 
 <MudText Typo="Typo.h5" HtmlTag="h2">Export and import</MudText>
 <MudText Class="mud-text-secondary mb-4">
-    Keep a copy of SHIP's settings, or bring them to a new SHIP. Passwords, keys and tokens are never in the file, so set those
-    again. For apps that sign in with SHIP it has the hash of each client secret, so they keep working. The General page (name,
-    look, Home mode) and the broker connection aren't in it. Keep the file private: it describes your setup.
+    Keep a copy of SHIP's settings, or bring them to a new SHIP. Passwords, keys and client secrets aren't in the file, so set
+    those again; apps that sign in with SHIP each need a new secret on a new SHIP. Other settings go as they are, and an address
+    such as a webhook can carry a token, so keep the file private. The General page (name, look, Home mode) and the broker
+    connection aren't in it.
 </MudText>
 
 <MudPaper Class="pa-6 mb-4" Outlined="true">
@@ -70,8 +72,8 @@
 
         @if (preview.Notes.Count > 0)
         {
-            <details class="ship-import-notes">
-                <summary>Left out (@preview.Notes.Count)</summary>
+            <details class="ship-import-notes" open="@(preview.Notes.Any(note => note.Contains("new secret needed", StringComparison.Ordinal)))">
+                <summary>Left out or to do (@preview.Notes.Count)</summary>
                 <ul>
                     @foreach (var note in preview.Notes)
                     {
@@ -209,54 +211,40 @@
 
         _busy = true;
         _outcome.Clear();
-        var saved = false;
         try
         {
-            foreach (var section in SettingsTransfer.InSaveOrder(picked))
+            var done = await SettingsTransfer.ApplyAsync(
+                picked,
+                section => Settings.GetAsync(User, section, CancellationToken.None),
+                (section, version, values) => Settings.UpdateAsync(User, section, version, values, [], CancellationToken.None),
+                Time,
+                () => Embed?.Framed != true || FrameHost.FullApp);
+            foreach (var (title, saved, problem) in done.Sections)
             {
-                var title = section.First().SectionTitle;
-                if (Embed?.Framed == true && !FrameHost.FullApp)
-                {
-                    _outcome.Add((Severity.Warning, "This portal can't do this any more. The rest wasn't saved; open SHIP in its own window to go on."));
-                    break;
-                }
-
-                var values = new JsonObject();
-                foreach (var change in section)
-                {
-                    values[change.Setting] = change.Value?.DeepClone();
-                }
-
-                var result = await Settings.UpdateAsync(User, section.Key, section.First().Version, JsonSerializer.SerializeToElement(values), [], CancellationToken.None);
-                if (result.Value is { Saved: true })
-                {
-                    saved = true;
-                    _outcome.Add((Severity.Success, $"{title}: saved."));
-                }
-                else if (result.Value is { Errors: { Count: > 0 } errors })
-                {
-                    _outcome.Add((Severity.Warning, $"{title}: nothing was saved. {string.Join(" ", errors.Select(error => error.Field.Length == 0 ? error.Message : $"{error.Field}: {error.Message}"))}"));
-                }
-                else if (result.ErrorCode == AdminErrorCodes.ReauthenticationRequired)
-                {
-                    _outcome.Add((Severity.Warning, $"{title} and the rest weren't saved: they need a recent sign-in. Sign in again, then choose the file again."));
-                    await AskToSignInAgainAsync();
-                    break;
-                }
-                else if (Leave(result.ErrorCode))
-                {
-                    return;
-                }
-                else
-                {
-                    _outcome.Add((Severity.Warning, $"{title}: nothing was saved. {ShipText.Describe(result.ErrorCode, result.ErrorMessage)}"));
-                }
+                _outcome.Add(saved ? (Severity.Success, $"{title}: saved.") : (Severity.Warning, $"{title}: nothing was saved. {problem}"));
             }
 
-            if (saved)
+            if (done.Sections.Any(section => section.Saved))
             {
                 FramedAudit.Record(Embed, User, "imported settings from a file");
                 Snackbar.Add("Saved. The changes apply right away.", Severity.Success);
+            }
+
+            if (done.Stop == AdminErrorCodes.ReauthenticationRequired)
+            {
+                _outcome.Add((Severity.Warning, done.Sections.Count == 0
+                    ? "Nothing was saved: this needs a recent sign-in. Sign in again, then choose the file again."
+                    : "The rest wasn't saved: it needs a recent sign-in. Sign in again, then choose the file again."));
+                await AskToSignInAgainAsync();
+            }
+            else if (done.Stop is { } stop)
+            {
+                if (Leave(stop))
+                {
+                    return;
+                }
+
+                _outcome.Add((Severity.Warning, ShipText.Describe(stop, null)));
             }
 
             // What's left, against what the broker has now.

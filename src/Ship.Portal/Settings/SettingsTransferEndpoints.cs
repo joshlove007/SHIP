@@ -22,7 +22,7 @@ internal static class SettingsTransferEndpoints
         }
 
         context.Response.Headers.CacheControl = "no-store";
-        var result = await settings.GetAsync(context.User, null, context.RequestAborted);
+        var result = await settings.ExportAsync(context.User, context.RequestAborted);
         if (result.Value is not { } overview)
         {
             var status = result.ErrorCode switch

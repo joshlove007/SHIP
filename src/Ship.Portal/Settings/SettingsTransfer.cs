@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Ship.Channel;
+using Ship.Portal.Broker;
 using Ship.Portal.Components.Settings;
 
 namespace Ship.Portal.Settings;
@@ -17,10 +18,15 @@ internal sealed record SettingsTransferChange(
 /// <summary>What an imported file would do, and what in it is left out.</summary>
 internal sealed record SettingsTransferPreview(IReadOnlyList<SettingsTransferChange> Changes, IReadOnlyList<string> Notes);
 
+/// <summary>How an import went: one line per section, or why nothing was saved.</summary>
+/// <param name="Stop">The error that ended it: before the first save when nothing is in <paramref name="Sections"/>.</param>
+internal sealed record SettingsTransferOutcome(IReadOnlyList<(string Title, bool Saved, string? Problem)> Sections, string? Stop = null);
+
 /// <summary>
-/// Settings as a file: the broker's own settings as an admin sees them, so never a password, key or token (those are
-/// write-only and the broker doesn't hand them out). The portal's look and Home mode, and the broker connection, aren't
-/// part of it. Importing compares the file with what's there now and saves the picked differences with the normal checks.
+/// Settings as a file: the broker's own settings as an admin sees them. Write-only secrets are never in it (the broker
+/// doesn't hand them out), nor are the hashes of apps' client secrets (a broker only accepts hashes it made itself). Ordinary
+/// settings go as they are, so a webhook address that carries its token is in it. The portal's look and Home mode, and the
+/// broker connection, aren't part of it. Importing compares the file with what's there now and saves the picked differences with the normal checks.
 /// </summary>
 internal static class SettingsTransfer
 {
@@ -29,6 +35,15 @@ internal static class SettingsTransfer
     public const int Version = 1;
 
     public const int MaxBytes = 1024 * 1024;
+
+    private const string AppsSection = "OidcClients";
+
+    private const string AppsSetting = "Clients";
+
+    private const string SecretHash = "ClientSecretHash";
+
+    // In the file only: this app had a client secret, so whoever imports it where it has none makes a new one.
+    private const string HadSecret = "HadSecret";
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -42,6 +57,19 @@ internal static class SettingsTransfer
             foreach (var field in section.Fields.Where(field => field.Kind != SettingKind.Secret))
             {
                 values[field.Key] = SettingValueText.ToNode(field.Value);
+            }
+
+            if (section.Key == AppsSection && values[AppsSetting] is JsonArray apps)
+            {
+                foreach (var app in apps.OfType<JsonObject>())
+                {
+                    if (app[SecretHash] is not null)
+                    {
+                        app[HadSecret] = true;
+                    }
+
+                    app.Remove(SecretHash);
+                }
             }
 
             sections[section.Key] = values;
@@ -120,15 +148,21 @@ internal static class SettingsTransfer
                     }
 
                     var current = SettingValueText.ToNode(field.Value);
-                    if (JsonNode.DeepEquals(current, value))
+                    var offered = value?.DeepClone();
+                    if (section.Key == AppsSection && setting == AppsSetting)
+                    {
+                        KeepSecrets(offered, current, notes);
+                    }
+
+                    if (JsonNode.DeepEquals(current, offered))
                     {
                         continue;
                     }
 
-                    var detail = field.Kind is SettingKind.Group or SettingKind.GroupList ? value?.ToJsonString(Indented) : null;
+                    var detail = field.Kind is SettingKind.Group or SettingKind.GroupList ? offered?.ToJsonString(Indented) : null;
                     changes.Add(new SettingsTransferChange(
                         section.Key, section.Title, section.Version, field.Key, field.Label,
-                        SettingValueText.Describe(field, current), SettingValueText.Describe(field, value), detail, value?.DeepClone()));
+                        SettingValueText.Describe(field, current), SettingValueText.Describe(field, offered), detail, offered));
                 }
             }
 
@@ -139,6 +173,115 @@ internal static class SettingsTransfer
         {
             return (null, NotOurs);
         }
+    }
+
+    // Each app keeps the secret it has here, whatever the file says. One that had a secret and has none here needs a new one
+    // (and can't read the directory feed until then).
+    private static void KeepSecrets(JsonNode? offered, JsonNode? current, List<string> notes)
+    {
+        if (offered is not JsonArray apps)
+        {
+            return;
+        }
+
+        foreach (var app in apps.OfType<JsonObject>())
+        {
+            var id = SettingValueText.Text(app["ClientId"]);
+            var here = (current as JsonArray)?.OfType<JsonObject>().FirstOrDefault(candidate => SettingValueText.Text(candidate["ClientId"]) == id);
+            var had = app[HadSecret] is JsonValue flag && flag.TryGetValue<bool>(out var value) && value;
+            app.Remove(HadSecret);
+            app.Remove(SecretHash);
+            if (here is not null && here.ContainsKey(SecretHash))
+            {
+                app[SecretHash] = here[SecretHash]?.DeepClone();
+            }
+
+            if (app[SecretHash] is not null)
+            {
+                continue;
+            }
+
+            var feed = app["DirectoryFeed"] is JsonValue on && on.TryGetValue<bool>(out var reads) && reads;
+            if (feed)
+            {
+                app["DirectoryFeed"] = false;
+            }
+
+            if (had || feed)
+            {
+                notes.Add($"{id}: new secret needed. After saving, use New secret on Apps that sign in with SHIP and give it to the app" +
+                          (feed ? ", then turn its directory feed back on." : "."));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Saves <paramref name="picked"/>, a section at a time. Every section is asked about first, so when any of them needs a
+    /// newer sign-in (<c>ReauthenticationRequired</c>), nothing at all is written.
+    /// </summary>
+    /// <param name="stillAllowed">Asked before each save: inside a home portal's frame, whether its host may still import.</param>
+    public static async Task<SettingsTransferOutcome> ApplyAsync(
+        IReadOnlyCollection<SettingsTransferChange> picked,
+        Func<string, Task<BrokerResult<SettingsOverview>>> read,
+        Func<string, string, JsonElement, Task<BrokerResult<SettingsUpdateResult>>> save,
+        TimeProvider time,
+        Func<bool> stillAllowed)
+    {
+        var sections = InSaveOrder(picked).ToList();
+        var outcomes = new List<(string, bool, string?)>();
+
+        // A margin, so the sign-in doesn't run out between the first save and the last.
+        var needed = time.GetUtcNow() + TimeSpan.FromMinutes(1);
+        foreach (var section in sections)
+        {
+            var result = await read(section.Key);
+            if (result.Value is not { } overview)
+            {
+                return new SettingsTransferOutcome(outcomes, result.ErrorCode ?? BrokerErrorCodes.Unavailable);
+            }
+
+            if (overview.RecentSignInUntil is not { } until || until <= needed)
+            {
+                return new SettingsTransferOutcome(outcomes, AdminErrorCodes.ReauthenticationRequired);
+            }
+        }
+
+        foreach (var section in sections)
+        {
+            var title = section.First().SectionTitle;
+            if (!stillAllowed())
+            {
+                outcomes.Add((title, false, "This portal can't do this any more. The rest wasn't saved; open SHIP in its own window to go on."));
+                break;
+            }
+
+            var values = new JsonObject();
+            foreach (var change in section)
+            {
+                values[change.Setting] = change.Value?.DeepClone();
+            }
+
+            var result = await save(section.Key, section.First().Version, JsonSerializer.SerializeToElement(values));
+            if (result.Value is { Saved: true })
+            {
+                outcomes.Add((title, true, null));
+            }
+            else if (result.Value is { Errors: { Count: > 0 } errors })
+            {
+                outcomes.Add((title, false, string.Join(" ", errors.Select(error => error.Field.Length == 0 ? error.Message : $"{error.Field}: {error.Message}"))));
+            }
+            else if (result.ErrorCode is AdminErrorCodes.ReauthenticationRequired or BrokerErrorCodes.InvalidSession or AdminErrorCodes.NotAdmin
+                     or AdminErrorCodes.ConsoleDisabled or AdminErrorCodes.OutsideAllowedNetworks)
+            {
+                return new SettingsTransferOutcome(outcomes, result.ErrorCode);
+            }
+            else
+            {
+                outcomes.Add((title, false, Components.Common.ShipText.Describe(result.ErrorCode, result.ErrorMessage)));
+            }
+        }
+
+        return new SettingsTransferOutcome(outcomes);
     }
 
     /// <summary>The order sections are saved in: who may use SHIP's console last, so a change there can't stop the rest.</summary>

@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using Ship.Channel;
+using Ship.Portal.Broker;
 using Ship.Portal.Settings;
 using Ship.Tests.Broker;
 
@@ -64,6 +65,59 @@ public class SettingsTransferTests
         Assert.Equal(["Mail", "Admin"], SettingsTransfer.InSaveOrder(preview.Changes).Select(group => group.Key));
         // The secret, the setting this broker doesn't have, and the section it doesn't have.
         Assert.Equal(3, preview.Notes.Count);
+    }
+
+    private static object App(string id, string? hash, bool feed = false) => new { ClientId = id, ClientSecretHash = hash, DirectoryFeed = feed };
+
+    [Fact]
+    public void Client_secrets_stay_where_they_are_and_an_app_without_one_is_flagged()
+    {
+        var hash = new string('a', 64);
+        var there = Overview(Section("OidcClients", Field("Clients", new[] { App("kept", hash), App("feed", hash, feed: true) }, SettingKind.GroupList)));
+        var file = SettingsTransfer.Export(there, DateTimeOffset.UnixEpoch);
+        Assert.DoesNotContain(hash, Encoding.UTF8.GetString(file), StringComparison.Ordinal);
+
+        // Back where it came from: nothing to do.
+        Assert.Empty(SettingsTransfer.Compare(file, there).Preview!.Changes);
+
+        // A new SHIP: the apps come over without secrets, the feed off, and each is named.
+        var (preview, _) = SettingsTransfer.Compare(file, Overview(Section("OidcClients", Field("Clients", Array.Empty<object>(), SettingKind.GroupList))));
+        var apps = Assert.Single(preview!.Changes).Value!.AsArray();
+        Assert.All(apps, app => Assert.Null(app!["ClientSecretHash"]));
+        Assert.All(apps, app => Assert.False(app!["DirectoryFeed"]!.GetValue<bool>()));
+        Assert.DoesNotContain("HadSecret", preview.Changes[0].Value!.ToJsonString(), StringComparison.Ordinal);
+        Assert.Equal(2, preview.Notes.Count(note => note.Contains("new secret needed", StringComparison.Ordinal)));
+
+        // A hash written into the file by hand is dropped, not offered.
+        var (planted, _) = SettingsTransfer.Compare(
+            File($$"""{ "OidcClients": { "Clients": [ { "ClientId": "kept", "ClientSecretHash": "{{new string('b', 64)}}", "DirectoryFeed": false } ] } }"""), there);
+        Assert.Equal(hash, planted!.Changes[0].Value![0]!["ClientSecretHash"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Nothing_is_saved_unless_every_section_can_be(bool recent)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var saves = new List<string>();
+        SettingsTransferChange Change(string section) => new(section, section, "v1", "S", "S", "a", "b", null, "b");
+
+        var done = await SettingsTransfer.ApplyAsync(
+            [Change("Queries"), Change("Mail")],
+            // Mail always asks for a newer sign-in than the routine section does.
+            section => Task.FromResult(new BrokerResult<SettingsOverview>(
+                new SettingsOverview([], [], null, section == "Mail" && !recent ? now.AddMinutes(-1) : now.AddMinutes(30)), null, null)),
+            (section, _, _) =>
+            {
+                saves.Add(section);
+                return Task.FromResult(new BrokerResult<SettingsUpdateResult>(new SettingsUpdateResult(Section(section), []), null, null));
+            },
+            TimeProvider.System,
+            () => true);
+
+        Assert.Equal(recent ? ["Queries", "Mail"] : [], saves);
+        Assert.Equal(recent ? null : AdminErrorCodes.ReauthenticationRequired, done.Stop);
     }
 
     [Theory]
