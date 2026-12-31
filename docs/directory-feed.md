@@ -1,9 +1,10 @@
 # Directory feed (suite contract C24)
 
-**Status: built** in SHIP's directory feed PRs (the broker's reads, the per-app switch and the client credentials grant, then the two
-endpoints, which pin the paths in the [integration contract](integration-contract.md), version 4). The Suite chat signed off on this
-contract. Still to come: `lockedUntil` in the people items (it needs the lockout duration work from Dock status), the Logbook event when an
-app gains or loses the scope (Logbook sending isn't built), and HomePort's side.
+**Status: Draft, implementation in #404 to #406** (the broker's reads, the per-app switch and the client credentials grant, then
+the two endpoints). The Suite chat signed off on this contract. When the endpoints land, the
+[integration contract](integration-contract.md) goes to version 4 and pins their paths. Still to come after that: `lockedUntil` in the
+people items (it needs the lockout duration work from Dock status), the Logbook event when an app gains or loses the scope (Logbook
+sending isn't built), and HomePort's side.
 
 A read-only copy of the directory's people and groups, for an app that keeps its own user and group tables (HomePort first),
 so it can show who's who and end sessions when someone is disabled or locked. It sits next to
@@ -83,8 +84,9 @@ who stops qualifying (removed from the allowed groups) is sent as a removal, lik
 
 - **Only the groups in the app's `GroupClaimFilter`** are listed with a name. Matching is the groups claim's: by name, ASCII
   case-insensitive, no trimming.
-- **`members`** are the group's **direct** members that are people in the feed (above). **`memberGroups`** are its **direct**
-  nested groups. **The app expands nested groups itself:** a person is in a group when they're a direct member of it, or of any
+- **`members`** are the people in the feed (above) who are **direct** members of the group, plus those whose **primary group**
+  it is (normally Domain Users; Active Directory leaves them out of the group's `member` list, but the sign-in counts them).
+  **`memberGroups`** are its **direct** nested groups. **The app expands nested groups itself:** a person is in a group when they're in its `members`, or in those of any
   group reachable through `memberGroups` (with a guard against cycles). SHIP doesn't flatten them, so a large nested tree
   isn't copied into every parent.
 - **Hidden helper groups.** A nested group the filter doesn't list is still needed to expand membership correctly, so it
