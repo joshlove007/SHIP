@@ -3,6 +3,7 @@
 **Get started**
 - [How SHIP works](How-SHIP-Works.md)
 - [Installation](Installation.md)
+- [Home and homelab mode](Home-Mode.md)
 - [Upgrading](Upgrading.md)
 
 **Set up features**

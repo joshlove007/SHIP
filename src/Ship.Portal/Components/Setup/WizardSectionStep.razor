@@ -124,6 +124,10 @@ else
     [Parameter]
     public IReadOnlyList<string> KeepWritten { get; set; } = [];
 
+    /// <summary>Choices to start the draft with when the section isn't in policy.json yet (Home mode's defaults); never applied to one that is.</summary>
+    [Parameter]
+    public IReadOnlyDictionary<string, JsonNode?>? Preset { get; set; }
+
     [Parameter]
     public DateTimeOffset? RecentSignInUntil { get; set; }
 
@@ -200,6 +204,14 @@ else
 
         _original = SettingValueText.ToDraft(Details.Fields);
         _draft = new WizardDraft(Details, (JsonObject)_original.DeepClone(), _state);
+        if (!Details.IsWritten && Details.CanSave)
+        {
+            foreach (var (key, value) in Preset ?? new Dictionary<string, JsonNode?>())
+            {
+                _draft.Values[key] = value?.DeepClone();
+            }
+        }
+
         _draftFor = $"{Details.Key}:{Details.Version}";
         _state.Secrets.Clear();
         _state.ServerErrors.Clear();

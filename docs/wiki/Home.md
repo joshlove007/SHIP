@@ -24,6 +24,7 @@ directory. A small broker service on a domain controller checks proof from the p
 | If you want to... | Read |
 |---|---|
 | Install SHIP from scratch | [Installation](Installation.md) |
+| Set SHIP up for a home or homelab | [Home and homelab mode](Home-Mode.md) |
 | Move a new version in | [Upgrading](Upgrading.md) |
 | Let people sign in with their Microsoft account | [Sign in with Microsoft](Sign-in-with-Microsoft.md) |
 | Let people reset a forgotten password, or create their own account | [Password recovery and registration](Password-Recovery-and-Registration.md) |
