@@ -3,6 +3,7 @@
 **Get started**
 - [How SHIP works](How-SHIP-Works.md)
 - [Installation](Installation.md)
+- [Where to run what](Where-to-run-what.md)
 - [Upgrading](Upgrading.md)
 
 **Set up features**
