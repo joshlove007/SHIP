@@ -52,6 +52,7 @@ else
             <InputFile id="ship-import-file" OnChange="OnFileAsync" accept=".csv,text/csv" disabled="@Locked" aria-describedby="ship-import-file-help" />
             <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-1" id="ship-import-file-help">
                 The first line names the columns. Commas, semicolons or tabs between values; save from Excel as "CSV UTF-8". At most @_options.MaxRows.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) rows.
+                <a class="ship-link" href="/import-sample.csv" download="ship-import-sample.csv">Download a sample file</a>.
             </MudText>
         </div>
 
@@ -101,6 +102,18 @@ else
                     </tbody>
                 </MudSimpleTable>
             </div>
+
+            @* Said outright: a column nobody noticed was left out (an "ou" column, say) is only found after the accounts exist. *@
+            @if (ImportMapping.LeftOut(loaded.Header, _mapping) is { Count: > 0 } leftOut)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">
+                    Not imported: @string.Join(", ", leftOut).
+                    @if (_mode == AdminImportMode.CreateUsers && ImportMapping.NamesAPlace(leftOut))
+                    {
+                        <span>A file can't choose where each new user goes: all of them go to the one place you choose below.</span>
+                    }
+                </MudAlert>
+            }
 
             @if (_mode == AdminImportMode.CreateUsers)
             {
