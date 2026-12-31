@@ -44,6 +44,27 @@ public class PalettePortalTests
     }
 
     [Fact]
+    public void Home_mode_calls_users_people()
+    {
+        var home = Admin with { Home = true };
+
+        foreach (var query in new[] { "new person", "new user" })
+        {
+            var add = Assert.Single(PaletteCatalog.Build(home, query, [], null), item => item.Href == "/admin/new/user");
+            Assert.Equal(("New person", "People and apps"), (add.Label, add.Detail));
+        }
+
+        foreach (var query in new[] { "people", "users" })
+        {
+            Assert.Contains(PaletteCatalog.Build(home, query, [], null), item => item is { Href: "/admin/users", Label: "People", Detail: "People and apps" });
+        }
+
+        var found = PaletteCatalog.Build(home, "jan", [], Found("jan"));
+        Assert.Contains(found, item => item.Group == PaletteCatalog.PeopleGroup && item.Href == $"/admin/users/{Jane.Id:D}");
+        Assert.DoesNotContain(found, item => item.Group == PaletteCatalog.UsersGroup);
+    }
+
+    [Fact]
     public void An_admin_gets_the_console_settings_pins_and_the_directory()
     {
         Assert.Contains(PaletteCatalog.Build(Admin, "groups", [], null), item => item.Href == "/admin/groups");

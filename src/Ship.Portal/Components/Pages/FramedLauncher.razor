@@ -37,8 +37,8 @@
 
     protected override void OnInitialized()
     {
-        var page = ShipAuthentication.SafeReturnUrl(Page);
-        if (!FramePaths.TakesPassword(page))
+        var page = FramePaths.PasswordOffer(Page);
+        if (page is null)
         {
             if (FramePaths.AdminOffer(Page) is not { } offer)
             {
