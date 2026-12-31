@@ -387,6 +387,38 @@ public class OpenInPortalTests
     }
 
     [Theory]
+    [InlineData("#SHIP", "/tab/SHIP")]
+    [InlineData("/#SHIP", "/tab/SHIP")]
+    [InlineData("/tab/#SHIP", "/tab/SHIP")]
+    [InlineData("  /#SHIP  ", "/tab/SHIP")]
+    [InlineData("/tab/SHIP", "/tab/SHIP")]
+    [InlineData("/dashboard", "/dashboard")]
+    public void A_hash_link_to_a_tab_becomes_its_path(string typed, string expected)
+    {
+        Assert.Equal(expected, DockTab.Normalize(typed));
+        Assert.True(DockTab.IsValid(DockTab.Normalize(typed)));
+    }
+
+    [Theory]
+    [InlineData("#SHIP")]
+    [InlineData("/#SHIP")]
+    [InlineData("/tab/#SHIP")]
+    public void A_policy_or_the_settings_form_keeps_a_hash_link_as_the_tabs_path(string typed) =>
+        Assert.Equal("/tab/SHIP", new DockHost { Tab = typed }.Tab);
+
+    [Theory]
+    [InlineData("#")]
+    [InlineData("#/tab/SHIP")]
+    [InlineData("/#//evil.example")]
+    [InlineData("#SHIP?at=x")]
+    [InlineData("##SHIP")]
+    [InlineData("/tab/SHIP#x")]
+    [InlineData("https://evil.example/#SHIP")]
+    [InlineData("//evil.example/#SHIP")]
+    public void Normalizing_never_lets_through_what_the_rule_refuses(string typed) =>
+        Assert.False(DockTab.IsValid(DockTab.Normalize(typed)));
+
+    [Theory]
     [InlineData("/tab/SHIP", true)]
     [InlineData("/", true)]
     [InlineData("/homeport/tab/My%20SHIP", true)]
@@ -453,7 +485,8 @@ public class OpenInPortalTests
         var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
         using var bad = await DockPortalTests.AnswerAsync(browser, query, DockRoutes.Allow, "+openInside", "tab=//evil.example");
         var afterBad = file.Read();
-        using var good = await DockPortalTests.AnswerAsync(browser, query, DockRoutes.Allow, "+openInside", "tab=/tab/AD");
+        // Typed as the portal's old hash link: kept as the tab's path.
+        using var good = await DockPortalTests.AnswerAsync(browser, query, DockRoutes.Allow, "+openInside", "tab=/#AD");
         var again = await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct);
 
         Assert.Contains("Always open SHIP inside HomePort", page, StringComparison.Ordinal);

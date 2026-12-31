@@ -27,7 +27,10 @@
         {
             <MudTh>Description</MudTh>
         }
-        <MudTh>Status</MudTh>
+        @if (AnyStatus)
+        {
+            <MudTh>Status</MudTh>
+        }
     </HeaderContent>
     <RowTemplate>
         <MudTd DataLabel="Name" Class="ship-card-main"><ObjectName Item="context" Sub="@context.Detail" /></MudTd>
@@ -36,7 +39,10 @@
         {
             <MudTd DataLabel="Description" Class="@(context.Description is null ? "ship-card-hide" : null)"><DetailValue Value="@context.Description" /></MudTd>
         }
-        <MudTd DataLabel="Status"><ObjectStatusChips Item="context" /></MudTd>
+        @if (AnyStatus)
+        {
+            <MudTd DataLabel="Status"><ObjectStatusChips Item="context" /></MudTd>
+        }
     </RowTemplate>
     <NoRecordsContent>
         @if (_loading)
@@ -74,6 +80,9 @@
     private bool CanMove => Capabilities?.DirectoryObjects != false;
 
     private bool Descriptions => _list?.Items.Any(item => !string.IsNullOrWhiteSpace(item.Description)) == true;
+
+    // Enabled and unremarkable is the norm and shows nothing, so a folder of containers has no status column at all.
+    private bool AnyStatus => _list?.Items.Any(item => item.Enabled == false || item.IsProtected) == true;
 
     // Only while something is selected: no empty band above the list.
     private RenderFragment SelectionBar => __builder =>

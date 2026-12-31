@@ -103,6 +103,11 @@ internal static partial class SettingValueText
                 return "Enter a length of time.";
             case SettingKind.Text when text is not null:
                 var trimmed = text.Trim();
+                if (field.Editor == SettingEditorKind.PortalTab && !Ship.Core.Dock.DockTab.IsValid(text))
+                {
+                    return Ship.Core.Dock.DockTab.Problem;
+                }
+
                 if (rules?.MaxLength is { } maxLength && trimmed.Length > maxLength)
                 {
                     return $"Use at most {maxLength} characters.";

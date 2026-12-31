@@ -235,7 +235,7 @@ internal static partial class DockEndpoints
         var accountPages = accountField == "on";
         bool? fullApp = fullAppOffered == "on" ? fullAppField == "on" : null;
         var openInside = openInsideField == "on";
-        var tab = tabField?.Trim() is { Length: > 0 } typed ? typed : DockTab.Default;
+        var tab = DockTab.Normalize(tabField) is { Length: > 0 } typed ? typed : DockTab.Default;
         if (!DockTab.IsValid(tab))
         {
             // The page's own input refuses it; nothing is saved from a form that says otherwise.
