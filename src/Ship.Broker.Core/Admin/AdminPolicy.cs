@@ -42,6 +42,10 @@ public sealed class AdminPolicy : IValidatableObject
     [MaxLength(256)]
     public string? Group { get; set; }
 
+    /// <summary>The switch's old name. Every upgrade starts with the new one on, so this is read by nothing.</summary>
+    [RetiredSetting]
+    public bool? RequireFreshSignIn { get; set; }
+
     /// <summary>
     /// "Confirm it's you before sensitive changes", the suite's switch. On, a group that follows it asks once
     /// <see cref="ConfirmEveryHours"/> have passed since the person last proved who they are; off, it doesn't ask. Groups set to

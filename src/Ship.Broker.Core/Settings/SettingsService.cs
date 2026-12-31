@@ -1118,7 +1118,7 @@ public sealed partial class SettingsService : IDisposable
         foreach (var (name, node) in stored ?? [])
         {
             var property = section.PolicyType.GetProperty(name, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
-            if (property?.SetMethod is { IsPublic: true } &&
+            if (property?.SetMethod is { IsPublic: true } && property.GetCustomAttribute<RetiredSettingAttribute>() is null &&
                 !section.Settings.Any(setting => string.Equals(setting.Key, name, StringComparison.OrdinalIgnoreCase)) && PolicyJson.FindKey(result, name) is null)
             {
                 result[name] = node?.DeepClone();

@@ -138,14 +138,26 @@ public class ConfirmItsYouTests
     }
 
     [Fact]
-    public void An_upgrade_starts_on_whatever_the_old_switch_said()
+    public async Task An_install_that_had_the_old_switch_off_starts_cleanly_with_the_new_one_on()
     {
-        var policy = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Admin:RequireFreshSignIn"] = "false" })
-            .Build().GetSection("Admin").Get<AdminPolicy>()!;
+        // Through the broker's own loader, which refuses names it doesn't know.
+        _file.Edit("""{ "Admin": { "Group": "SHIP Admins", "RequireFreshSignIn": false } }""");
 
-        Assert.True(policy.ConfirmItsYou);
-        Assert.Equal(8, policy.ConfirmEveryHours);
+        var session = await Broker.SignInAsync(_time);
+        var capabilities = await CapabilitiesAsync(session);
+        var section = (await Broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, "Admin")))
+            .PayloadAs<SettingsOverview>()!.Details.Single();
+
+        Assert.True(capabilities.IsAdmin);
+        Assert.False(capabilities.FreshSignInNotAsked);
+        Assert.True(section.CanSave);
+        Assert.True(section.Fields.Single(field => field.Key == "ConfirmItsYou").Value!.Value.GetBoolean());
+        Assert.DoesNotContain(section.Fields, field => field.Key == "RequireFreshSignIn");
+
+        // The next save drops the old name from the file.
+        var saved = await SaveAsync(session, new() { ["ConfirmEveryHours"] = 4 });
+        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.DoesNotContain("RequireFreshSignIn", _file.Read(), StringComparison.Ordinal);
     }
 
     [Fact]
