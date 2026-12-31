@@ -261,6 +261,14 @@ else
             ResetForm(filter);
         }
 
+        if (!RendererInfo.IsInteractive && (Result is null || ResultKey != filter.Key))
+        {
+            // A plain GET (a prefetch, an image, a frame) only gets the shell: the search, and its audit event, wait for
+            // the page really opened in a browser.
+            _loading = true;
+            return;
+        }
+
         var runs = Runs is null && _runsError is null ? LoadRunsAsync() : Task.CompletedTask;
         if (Result is not null && ResultKey == filter.Key)
         {

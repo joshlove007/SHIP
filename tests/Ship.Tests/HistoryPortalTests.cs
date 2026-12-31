@@ -18,7 +18,7 @@ public class HistoryPortalTests
     }
 
     [Fact]
-    public async Task The_activity_page_lists_what_ship_did_with_a_download_link()
+    public async Task A_plain_GET_of_the_activity_page_searches_nothing_and_logs_nothing()
     {
         var log = new FakeAuditLog(TimeProvider.System);
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy, brokerServices: log.Register);
@@ -31,16 +31,12 @@ public class HistoryPortalTests
         var farAway = await browser.GetStringAsync(new Uri("/admin/activity?to=9999-12-31", UriKind.Relative), ct);
 
         Assert.Contains("href=\"/admin/activity\"", page, StringComparison.Ordinal);
-        Assert.Contains("Sign-in succeeded for josh.lovelace.", page, StringComparison.Ordinal);
-        Assert.Contains("<form method=\"post\" action=\"/admin/activity/export?feature=signin&amp;actor=josh\"", page, StringComparison.Ordinal);
-        Assert.Contains("Nothing SHIP did matches these filters.", nothing, StringComparison.Ordinal);
+        Assert.DoesNotContain("Sign-in succeeded for josh.lovelace.", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("Sign-in succeeded", nothing, StringComparison.Ordinal);
         Assert.Contains("This address has filters SHIP", invalid, StringComparison.Ordinal);
         Assert.Contains("This address has filters SHIP", farAway, StringComparison.Ordinal);
-        // Only the two usable addresses were searched. Count what was searched, not how often: a page rendered again while
-        // its search runs may ask once more.
-        Assert.Equal(
-            ["failed", "signin"],
-            log.Queries.Select(query => query.Levels is [AuditLogLevel.Error] ? "failed" : AdminActivityFeatures.Of(query.Ranges[0].First)?.Key).Distinct().Order());
+        // The search (and the audit event it writes) waits for the interactive page, so no GET reads the log.
+        Assert.Empty(log.Queries);
     }
 
     [Fact]
@@ -128,7 +124,7 @@ public class HistoryPortalTests
 
         Assert.DoesNotContain("Attribute history", user, StringComparison.Ordinal);
         Assert.Contains("href=\"/admin/activity\"", user, StringComparison.Ordinal);
-        Assert.Contains("In direct LDAP mode there", activity, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/activity\"", activity, StringComparison.Ordinal);
         Assert.Empty(log.Queries);
     }
 }
