@@ -1,7 +1,7 @@
 namespace Ship.Portal.Apps;
 
 /// <summary>One thing to type into an app, with a copy button on the page.</summary>
-internal sealed record AppSetting(string Label, string Value, string? Help = null);
+public sealed record AppSetting(string Label, string Value, string? Help = null);
 
 /// <summary>How to fill in one app's LDAP form.</summary>
 internal sealed record AppRecipe(string App, string Where, IReadOnlyList<AppSetting> Settings);

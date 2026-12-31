@@ -138,7 +138,7 @@
         // Inside a home portal's frame, something that does real work also takes a code from the admin's authenticator app
         // (for a section that changes trust, a code or their password, only where everything works), and only while the host
         // may still show Settings once it's given.
-        if (action.Live && Embed?.Framed == true)
+        if ((action.Live || action.Changes) && Embed?.Framed == true)
         {
             _asking = true;
             try

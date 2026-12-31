@@ -1,7 +1,7 @@
 # SHIP as a sign-in provider for your apps (OpenID Connect)
 
-SHIP can become the sign-in hub for the household's other apps: HomePort, Grafana, Portainer, Proxmox and anything else
-that speaks OpenID Connect. People sign in with their directory account at SHIP, with SHIP's second factor, and the app
+SHIP can become the sign-in hub for the household's other apps: HomePort, Grafana, Immich, Nextcloud, Proxmox and
+anything else that speaks OpenID Connect with PKCE. People sign in with their directory account at SHIP, with SHIP's second factor, and the app
 gets a signed token saying who they are. The app never sees a password.
 
 ## Status
@@ -43,6 +43,12 @@ a name, its exact redirect URIs (https, or http to `localhost` while setting up;
 (`AllowedGroups`: groups, or `everyone`; never empty), the scopes it may ask for, the groups it may see when it asks for
 `groups` (`GroupClaimFilter`, required then), whether it needs a second factor, and whether it's the home portal (at most
 one app). [broker.md](broker.md#oidcclients-sign-in-with-ship-for-other-apps) lists every setting.
+
+**Common apps.** **Add a common app** does it for Grafana, Immich, Nextcloud and Proxmox VE: enter the app's address and
+who may use it, and SHIP fills in the redirect URIs and scopes, makes the secret, and shows exactly what to type into the
+app. Set the issuer first.
+
+**PKCE is required** (S256). An app that doesn't send it, such as Portainer, can't sign in with SHIP.
 
 **Client secrets.** Save the app, then select **New secret for** it under the list. The broker makes a 256-bit secret and
 saves only its SHA-256 hash; SHIP shows the secret once, in a dialog, and never again. Copy it into the app then. Making a
