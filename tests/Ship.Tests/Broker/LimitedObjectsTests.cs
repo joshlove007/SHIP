@@ -133,7 +133,7 @@ public class LimitedObjectsTests
         string[] expected =
         [
             AdminObjectOperations.Children, AdminObjectOperations.Search, AdminObjectOperations.Get, AdminObjectOperations.Members,
-            AdminObjectOperations.ChangeMembership, AdminCreateOperations.Options, AdminCreateOperations.CheckNames, AdminCreateOperations.Create,
+            AdminObjectOperations.ChangeMembership, AdminObjectOperations.LeadsToAdmins, AdminCreateOperations.Options, AdminCreateOperations.CheckNames, AdminCreateOperations.Create,
         ];
 
         Assert.Equal(expected.Order(StringComparer.Ordinal), AdminObjects.LimitedOperations.Order(StringComparer.Ordinal));
