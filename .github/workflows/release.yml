@@ -98,15 +98,42 @@ jobs:
       # signed file. install-broker.ps1 already reports a valid signature when there is one.
       - name: Collect release files
         id: files
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p release
           cp artifacts/broker/ship-broker.exe deploy/install-broker.ps1 release/
           cp artifacts/ship-broker-linux-x64 artifacts/ship-broker-linux-arm64 deploy/linux/ship-broker.service release/
           cd release
-          sha256sum ship-broker.exe install-broker.ps1 ship-broker-linux-x64 ship-broker-linux-arm64 ship-broker.service > SHA256SUMS
+          # What a broker checks before it updates itself (docs/broker.md, "Updating"). The Sign manifest job signs these
+          # exact bytes; nothing may change the file after this step.
+          jq -n --arg version "$VERSION" --arg commit "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" \
+            --arg exe "$(sha256sum ship-broker.exe | cut -d ' ' -f 1)" \
+            --arg x64 "$(sha256sum ship-broker-linux-x64 | cut -d ' ' -f 1)" \
+            --arg arm64 "$(sha256sum ship-broker-linux-arm64 | cut -d ' ' -f 1)" \
+            '{product: "ship-broker", repository: $repository, version: $version, commit: $commit,
+              files: {"ship-broker.exe": $exe, "ship-broker-linux-x64": $x64, "ship-broker-linux-arm64": $arm64}}' > broker-manifest.json
+          cat broker-manifest.json
+          sha256sum ship-broker.exe install-broker.ps1 ship-broker-linux-x64 ship-broker-linux-arm64 ship-broker.service broker-manifest.json > SHA256SUMS
           cat SHA256SUMS
           echo "broker-sha256=$(sha256sum ship-broker.exe | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
           echo "script-sha256=$(sha256sum install-broker.ps1 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      # The manifest, signed the way the Sign manifest job signs it but with a key made for this run and thrown away, must
+      # pass the broker's own ReleaseVerifier. A skipped test fails the step.
+      - name: Check the manifest signs and verifies
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          work="$RUNNER_TEMP/dry-run-signing"
+          mkdir -p "$work"
+          (umask 077; openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$work/throwaway.pem")
+          openssl pkey -in "$work/throwaway.pem" -pubout -out "$work/throwaway.pub.pem"
+          cp release/broker-manifest.json release/ship-broker.exe "$work/"
+          openssl dgst -sha256 -sign "$work/throwaway.pem" -out "$work/broker-manifest.sig" "$work/broker-manifest.json"
+          rm -f "$work/throwaway.pem"
+          SHIP_RELEASE_DRYRUN_FOLDER="$work" SHIP_RELEASE_DRYRUN_KEY="$work/throwaway.pub.pem" SHIP_RELEASE_DRYRUN_VERSION="$VERSION" \
+            tests/Ship.Tests/bin/Release/net11.0/Ship.Tests -class Ship.Tests.Updates.ReleaseDryRunTests -failSkips
+          rm -rf "$work"
       # Dry runs build from any branch, so only real releases get a provenance attestation.
       - uses: actions/attest-build-provenance@v4
         if: github.event_name == 'push'
@@ -116,6 +143,7 @@ jobs:
             release/install-broker.ps1
             release/ship-broker-linux-x64
             release/ship-broker-linux-arm64
+            release/broker-manifest.json
       - uses: actions/upload-artifact@v7
         with:
           name: release-files
@@ -173,9 +201,67 @@ jobs:
         if: failure()
         run: docker logs ship-smoke
 
+  # Signs broker-manifest.json with the release key, so brokers can update themselves to this release from the portal. The
+  # key is the BROKER_SIGNING_KEY secret of the "release" environment, which only v* tags may use, and this job sees nothing
+  # else: no checkout token, no write permission. Without the secret the release still goes out, unsigned, and brokers keep
+  # offering the command to paste. See "Release signing keys" in docs/development.md.
+  sign:
+    name: Sign manifest
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: src/Ship.Broker.Core/Updates/ReleaseKeys.cs
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-files
+          path: release
+      - name: Sign
+        id: sign
+        env:
+          BROKER_SIGNING_KEY: ${{ secrets.BROKER_SIGNING_KEY }}
+        run: |
+          if [ -z "$BROKER_SIGNING_KEY" ]; then
+            echo "::warning::BROKER_SIGNING_KEY isn't set, so the manifest isn't signed and brokers can't update themselves to this release."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p signature
+          key="$RUNNER_TEMP/release-key.pem"
+          (umask 077; printf '%s\n' "$BROKER_SIGNING_KEY" > "$key")
+          trap 'rm -f "$key"' EXIT
+          openssl dgst -sha256 -sign "$key" -out signature/broker-manifest.sig release/broker-manifest.json
+          openssl pkey -in "$key" -pubout -out release-key.pub.pem
+          rm -f "$key"
+          openssl dgst -sha256 -verify release-key.pub.pem -signature signature/broker-manifest.sig release/broker-manifest.json
+          # Only a pinned key's signature is accepted by brokers. A key that isn't pinned is still used (a new pair is
+          # pinned by a release that the old key signs), but say so.
+          body=$(grep -v -- '-----' release-key.pub.pem | tr -d '\n')
+          pinned=$(tr -d ' \n\r"' < src/Ship.Broker.Core/Updates/ReleaseKeys.cs)
+          case "$pinned" in
+            *"$body"*) echo "Signed with a key this release pins." ;;
+            *) echo "::warning::The signing key isn't one this release pins in ReleaseKeys.cs. Brokers accept it only while they pin it themselves." ;;
+          esac
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: steps.sign.outputs.signed == 'true'
+        with:
+          name: release-signature
+          path: signature/broker-manifest.sig
+          if-no-files-found: error
+
   release:
     name: GitHub release
-    needs: [build, image]
+    needs: [build, image, sign]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -184,6 +270,11 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: release-files
+          path: release
+      - uses: actions/download-artifact@v8
+        if: needs.sign.outputs.signed == 'true'
+        with:
+          name: release-signature
           path: release
       - name: Create the release
         env:
@@ -202,8 +293,10 @@ jobs:
 
           The Linux broker for Samba AD and other LDAP directories is \`ship-broker-linux-x64\` or \`ship-broker-linux-arm64\`, with a systemd unit, \`ship-broker.service\`. It belongs next to the directory, never on the portal's own host: see [docs/linux-broker.md](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/linux-broker.md).
           EOF
-          gh release create "$TAG" release/ship-broker.exe release/install-broker.ps1 release/SHA256SUMS \
-            release/ship-broker-linux-x64 release/ship-broker-linux-arm64 release/ship-broker.service \
+          files=(release/ship-broker.exe release/install-broker.ps1 release/SHA256SUMS release/ship-broker-linux-x64
+            release/ship-broker-linux-arm64 release/ship-broker.service release/broker-manifest.json)
+          if [ -f release/broker-manifest.sig ]; then files+=(release/broker-manifest.sig); fi
+          gh release create "$TAG" "${files[@]}" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "SHIP $VERSION" --prerelease="$PRERELEASE" \
             --notes-file notes.md --generate-notes
 
