@@ -20,7 +20,7 @@ public sealed partial class ChangePasswordOperation(
     PasswordQualityChecker quality,
     SecurityNotices notices,
     PasswordApps passwordApps,
-    ILogger<ChangePasswordOperation> logger) : IBrokerOperation
+    ILogger<ChangePasswordOperation> logger) : IDirectoryChangeOperation
 {
     public string Name => BrokerOperations.ChangePassword;
 

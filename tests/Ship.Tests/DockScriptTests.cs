@@ -1366,6 +1366,64 @@ public class DockScriptTests
             """);
     }
 
+    [Fact]
+    public void A_save_tells_the_host_the_kind_and_objectGUID_at_most_twice_a_second_keeping_the_latest()
+    {
+        RunInNode(Page + """
+            const changesHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['theme', 'changes'] }]);
+            const id = (n) => `0000000${n}-0000-4000-8000-000000000000`;
+            const changed = (page) => ofType(page, 'dock:changed').map((message) => message.data);
+            const make = (dataset = {}) => makePage({ dataset: Object.assign({ shipDockHosts: changesHosts, shipConsoleOrigins: '[]', shipApp: '{}' }, dataset) });
+
+            // Saved before the welcome: it waits.
+            const page = make();
+            tick(0);
+            page.window.shipFrame.changed('user', id(1));
+            assert.strictEqual(changed(page).length, 0);
+            page.send(welcome(['changes']));
+            assert.deepStrictEqual(changed(page), [{ dock: 1, type: 'dock:changed', kind: 'user', id: id(1) }]);
+            assert.strictEqual(ofType(page, 'dock:changed')[0].origin, 'https://homepage.example.com');
+
+            // Two a second; over that the latest unsent one goes later.
+            page.window.shipFrame.changed('group', id(2));
+            page.window.shipFrame.changed('user', id(3));
+            page.window.shipFrame.changed('user', id(4));
+            assert.strictEqual(changed(page).length, 2);
+            tick(999);
+            assert.strictEqual(changed(page).length, 2);
+            tick(1000);
+            assert.deepStrictEqual(changed(page).map((message) => message.id), [id(1), id(2), id(4)]);
+            tick(5000);
+            assert.strictEqual(changed(page).length, 3);
+
+            // Only a user or group, only a lower-case objectGUID.
+            page.window.shipFrame.changed('computer', id(5));
+            page.window.shipFrame.changed('user', 'AAAAAAAA-0000-4000-8000-000000000000');
+            page.window.shipFrame.changed('user', 'jane.admin');
+            assert.strictEqual(changed(page).length, 3);
+
+            // A surface sends it too.
+            const surface = make({ shipSurface: 'admin.user', shipDockHosts: JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['surfaces', 'changes'] }]) });
+            tick(0);
+            surface.send(welcome(['surfaces', 'changes']));
+            surface.window.shipFrame.changed('user', id(6));
+            assert.strictEqual(changed(surface).length, 1);
+
+            // Not granted by the host, or not approved here: nothing.
+            const refused = make();
+            tick(0);
+            refused.send(welcome(['theme']));
+            refused.window.shipFrame.changed('user', id(7));
+            tick(3000);
+            assert.strictEqual(changed(refused).length, 0);
+            const unapproved = make({ shipDockHosts: hosts });
+            tick(0);
+            unapproved.send(welcome(['changes']));
+            unapproved.window.shipFrame.changed('user', id(8));
+            assert.strictEqual(changed(unapproved).length, 0);
+            """);
+    }
+
     private static void RunInNode(string script, bool reportsItself = false)
     {
         var node = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)

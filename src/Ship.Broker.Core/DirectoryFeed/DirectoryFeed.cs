@@ -13,7 +13,8 @@ namespace Ship.Broker.Core.DirectoryFeed;
 
 /// <summary>
 /// The directory feed (suite contract C24, docs/directory-feed.md): a snapshot of what one app may see, and the changes since
-/// a cursor. SHIP reads the directory in full (at most every <see cref="MinimumReadInterval"/>), works out what the app sees and
+/// a cursor. SHIP reads the directory in full (at most every <see cref="MinimumReadInterval"/>, and again after a change SHIP
+/// made, see <see cref="Expire"/>), works out what the app sees and
 /// compares it with the last read, so a change is whatever differs: a person enabled, locked or renamed, a group's members, someone
 /// entering or leaving the app's scope, a deletion. That needs no change counters, so it works the same for any directory behind
 /// <see cref="IDirectoryFeedSource"/>. The comparison and its log are kept in memory, so a restart (or a changed scope) ends every
@@ -31,6 +32,15 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
     private const string PagePrefix = "s1";
 
     private readonly ConcurrentDictionary<string, State> _states = new(StringComparer.Ordinal);
+
+    // Counts the changes SHIP committed. A read answers from the cache only if it started after the last of them.
+    private long _changes;
+
+    /// <summary>
+    /// A change to the directory committed (or may have): every app's next call reads the directory again. Nothing kept is
+    /// edited or dropped, so cursors, deletion records and snapshots stand. There is no way to call this from outside.
+    /// </summary>
+    public void Expire() => Interlocked.Increment(ref _changes);
 
     /// <summary>What a call came to: a page, or why there isn't one.</summary>
     public sealed record Outcome(DirectoryFeedPage? Page, string? ErrorCode)
@@ -150,7 +160,9 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
         try
         {
             var now = time.GetUtcNow();
-            if (state.Refreshed is { } last && now >= last && now - last < MinimumReadInterval)
+            // Taken before reading, so a change that commits while this read runs leaves it expired.
+            var changes = Interlocked.Read(ref _changes);
+            if (state.Refreshed is { } last && state.ReadAt == changes && now >= last && now - last < MinimumReadInterval)
             {
                 return state.Unresolved is { } group ? throw new DirectoryFeedGroupUnresolvedException(group) : state;
             }
@@ -181,6 +193,7 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
                 LogGroupUnresolved(logger, ex.Group, scope.ClientId);
                 state.Unresolved = ex.Group;
                 state.Refreshed = now;
+                state.ReadAt = changes;
                 throw;
             }
 
@@ -189,6 +202,7 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
                 Apply(state, model, now);
                 state.Unresolved = null;
                 state.Refreshed = now;
+                state.ReadAt = changes;
             }
 
             return state;
@@ -310,5 +324,8 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
         public long BaseSeq { get; set; }
 
         public DateTimeOffset? Refreshed { get; set; }
+
+        // How many changes had committed when that read started.
+        public long ReadAt { get; set; }
     }
 }

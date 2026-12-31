@@ -277,13 +277,16 @@ class PhotoEditor {
     try {
       const response = await fetch(url, { method: 'POST', body: form, credentials: 'same-origin', headers: { Accept: 'application/json' } });
       let message = null;
+      let saved = false;
       try {
-        message = (await response.json()).message || null;
+        const answer = await response.json();
+        message = answer.message || null;
+        saved = answer.saved === true;
       } catch {
         // Not JSON (for example a proxy error page).
       }
 
-      return { ok: response.ok, status: response.status, message };
+      return { ok: response.ok, status: response.status, message, saved };
     } catch {
       return { ok: false, status: 0, message: "Couldn't reach SHIP. Check your connection and try again." };
     }
