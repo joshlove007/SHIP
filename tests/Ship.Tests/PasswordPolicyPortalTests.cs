@@ -36,6 +36,8 @@ public class PasswordPolicyPortalTests
 
         Assert.Contains("Domain password policy", list, StringComparison.Ordinal);
         Assert.Contains("7 characters", list, StringComparison.Ordinal);
+        Assert.Contains("Enforced by Active Directory, not just by SHIP.", list, StringComparison.Ordinal);
+        Assert.Contains("href=\"/settings/PasswordRules\"", list, StringComparison.Ordinal);
         Assert.Contains($"href=\"/admin/password-policies/{FakeDirectory.AdminsPasswordPolicyId:D}\"", list, StringComparison.Ordinal);
         Assert.Contains("New policy", list, StringComparison.Ordinal);
         Assert.Contains("16 characters", admins, StringComparison.Ordinal);

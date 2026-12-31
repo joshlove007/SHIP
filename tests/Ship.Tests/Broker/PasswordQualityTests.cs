@@ -50,6 +50,17 @@ public sealed class PasswordQualityTests : IDisposable
     private IEnumerable<int> EventIds() => _logs.GetSnapshot().Select(record => record.Id.Id);
 
     [Fact]
+    public void The_settings_section_says_these_rules_hold_only_in_SHIP()
+    {
+        var description = typeof(Ship.Broker.Core.PasswordQuality.PasswordRulesPolicy)
+            .GetCustomAttributes(typeof(Ship.Broker.Core.Settings.SettingsSectionAttribute), inherit: false)
+            .Cast<Ship.Broker.Core.Settings.SettingsSectionAttribute>().Single().Description;
+
+        Assert.StartsWith("Enforced only in SHIP", description, StringComparison.Ordinal);
+        Assert.Contains("by default just a warning", description, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_new_password_is_judged_only_after_the_current_one_is_proven()
     {
         var wrongCurrent = await ChangeAsync(Banned, current: "wrong");

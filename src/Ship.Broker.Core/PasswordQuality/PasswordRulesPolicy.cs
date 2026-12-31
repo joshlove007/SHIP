@@ -27,7 +27,7 @@ namespace Ship.Broker.Core.PasswordQuality;
 /// }
 /// </code>
 /// </example>
-[SettingsSection("Password rules", Description = "Enforced only in SHIP: extra rules for passwords chosen here (changes, forgotten passwords, registration and admin resets). Windows sign-in screens, ADUC and PowerShell don't apply them. For rules that hold everywhere, use the domain or a fine-grained password policy (Directory admin, Password policies).", Order = 35)]
+[SettingsSection("Password rules", Description = "Enforced only in SHIP: extra rules for passwords chosen here (changes, forgotten passwords and registration; admin resets as Admin resets below says, by default just a warning). Windows sign-in screens, ADUC and other directory tools don't apply them. For rules that hold everywhere, use your directory's own password policy.", Order = 35)]
 public sealed class PasswordRulesPolicy : IValidatableObject
 {
     public const string SectionName = "PasswordRules";
