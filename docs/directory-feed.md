@@ -1,8 +1,8 @@
 # Directory feed (suite contract C24)
 
-**Status: designed, not built yet.** Nothing here answers until the pieces in "Building it" ship, and until then every path
-below answers `404`, like the sign-in provider does while it's off. The Suite chat signed off on this contract. It's
-documented first so HomePort can build against it, and it joins the integration contract (version 4) with its first endpoint.
+**Status: being built** in the small steps under "Building it". Until the last of them ships every path below answers `404`,
+like the sign-in provider does while it's off. The Suite chat signed off on this contract, and it joins the integration contract
+(version 4) with its first endpoint.
 
 A read-only copy of the directory's people and groups, for an app that keeps its own user and group tables (HomePort first),
 so it can show who's who and end sessions when someone is disabled or locked. It sits next to
@@ -15,8 +15,8 @@ rule as the sign-in: **an app never sees more than its own sign-in would show it
   a person's account. There's no write scope to ask for.
 - **`objectGUID` is the key everywhere**, as in the sign-in profile (§2.4, §6): lower case, 36 characters, in the byte order
   Windows and .NET use. Names, usernames and emails are display text, never keys, and may change or repeat.
-- **Same filter as the groups claim.** Which groups the feed shows comes from the same per-app setting as the OIDC `groups`
-  claim (`GroupClaimFilter`), and which people from the same setting as who may sign in to the app (`AllowedGroups`).
+- **Same filter as the groups claim.** Which groups the feed shows comes from the same client's `GroupClaimFilter` as the OIDC
+  `groups` claim, and which people from the same client's `AllowedGroups`, so the feed and the sign-in can't disagree.
 - **Fail closed.** If SHIP can't read part of a page (a group's members, a person's state), that call answers `503`. It never
   sends a list that looks complete but isn't.
 - **Additive.** New fields may appear; apps ignore fields they don't know. Nothing is renamed or removed within version 1.
@@ -26,19 +26,26 @@ rule as the sign-in: **an app never sees more than its own sign-in would show it
 **One credential the app already has: its sign-in registration** (its OIDC client id and secret, in Settings, Apps). No new
 secret exists, and there's nothing new to rotate.
 
-> **Open question for the Suite chat.** The brief for this contract said to use "the existing Dock pairing credential".
-> Dock pairing has none: it's two admins approving an origin, "with no shared secret and no credentials" (Dock §10), and the
-> protocol says a host's server never holds an app credential (§8.4). The only standing server-side credential between SHIP and
-> HomePort is HomePort's OIDC client, so this document uses that. If the Suite chat wants something else, this section is the
-> only part that changes.
+The Suite chat agreed to this: the consumer's existing SHIP sign-in client, with the client credentials grant and the
+`ship.directory.read` scope. (Dock pairing holds no credential, by design, so it can't carry this.)
 
-- The admin turns it on **per app** in Settings, Apps: "Directory feed (read-only)", **off by default**. The app needs a
-  `GroupClaimFilter` (the groups it may see), and the setting says what the app will be able to read. The change is audited.
+- **Confidential clients only.** Only a client with a secret (one SHIP made, hashed at SHIP) can have the scope. A public or
+  PKCE-only client can't, and the token endpoint refuses `client_credentials` for it. The token stays on the consumer's server:
+  it never goes to a browser, to a Dock frame or to a page, and a Dock host's browser code never calls these paths.
+- **Off by default, one click.** A SHIP admin turns it on **per client** in Settings, Apps ("Directory feed (read-only)"), with
+  one click in SHIP's UI, never in config. It needs the client to have a `GroupClaimFilter`, and the page says what the client
+  will be able to read. **Turning it off revokes access at the next token:** no new token is made, and a token already
+  made stops working within its five minutes (SHIP checks the setting on every feed call too, so it ends at once).
+- **Audited.** Turning it on or off, every token it grants or refuses, and every feed read are recorded in SHIP's own audit
+  log (who or which client, what, how many items, never what was in them). When SHIP's Logbook sending (suite contract C5) is
+  built, a client gaining or losing the scope also goes there as an event; until then that is a follow-up, and the audit log
+  is the record.
 - The app asks for a token at the token endpoint with the **client credentials grant**: `POST /oidc/token`,
   `grant_type=client_credentials`, `scope=ship.directory.read`, authenticating as for the code flow (HTTP Basic or form
   fields). The answer is `{ "access_token", "token_type": "Bearer", "expires_in": 300, "scope" }`. The token is opaque, lives in
-  the portal's memory for five minutes, belongs to that client and that scope only, and is refused by userinfo and everything
-  else. There's no refresh token; a restart means asking again.
+  the portal's memory for five minutes, and is **bound to the feed**: it's for that client, that scope and the feed's own
+  audience (`/api/directory/v1`) only, and userinfo and everything else refuse it. There's no refresh token; a restart means
+  asking again.
 - Every feed call sends `Authorization: Bearer <token>`.
 - Errors: `401` (no, bad or expired token; `WWW-Authenticate: Bearer`), `403` (the app isn't allowed the feed, or the token isn't
   for this scope), `404` (provider or feed off), `429` (with `Retry-After`), `503` (SHIP can't read the directory now). All
@@ -118,8 +125,8 @@ All calls are `GET` under `/api/directory/v1` and answer `200` with JSON.
 
 1. This document.
 2. The broker reads: a change scan of people and groups (by the domain controller's change counter, with removals read from
-   deleted objects, and the per-app scope), the cursor and the `410` rules, tested against the fake directory. No portal
-   endpoints yet.
+   deleted objects, and the per-app scope), the cursor and the `410` rules, tested against the fake directory. The reads sit
+   behind an interface (`IDirectoryFeedSource`) so another kind of broker can implement them too. No portal endpoints yet.
 3. The app's switch in Settings, Apps, and the `client_credentials` grant for `ship.directory.read`.
 4. `/api/directory/v1/snapshot` and `/changes` on the portal. Then the integration contract goes to version 4 and
    `IntegrationContractTests` pin the paths.
