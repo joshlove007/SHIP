@@ -6,6 +6,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Ship.Channel;
+using Ship.Core.Dock;
+using System.Text.Json.Nodes;
 using Ship.Ldap;
 using Ship.Portal.Broker;
 using Ship.Portal.Components.Setup;
@@ -23,6 +25,23 @@ public sealed class DirectLdapPortalTests : IDisposable
     public DirectLdapPortalTests() => File.WriteAllText(PasswordPath, "not-read-by-the-fake-server\n");
 
     private string PasswordPath => Path.Combine(_secrets.Path, "ship_ldap_bind_password");
+
+    [Fact]
+    public async Task The_Dock_manifest_in_direct_LDAP_mode_offers_only_what_a_users_only_console_serves()
+    {
+        using var factory = Portal(
+            ("Ship:Ldap:Server", "dc1.example.test"),
+            ("Ship:Ldap:BaseDn", FakeLdapServer.BaseDn),
+            ("Ship:Ldap:BindDn", _server.ServiceDn));
+        using var client = factory.CreateClient();
+
+        var manifest = JsonNode.Parse(await client.GetStringAsync(new Uri(DockProtocol.ManifestPath, UriKind.Relative), TestContext.Current.CancellationToken))!;
+
+        Assert.Equal(["user"], manifest["manage"]!.AsObject().Select(link => link.Key));
+        Assert.Null(manifest["surfaces"]!["admin.group"]);
+        Assert.NotNull(manifest["surfaces"]!["admin.user"]);
+        Assert.Empty(DockSchema.Validate(manifest.AsObject()));
+    }
 
     [Fact]
     public async Task A_portal_configured_for_direct_LDAP_signs_people_in_without_a_broker()

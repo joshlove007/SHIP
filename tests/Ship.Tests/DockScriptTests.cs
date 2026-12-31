@@ -1199,6 +1199,18 @@ public class DockScriptTests
             tick(0);
             other.send(welcome(['surfaces'], { subject: { kind: 'user', id: '22222222-2222-2222-2222-222222222222' } }));
             assert.strictEqual(other.document.documentElement.dataset.shipOtherPerson, '1');
+            // admin.group takes a group, never a user (and the other way round above).
+            const groupPage = makePage({ pathname: '/dock/surface/admin-group', elements: { '[data-ship-surface-content]': content },
+              dataset: { shipDockHosts: surfaceHosts, shipSurface: 'admin.group', shipConsoleOrigins: '[]', shipApp: '{}' } });
+            const groups = [];
+            groupPage.window.shipFrame.surfaceContext = (id) => groups.push(id);
+            tick(0);
+            groupPage.send(welcome(['surfaces']));
+            tick(10);
+            groupPage.send({ dock: 1, type: 'dock:context', surface: 'admin.group', subject: { kind: 'user', id: '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11' } });
+            tick(1000);
+            groupPage.send({ dock: 1, type: 'dock:context', surface: 'admin.group', subject: { kind: 'group', id: '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11' } });
+            assert.deepStrictEqual(groups, [null, '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11']);
             """);
     }
 

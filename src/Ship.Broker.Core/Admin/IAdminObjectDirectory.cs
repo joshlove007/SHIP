@@ -26,6 +26,12 @@ public interface IAdminObjectDirectory
     bool IsLimited => false;
 
     /// <summary>
+    /// Whether the connection refuses to change this group's members whoever asks, beyond what the directory marks protected
+    /// (the Linux broker's <c>DirectLdap:ProtectedGroups</c>). What can't be told counts as refused.
+    /// </summary>
+    Task<bool> RefusesMembershipAsync(DirectoryAccount admin, Guid group, CancellationToken cancellationToken) => Task.FromResult(false);
+
+    /// <summary>
     /// One object by objectGUID or SID (null: the domain itself), with <paramref name="attributes"/>. Attributes with more
     /// values than one LDAP answer holds are read in ranges, up to <paramref name="maxValues"/> values each. Null when the
     /// object doesn't exist or the admin can't see it.

@@ -215,6 +215,27 @@ internal sealed partial class LdapDirectory : IAdminObjectDirectory, IAdminAccou
         }
     }
 
+    public async Task<bool> RefusesMembershipAsync(DirectoryAccount admin, Guid group, CancellationToken cancellationToken)
+    {
+        if (!_objects)
+        {
+            return false;
+        }
+
+        try
+        {
+            return await AsServiceAccount(async session =>
+            {
+                var found = await session.SearchAsync(BaseDn, LdapScope.Subtree, IdFilter(group), ["objectClass"], 2, cancellationToken);
+                return found.Count != 1 || await LeadsToProtectedGroupAsync(session, found[0], cancellationToken);
+            }, cancellationToken);
+        }
+        catch (LdapResultException)
+        {
+            return true;
+        }
+    }
+
     /// <summary>
     /// Whether changing this group's members could hand out protected rights: it, or a group it's nested in, is one of
     /// <see cref="DirectLdapPolicy.ProtectedGroups"/>, or it's nested in a group marked protected (adminCount). Active Directory

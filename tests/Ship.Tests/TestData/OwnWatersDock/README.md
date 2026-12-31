@@ -2,7 +2,7 @@
 
 Test data, not a second copy of the spec: `dock-app.schema.json` and `example-dock-app.json` are byte-identical
 copies from [joshlove007/OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock) at commit
-`78e1659307a58999a8baf5dc4ffd4b86272180bf` (Dock protocol revision 1.3.0).
+`c0ce6210643a5139eb42fae38cd57187f81fb4e0` (Dock protocol revision 1.4.0).
 
 `DockSchema` validates SHIP's live manifest against the schema, and `DockPortalTests` compares it with the example.
 Tests never fetch these over the network. Bump them deliberately, to a new commit of OwnWaters-Dock, when SHIP adopts

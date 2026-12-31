@@ -22,6 +22,12 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
     public static readonly Guid UsersContainerId = ObjectId(905);
     public static readonly Guid SystemContainerId = ObjectId(906);
     public static readonly Guid AdminSdHolderId = ObjectId(907);
+    /// <summary>Groups whose members the connection refuses to change (the Linux broker's protected groups).</summary>
+    public HashSet<Guid> LockedGroups { get; } = [];
+
+    public Task<bool> RefusesMembershipAsync(DirectoryAccount admin, Guid group, CancellationToken cancellationToken) =>
+        Task.FromResult(LockedGroups.Contains(group));
+
     public static readonly Guid StaffGroupId = ObjectId(910);
     public static readonly Guid ShipAdminsGroupId = ObjectId(911);
     public static readonly Guid DomainAdminsGroupId = ObjectId(912);

@@ -173,6 +173,10 @@ public class DockPortalTests
             section!.AsObject().Remove("icon");
         }
 
+        // apps/connect (1.4) waits for its page: a link SHIP can't answer yet would only mislead a host.
+        Assert.Null(manifest["manage"]!["apps/connect"]);
+        example["manage"]!.AsObject().Remove("apps/connect");
+
         example["capabilities"] = new JsonArray([.. example["capabilities"]!.AsArray().Select(c => c!.GetValue<string>()).Where(c => !planned.Contains(c)).Select(c => (JsonNode?)c)]);
         foreach (var node in new[] { manifest, example })
         {
@@ -733,6 +737,10 @@ public class DockPortalTests
     [InlineData("admin.user", true, false, true, true, null, true, "NotAvailable")]
     [InlineData("admin.user", true, false, true, true, "6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11", false, "NotAvailable")]
     [InlineData("admin.user", true, false, true, true, "6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11", true, "AdminUser")]
+    [InlineData("admin.group", true, false, true, false, null, true, "Waiting")]
+    [InlineData("admin.group", true, false, true, true, null, true, "NotAvailable")]
+    [InlineData("admin.group", true, false, true, true, "6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11", false, "NotAvailable")]
+    [InlineData("admin.group", true, false, true, true, "6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11", true, "AdminGroup")]
     public void A_surface_shows_nothing_before_a_granted_welcome_nobodys_data_signed_out_and_a_subject_only_to_admins(
         string surface, bool granted, bool noWelcome, bool signedIn, bool received, string? subject, bool? admin, string expected) =>
         Assert.Equal(expected, Ship.Portal.Components.Pages.DockSurface.Decide(surface, granted, noWelcome, signedIn, received, subject is null ? null : Guid.Parse(subject), admin).ToString());

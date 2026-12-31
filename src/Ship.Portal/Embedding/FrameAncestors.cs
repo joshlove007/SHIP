@@ -86,7 +86,7 @@ internal sealed class FrameAncestors
     /// <summary>Whether anything besides SHIP itself may frame it.</summary>
     public bool AllowsFraming => Origins.Count > 0;
 
-    /// <summary>The paired hosts that may show a surface now (Dock 1.1 §8.3): granted it, and for admin.user the console too.</summary>
+    /// <summary>The paired hosts that may show a surface now (Dock 1.1 §8.3): granted it, and for the admin surfaces the console too.</summary>
     public IReadOnlyList<string> SurfaceOrigins(string surface) => Current.SurfaceOrigins(surface);
 
     /// <summary>Waits briefly for a current list of paired hosts, for a page about to be framed.</summary>
@@ -129,12 +129,12 @@ internal sealed class FrameAncestors
             return new FrameDecision(current.SelfOnly);
         }
 
-        // A surface page (Dock 1.1 §8.3): only the hosts granted that surface (admin.user: and the console), whatever the hint.
+        // A surface page (Dock 1.1 §8.3): only the hosts granted that surface (admin ones: and the console), whatever the hint.
         if (DockRoutes.SurfaceOf(path) is { } surface)
         {
             var granted = current.SurfaceOrigins(surface);
             static string? Only(IReadOnlyList<string> origins) => origins.Count == 1 ? origins[0] : null;
-            return new FrameDecision(current.SurfacePolicy(surface), ConsoleAllowed: surface == Ship.Core.Dock.DockProtocol.SurfaceNames.AdminUser && granted.Count > 0,
+            return new FrameDecision(current.SurfacePolicy(surface), ConsoleAllowed: Ship.Core.Dock.DockProtocol.SurfaceNames.NeedsConsole(surface) && granted.Count > 0,
                 HostOrigin: Only(granted));
         }
 
@@ -228,12 +228,12 @@ internal sealed class FrameAncestors
                 IReadOnlyList<string> full = Scope == FrameScope.SelfService
                     ? []
                     : [.. hosts.Where(host => host.FullApp && host.AllowConsole && host.AccountPages).Select(host => host.Origin).Distinct(StringComparer.OrdinalIgnoreCase)];
-                // Each surface: the paired hosts granted the surfaces capability and that surface; admin.user also needs the console.
+                // Each surface: the paired hosts granted the surfaces capability and that surface; the admin ones also need the console.
                 var surfaces = Ship.Core.Dock.DockProtocol.SurfaceNames.All.ToDictionary(
                     name => name,
                     name => (IReadOnlyList<string>)[.. hosts
                         .Where(host => host.Capabilities.Contains(Ship.Core.Dock.DockProtocol.Capabilities.Surfaces) && host.Surfaces.Contains(name) &&
-                                       (name != Ship.Core.Dock.DockProtocol.SurfaceNames.AdminUser || console.Contains(host.Origin, StringComparer.OrdinalIgnoreCase)))
+                                       (!Ship.Core.Dock.DockProtocol.SurfaceNames.NeedsConsole(name) || console.Contains(host.Origin, StringComparer.OrdinalIgnoreCase)))
                         .Select(host => host.Origin)
                         .Distinct(StringComparer.OrdinalIgnoreCase)],
                     StringComparer.Ordinal);

@@ -2,7 +2,7 @@ namespace Ship.Portal.Embedding;
 
 /// <summary>
 /// What the host said about the surface on this live page (Dock 1.1 §8.3, <c>dock:context</c>): the subject of an
-/// <c>admin.user</c> surface, an objectGUID. A hint only: the page resolves it with the signed-in person's own rights.
+/// <c>admin.user</c> or <c>admin.group</c> surface, an objectGUID. A hint only: the page resolves it with the signed-in person's own rights.
 /// </summary>
 internal sealed class DockSurfaceContext
 {
