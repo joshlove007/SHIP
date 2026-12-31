@@ -98,7 +98,7 @@ public class SessionTicketTests
     }
 
     [Fact]
-    public void A_t1_ticket_is_still_accepted_as_no_second_factor_and_an_unknown_guid()
+    public void A_t1_ticket_is_no_longer_accepted_even_when_it_is_signed_and_bound_to_the_session()
     {
         var now = _time.GetUtcNow().ToUnixTimeSeconds();
         var payload = JsonSerializer.SerializeToUtf8Bytes(new
@@ -114,14 +114,7 @@ public class SessionTicketTests
         var body = "t1." + Base64Url.EncodeToString(payload);
         var ticket = body + "." + Base64Url.EncodeToString(HMACSHA256.HashData(_key.Keys.Current.Span, Encoding.UTF8.GetBytes(body)));
 
-        var session = new SessionTicketService(_key, _time).Validate(ticket, PortalSession);
-
-        Assert.NotNull(session);
-        Assert.Equal(FakeDirectory.Josh.Sid, session.Sid);
-        Assert.Equal(["pwd"], session.Amr);
-        Assert.Null(session.ObjectGuid);
-        Assert.Null(session.MfaAt);
-        Assert.Equal(_time.GetUtcNow(), session.SignedInAt);
+        Assert.Null(new SessionTicketService(_key, _time).Validate(ticket, PortalSession));
     }
 }
 

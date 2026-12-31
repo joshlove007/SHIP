@@ -65,6 +65,9 @@ public class DockManageTests
         var domainAdmins = await RenderAsync(portal, FakeDirectory.DomainAdminsGroupId);
         var computer = await RenderAsync(portal, FakeDirectory.WorkstationId);
         var missing = await RenderAsync(portal, Guid.NewGuid());
+        // Listed only in DirectLdap:ProtectedGroups on the Linux broker: no adminCount, but its members stay.
+        portal.Directory.LockedGroups.Add(FakeDirectory.StaffGroupId);
+        var locked = await RenderAsync(portal, FakeDirectory.StaffGroupId);
 
         Assert.Contains("Staff", staff, StringComparison.Ordinal);
         Assert.Contains("Direct members", staff, StringComparison.Ordinal);
@@ -73,6 +76,9 @@ public class DockManageTests
         Assert.Contains("This is a protected group", domainAdmins, StringComparison.Ordinal);
         Assert.Contains($"href=\"/admin/objects/{FakeDirectory.DomainAdminsGroupId:D}\"", domainAdmins, StringComparison.Ordinal);
         Assert.DoesNotContain("tab=members", domainAdmins, StringComparison.Ordinal);
+        Assert.Contains("This is a protected group", locked, StringComparison.Ordinal);
+        Assert.DoesNotContain("tab=members", locked, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/admin/objects/{FakeDirectory.StaffGroupId:D}\"", locked, StringComparison.Ordinal);
         foreach (var other in new[] { computer, missing })
         {
             Assert.Contains("Not available here.", other, StringComparison.Ordinal);

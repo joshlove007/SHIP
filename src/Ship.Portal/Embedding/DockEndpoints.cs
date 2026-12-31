@@ -68,7 +68,11 @@ internal static partial class DockEndpoints
     /// The manifest (§11, OwnWaters-Dock example-dock-app.json): static, public and the same for everyone, describing what SHIP can
     /// offer, never who may use it. Only the name (Settings, General) and the release version depend on the installation.
     /// </summary>
-    public static JsonObject BuildManifest(string siteName)
+    /// <param name="siteName">The site's name (Settings, General).</param>
+    /// <param name="usersOnly">
+    /// The portal's direct LDAP mode, whose console is users only: the group surface and the group and create links are left out.
+    /// </param>
+    public static JsonObject BuildManifest(string siteName, bool usersOnly = false)
     {
         static JsonObject Section(string id, string label, string path, string requires) =>
             new() { ["id"] = id, ["label"] = label, ["path"] = path, ["requires"] = requires };
@@ -144,17 +148,26 @@ internal static partial class DockEndpoints
             [DockProtocol.ManageNames.NewUser] = Components.Admin.AdminCreateUi.Href(Channel.AdminNewObjectKind.User),
             [DockProtocol.ManageNames.NewGroup] = Components.Admin.AdminCreateUi.Href(Channel.AdminNewObjectKind.Group),
         };
+        if (usersOnly)
+        {
+            manifest["surfaces"]!.AsObject().Remove(DockProtocol.SurfaceNames.AdminGroup);
+            foreach (var link in new[] { DockProtocol.ManageNames.Group, DockProtocol.ManageNames.NewUser, DockProtocol.ManageNames.NewGroup })
+            {
+                manifest["manage"]!.AsObject().Remove(link);
+            }
+        }
+
         manifest["status"] = new JsonObject { ["path"] = DockStatusEndpoints.Path };
         manifest["pairing"] = new JsonObject { ["url"] = DockRoutes.PairingPath };
         manifest["homepage"] = "https://github.com/joshlove007/SHIP";
         return manifest;
     }
-    private static IResult Manifest(HttpContext context, BrandingStore branding)
+    private static IResult Manifest(HttpContext context, BrandingStore branding, BrokerHub broker)
     {
         var headers = context.Response.Headers;
         headers.CacheControl = "max-age=300";
         headers.AccessControlAllowOrigin = "*";
-        return Results.Text(BuildManifest(branding.Current.SiteName).ToJsonString(), "application/json; charset=utf-8");
+        return Results.Text(BuildManifest(branding.Current.SiteName, broker.Status.IsDirectLdap).ToJsonString(), "application/json; charset=utf-8");
     }
 
     private static async Task<IResult> AnswerAsync(

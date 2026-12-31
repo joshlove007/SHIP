@@ -16,7 +16,7 @@ else if (_details is not { Group: { } group } details || details.Summary.Id != I
 else
 {
     var summary = details.Summary;
-    var readOnly = details.IsCritical || summary.IsProtected;
+    var readOnly = details.IsCritical || summary.IsProtected || group.MembersLocked;
     <div class="ship-surface-user">
         <MudText Typo="Typo.subtitle1" HtmlTag="h1">@summary.Name</MudText>
         <MudText Typo="Typo.body2" Class="mud-text-secondary">@(group.IsSecurity ? "Security" : "Distribution") group · @AdminObjectUi.Scope(group.Scope)</MudText>
@@ -29,7 +29,9 @@ else
         @if (readOnly)
         {
             <MudText Typo="Typo.body2" Class="mud-text-secondary">
-                @(details.IsCritical ? "This is a system group. SHIP never changes it." : "This is a protected group. Changes to it happen in SHIP itself.")
+                @(details.IsCritical ? "This is a system group. SHIP never changes it."
+                    : group.MembersLocked ? "This is a protected group. Its members are changed with the directory's own tools."
+                    : "This is a protected group. Changes to it happen in SHIP itself.")
             </MudText>
         }
         <div class="ship-surface-actions mt-2">

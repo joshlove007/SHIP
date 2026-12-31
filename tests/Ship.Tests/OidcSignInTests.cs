@@ -13,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Oidc;
+using Ship.Broker.Core.Settings;
 using Ship.Channel;
 using Ship.Portal.Auth;
 using Ship.Portal.Oidc;
@@ -614,6 +615,280 @@ public class OidcSignInTests
             length = 0;
             return false;
         }
+    }
+
+    private static readonly string[] OnlyCallback = [Callback];
+    private static readonly string[] Everyone = ["everyone"];
+    private static readonly string[] FamilyOnly = ["Family"];
+
+    private static readonly Dictionary<string, string?> FeedOn = new()
+    {
+        ["OidcClients:Clients:0:GroupClaimFilter:0"] = "Family",
+        ["OidcClients:Clients:0:DirectoryFeed"] = "true",
+    };
+
+    private static async Task<HttpResponseMessage> FeedTokenAsync(HttpClient app, string? scope = "ship.directory.read", string secret = Secret, Dictionary<string, string>? extra = null)
+    {
+        var form = new Dictionary<string, string> { ["grant_type"] = "client_credentials" };
+        if (scope is not null)
+        {
+            form["scope"] = scope;
+        }
+
+        foreach (var (key, value) in extra ?? [])
+        {
+            form[key] = value;
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(OidcEndpoints.TokenPath, UriKind.Relative)) { Content = new FormUrlEncodedContent(form) };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"homeport:{secret}")));
+        return await app.SendAsync(request, Ct);
+    }
+
+    [Fact]
+    public async Task The_directory_feed_scope_is_refused_until_an_admin_turns_it_on()
+    {
+        await using var portal = await StartAsync();
+        using var app = portal.Factory.CreateClient();
+
+        using var off = await FeedTokenAsync(app);
+
+        Assert.Equal(HttpStatusCode.BadRequest, off.StatusCode);
+        Assert.Contains("unauthorized_client", await off.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task With_the_feed_on_the_client_credentials_grant_gives_a_feed_only_token_and_nothing_else()
+    {
+        await using var portal = await StartAsync(extraPolicy: FeedOn);
+        using var app = portal.Factory.CreateClient();
+
+        using var granted = await FeedTokenAsync(app);
+        using var wrongSecret = await FeedTokenAsync(app, secret: Secret + "x");
+        using var noScope = await FeedTokenAsync(app, scope: null);
+        using var otherScope = await FeedTokenAsync(app, scope: "ship.directory.read openid");
+        using var mixed = await FeedTokenAsync(app, extra: new() { ["code"] = "x" });
+
+        Assert.Equal(HttpStatusCode.OK, granted.StatusCode);
+        var body = System.Text.Json.Nodes.JsonNode.Parse(await granted.Content.ReadAsStringAsync(Ct))!.AsObject();
+        Assert.Equal("Bearer", body["token_type"]!.GetValue<string>());
+        Assert.Equal("ship.directory.read", body["scope"]!.GetValue<string>());
+        Assert.Equal(300, body["expires_in"]!.GetValue<long>());
+        Assert.False(body.ContainsKey("id_token"));
+        Assert.False(body.ContainsKey("refresh_token"));
+        Assert.Equal("no-store", granted.Headers.CacheControl?.ToString());
+        Assert.Equal(HttpStatusCode.Unauthorized, wrongSecret.StatusCode);
+        Assert.Contains("invalid_scope", await noScope.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains("invalid_scope", await otherScope.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains("invalid_request", await mixed.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+
+        // The token is for the feed only: userinfo and the picture don't know it.
+        using var userInfo = new HttpRequestMessage(HttpMethod.Get, new Uri(OidcEndpoints.UserInfoPath, UriKind.Relative));
+        userInfo.Headers.Authorization = new AuthenticationHeaderValue("Bearer", body["access_token"]!.GetValue<string>());
+        using var refused = await app.SendAsync(userInfo, Ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+    }
+
+    private static readonly Guid FeedAnn = new("00000000-0000-0000-0000-000000000001");
+    private static readonly Guid FeedBob = new("00000000-0000-0000-0000-000000000002");
+    private static readonly Guid FeedFamily = new("00000000-0000-0000-0000-000000000010");
+    private static readonly Guid FeedKids = new("00000000-0000-0000-0000-000000000011");
+
+    private sealed class FeedSource : Ship.Broker.Core.DirectoryFeed.IDirectoryFeedSource
+    {
+        public Task<IReadOnlyList<Ship.Broker.Core.DirectoryFeed.FeedSourceUser>> ReadUsersAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Ship.Broker.Core.DirectoryFeed.FeedSourceUser>>(
+                [new(FeedAnn, "ann", "Ann Example", "ann@example.test", true, false, "S-1-5-21-1-2-3-513"), new(FeedBob, "bob", "Bob Example", null, false, true, "S-1-5-21-1-2-3-513")]);
+
+        public Task<IReadOnlyList<Ship.Broker.Core.DirectoryFeed.FeedSourceGroup>> ReadGroupsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Ship.Broker.Core.DirectoryFeed.FeedSourceGroup>>(
+                [new(FeedFamily, "Family", "CN=Family,DC=example,DC=test", [FeedAnn, FeedKids], "S-1-5-21-1-2-3-1101"), new(FeedKids, "Kids", "CN=Kids,DC=example,DC=test", [FeedBob], "S-1-5-21-1-2-3-1102"),
+                    new(new("00000000-0000-0000-0000-000000000012"), "Domain Users", "CN=Domain Users,DC=example,DC=test", [], "S-1-5-21-1-2-3-513")]);
+    }
+
+    private static async Task<(HttpResponseMessage Response, System.Text.Json.Nodes.JsonObject? Body)> FeedGetAsync(HttpClient app, string token, string path)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(path, UriKind.Relative));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var response = await app.SendAsync(request, Ct);
+        var text = await response.Content.ReadAsStringAsync(Ct);
+        return (response, text.StartsWith('{') ? System.Text.Json.Nodes.JsonNode.Parse(text)!.AsObject() : null);
+    }
+
+    private static Action<IServiceCollection> WithFeedSource => services => services.AddSingleton<Ship.Broker.Core.DirectoryFeed.IDirectoryFeedSource>(new FeedSource());
+
+    [Fact]
+    public async Task The_directory_feed_gives_what_the_app_sees_in_the_contracts_shapes_and_only_to_its_own_token()
+    {
+        await using var portal = await StartAsync(extraPolicy: FeedOn, brokerServices: WithFeedSource);
+        using var app = portal.Factory.CreateClient();
+        using var granted = await FeedTokenAsync(app);
+        var token = System.Text.Json.Nodes.JsonNode.Parse(await granted.Content.ReadAsStringAsync(Ct))!["access_token"]!.GetValue<string>();
+
+        var (snapshot, body) = await FeedGetAsync(app, token, "/api/directory/v1/snapshot?limit=100");
+        var (changes, none) = await FeedGetAsync(app, token, "/api/directory/v1/changes?cursor=" + Uri.EscapeDataString(body!["cursor"]!.GetValue<string>()));
+        var (resync, resyncBody) = await FeedGetAsync(app, token, "/api/directory/v1/changes?cursor=c1.nope.1");
+        var (noCursor, _) = await FeedGetAsync(app, token, "/api/directory/v1/changes");
+        var (extra, _) = await FeedGetAsync(app, token, "/api/directory/v1/snapshot?filter=x");
+        var (zero, _) = await FeedGetAsync(app, token, "/api/directory/v1/snapshot?limit=0");
+        var (twice, _) = await FeedGetAsync(app, token, "/api/directory/v1/snapshot?limit=1&limit=2");
+        var (forged, _) = await FeedGetAsync(app, "not-a-token", "/api/directory/v1/snapshot");
+
+        Assert.Equal(HttpStatusCode.OK, snapshot.StatusCode);
+        Assert.Equal("no-store", snapshot.Headers.CacheControl?.ToString());
+        Assert.False(snapshot.Headers.Contains("Access-Control-Allow-Origin"));
+        Assert.Null(body["next"]);
+        var items = body["items"]!.AsArray().Select(item => item!.AsObject()).ToDictionary(item => item["id"]!.GetValue<string>());
+        var ann = items[FeedAnn.ToString("D")];
+        Assert.Equal("user", ann["type"]!.GetValue<string>());
+        Assert.Equal("ann", ann["username"]!.GetValue<string>());
+        Assert.Equal("Ann Example", ann["displayName"]!.GetValue<string>());
+        Assert.True(ann["enabled"]!.GetValue<bool>());
+        Assert.False(ann["locked"]!.GetValue<bool>());
+        Assert.Matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$", ann["changedAt"]!.GetValue<string>());
+        var bob = items[FeedBob.ToString("D")];
+        Assert.Null(bob["email"]);
+        Assert.False(bob["enabled"]!.GetValue<bool>());
+        Assert.True(bob["locked"]!.GetValue<bool>());
+        var family = items[FeedFamily.ToString("D")];
+        Assert.Equal("Family", family["name"]!.GetValue<string>());
+        Assert.Equal([FeedAnn.ToString("D")], family["members"]!.AsArray().Select(id => id!.GetValue<string>()));
+        Assert.Equal([FeedKids.ToString("D")], family["memberGroups"]!.AsArray().Select(id => id!.GetValue<string>()));
+        Assert.False(family.ContainsKey("hidden"));
+        // Kids isn't in the app's group filter: structure only, with no name.
+        var kids = items[FeedKids.ToString("D")];
+        Assert.Null(kids["name"]);
+        Assert.True(kids["hidden"]!.GetValue<bool>());
+        Assert.Equal(HttpStatusCode.OK, changes.StatusCode);
+        Assert.Empty(none!["items"]!.AsArray());
+        Assert.False(none["more"]!.GetValue<bool>());
+        Assert.Equal(HttpStatusCode.Gone, resync.StatusCode);
+        Assert.Equal("resync_required", resyncBody!["error"]!.GetValue<string>());
+        Assert.Equal(HttpStatusCode.BadRequest, noCursor.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, extra.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, zero.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, twice.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, forged.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_token_for_userinfo_does_not_open_the_directory_feed()
+    {
+        await using var portal = await StartAsync(extraPolicy: FeedOn, brokerServices: WithFeedSource);
+        var (code, _) = await CodeAsync(portal);
+        using var app = portal.Factory.CreateClient();
+        using var exchange = await TokenAsync(app, code, _verifier);
+        var access = System.Text.Json.Nodes.JsonNode.Parse(await exchange.Content.ReadAsStringAsync(Ct))!["access_token"]!.GetValue<string>();
+
+        var (response, _) = await FeedGetAsync(app, access, "/api/directory/v1/snapshot");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Too_many_wrong_secrets_from_one_address_are_limited()
+    {
+        await using var portal = await StartAsync(extraPolicy: FeedOn);
+        using var app = portal.Factory.CreateClient();
+
+        HttpResponseMessage? last = null;
+        for (var i = 0; i <= Ship.Portal.Oidc.OidcFeedTokenLimiter.PerClient; i++)
+        {
+            last?.Dispose();
+            last = await FeedTokenAsync(app, secret: Secret + "x");
+        }
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, last!.StatusCode);
+        Assert.Equal("60", last.Headers.RetryAfter?.Delta?.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        last.Dispose();
+    }
+
+    [Fact]
+    public async Task A_flood_of_wrong_secrets_never_stops_the_right_one()
+    {
+        await using var portal = await StartAsync(extraPolicy: FeedOn);
+        using var app = portal.Factory.CreateClient();
+        using var first = await FeedTokenAsync(app);
+
+        // The test server's callers all share one address, as callers behind a proxy would.
+        for (var i = 0; i < Ship.Portal.Oidc.OidcFeedTokenLimiter.PerSource; i++)
+        {
+            (await FeedTokenAsync(app, secret: Secret + "x")).Dispose();
+        }
+
+        using var wrong = await FeedTokenAsync(app, secret: Secret + "x");
+        using var right = await FeedTokenAsync(app);
+
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, wrong.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, right.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_app_whose_feed_is_turned_off_is_limited_even_though_its_secret_worked_before()
+    {
+        static string Policy(bool feed) => System.Text.Json.JsonSerializer.Serialize(new
+        {
+            OidcClients = new
+            {
+                Issuer,
+                Clients = new[]
+                {
+                    new
+                    {
+                        ClientId = "homeport", Name = "HomePort", RedirectUris = OnlyCallback, AllowedGroups = Everyone,
+                        ClientSecretHash = OidcClientSecrets.Hash(Secret), GroupClaimFilter = FamilyOnly, DirectoryFeed = feed,
+                    },
+                },
+            },
+        });
+        var file = new InMemoryPolicyFile(Policy(feed: true));
+        await using var portal = await PortalWithBroker.StartAsync(
+            policyFile: file, brokerServices: services => services.AddSingleton<IOidcKeyStore>(new FakeOidcKeyStore()),
+            factory: new PortalFactory(("Ship:Hosting:PublicUrl", Issuer)));
+        using var app = portal.Factory.CreateClient();
+        using var granted = await FeedTokenAsync(app);
+        Assert.Equal(HttpStatusCode.OK, granted.StatusCode);
+
+        file.Edit(Policy(feed: false));
+        var answers = new List<HttpStatusCode>();
+        for (var i = 0; i <= Ship.Portal.Oidc.OidcFeedTokenLimiter.PerSource; i++)
+        {
+            using var answer = await FeedTokenAsync(app);
+            answers.Add(answer.StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest, answers[0]);
+        Assert.Equal(HttpStatusCode.TooManyRequests, answers[^1]);
+    }
+
+    [Fact]
+    public void Failed_tries_count_by_address_and_in_all_and_never_against_the_app()
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var limiter = new Ship.Portal.Oidc.OidcFeedTokenLimiter(time);
+        static IPAddress Address(int n) => new([10, 0, (byte)(n / 250), (byte)(n % 250 + 1)]);
+        var app = IPAddress.Parse("192.0.2.10");
+
+        // Twenty addresses guessing: each is stopped at its own limit, and together at the total.
+        var taken = 0;
+        for (var i = 0; i < 20 * (Ship.Portal.Oidc.OidcFeedTokenLimiter.PerSource + 5); i++)
+        {
+            taken += limiter.TryTake(Address(i % 20), "homeport", "guess" + i) is null ? 0 : 1;
+        }
+
+        Assert.Equal(Ship.Portal.Oidc.OidcFeedTokenLimiter.InAll, taken);
+        for (var i = 0; i < Ship.Portal.Oidc.OidcFeedTokenLimiter.PerClient; i++)
+        {
+            var attempt = limiter.TryTake(app, "homeport", "secret");
+            Assert.NotNull(attempt);
+            limiter.Succeeded(attempt);
+        }
+
+        // The app's own budget is used by its successes only.
+        Assert.Null(limiter.TryTake(app, "homeport", "secret"));
+        time.Advance(TimeSpan.FromMinutes(1));
+        Assert.NotNull(limiter.TryTake(app, "homeport", "secret"));
     }
 
     [Fact]
