@@ -223,6 +223,13 @@ public class DevHarness
                     new FakePwnedPasswords().Add("password", 9_000_000).Add("Password123!", 120_000).Add("Brand-New-Pass-1", 3));
             },
             factory: factory,
+            // The broker's hosts add backups themselves; here they copy a scratch data folder, as the Linux broker would.
+            brokerPolicies: (services, configuration) =>
+            {
+                Ship.Broker.Core.Backup.BackupServices.AddBackups(services, configuration);
+                services.AddSingleton<Ship.Broker.Core.Backup.IBackupSource>(new Ship.Broker.Linux.Storage.LinuxBackupSource(
+                    new Ship.Broker.Linux.BrokerFolder(Path.Combine(Path.GetTempPath(), $"ship-dev-broker-{port}"))));
+            },
             brokerBuilt: provider =>
             {
                 _ = provider.GetRequiredService<Ship.Broker.Core.Notifications.NotificationWorker>().RunAsync(TestContext.Current.CancellationToken);
