@@ -24,7 +24,7 @@
       "adds": [
         "One place for everyone's account and password",
         "Secure LDAP for your apps, with a read-only account for each one",
-        "Groups to start with: HomePort Admins, HomePort Users and SHIP Admins"
+        "Groups to start with: SHIP Admins and HomePort's six levels (Admins, Co-Admins, Super Users, Power Users, Users and Guests)"
       ],
       "costs": [
         "Nothing extra to set up: no special network and no address of its own",
