@@ -49,6 +49,10 @@
                 {
                     <li>Remove their authenticator app and recovery codes.</li>
                 }
+                @if (preview.RemovesPasskeys)
+                {
+                    <li>Remove their passkeys.</li>
+                }
                 @if (preview.RemovesQuestions)
                 {
                     <li>Clear their security questions.</li>

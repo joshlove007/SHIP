@@ -46,7 +46,7 @@ BitLocker tasks you pick on purpose.
 1. **Turn on the helpdesk.**
 2. **Helpdesk groups**: your helpdesk group.
 3. **OUs the helpdesk helps**: the same OUs you delegated on.
-4. What they may do: **Reset passwords**, **Unlock accounts**, **Clear security questions**, **Reset authenticator apps**.
+4. What they may do: **Reset passwords**, **Unlock accounts**, **Clear security questions**, **Reset authenticator apps and passkeys**.
 5. How callers are checked: **Code sent to their recovery email**, **Code from their authenticator app**, **Their
    security questions**, and which check each action needs (**Before a password reset**, **Before an unlock**, and so on).
 6. How passwords are reset: **Set-password links** (recommended: the user picks their own password and the helpdesk

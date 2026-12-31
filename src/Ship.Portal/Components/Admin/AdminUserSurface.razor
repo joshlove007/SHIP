@@ -74,6 +74,11 @@ else
                     <MudButton data-guard="authenticator" Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Autorenew"
                                Disabled="_busy" OnClick="ResetAuthenticatorAsync">Reset authenticator app</MudButton>
                 }
+                @if (user.PasskeyCount is > 0 or -1)
+                {
+                    <MudButton data-guard="authenticator" Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Key"
+                               Disabled="_busy" OnClick="RemovePasskeysAsync">Remove passkeys</MudButton>
+                }
                 @* Opens SHIP's docked tab at the user's groups (dock:open). *@
                 <MudButton Href="@($"{PagePath(user)}?tab=groups")" Variant="Variant.Text" Color="Color.Primary" Size="Size.Small"
                            StartIcon="@Icons.Material.Outlined.Groups">Groups</MudButton>
@@ -210,6 +215,21 @@ else
 
         await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.ResetAuthenticatorAsync(principal, user.Summary.Id, CancellationToken.None), $"reset the authenticator app of {user.Summary.SamAccountName}"),
             $"{user.Summary.DisplayName}'s authenticator app was reset.");
+    }
+
+    private async Task RemovePasskeysAsync()
+    {
+        if (User is not { } user || !CanAct(user) || !await StartAsync(user, async () => await EnsureRecentSignInAsync(required: true) &&
+            await GuardedConfirmDialog.AskAsync(Dialogs,
+                "Remove passkeys?",
+                $"All of {user.Summary.DisplayName}'s passkeys will stop working, for example after a lost phone or security key. They can add new ones in My profile.",
+                "Remove", "authenticator") && await ConfirmAgainAsync(stepUp: true)))
+        {
+            return;
+        }
+
+        await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.RemovePasskeysAsync(principal, user.Summary.Id, CancellationToken.None), $"removed the passkeys of {user.Summary.SamAccountName}"),
+            $"{user.Summary.DisplayName}'s passkeys were removed.");
     }
 
     // Runs an action's confirmations for the user on screen; false when they were declined or the user changed meanwhile.

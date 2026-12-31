@@ -53,4 +53,7 @@ public enum SecurityEvent
 
     /// <summary>The owner removed a passkey.</summary>
     PasskeyRemoved,
+
+    /// <summary>An admin or the helpdesk removed all of the account's passkeys.</summary>
+    PasskeysReset,
 }

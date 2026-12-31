@@ -106,6 +106,7 @@ public static class DirectLdapServices
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
         ArgumentNullException.ThrowIfNull(protect);
         ArgumentNullException.ThrowIfNull(unprotect);
+        services.AddSingleton<Ship.Broker.Core.Passkeys.IPasskeyAdminScope>(provider => new LdapPasskeyScope(provider.GetRequiredService<LdapDirectory>()));
         return services.AddSingleton<Ship.WebAuthn.IPasskeyStore>(new Ship.WebAuthn.FilePasskeyStore(
             folder,
             path =>

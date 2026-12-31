@@ -35,6 +35,12 @@ public static class AdminOperations
     public const string ResetAuthenticator = "admin.users.resetAuthenticator";
 
     /// <summary>
+    /// <see cref="AdminUserRequest"/> → <see cref="AdminUserDetails"/>: removes every passkey of the user, for example after a
+    /// lost phone or security key. Always needs a recent sign-in.
+    /// </summary>
+    public const string RemovePasskeys = "admin.users.removePasskeys";
+
+    /// <summary>
     /// <see cref="AdminUserRequest"/> → <see cref="AdminUserDetails"/>: checks the admin may act on the user and records it; the
     /// portal then signs out every SHIP session of the account the answer names (its SID).
     /// </summary>
@@ -212,6 +218,7 @@ public sealed record AdminGroupMembership(string Name, string DistinguishedName)
 /// <param name="IsCritical">An account SHIP never changes (krbtgt).</param>
 /// <param name="SecurityQuestionsSet">Whether the user has security answers stored; null when security questions are off.</param>
 /// <param name="AuthenticatorSet">Whether the user has an authenticator app set up; null when authenticator apps are off.</param>
+/// <param name="PasskeyCount">How many passkeys the user has (with passkeys on or off), -1 when they can't be read; null when not read.</param>
 public sealed record AdminUserDetails(
     AdminUserSummary Summary,
     string DistinguishedName,
@@ -235,4 +242,5 @@ public sealed record AdminUserDetails(
     DateTimeOffset? Created,
     bool IsCritical,
     bool? SecurityQuestionsSet = null,
-    bool? AuthenticatorSet = null);
+    bool? AuthenticatorSet = null,
+    int? PasskeyCount = null);

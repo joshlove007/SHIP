@@ -1223,6 +1223,13 @@ them and remove them. **In this version they can't be used to sign in yet**, so 
 - Passkeys are added and removed only in SHIP's own window. Inside a home portal's frame the list is read-only, with
   **Open in SHIP**.
 - The owner gets a security notice when one is added or removed (`Notifications:AuthenticatorChanged`).
+- **Admins and the helpdesk** can remove all of someone's passkeys from their page (**Remove passkeys**), for a lost phone
+  or security key; the page shows how many they have. It needs a recent sign-in and Confirm it's you, like resetting an
+  authenticator app. The helpdesk may do it where `Helpdesk:AllowResetAuthenticator` is on, after checking the caller as
+  `ResetAuthenticatorVerification` says, and only where Active Directory lets the helpdesk user write `pwdLastSet` on the
+  user (passkeys are always in SHIP's files). In direct LDAP mode an admin may only remove them inside
+  `DirectLdap:AdminOus`. It works with passkeys turned off too, so stored ones can't come back, and it clears a file that
+  can't be read. The owner gets a security notice. **Offboard** and **Lock down** remove them too.
 
 ### ProofOfWork: the bot check on public forms
 
@@ -2529,12 +2536,12 @@ set-password links it sends work from anywhere.
 | `ProfileFields` | `title`, `department`, `mail`, `telephoneNumber` | What the user card shows, in order. Only `title`, `department`, `company`, `physicalDeliveryOfficeName`, `mail`, `telephoneNumber`, `mobile` and `description` can be chosen; anything else is refused. Search results and cards carry the email, and a search matches the `mail` attribute, only when `mail` is in the list. The sign-in name (`userPrincipalName`) is always searched, so where it's the same as the email address a search by that address still finds the account |
 | `MaxSignInAge` | `00:15:00` | Password resets, clearing security questions and resetting authenticator apps need a sign-in at most this old (1 minute to 8 hours). Unlocking doesn't |
 | `AllowDirectLdap` | `false` | In direct LDAP mode the helpdesk can't act as the helpdesk user: changes use the service account's rights, only for accounts in `DirectLdap:AdminOus`. The helpdesk is only offered there when this is on |
-| `AllowPasswordReset`, `AllowUnlock`, `AllowClearQuestions`, `AllowResetAuthenticator` | `true` | What the helpdesk may do. At least one has to stay on while the helpdesk is |
+| `AllowPasswordReset`, `AllowUnlock`, `AllowClearQuestions`, `AllowResetAuthenticator` | `true` | What the helpdesk may do. At least one has to stay on while the helpdesk is. `AllowResetAuthenticator` also covers removing someone's passkeys |
 | `VerifyByEmailCode` | `true` | Check callers with a code SHIP emails to their recovery email, which they read back. The code only works for the helpdesk user who sent it |
 | `VerifyByAuthenticator` | `true` | Check callers with a current code from their authenticator app (recovery codes aren't taken). Wrong codes count against the account's recovery budget |
 | `VerifyBySecurityQuestions` | `true` | Check callers with their security questions: the helpdesk sees the questions (the same ones password recovery asks) and types the answers; all of them must be right. Wrong answers count against the account's own limit, shared with recovery |
 | `PasswordResetVerification`, `UnlockVerification` | `AnyMethod` | How the caller must be checked first: `AnyMethod` (any check that's on) or `CodeOrAuthenticator` (a code by email or from the app; answers alone aren't enough). Unlocking alone may also be `NotNeeded`, leaving it to Active Directory's delegation; every other action is refused without a check |
-| `ClearQuestionsVerification`, `ResetAuthenticatorVerification` | `CodeOrAuthenticator` | The same, for clearing security questions and resetting an authenticator app. An action needing a check that's turned off is refused when saving |
+| `ClearQuestionsVerification`, `ResetAuthenticatorVerification` | `CodeOrAuthenticator` | The same, for clearing security questions and resetting an authenticator app (or removing passkeys). An action needing a check that's turned off is refused when saving |
 | `VerificationLifetime` | `00:10:00` | How long a passed check counts (1 minute to 1 hour), only for the helpdesk user who did it and only for that caller's account |
 | `AllowSetPasswordLink` | `true` | The helpdesk may email a set-password link. Links point to [`Notifications:PortalAddress`](#notifications-security-notices-and-password-expiry-reminders), the address every email uses; without one there are no links (and a save where links are the only way to reset is refused). `false` also stops links already sent from working |
 | `SetPasswordLinkAddress` | none | **Obsolete.** Links use `Notifications:PortalAddress`. When this is set (`https://`, plain `http://` only for this machine), links point here instead, so older settings keep working. It no longer turns links on or off: `AllowSetPasswordLink` does |
@@ -3853,6 +3860,8 @@ an object's history or activity doesn't name it as a target.
 | 7801 | Information | A user removed a passkey, with its name |
 | 7802 | Warning | Adding or removing a passkey was refused, with the reason (turned off, sign in again, the answer didn't check out, too many) |
 | 7803 | Error | A user's passkeys couldn't be read or saved, including the exception |
+| 7804 | Information | An admin removed a user's passkeys, with how many (-1 for a file that couldn't be read). The console's own event (7001) records the action as well |
+| 7805 | Information | The helpdesk removed a user's passkeys, with how many (-1 for a file that couldn't be read). The helpdesk's own event records the action and how the caller was checked |
 | 7900 | Information | A backup was written, with the file, its size, the public key's fingerprint and whether it was scheduled |
 | 7901 | Error | A backup failed, including the exception |
 | 7902 | Warning | An old backup couldn't be deleted |

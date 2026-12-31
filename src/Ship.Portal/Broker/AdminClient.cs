@@ -256,6 +256,17 @@ internal sealed class AdminClient(
         return result;
     }
 
+    public async Task<BrokerResult<AdminUserDetails>> RemovePasskeysAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken)
+    {
+        var result = await broker.CallAsync<AdminUserDetails>(AdminOperations.RemovePasskeys, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
+        if (Committed(result))
+        {
+            changes.User(id);
+        }
+
+        return result;
+    }
+
     public Task<BrokerResult<AdminLapsStatus>> GetLapsAsync(ClaimsPrincipal user, Guid computer, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminLapsStatus>(AdminSecretOperations.Laps, new AdminObjectRequest(Session(user), Target(computer)), cancellationToken);
 

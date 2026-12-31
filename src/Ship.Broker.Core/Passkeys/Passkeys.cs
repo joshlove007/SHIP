@@ -71,19 +71,71 @@ public sealed partial class Passkeys(
     }
 
     /// <summary>Their passkeys, or null (and the reason logged) when they can't be read.</summary>
-    public async Task<IReadOnlyList<Passkey>?> ReadAsync(PasskeyCaller caller, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<Passkey>?> ReadAsync(PasskeyCaller caller, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(caller);
+        return ReadAsync(caller.User, caller.Session.Account.SamAccountName, cancellationToken);
+    }
+
+    /// <summary>Someone's passkeys by objectGUID, or null (and the reason logged) when they can't be read.</summary>
+    public async Task<IReadOnlyList<Passkey>?> ReadAsync(Guid user, string account, CancellationToken cancellationToken)
+    {
         try
         {
-            return await store.ReadAsync(caller.User, cancellationToken);
+            return await store.ReadAsync(user, cancellationToken);
         }
 #pragma warning disable CA1031 // A store that can't be read is never taken for "no passkeys".
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            LogStoreFailed(logger, ex, caller.Session.Account.SamAccountName);
+            LogStoreFailed(logger, ex, account);
             return null;
+        }
+    }
+
+    /// <summary>Whether passkeys are on: people may add them, and part 2 uses them at sign-in.</summary>
+    public bool Enabled => Policy is { Enabled: true };
+
+    /// <summary>
+    /// How many passkeys someone has, for an admin or the helpdesk; -1 when they can't be read (removing them repairs that).
+    /// Stored ones count with passkeys turned off too, since turning them on again would bring them back.
+    /// </summary>
+    public async Task<int> CountAsync(Guid user, string account, CancellationToken cancellationToken) =>
+        user == Guid.Empty ? 0 : await ReadAsync(user, account, cancellationToken) is { } stored ? stored.Count : -1;
+
+    /// <summary>
+    /// Removes every passkey of someone, for an admin or the helpdesk (a lost phone or a stolen security key), with passkeys on
+    /// or off. How many were removed (-1 for a file that couldn't be read, now gone), or null (and the reason logged) when
+    /// they couldn't be removed.
+    /// </summary>
+    public async Task<int?> RemoveAllAsync(Guid user, string account, CancellationToken cancellationToken)
+    {
+        if (user == Guid.Empty)
+        {
+            return null;
+        }
+
+        await Gate.WaitAsync(cancellationToken);
+        try
+        {
+            var count = await ReadAsync(user, account, cancellationToken) is { } stored ? stored.Count : -1;
+            if (count != 0)
+            {
+                await store.WriteAsync(user, [], cancellationToken);
+            }
+
+            return count;
+        }
+#pragma warning disable CA1031 // Any failure to save is reported to whoever asked, and logged.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogStoreFailed(logger, ex, account);
+            return null;
+        }
+        finally
+        {
+            Gate.Release();
         }
     }
 
