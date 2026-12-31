@@ -948,7 +948,11 @@ public class DockScriptTests
           class Element {
             constructor(guard, dataset = {}) { this.guard = guard; this.dataset = dataset; this.attributes = {}; this.style = {}; this.hidden = false; this.textContent = ''; }
             closest(selector) { return selector === '[data-guard]' && this.guard ? this : null; }
-            getBoundingClientRect() { return { bottom: 100, left: 20 }; }
+            getBoundingClientRect() {
+              // The note is 160 by 32; a button is where its box says.
+              const [left, top, width, height] = this.box || [0, 0, 160, 32];
+              return { left, top, width, height, right: left + width, bottom: top + height };
+            }
             setAttribute(name, value) { this.attributes[name] = value; }
             // What the page's own repeat of the click does: an untrusted click through the same listeners.
             click() { clicked.push(this); dispatch(this, false); }
@@ -956,6 +960,8 @@ public class DockScriptTests
           const button = new Element(true, { guard: 'reset' });
           const proof = new Element(true, { guard: 'password', guardProof: '' });
           const other = new Element(false);
+          button.box = [20, 64, 90, 36];
+          proof.box = [300, 64, 90, 36];
           const appended = [];
           const document = {
             documentElement: { dataset: framed ? { shipEmbed: 'framed' } : {} },
@@ -968,12 +974,13 @@ public class DockScriptTests
             createElement: () => new Element(false),
             body: { append: (node) => appended.push(node) },
           };
-          const window = { addEventListener: (type, handler, capture) => { (listeners[type] ||= []).push({ handler, capture }); } };
+          const window = { innerWidth: 700, innerHeight: 460, addEventListener: (type, handler, capture) => { (listeners[type] ||= []).push({ handler, capture }); } };
           window.top = framed ? {} : window;
           window.self = window;
           class IntersectionObserver {
             constructor(callback, options) { this.callback = callback; this.options = options; this.targets = []; observers.push(this); }
             observe(target) { this.targets.push(target); }
+            unobserve(target) { this.targets.splice(this.targets.indexOf(target), 1); }
           }
           class MutationObserver { observe() {} }
           const context = {
@@ -1064,6 +1071,70 @@ public class DockScriptTests
             assert.strictEqual(page.click(), false, 'the page was just shown');
             now = 6500;
             assert.strictEqual(page.click(), true);
+            """);
+    }
+
+    [Fact]
+    public void The_note_stays_clear_of_every_guarded_button_and_a_refused_one_is_looked_at_again()
+    {
+        RunInNode(GuardPage + """
+            const page = makeGuard();
+            const observed = page.observers[0].targets;
+            const clearOfButtons = () => {
+              const n = { left: parseInt(page.note().style.left, 10), top: parseInt(page.note().style.top, 10) };
+              [page.button, page.proof].forEach((button) => {
+                const b = button.getBoundingClientRect();
+                assert.ok(n.left + 160 <= b.left - 24 || n.left >= b.right + 24 || n.top + 32 <= b.top - 24 || n.top >= b.bottom + 24,
+                  `the note at ${n.left},${n.top} is on or next to a guarded button`);
+              });
+              return n;
+            };
+
+            now = 0;
+            page.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            now = 500;
+            page.document.focused = false;
+            const looked = observed.slice();
+            assert.strictEqual(page.click(), false);
+            assert.deepStrictEqual(clearOfButtons(), { left: 20, top: 124 }, 'below, past the reach of its shadow');
+            assert.deepStrictEqual(observed, looked, 'counted as visible already: nothing to look at again');
+            page.document.focused = true;
+            assert.strictEqual(page.click(), true, 'the second click');
+
+            // Another button just below: the note goes elsewhere.
+            page.proof.box = [20, 130, 90, 36];
+            page.document.focused = false;
+            page.click();
+            clearOfButtons();
+            page.document.focused = true;
+            // Nowhere clear: out of sight, still announced.
+            page.proof.box = [0, 0, 700, 460];
+            page.click(page.button, false);
+            assert.strictEqual(page.note().style.top, '-9999px');
+            assert.strictEqual(page.note().textContent, 'Click again to confirm');
+
+            // Covered, then uncovered without the browser saying so: the refused click asks again, and only the answer counts.
+            page.seen({ isVisible: false, isIntersecting: true, intersectionRatio: 1 });
+            let asked = 0;
+            const observe = page.observers[0].observe.bind(page.observers[0]);
+            page.observers[0].observe = (target) => { asked++; observe(target); };
+            now = 1000;
+            assert.strictEqual(page.click(), false);
+            assert.strictEqual(asked, 1);
+            (page.listeners.focus || []).forEach(({ handler }) => handler());
+            assert.strictEqual(asked, 3, 'both buttons again when the frame gets the focus');
+            (page.listeners['doc:pointerover'] || []).forEach((handler) => handler({ target: page.button }));
+            assert.strictEqual(asked, 4, 'and the one the pointer reaches');
+            assert.strictEqual(observed.length, 2);
+            assert.strictEqual(page.click(), false, 'asking is not an answer');
+            page.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            now = 1500;
+            assert.strictEqual(page.click(), true);
+
+            // Scrolling would slide the buttons under the note: it goes.
+            page.click(page.button, false);
+            page.listeners['doc:scroll'].forEach((handler) => handler());
+            assert.strictEqual(page.note().hidden, true);
             """);
     }
 
