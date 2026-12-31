@@ -167,6 +167,12 @@ public class DockPortalTests
             example.Remove(name);
         }
 
+        // Section icons (1.3) are optional, and SHIP doesn't serve any yet.
+        foreach (var section in example["sections"]!.AsArray())
+        {
+            section!.AsObject().Remove("icon");
+        }
+
         example["capabilities"] = new JsonArray([.. example["capabilities"]!.AsArray().Select(c => c!.GetValue<string>()).Where(c => !planned.Contains(c)).Select(c => (JsonNode?)c)]);
         foreach (var node in new[] { manifest, example })
         {
