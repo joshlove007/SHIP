@@ -73,7 +73,23 @@ public class RecoverySetupPortalTests
         Assert.Equal(HttpStatusCode.OK, profile.StatusCode);
     }
 
-    private static async Task<HttpResponseMessage> PostFormAsync(HttpClient browser, string page, string action, string returnUrl)
+    [Fact]
+    public async Task A_held_session_can_still_sign_out_and_use_what_a_portal_loads()
+    {
+        await using var portal = await StartAsync(Policy(skips: 0));
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
+        using var home = await LoadAsync(browser, "/");
+        Assert.StartsWith("/recovery-setup", home.Headers.Location?.OriginalString, StringComparison.Ordinal);
+
+        foreach (var path in new[] { "/dock/surface/account-profile", "/connect/dock", "/in-own-window?page=%2Fme", "/help-popup?ship-popup=1", "/admin", "/oidc/logout" })
+        {
+            using var response = await LoadAsync(browser, path);
+            Assert.False(response.Headers.Location?.OriginalString.Contains("/recovery-setup", StringComparison.Ordinal) ?? false, path);
+        }
+    }
+
+    internal static async Task<HttpResponseMessage> PostFormAsync(HttpClient browser, string page, string action, string returnUrl)
     {
         const string Marker = "name=\"__RequestVerificationToken\" value=\"";
         var at = page.IndexOf(Marker, StringComparison.Ordinal) + Marker.Length;

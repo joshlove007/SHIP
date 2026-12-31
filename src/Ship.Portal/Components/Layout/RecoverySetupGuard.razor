@@ -29,6 +29,7 @@
         var user = (await AuthenticationState).User;
         var path = "/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('#')[0];
         if (user.Identity?.IsAuthenticated == true && !RecoverySetupGate.IsOpen(path.Split('?')[0]) &&
+            !RecoverySetupGate.IsPopup(new Uri(Navigation.Uri).Query) &&
             Gate.IsHeld(user.FindFirst(ShipClaims.PortalSession)?.Value) &&
             (await Gate.StatusAsync(ShipClaims.ToSessionRequest(user), CancellationToken.None)).Due)
         {

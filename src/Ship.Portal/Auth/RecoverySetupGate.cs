@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Ship.Channel;
 using Ship.Portal.Broker;
 using Ship.Portal.Embedding;
+using Ship.Portal.Oidc;
 
 namespace Ship.Portal.Auth;
 
@@ -20,10 +21,15 @@ internal sealed class RecoverySetupGate(BrokerClient broker)
     private const int MaxHeld = 5000;
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(10);
 
-    // What someone held here may still open: setting it up, their password, signing in or out, and Settings (so an admin who
-    // turned this on can turn it off again; its pages have their own check).
+    // What someone held here may still open: setting it up, their password, signing in or out, the admin and help desk pages and
+    // Settings (each has its own access check, and whoever turned this on must be able to turn it off), and what a portal that
+    // docks SHIP loads (cards, pairing, sign-in popups), which has no room for another page. /oidc answers for itself: signing
+    // out is never held, and the authorization endpoint decides what a held session is told.
     private static readonly string[] OpenAreas =
-        [PagePath, "/me", "/password", "/signin", "/auth", "/settings", "/forgot", "/error", "/not-found"];
+    [
+        PagePath, "/me", "/password", "/signin", "/auth", "/admin", "/helpdesk", "/settings", "/forgot", "/error", "/not-found",
+        "/oidc", "/dock", "/connect", DockRoutes.LauncherPath,
+    ];
 
     private readonly ConcurrentDictionary<string, bool> _held = new(StringComparer.Ordinal);
 
@@ -31,6 +37,10 @@ internal sealed class RecoverySetupGate(BrokerClient broker)
 
     public static bool IsOpen(string path) => OpenAreas.Any(area =>
         path.Equals(area, StringComparison.OrdinalIgnoreCase) || path.StartsWith(area + "/", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Whether this is a page a framed SHIP opened in a popup, which closes itself once its job is done.</summary>
+    public static bool IsPopup(string query) =>
+        Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(query).ContainsKey(DockRoutes.PopupParameter);
 
     public bool IsHeld(string? portalSessionId) => portalSessionId is not null && _held.ContainsKey(portalSessionId);
 
@@ -62,8 +72,11 @@ internal sealed class RecoverySetupGate(BrokerClient broker)
     /// <summary>Where a sign-in that just finished goes: the set-up page first when it's due.</summary>
     public async Task<string> AfterSignInAsync(HttpContext context, Channel.SignInResult signIn, string portalSessionId, string returnUrl)
     {
-        // A silent sign-in shows nothing, and a portal's card or popup waits for exactly its own address.
-        if (context.Items.ContainsKey(SilentSignInMark.SilentItem) || DockRoutes.SafeSurfaceReturn(returnUrl) is not null)
+        // A silent sign-in shows nothing, and a portal's card or popup waits for exactly its own address. An app that asked for a
+        // new sign-in gets it back straight away: that proof is only good for a moment.
+        var query = returnUrl.IndexOf('?', StringComparison.Ordinal);
+        if (context.Items.ContainsKey(SilentSignInMark.SilentItem) || DockRoutes.SafeSurfaceReturn(returnUrl) is not null ||
+            OidcReauthentication.DemandIn(returnUrl) is not null || (query >= 0 && IsPopup(returnUrl[query..])))
         {
             return returnUrl;
         }
@@ -83,12 +96,13 @@ internal static class RecoverySetupEndpoints
             AnswerAsync(RecoveryOperations.SetupConfirm, returnUrl, context, gate)).RequireAuthorization();
     }
 
-    /// <summary>Sends a held session's page loads (an app's sign-in request included) to the set-up page.</summary>
+    /// <summary>Sends a held session's page loads to the set-up page.</summary>
     public static void UseShipRecoverySetup(this WebApplication app) => app.Use(async (context, next) =>
     {
         var request = context.Request;
         if (HttpMethods.IsGet(request.Method) && request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase) &&
-            context.User.Identity?.IsAuthenticated == true && !RecoverySetupGate.IsOpen(request.Path.Value ?? "/"))
+            context.User.Identity?.IsAuthenticated == true && !RecoverySetupGate.IsOpen(request.Path.Value ?? "/") &&
+            !RecoverySetupGate.IsPopup(request.QueryString.Value ?? ""))
         {
             var gate = context.RequestServices.GetRequiredService<RecoverySetupGate>();
             var sessionId = context.User.FindFirst(ShipClaims.PortalSession)?.Value;

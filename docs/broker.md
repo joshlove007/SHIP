@@ -872,14 +872,16 @@ Set-ADUser jane.doe -Add @{ otherMailbox = 'jane@personal.example' }
 With `RequireSetup` on for a profile, a person it applies to who couldn't recover with what they have now is stopped on a
 **Set up account recovery** page after signing in (with a password or Microsoft). It lists the profile's methods, judged by
 the same rules recovery uses. **Not now** works `SetupSkips` times (once per session); after that the session can only
-open set-up, My profile, Change password and Settings until it's done. The skips come back once it's complete. With
+open set-up, My profile, Change password, the admin and help desk pages and Settings (each still with its own access
+check) until it's done. Signing out always works. An app that asks for a silent sign-in meanwhile is told
+`interaction_required`, and any other sign-in request goes to the set-up page first and then on to the app. The skips come back once it's complete. With
 `ReconfirmSetupYearly`, the same page asks once a year whether what's set up is still right.
 
 Nobody is asked for something they can't do: recovery turned off, an account recovery never serves (such as an admin no
 profile allows), or a required method that can't be set up here (no mail, a recovery email people can't edit, or security
 questions, authenticator apps or push channels turned off; event 6121). This is a reminder, not an access check: if the
-broker can't check it, sign-in goes on (event 6122). Silent sign-ins and a home portal's cards and sign-in popup are never
-stopped. The skips and dates are kept in `recovery-setup.dat` in the broker's data folder (event 6120 if it can't be used).
+broker can't check it, sign-in goes on (event 6122). Silent sign-ins, a new sign-in an app asked for, and a home portal's
+cards, pairing page and sign-in popup are never stopped. The skips and dates are kept in `recovery-setup.dat` in the broker's data folder (event 6120 if it can't be used).
 
 #### Just unlocking
 
