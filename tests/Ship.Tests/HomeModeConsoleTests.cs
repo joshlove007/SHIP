@@ -63,9 +63,9 @@ public class HomeModeConsoleTests
         Assert.Equal(["/admin", "/admin/users", "/admin/groups", "/admin/registrations", "/admin/family", "/admin/apps/connect"],
             AdminShell.SectionsFor(ShipMode.Home, familyOn: true).Where(section => section.Group != AdminShell.AdvancedGroup).Select(section => section.Href));
 
-        Assert.Equal("Registration & profile", SettingsMenu.GroupOf("Family", ShipMode.Home, familyOn: true));
+        Assert.Equal("People & accounts", SettingsMenu.GroupOf("Family", ShipMode.Home, familyOn: true));
         Assert.Equal("Advanced", SettingsMenu.GroupOf("Family", ShipMode.Home, familyOn: false));
-        Assert.Equal("Advanced", SettingsMenu.GroupOf("Family", ShipMode.CompanyAd, familyOn: true));
+        Assert.Equal("People & accounts", SettingsMenu.GroupOf("Family", ShipMode.CompanyAd, familyOn: true));
     }
 
     [Theory]
