@@ -53,7 +53,7 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
       message encryption only when allowed; NTLM from .NET itself, no Kerberos libraries in the container)
 - [x] Dock status reads (Dock 1.2 §8.4): `GET /api/dock/v1/status` for paired hosts granted `status`; self for anyone,
       others for admins and the helpdesk (within its rules) where the host may show the console; one batch LDAP search
-      as the person (S4U). Next: a label for `status` on the pairing page, and a live test of the batch search on the DC
+      as the person (S4U)
 
 ## Next up (wave 4 candidates, best value first)
 
@@ -318,6 +318,7 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 
 ## Live tests owed on the DC
 
+- [ ] Dock status reads: the batch search behind `GET /api/dock/v1/status`, as the person (S4U)
 - [ ] Docked full app in HomePort: after upgrading the broker, event 8010 and "on" in Settings, Docking; every section,
       BitLocker search, LAPS reveal, delete and bulk in the frame with the code prompt and security phrase; CSV download and
       copy buttons; HomePort's address bar never shows a `t=`, `code=` or `returnUrl=`
