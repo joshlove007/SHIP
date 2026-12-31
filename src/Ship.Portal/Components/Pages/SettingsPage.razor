@@ -464,7 +464,7 @@
             entries.Add(Entry(ImportKey, "Import from PWM", ImportDescription));
             entries.Add(Entry(BrokerKey, BrokerTitle, BrokerDescription));
             entries.Add(new MenuEntry(null, SetupWizard.BasePath, "Guided setup", "Step through the choices a new SHIP needs, one at a time.",
-                Icons.Material.Outlined.RocketLaunch, "Advanced", []));
+                Icons.Material.Outlined.RocketLaunch, SettingsMenu.GuidedSetupGroup(Modes.Current.Mode), []));
             return [.. entries.Select((entry, index) => (entry, index)).OrderBy(pair => SettingsMenu.GroupOrder(pair.entry.Group)).ThenBy(pair => pair.index).Select(pair => pair.entry)];
         }
     }
