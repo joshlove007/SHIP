@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Console;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Backup;
 using Ship.Broker.Core.Observability;
 using Ship.Broker.Core.Settings;
 using Ship.Broker.Linux.Pairing;
@@ -34,6 +35,7 @@ internal static partial class BrokerHost
             return 1;
         }
 
+        using var running = HoldRunningLock(folder, logger);
         var read = LdapSettingsReader.Read(folder, builder.Configuration);
         if (read.Settings is not { } ldap)
         {
@@ -74,6 +76,7 @@ internal static partial class BrokerHost
         services.AddHostedService<CleanupService>();
         services.AddHostedService<FamilyService>();
         services.AddHostedService<AuditForwardingService>();
+        services.AddHostedService<BackupService>();
         // The same events can go to a syslog server too (AuditForwarding in policy.json); the provider only queues them.
         builder.Logging.Services.AddSingleton<ILoggerProvider>(ObservabilityServices.LoggerProvider);
         builder.Logging.AddFilter<AuditForwardingLoggerProvider>("Ship", LogLevel.Information);
@@ -82,6 +85,23 @@ internal static partial class BrokerHost
             new FileAuditLogLoggerProvider(provider.GetRequiredService<FileAuditLog>(), provider.GetRequiredService<TimeProvider>()));
         builder.Logging.AddFilter<FileAuditLogLoggerProvider>("Ship", LogLevel.Information);
     }
+
+    // Tells ship-broker restore that the folder is in use. The broker runs without it too.
+    private static FileStream? HoldRunningLock(BrokerFolder folder, ILogger logger)
+    {
+        try
+        {
+            return BackupRestore.Lock(folder.Path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LogNoRunningLock(logger, folder.Path, ex.Message);
+            return null;
+        }
+    }
+
+    [LoggerMessage(EventId = 7903, Level = LogLevel.Warning, Message = "Another process holds {Folder}: is a second broker or a restore running on it? {Reason}")]
+    private static partial void LogNoRunningLock(ILogger logger, string folder, string reason);
 
     internal static void ConfigureLogging(ILoggingBuilder logging)
     {

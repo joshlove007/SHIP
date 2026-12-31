@@ -4937,7 +4937,7 @@ html .ship-query-run:focus-visible {
 }
 
 /* Cards on a phone have no column headings to sort by; MudTable's own sort picker would sit there unlabelled. */
-.ship-users-table .mud-table-smalldevices-sortselect {
+.ship-grid .mud-table-smalldevices-sortselect {
   display: none;
 }
 

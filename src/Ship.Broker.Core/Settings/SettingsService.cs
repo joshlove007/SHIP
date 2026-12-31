@@ -1165,7 +1165,7 @@ public sealed partial class SettingsService : IDisposable
     };
 
     // Puts back into what an import would save whatever is stronger now. True when anything was.
-    private static bool KeepStronger(object before, object after)
+    internal static bool KeepStronger(object before, object after)
     {
         if (before is AdminPolicy was && after is AdminPolicy now)
         {

@@ -16,7 +16,7 @@ internal sealed class MailPassword(byte[] entropy) : IMailPasswordProtection
 {
     public static string DefaultPath { get; } = Path.Combine(BrokerDataDirectory.Path, "mail-password.bin");
 
-    private static readonly byte[] MailEntropy = "SHIP Broker SMTP password v1"u8.ToArray();
+    private static readonly byte[] MailEntropy = System.Text.Encoding.UTF8.GetBytes(Ship.Broker.Core.Backup.DpapiBackupFolder.MailPasswordEntropy);
 
     /// <summary>The password file in the settings folder. Call <see cref="BrokerDataDirectory.Ensure"/> before saving.</summary>
     public static MailPasswordFile Open() => new(DefaultPath, new MailPassword(MailEntropy));
@@ -26,7 +26,7 @@ internal sealed class MailPassword(byte[] entropy) : IMailPasswordProtection
     /// same protection as the SMTP password, but its own entropy.
     /// </summary>
     public static MailPasswordFile OpenPushToken(string fileName) =>
-        new(Path.Combine(BrokerDataDirectory.Path, fileName), new MailPassword(Encoding.UTF8.GetBytes("SHIP Broker push token v1 " + fileName)));
+        new(Path.Combine(BrokerDataDirectory.Path, fileName), new MailPassword(Encoding.UTF8.GetBytes(Ship.Broker.Core.Backup.DpapiBackupFolder.PushTokenEntropy + fileName)));
 
     public byte[] Protect(byte[] plain) => ProtectedData.Protect(plain, entropy, DataProtectionScope.LocalMachine);
 
