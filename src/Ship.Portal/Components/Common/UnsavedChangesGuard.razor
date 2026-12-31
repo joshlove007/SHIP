@@ -2,7 +2,7 @@
 @inject NavigationManager Navigation
 @inject IDialogService Dialogs
 @inject ISnackbar Snackbar
-@inject IJSRuntime JS
+@implements IDisposable
 
 @* Keeps typed work from being lost: asks "Discard your changes?" before a form with unsaved changes is left, by a link,
    another section or tab, Back, or closing the page (the browser's own prompt for that one). Put it next to every form
@@ -31,10 +31,30 @@
     [Parameter]
     public EventCallback KeepDraft { get; set; }
 
-    // Nothing is left to lose, so the browser's own "Leave site?" mustn't ask either.
+    // Nothing is left to lose, so the browser's own "Leave site?" mustn't ask either. Kept through re-renders: the click
+    // that started the navigation re-renders the form while the browser is still being told. Only a navigation that ends
+    // with this form still on screen arms the prompt again.
     private bool _leaving;
+    private TaskCompletionSource? _rendered;
 
-    protected override void OnParametersSet() => _leaving = false;
+    protected override void OnInitialized() => Navigation.LocationChanged += OnLocationChanged;
+
+    public void Dispose()
+    {
+        Navigation.LocationChanged -= OnLocationChanged;
+        _rendered?.TrySetResult();
+    }
+
+    protected override void OnAfterRender(bool firstRender) => _rendered?.TrySetResult();
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs args)
+    {
+        if (_leaving)
+        {
+            _leaving = false;
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
 
     private async Task ConfirmLeavingAsync(LocationChangingContext context)
     {
@@ -78,19 +98,14 @@
         }
     }
 
-    // The lock only drops the browser's prompt once the page has heard of the render, so wait for one round trip.
+    // NavigationLock tells the browser to stop prompting from its after-render, which runs once the browser has the render.
+    // This component's after-render runs in the same pass, and the navigation only goes on after that pass.
     private async Task StepAsideAsync()
     {
         _leaving = true;
+        _rendered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         StateHasChanged();
-        try
-        {
-            await JS.InvokeVoidAsync("ship.settle");
-        }
-        catch (Exception e) when (e is JSException or JSDisconnectedException)
-        {
-            // Leaving goes ahead either way.
-        }
+        await _rendered.Task;
     }
 
     private bool SignsInAgain(string target)

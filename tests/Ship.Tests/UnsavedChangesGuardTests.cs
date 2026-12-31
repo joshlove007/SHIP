@@ -71,6 +71,38 @@ public class UnsavedChangesGuardTests
         Assert.Equal(kept, page.Kept);
     }
 
+    // The click that started it finishes while the browser is still being asked to stop prompting, and re-renders the form.
+    [Theory]
+    [InlineData(SignInAgain)]
+    [InlineData("/admin/groups")]
+    public async Task A_re_render_while_leaving_does_not_bring_back_the_browsers_prompt(string target)
+    {
+        await using var page = await Page.RenderAsync(true, new Form(Dirty: true));
+        Assert.True(page.Browser.Prompts);
+        var drawn = page.HoldRenders();
+
+        await page.GoAsync(target);
+        await page.RenderAgainAsync();
+
+        // The browser hasn't drawn yet, so it may still prompt: leaving has to wait for it.
+        Assert.Equal(Here, page.Navigation.Uri);
+        await page.RunAsync(() => drawn.SetResult());
+        await page.ArrivedAsync();
+        Assert.Equal("http://localhost" + target, page.Navigation.Uri);
+        Assert.False(page.Navigation.PromptedOnLeaving);
+    }
+
+    [Fact]
+    public async Task A_form_still_on_screen_after_the_navigation_prompts_again()
+    {
+        await using var page = await Page.RenderAsync(true, new Form(Dirty: true));
+
+        await page.GoAsync("/admin/groups");
+        await page.RunAsync(page.Navigation.Arrive);
+
+        Assert.True(page.Browser.Prompts);
+    }
+
     [Theory]
     [InlineData(false, 0)]
     [InlineData(true, 2)]
@@ -91,9 +123,31 @@ public class UnsavedChangesGuardTests
         private readonly ServiceProvider _services;
         private readonly TestRenderer _renderer;
 
-        private Page(ServiceProvider services, TestRenderer renderer) => (_services, _renderer) = (services, renderer);
+        private readonly Form[] _forms;
+
+        private Page(ServiceProvider services, TestRenderer renderer, Form[] forms) => (_services, _renderer, _forms) = (services, renderer, forms);
 
         public TestNavigation Navigation => (TestNavigation)_services.GetRequiredService<NavigationManager>();
+
+        public NoBrowser Browser => (NoBrowser)_services.GetRequiredService<IJSRuntime>();
+
+        // As the click handler's end does: the form renders again with its save finished (or just started).
+        public Task RenderAgainAsync() => _renderer.Dispatcher.InvokeAsync(() =>
+        {
+            for (var i = 0; i < _forms.Length; i++)
+            {
+                _forms[i] = _forms[i] with { Saving = !_forms[i].Saving };
+            }
+
+            _renderer.RenderAgain();
+        });
+
+        public Task RunAsync(Action action) => _renderer.Dispatcher.InvokeAsync(action);
+
+        /// <summary>Keeps renders unacknowledged by the browser until the returned source is completed.</summary>
+        public TaskCompletionSource HoldRenders() => _renderer.Held = new TaskCompletionSource();
+
+        public Task ArrivedAsync() => Navigation.Left;
 
         public int Questions { get; private set; }
 
@@ -118,7 +172,8 @@ public class UnsavedChangesGuardTests
                 .AddSingleton(DispatchProxy.Create<ISnackbar, Answering>())
                 .BuildServiceProvider();
             var renderer = new TestRenderer(services);
-            page = new Page(services, renderer);
+            page = new Page(services, renderer, forms);
+            page.Navigation.Browser = page.Browser;
             await renderer.Dispatcher.InvokeAsync(() => renderer.RenderAsync(builder =>
             {
                 foreach (var form in forms)
@@ -157,16 +212,27 @@ public class UnsavedChangesGuardTests
 
         public bool Clicked { get; set; }
 
+        public NoBrowser? Browser { get; set; }
+
+        /// <summary>Whether the browser's prompt was still on when the navigation went ahead.</summary>
+        public bool PromptedOnLeaving { get; private set; }
+
+        public Task Left { get; private set; } = Task.CompletedTask;
+
+        /// <summary>The router's "the address changed", which a full page load never reports.</summary>
+        public void Arrive() => NotifyLocationChanged(false);
+
         protected override void SetNavigationLockState(bool value)
         {
         }
 
-        protected override void NavigateToCore(string uri, NavigationOptions options) => _ = LeaveAsync(ToAbsoluteUri(uri).ToString());
+        protected override void NavigateToCore(string uri, NavigationOptions options) => Left = LeaveAsync(ToAbsoluteUri(uri).ToString());
 
         private async Task LeaveAsync(string target)
         {
             if (await NotifyLocationChangingAsync(target, null, isNavigationIntercepted: Clicked))
             {
+                PromptedOnLeaving = Browser!.Prompts;
                 Uri = target;
             }
         }
@@ -174,7 +240,18 @@ public class UnsavedChangesGuardTests
 
     private sealed class NoBrowser : IJSRuntime, Microsoft.AspNetCore.Components.Routing.INavigationInterception
     {
-        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => ValueTask.FromResult<TValue>(default!);
+        /// <summary>Whether the browser's own "Leave site?" prompt is on.</summary>
+        public bool Prompts { get; private set; }
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args)
+        {
+            if (identifier.EndsWith("NavigationPrompt", StringComparison.Ordinal))
+            {
+                Prompts = identifier.EndsWith("enableNavigationPrompt", StringComparison.Ordinal);
+            }
+
+            return ValueTask.FromResult<TValue>(default!);
+        }
 
         public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => InvokeAsync<TValue>(identifier, args);
 
@@ -193,16 +270,30 @@ public class UnsavedChangesGuardTests
     {
         public override Dispatcher Dispatcher { get; } = Dispatcher.CreateDefault();
 
+        private Root? _root;
+
         public Task RenderAsync(RenderFragment content) =>
-            RenderRootComponentAsync(AssignRootComponentId(new Root(content)));
+            RenderRootComponentAsync(AssignRootComponentId(_root = new Root(content)));
+
+        public void RenderAgain() => _root!.RenderAgain();
 
         protected override void HandleException(Exception exception) => throw exception;
 
-        protected override Task UpdateDisplayAsync(in RenderBatch renderBatch) => Task.CompletedTask;
+        public TaskCompletionSource? Held { get; set; }
+
+        protected override Task UpdateDisplayAsync(in RenderBatch renderBatch) => Held?.Task ?? Task.CompletedTask;
 
         private sealed class Root(RenderFragment content) : IComponent
         {
-            public void Attach(RenderHandle renderHandle) => renderHandle.Render(content);
+            private RenderHandle _handle;
+
+            public void Attach(RenderHandle renderHandle)
+            {
+                _handle = renderHandle;
+                RenderAgain();
+            }
+
+            public void RenderAgain() => _handle.Render(content);
 
             public Task SetParametersAsync(ParameterView parameters) => Task.CompletedTask;
         }
