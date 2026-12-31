@@ -46,6 +46,9 @@ internal static class LinuxBrokerServices
         services.AddSingleton<Ship.Broker.Core.SecureAccount.ISecureLinkKey>(new SecureLinkKeyFile(folder));
         services.AddSingleton(new Ship.Broker.Core.SecureAccount.SecureLinkStorage(folder.In("secure-links-used.json"), PrivateFiles.Secure));
 
+        // The OpenID Connect provider ("Sign in with SHIP") signs with keys kept in the data folder.
+        services.AddSingleton<Ship.Broker.Core.Oidc.IOidcKeyStore>(new FileOidcKeyStore(folder, sealer));
+
         // Admins' saved queries, password expiry reminders, scheduled cleanup and family accounts: one file each, replaced in one step.
         services.AddSingleton<ISavedQueryStore>(new SavedQueryFile(folder.In("queries.json"), PrivateFiles.Secure));
         services.AddSingleton<IReminderStateStore>(new ReminderStateFile(folder.In("reminders.json"), PrivateFiles.Secure));
@@ -64,11 +67,7 @@ internal static class LinuxBrokerServices
 
         // Session tickets survive a restart (Sessions:PersistentKey); reset tokens and registration proofs are signed with keys
         // derived from that key, with their used lists kept next to it so each still works only once.
-        services.AddTicketKeyFile(new TicketKeyFileStorage(folder.In("ticket-key.bin"))
-        {
-            CreateFile = PrivateFiles.Create,
-            Secure = PrivateFiles.Secure,
-        });
+        services.AddTicketKeyFile(TicketKeyStorage(folder));
         services.AddSingleton(new UsedTokenStorage(folder.Path)
         {
             CreateFile = PrivateFiles.Create,
@@ -84,4 +83,11 @@ internal static class LinuxBrokerServices
         services.AddDirectLdapPushDestinationFiles(folder.In("push"), destinations.Protect, destinations.Unprotect);
         return services;
     }
+
+    /// <summary>The session ticket key's file, as the broker and <c>ship-broker sessions rotate-key</c> both use it.</summary>
+    public static TicketKeyFileStorage TicketKeyStorage(BrokerFolder folder) => new(folder.In("ticket-key.bin"))
+    {
+        CreateFile = PrivateFiles.Create,
+        Secure = PrivateFiles.Secure,
+    };
 }
