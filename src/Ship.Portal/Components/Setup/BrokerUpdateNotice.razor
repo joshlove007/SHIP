@@ -1,5 +1,9 @@
 @* Tells an admin when the connected broker isn't the version this portal was released with, and how to update it. *@
+@* It follows the connection itself: after an upgrade the portal restarts first and the broker a little later, so a page opened
+   in between would otherwise keep naming the old version until reloaded. *@
+@implements IDisposable
 @inject BrokerRelease Release
+@inject BrokerHub Hub
 
 @switch (Release.Compare(Hello?.BrokerVersion))
 {
@@ -23,12 +27,17 @@
 }
 
 @code {
-    /// <summary>What the connected broker said about itself, or null when none is connected.</summary>
-    [Parameter]
-    public BrokerHello? Hello { get; set; }
-
     [Parameter]
     public string? Class { get; set; }
 
+    // What the connected broker said about itself, or null when none is connected. Direct LDAP has no broker to update.
+    private BrokerHello? Hello => Hub.Status is { IsDirectLdap: false, Hello: var hello } ? hello : null;
+
     private string? Reported => Hello?.BrokerVersion.Split('+')[0];
+
+    protected override void OnInitialized() => Hub.StatusChanged += OnStatusChanged;
+
+    private void OnStatusChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Hub.StatusChanged -= OnStatusChanged;
 }
