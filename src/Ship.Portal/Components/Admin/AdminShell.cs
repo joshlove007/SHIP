@@ -15,9 +15,13 @@ namespace Ship.Portal.Components.Admin;
 /// </summary>
 public sealed class AdminShell : IDisposable
 {
+    /// <summary>The console's first page. Only that exact address is this section, not the pages under it.</summary>
+    public const string OverviewSection = "/admin";
+
     /// <summary>The console's sections, in menu order: address, name, icon and group heading.</summary>
     public static readonly IReadOnlyList<AdminSection> Sections =
     [
+        new(OverviewSection, "Overview", Icons.Material.Outlined.Dashboard, "Directory"),
         new("/admin/users", "Users", Icons.Material.Outlined.Person, "Directory"),
         new("/admin/groups", "Groups", Icons.Material.Outlined.Groups, "Directory"),
         new("/admin/computers", "Computers", Icons.Material.Outlined.Computer, "Directory"),
@@ -55,6 +59,7 @@ public sealed class AdminShell : IDisposable
             ? Sections
             : [.. Sections.Select(section => section.Href switch
             {
+                OverviewSection => section with { Group = "People and groups" },
                 "/admin/users" => section with { Label = "People", Group = "People and groups" },
                 "/admin/groups" => section with { Group = "People and groups" },
                 PendingAccountsSection => section with { Group = "People and groups" },
@@ -82,13 +87,13 @@ public sealed class AdminShell : IDisposable
     }
 
     /// <summary>The sections offered in direct LDAP mode (no broker): users, and Activity, which says why it's empty.</summary>
-    public static readonly IReadOnlyList<string> OfferedWithoutObjects = ["/admin/users", PendingAccountsSection, "/admin/activity"];
+    public static readonly IReadOnlyList<string> OfferedWithoutObjects = [OverviewSection, "/admin/users", PendingAccountsSection, "/admin/activity"];
 
     /// <summary>
     /// The sections offered when the broker offers objects only in part (<see cref="AdminCapabilities.ObjectsLimited"/>, the Linux
     /// broker): users, groups, the tree, Connect an app (which only creates and joins), and Activity, which says why it's empty. The rest of the object pages are refused there.
     /// </summary>
-    public static readonly IReadOnlyList<string> OfferedWithLimitedObjects = ["/admin/users", "/admin/groups", "/admin/browse", PendingAccountsSection, "/admin/activity", "/admin/apps/connect"];
+    public static readonly IReadOnlyList<string> OfferedWithLimitedObjects = [OverviewSection, "/admin/users", "/admin/groups", "/admin/browse", PendingAccountsSection, "/admin/activity", "/admin/apps/connect"];
 
     public const string BrowseSection = "/admin/browse";
 
@@ -373,7 +378,7 @@ public sealed class AdminShell : IDisposable
 
     private static string? SectionOfList(string path) =>
         Sections.Append(ConnectApp).FirstOrDefault(section => path.Equals(section.Href, StringComparison.OrdinalIgnoreCase) ||
-                                           path.StartsWith(section.Href + "/", StringComparison.OrdinalIgnoreCase))?.Href;
+                                           (section.Href != OverviewSection && path.StartsWith(section.Href + "/", StringComparison.OrdinalIgnoreCase)))?.Href;
 
     private static string? SectionOfTransient(string path)
     {

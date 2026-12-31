@@ -108,8 +108,9 @@ public class SettingsTransferTests
             // Mail always asks for a newer sign-in than the routine section does.
             section => Task.FromResult(new BrokerResult<SettingsOverview>(
                 new SettingsOverview([], [], null, section == "Mail" && !recent ? now.AddMinutes(-1) : now.AddMinutes(30)), null, null)),
-            (section, _, _) =>
+            (section, _, _, imported) =>
             {
+                Assert.True(imported);
                 saves.Add(section);
                 return Task.FromResult(new BrokerResult<SettingsUpdateResult>(new SettingsUpdateResult(Section(section), []), null, null));
             },

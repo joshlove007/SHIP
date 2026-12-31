@@ -23,12 +23,13 @@ public sealed class SettingsResetOperation(AdminGate gate, SettingsService setti
             return refusal!;
         }
 
-        if (!gate.HasRecentSignIn(admin))
+        var group = ConfirmGroups.ForSection(input.Section);
+        if (!gate.HasRecentSignIn(admin, group))
         {
             settings.RecordRefusal(admin, input.Section, $"signed in {admin.Ticket.IssuedAt:u}, longer ago than the policy allows for changes");
             return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Changing settings needs a recent sign-in. Sign in again to continue.");
         }
 
-        return await settings.ResetAsync(request, admin, input, gate.HasStrictRecentSignIn(admin), cancellationToken);
+        return await settings.ResetAsync(request, admin, input, gate.HasRecentSignIn(admin, group), gate.HasProofNow(admin), cancellationToken);
     }
 }

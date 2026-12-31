@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
+using Ship.Broker.Core.Sessions;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Dock;
@@ -307,9 +308,9 @@ public sealed partial class SettingsService : IDisposable
     /// <summary>
     /// Checks and saves one section's new values. The admin's recent sign-in has already been checked (as the policy asks for it);
     /// <paramref name="freshSignIn"/> says whether it is recent whatever the policy asks, which the Directory admin section
-    /// needs for anything but turning "Ask for a fresh sign-in" on.
+    /// needs for anything but turning "Confirm it's you" on.
     /// </summary>
-    public async Task<BrokerResponse> UpdateAsync(BrokerRequest request, AdminSession admin, SettingsUpdateRequest input, bool freshSignIn, CancellationToken cancellationToken)
+    public async Task<BrokerResponse> UpdateAsync(BrokerRequest request, AdminSession admin, SettingsUpdateRequest input, bool freshSignIn, bool proofNow, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(admin);
@@ -343,9 +344,25 @@ public sealed partial class SettingsService : IDisposable
             var errors = new List<SettingFieldError>();
             SettingValues.Apply(section.Settings, policy, input.Values, string.Empty, errors);
             var secrets = ReadSecrets(section, input.Secrets, errors);
+            // An import never asks less often than what's here now; a person can, with a sign-in just now.
+            var keptStronger = false;
+            if (input.Imported)
+            {
+                keptStronger = KeepStronger(before, policy);
+                if (keptStronger)
+                {
+                    LogKeptStronger(_logger, admin.Account.SamAccountName);
+                }
+            }
+            else if (!proofNow && AsksLessOften(before, policy))
+            {
+                RecordRefusal(admin, section.Name, "asking less often to confirm it's you needs a sign-in just now");
+                return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Asking less often to confirm it's you needs a recent sign-in. Sign in again to continue.");
+            }
+
             if (!freshSignIn && NeedsFreshSignIn(section, before, policy, secrets.Count))
             {
-                RecordRefusal(admin, section.Name, "these settings need a recent sign-in, whatever Ask for a fresh sign-in says");
+                RecordRefusal(admin, section.Name, "these settings need a recent sign-in, and Confirm it's you hasn't been satisfied");
                 return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Changing these settings needs a recent sign-in. Sign in again to continue.");
             }
 
@@ -438,7 +455,7 @@ public sealed partial class SettingsService : IDisposable
                 Report(new SettingsChange(section.Name, policy, admin) { Previous = before });
             }
 
-            return BrokerResponse.Ok(request.Id, new SettingsUpdateResult(DescribeSection(section, _document.Snapshot()), []));
+            return BrokerResponse.Ok(request.Id, new SettingsUpdateResult(DescribeSection(section, _document.Snapshot()), []) { KeptStronger = keptStronger });
         }
         finally
         {
@@ -451,7 +468,7 @@ public sealed partial class SettingsService : IDisposable
     /// admin's recent sign-in has already been checked. The defaults go through the same checks a save does, so for example
     /// the admin group can't be reset away.
     /// </summary>
-    public async Task<BrokerResponse> ResetAsync(BrokerRequest request, AdminSession admin, SettingsResetRequest input, bool freshSignIn, CancellationToken cancellationToken)
+    public async Task<BrokerResponse> ResetAsync(BrokerRequest request, AdminSession admin, SettingsResetRequest input, bool freshSignIn, bool proofNow, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(admin);
@@ -463,7 +480,7 @@ public sealed partial class SettingsService : IDisposable
 
         if (!freshSignIn && AlwaysAsksFreshSignIn(section.Name))
         {
-            RecordRefusal(admin, section.Name, "these settings need a recent sign-in, whatever Ask for a fresh sign-in says");
+            RecordRefusal(admin, section.Name, "these settings need a recent sign-in, and Confirm it's you hasn't been satisfied");
             return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Changing these settings needs a recent sign-in. Sign in again to continue.");
         }
 
@@ -498,6 +515,12 @@ public sealed partial class SettingsService : IDisposable
 
             var before = BindOrDefault(section, out _);
             var defaults = Activator.CreateInstance(section.PolicyType)!;
+            if (!proofNow && AsksLessOften(before, defaults))
+            {
+                RecordRefusal(admin, section.Name, "the defaults ask less often to confirm it's you, which needs a sign-in just now");
+                return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Asking less often to confirm it's you needs a recent sign-in. Sign in again to continue.");
+            }
+
             var errors = SettingValidation.Validate(section.Settings, defaults);
             if (errors.Count == 0)
             {
@@ -1095,7 +1118,7 @@ public sealed partial class SettingsService : IDisposable
         foreach (var (name, node) in stored ?? [])
         {
             var property = section.PolicyType.GetProperty(name, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
-            if (property?.SetMethod is { IsPublic: true } &&
+            if (property?.SetMethod is { IsPublic: true } && property.GetCustomAttribute<RetiredSettingAttribute>() is null &&
                 !section.Settings.Any(setting => string.Equals(setting.Key, name, StringComparison.OrdinalIgnoreCase)) && PolicyJson.FindKey(result, name) is null)
             {
                 result[name] = node?.DeepClone();
@@ -1133,38 +1156,36 @@ public sealed partial class SettingsService : IDisposable
         return node;
     }
 
-    /// <summary>
-    /// The sections that can hand someone another person's account, or change who SHIP trusts. Saving or resetting them needs
-    /// a recent sign-in whatever the policy asks for:
-    /// <list type="bullet">
-    /// <item>who is trusted: who is an admin (Admin), Sign in with Microsoft, the paired portals (Dock), the apps that sign in
-    /// with SHIP, the direct LDAP rules and where the audit trail is sent;</item>
-    /// <item>where codes and links go, and what they say: the mail server, the email wording, push servers and the portal
-    /// address in Notifications;</item>
-    /// <item>how an account is recovered or protected: password recovery, security questions and authenticator apps;</item>
-    /// <item>who may act on other people's accounts or create one: the helpdesk, parents (Family) and registration.</item>
-    /// </list>
-    /// </summary>
-    private static readonly string[] AlwaysFreshSections =
-    [
-        AdminPolicy.SectionName, EntraSignInPolicy.SectionName, DockPolicy.SectionName, OidcClientsPolicy.SectionName,
-        // Ship.Ldap's section: this project doesn't reference it.
-        "DirectLdap",
-        AuditForwardingPolicy.SectionName, MailPolicy.SectionName,
-        // Where the keys are copied to, and whose key can open the copy.
-        Backup.BackupPolicy.SectionName, MailTemplatesPolicy.SectionName, PushChannelsPolicy.SectionName,
-        NotificationsPolicy.SectionName, Alerts.AdminAlertsPolicy.SectionName, RecoveryPolicy.SectionName, SecurityQuestionsPolicy.SectionName,
-        AuthenticatorPolicy.SectionName, HelpdeskPolicy.SectionName, FamilyPolicy.SectionName, RegistrationPolicy.SectionName,
-        // Which recovery details people may change, and how recent their sign-in must be to do it.
-        ProfilePolicy.SectionName,
-    ];
+    // Whether what would be saved asks someone to confirm less often than what is there now.
+    private static bool AsksLessOften(object before, object after) => (before, after) switch
+    {
+        (AdminPolicy was, AdminPolicy now) => AdminPolicy.IsWeaker(was, now),
+        (IEveryTimeAge was, IEveryTimeAge now) => now.EveryTimeAge > was.EveryTimeAge,
+        _ => false,
+    };
 
-    internal static bool AlwaysAsksFreshSignIn(string? section) => AlwaysFreshSections.Contains(section, StringComparer.OrdinalIgnoreCase);
+    // Puts back into what an import would save whatever is stronger now. True when anything was.
+    internal static bool KeepStronger(object before, object after)
+    {
+        if (before is AdminPolicy was && after is AdminPolicy now)
+        {
+            return now.KeepStronger(was);
+        }
+
+        if (!AsksLessOften(before, after))
+        {
+            return false;
+        }
+
+        ((IEveryTimeAge)after).EveryTimeAge = ((IEveryTimeAge)before).EveryTimeAge;
+        return true;
+    }
+
+    internal static bool AlwaysAsksFreshSignIn(string? section) => ConfirmGroups.ForSection(section) != ConfirmGroup.Accounts;
 
     /// <summary>
-    /// Whether saving <paramref name="after"/> over <paramref name="before"/> in this section needs a fresh sign-in even when the
-    /// policy doesn't ask for them (<see cref="AlwaysAsksFreshSignIn"/>), except for just turning "Ask for a fresh sign-in" on,
-    /// which only makes SHIP stricter.
+    /// Whether saving <paramref name="after"/> over <paramref name="before"/> in a sensitive section needs that section's group
+    /// confirmed, which it does except for just turning "Confirm it's you" on, which only makes SHIP stricter.
     /// </summary>
     private static bool NeedsFreshSignIn(Section section, object before, object after, int secretsChanged)
     {
@@ -1178,12 +1199,12 @@ public sealed partial class SettingsService : IDisposable
             return true;
         }
 
-        if (before is not AdminPolicy was || after is not AdminPolicy now || secretsChanged > 0 || (was.RequireFreshSignIn && !now.RequireFreshSignIn))
+        if (before is not AdminPolicy was || after is not AdminPolicy now || secretsChanged > 0 || (was.ConfirmItsYou && !now.ConfirmItsYou))
         {
             return true;
         }
 
-        return section.Settings.Where(setting => setting.IsStored && setting.Key != nameof(AdminPolicy.RequireFreshSignIn))
+        return section.Settings.Where(setting => setting.IsStored && setting.Key != nameof(AdminPolicy.ConfirmItsYou))
             .Any(setting => !JsonNode.DeepEquals(SettingValues.ToJson(setting, setting.Property.GetValue(before)), SettingValues.ToJson(setting, setting.Property.GetValue(after))));
     }
 
@@ -1225,6 +1246,9 @@ public sealed partial class SettingsService : IDisposable
 
     [LoggerMessage(EventId = 8009, Level = LogLevel.Error, Message = "Settings in {Section} were saved, but the section's own audit event couldn't be written.")]
     private static partial void LogReportFailed(ILogger logger, Exception exception, string section);
+
+    [LoggerMessage(EventId = 8013, Level = LogLevel.Information, Message = "An import by {Admin} kept the stronger \"Confirm it's you\" choices that were already set.")]
+    private static partial void LogKeptStronger(ILogger logger, string admin);
 
     [LoggerMessage(EventId = 8011, Level = LogLevel.Warning, Message = "{File} couldn't be written to upgrade {Section}, so it stays as it is until the broker starts again.")]
     private static partial void LogUpgradeFailed(ILogger logger, Exception exception, string file, string section);

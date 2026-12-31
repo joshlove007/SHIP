@@ -595,7 +595,7 @@ public class DockPortalTests
 
     [Theory]
     [InlineData("""{ "Admin": { "Group": "SHIP Admins" } }""")]
-    [InlineData("""{ "Admin": { "Group": "SHIP Admins", "RequireFreshSignIn": false } }""")]
+    [InlineData("""{ "Admin": { "Group": "SHIP Admins", "ConfirmItsYou": false } }""")]
     public async Task Only_an_admin_with_a_recent_sign_in_can_pair(string policy)
     {
         var time = new FakeTimeProvider(DateTimeOffset.UtcNow);

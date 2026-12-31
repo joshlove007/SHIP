@@ -181,6 +181,11 @@ copies what's there now to `before-restore-...` in the data folder, and asks for
 afterwards, then start the broker. A file made with your public key by someone else opens too, so restore only backups from a place
 you trust.
 
+Like a settings import, a restore never makes SHIP ask to confirm it's you less often: where the `policy.json` there now has a
+stronger choice (the switch, the hours, a group, or a feature's own "how recent" limit) than the backup's, it stays, and the
+restore says so. On a computer with no `policy.json` yet, the backup's goes back as it was. A policy from before the switch, with
+`RequireFreshSignIn`, restores as usual.
+
 ## Logs and events
 
 Everything goes to stdout, one line per event, with the same event IDs as the Windows broker's Application log

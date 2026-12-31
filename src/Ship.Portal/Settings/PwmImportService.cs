@@ -155,11 +155,11 @@ internal sealed class PwmImportService(
         }
 
         IReadOnlyList<SettingSecretChange> secrets = section == "Mail" && !string.IsNullOrEmpty(smtpPassword) ? [new SettingSecretChange("Password", smtpPassword)] : [];
-        var result = await settings.UpdateAsync(user, section, version, JsonSerializer.SerializeToElement(values), secrets, cancellationToken);
+        var result = await settings.UpdateAsync(user, section, version, JsonSerializer.SerializeToElement(values), secrets, cancellationToken, imported: true);
         switch (result.Value)
         {
             case { Saved: true, Section: { } now }:
-                return (new PwmImportSectionOutcome(title, true, []), null, now.Version);
+                return (new PwmImportSectionOutcome(title, true, result.Value.KeptStronger ? [SettingsTransfer.KeptStrongerNote] : []), null, now.Version);
             case { Errors: { Count: > 0 } errors }:
                 return (new PwmImportSectionOutcome(title, false, [.. errors.Select(error => $"{LabelOf(error.Field, changes)}{error.Message}")]), null, null);
             default:

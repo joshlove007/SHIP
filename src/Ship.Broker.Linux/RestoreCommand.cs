@@ -119,6 +119,14 @@ internal static class RestoreCommand
             Write(Path.Combine(aside, entry.Name), entry.Content);
         }
 
+        // Like an import, a restore keeps whichever "Confirm it's you" settings are stronger.
+        RestoredPolicyResult? policy = null;
+        if (targets.TryGetValue("policy.json", out var restoredPolicy) && File.Exists(restoredPolicy.Path))
+        {
+            policy = RestoredPolicy.KeepStronger(restoredPolicy.Content, File.ReadAllBytes(restoredPolicy.Path));
+            targets["policy.json"] = (restoredPolicy.Path, policy.Content);
+        }
+
         // Files made since the backup are kept, unless the keys they're sealed with are about to change.
         bool Changes(string name) => targets.TryGetValue(name, out var key) && !IsAlready(key.Path, key.Content);
         var masterChanges = Changes("master.key");
@@ -179,6 +187,11 @@ internal static class RestoreCommand
         if (current.Count > 0)
         {
             output.WriteLine($"What was there before is in {aside}; delete it once you're happy.");
+        }
+
+        foreach (var line in policy?.Notes() ?? [])
+        {
+            output.WriteLine(line);
         }
 
         output.WriteLine("Restored. Delete the private key file from this computer now, then start the broker.");

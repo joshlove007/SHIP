@@ -204,7 +204,7 @@ public sealed partial class PasswordSettingsObjects(
 
     /// <summary>
     /// The refusal when a change reaches protected accounts or the admin's own, which needs a recent sign-in whatever
-    /// <see cref="AdminPolicy.RequireFreshSignIn"/> says; null when the sign-in is recent.
+    /// <see cref="AdminPolicy.ConfirmItsYou"/> says; null when the sign-in is recent.
     /// </summary>
     public BrokerResponse? CheckFreshSignIn(BrokerRequest request, AdminSession admin, string action, string target)
     {

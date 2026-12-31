@@ -106,7 +106,8 @@ public sealed partial class AdminSecretGate(AdminGate gate, AdminObjects objects
         // Showing a secret always needs a recent sign-in; expiring the password only for protected computers, like other changes.
         var maxAge = purpose == Purpose.Change ? policy.ProtectedActionMaxSignInAge : policy.RevealMaxSignInAge;
         var needsRecent = purpose != Purpose.Change || isProtected;
-        return needsRecent && !admin.Ticket.IsRecentSignIn(maxAge, Now)
+        var group = purpose == Purpose.Change ? ConfirmGroup.ProtectedAccounts : ConfirmGroup.Secrets;
+        return needsRecent && !admin.Ticket.IsRecentSignIn(group, maxAge, Now)
             ? Refuse(request, admin, action, state.Label, AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.",
                 admin.Ticket.SignedInAt is { } signedIn
                     ? $"signed in {signedIn:u}, longer ago than the policy allows for this action"
@@ -125,7 +126,7 @@ public sealed partial class AdminSecretGate(AdminGate gate, AdminObjects objects
     public DateTimeOffset? RevealSignInUntil(AdminSession admin)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        return admin.Ticket.RecentSignInUntil(Policy.RevealMaxSignInAge);
+        return admin.Ticket.RecentSignInUntil(ConfirmGroup.Secrets, Policy.RevealMaxSignInAge);
     }
 
     /// <summary>The LAPS expiry times of a computer, read as the admin (never the password).</summary>

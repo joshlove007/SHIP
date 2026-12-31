@@ -16,7 +16,7 @@ internal static partial class ProfileRecovery
     /// <summary>The refusal for a session that signed in too long ago; null when it may go on.</summary>
     public static BrokerResponse? RefuseStale(BrokerRequest request, ResolvedSession session, ProfilePolicy policy, TimeProvider timeProvider, ILogger logger)
     {
-        if (session.Ticket.IsRecentSignIn(policy.SaveMaxSignInAge, timeProvider.GetUtcNow()))
+        if (session.Ticket.IsRecentSignIn(ConfirmGroup.AccountSecurity, policy.SaveMaxSignInAge, timeProvider.GetUtcNow()))
         {
             return null;
         }

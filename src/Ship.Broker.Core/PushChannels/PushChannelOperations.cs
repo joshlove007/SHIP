@@ -57,7 +57,7 @@ public sealed class PushChannelAccess(IOptionsMonitor<PushChannelsPolicy> policy
         return PushChannelText.Status(current, usable, read, session, timeProvider.GetUtcNow());
     }
 
-    public bool IsRecent(ResolvedSession session) => session.Ticket.IsRecentSignIn(Policy.SaveMaxSignInAge, timeProvider.GetUtcNow());
+    public bool IsRecent(ResolvedSession session) => session.Ticket.IsRecentSignIn(ConfirmGroup.AccountSecurity, Policy.SaveMaxSignInAge, timeProvider.GetUtcNow());
 
     public static BrokerResponse ReauthenticationRequired(BrokerRequest request) =>
         BrokerResponse.Fail(request.Id, PushChannelErrorCodes.ReauthenticationRequired, "For your security, sign in again before changing where your codes go.");

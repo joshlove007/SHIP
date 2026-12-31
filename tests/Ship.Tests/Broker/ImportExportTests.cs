@@ -20,7 +20,7 @@ public class ImportExportTests
     private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly FakeDirectory _directory = new();
     private readonly FakeLogCollector _logs = new();
-    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
+    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup, ["Admin:ConfirmAccountChanges"] = "EveryTime", ["Admin:ConfirmPasswordResets"] = "EveryTime" };
     private int? _partChars;
     private long? _previewBytes;
     private IBrokerRequestHandler? _broker;
@@ -288,7 +288,7 @@ public class ImportExportTests
     [InlineData("SHIP admin")]
     public async Task With_fresh_sign_ins_off_imports_still_need_one_to_change_protected_objects(string what)
     {
-        _policy["Admin:RequireFreshSignIn"] = "false";
+        _policy["Admin:ConfirmItsYou"] = "false";
         var session = await SignInAsync();
         if (what == "protected group")
         {

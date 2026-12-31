@@ -3,9 +3,16 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core;
+using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Backup;
+using Ship.Broker.Core.Family;
+using Ship.Broker.Core.Helpdesk;
+using Ship.Broker.Core.Profile;
+using Ship.Broker.Core.Sessions;
 using Ship.Broker.Linux;
 using Ship.Broker.Linux.Storage;
+using Ship.Channel;
 
 namespace Ship.Tests.Backup;
 
@@ -187,6 +194,82 @@ public sealed partial class BackupTests : IDisposable
         }
 
         return directory.FullName;
+    }
+
+    [Fact]
+    public void A_restore_keeps_the_stronger_confirm_settings_and_says_so()
+    {
+        Put("policy.json", """
+            {
+              "Admin": { "Group": "Old Admins", "ConfirmItsYou": false, "ConfirmEveryHours": 24, "ConfirmPasswordResets": "DontAsk", "ConfirmFamily": "EveryTime" },
+              "Helpdesk": { "MaxSignInAge": "04:00:00" },
+              "Family": { "MaxSignInAge": "02:00:00" },
+              "Profile:SaveMaxSignInAge": "08:00:00"
+            }
+            """);
+        var (file, _) = Create().Backups.Run("test");
+        Put("policy.json", """
+            {
+              "Admin": { "Group": "New Admins", "ConfirmEveryHours": 4, "ConfirmPasswordResets": "EveryTime" },
+              "Helpdesk": { "MaxSignInAge": "00:10:00" },
+              "Family": { "MaxSignInAge": "03:00:00" }
+            }
+            """);
+
+        var code = Restore(file!.Path, _key, out var output);
+
+        Assert.True(code == 0, output);
+        Assert.Contains("choices were kept (Admin, Helpdesk, Profile)", output, StringComparison.Ordinal);
+        var policy = BrokerPolicy.Parse(File.ReadAllText(_folder.In("policy.json")));
+        var admin = BrokerPolicy.Read<AdminPolicy>(policy, "Admin");
+        // The backup's everywhere else, and wherever it asked at least as often.
+        Assert.Equal("Old Admins", admin.Group);
+        Assert.Equal((true, 4), (admin.ConfirmItsYou, admin.ConfirmEveryHours));
+        Assert.Equal(ConfirmChoice.EveryTime, admin.ConfirmPasswordResets);
+        Assert.Equal(ConfirmChoice.EveryTime, admin.ConfirmFamily);
+        Assert.Equal(TimeSpan.FromMinutes(10), BrokerPolicy.Read<HelpdeskPolicy>(policy, "Helpdesk").MaxSignInAge);
+        Assert.Equal(TimeSpan.FromHours(2), BrokerPolicy.Read<FamilyPolicy>(policy, "Family").MaxSignInAge);
+        Assert.Equal(new ProfilePolicy().SaveMaxSignInAge, BrokerPolicy.Read<ProfilePolicy>(policy, "Profile").SaveMaxSignInAge);
+    }
+
+    [Theory]
+    [InlineData("""{ "Admin": { "Group": "Admins", "RequireFreshSignIn": false } }""")]
+    [InlineData("""{ "Admin": { "Group": "Admins", "ConfirmItsYou": false } }""")]
+    public void A_policy_goes_back_as_it_was_on_a_new_computer(string text)
+    {
+        Put("policy.json", text);
+        var (file, _) = Create().Backups.Run("test");
+        File.Delete(_folder.In("policy.json"));
+
+        Assert.Equal(0, Restore(file!.Path, _key, out var output));
+
+        Assert.Equal(text, File.ReadAllText(_folder.In("policy.json")));
+        Assert.DoesNotContain("Confirm it's you", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_policy_with_the_old_switch_name_restores_over_a_stronger_one()
+    {
+        Put("policy.json", """{ "Admin": { "Group": "Admins", "RequireFreshSignIn": false } }""");
+        var (file, _) = Create().Backups.Run("test");
+        Put("policy.json", "{}");
+
+        Assert.Equal(0, Restore(file!.Path, _key, out var output));
+
+        // The old name is read by nothing, so there was nothing weaker to keep out.
+        Assert.DoesNotContain("choices were kept", output, StringComparison.Ordinal);
+        Assert.Contains("RequireFreshSignIn", File.ReadAllText(_folder.In("policy.json")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Every_section_with_its_own_age_limit_is_compared_on_restore()
+    {
+        var withLimits = typeof(AdminPolicy).Assembly.GetTypes()
+            .Where(type => type is { IsInterface: false } && type.IsAssignableTo(typeof(IEveryTimeAge)));
+
+        Assert.Equal(
+            withLimits.Append(typeof(AdminPolicy)).Select(type => type.Name).Order(StringComparer.Ordinal),
+            RestoredPolicy.Sections.Select(section => section.New().GetType().Name).Order(StringComparer.Ordinal));
     }
 
     [Fact]

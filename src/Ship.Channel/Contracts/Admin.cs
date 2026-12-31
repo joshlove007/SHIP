@@ -120,7 +120,7 @@ public static class AdminErrorCodes
 /// Until when this session counts as a recent sign-in for protected actions (password resets, actions on protected accounts).
 /// </param>
 /// <param name="FreshSignInNotAsked">
-/// <c>Admin:RequireFreshSignIn</c> is off, so <see cref="RecentSignInUntil"/> is the end of the session and changes that always
+/// <c>Admin:ConfirmItsYou</c> is off, so <see cref="RecentSignInUntil"/> is the end of the session and changes that always
 /// ask go by <see cref="StrictRecentSignInUntil"/>. A broker without the setting leaves this false.
 /// </param>
 /// <param name="StrictRecentSignInUntil">The same as <see cref="RecentSignInUntil"/> with fresh sign-ins asked for, whatever the setting says.</param>
@@ -147,7 +147,17 @@ public sealed record AdminCapabilities(
     DateTimeOffset? StrictRecentSignInUntil = null,
     bool FamilyAccountsOn = false,
     bool FamilyParentIsManager = true,
-    bool RegistrationApprovalOn = false);
+    bool RegistrationApprovalOn = false)
+{
+    /// <summary>The broker knows the "Confirm it's you" groups, so the two times below are its answer (null: never).</summary>
+    public bool ByGroup { get; init; }
+
+    /// <summary>Until when the session may change who SHIP trusts without confirming (the portal's own changes, such as unpairing).</summary>
+    public DateTimeOffset? TrustRecentSignInUntil { get; init; }
+
+    /// <summary>Until when the session may set passwords without confirming.</summary>
+    public DateTimeOffset? PasswordResetSignInUntil { get; init; }
+}
 
 /// <summary>Payload of <see cref="AdminOperations.SearchUsers"/>. Pages are zero-based; at most <see cref="MaxPageSize"/> results each.</summary>
 public sealed record AdminUserSearchRequest(SessionRequest Session, string? Query, int Page = 0, int PageSize = AdminUserSearchRequest.DefaultPageSize)
