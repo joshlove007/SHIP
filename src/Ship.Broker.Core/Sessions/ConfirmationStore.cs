@@ -197,7 +197,9 @@ public static class ConfirmFlow
         HelpdeskOperations.Capabilities, HelpdeskOperations.Get, HelpdeskOperations.Search, PeopleOperations.Get, PeopleOperations.Options,
         PeopleOperations.Search, ProfileOperations.GetOptions, PushChannelOperations.Mine, QuestionsOperations.Mine,
         RecoveryOperations.SetupStatus, SettingsOperations.SearchDirectory, SettingsOperations.Get, PwmImportOperations.Preview,
-        SetupOperations.Status, PasskeyOperations.Mine,
+        SetupOperations.Status, PasskeyOperations.Mine, AdminLifecycleOperations.DeletePreview, RecycleBinOperations.RestorePreview,
+        RecycleBinOperations.Search, RecycleBinOperations.Status, PasswordPolicyOperations.Get, PasswordPolicyOperations.List,
+        AdminImportExportOperations.Options,
     }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>The operations that show a secret in one request, so "Every time" gives them no grace.</summary>

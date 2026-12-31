@@ -129,6 +129,12 @@ public class ConfirmInlineTests
             name.Contains("reveal", StringComparison.Ordinal) || name.Contains("secret", StringComparison.Ordinal));
         Assert.All(ConfirmFlow.SingleRequestOperations, name => Assert.Contains(name, registered));
 
+        // Every operation named like a read is on the list or left off on purpose, so a new one is a choice, not a guess.
+        string[] notReads = [AdminSecretOperations.Laps, AdminSecretOperations.BitLockerKeys];
+        var namedLikeReads = registered.Where(name => name.EndsWith("preview", StringComparison.OrdinalIgnoreCase) ||
+            name[(name.LastIndexOf('.') + 1)..] is "mine" or "status" or "get" or "list" or "capabilities" or "options" or "search" or "catalog");
+        Assert.Equal(namedLikeReads.Except(notReads).Order(StringComparer.Ordinal), ConfirmFlow.ReadOnlyOperations.Order(StringComparer.Ordinal));
+
         // A name that only looks like a read isn't one any more.
         ConfirmFlow.Begin("admin.something.get");
         Assert.False(ConfirmFlow.Reading);
