@@ -44,6 +44,7 @@ public static class SettingsMenu
 
         ["EntraSignIn"] = (SignIn, Icons.Material.Outlined.Login, "entra azure microsoft sso single sign-on oidc openid app registration"),
         ["Authenticator"] = (SignIn, Icons.Material.Outlined.PhonelinkLock, "mfa 2fa two-factor second factor totp otp authenticator app"),
+        ["Passkeys"] = (SignIn, Icons.Material.Outlined.Fingerprint, "passkey webauthn fido2 security key biometric phone"),
         ["PasswordRules"] = (SignIn, Icons.Material.Outlined.Rule, "password rules strength breach pwned banned words length complexity"),
         ["Recovery"] = (SignIn, Icons.Material.Outlined.LockReset, "forgot forgotten reset recovery profiles verify"),
         ["SecurityQuestions"] = (SignIn, Icons.Material.Outlined.Quiz, "security questions answers"),

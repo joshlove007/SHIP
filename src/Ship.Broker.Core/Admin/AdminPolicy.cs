@@ -88,7 +88,7 @@ public sealed class AdminPolicy : IValidatableObject
     [Display(Name = "Family actions", GroupName = ByGroup, Order = 21)]
     public ConfirmChoice ConfirmFamily { get; set; }
 
-    [Display(Name = "People's own account security", Description = "Changing your own authenticator app, security questions, push channel, recovery email or mobile number.", GroupName = ByGroup, Order = 22)]
+    [Display(Name = "People's own account security", Description = "Changing your own authenticator app, passkeys, security questions, push channel, recovery email or mobile number.", GroupName = ByGroup, Order = 22)]
     public ConfirmChoice ConfirmAccountSecurity { get; set; } = ConfirmChoice.EveryTime;
 
     public ConfirmChoice ChoiceFor(ConfirmGroup group) => group switch

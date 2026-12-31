@@ -9,6 +9,7 @@
 @inject ClientAddress Client
 @inject QuestionsClient Questions
 @inject AuthenticatorClient Authenticators
+@inject PasskeyClient Passkeys
 @inject PushChannelClient PushChannels
 @inject NavigationManager Navigation
 @inject SessionActivity Activity
@@ -236,6 +237,13 @@ else
             </MudItem>
         }
 
+        @if (PasskeyStatus is { Enabled: true } passkeys)
+        {
+            <MudItem xs="12" md="6">
+                <PasskeyCard Status="passkeys" StatusChanged="status => PasskeyStatus = status" User="_user" ReturnTarget="@DockRoutes.SecurityReturnTarget(Surface, "passkeys")" />
+            </MudItem>
+        }
+
         @if (PushStatus is { Enabled: true } push)
         {
             <MudItem xs="12" md="6">
@@ -371,12 +379,15 @@ else
     [PersistentState]
     public AuthenticatorStatus? AuthenticatorStatus { get; set; }
 
+    [PersistentState]
+    public PasskeyStatus? PasskeyStatus { get; set; }
+
     // The user's push channel (never the destination in full); null when the broker can't say.
     [PersistentState]
     public PushChannelStatus? PushStatus { get; set; }
 
     // Half width when it shares its row with an odd card out above.
-    private int GroupsWidth => ((QuestionsStatus?.Enabled == true ? 1 : 0) + (AuthenticatorStatus?.Enabled == true ? 1 : 0) + (PushStatus?.Enabled == true ? 1 : 0)) % 2 == 1 ? 6 : 12;
+    private int GroupsWidth => ((QuestionsStatus?.Enabled == true ? 1 : 0) + (AuthenticatorStatus?.Enabled == true ? 1 : 0) + (PasskeyStatus?.Enabled == true ? 1 : 0) + (PushStatus?.Enabled == true ? 1 : 0)) % 2 == 1 ? 6 : 12;
 
     private string? _error;
     private ClaimsPrincipal _user = new();
@@ -550,6 +561,7 @@ else
             EditOptions = (await Profiles.GetOptionsAsync(_user, CancellationToken.None)).Value;
             QuestionsStatus = (await Questions.GetMineAsync(_user, CancellationToken.None)).Value;
             AuthenticatorStatus = (await Authenticators.GetMineAsync(_user, CancellationToken.None)).Value;
+            PasskeyStatus = (await Passkeys.GetMineAsync(_user, CancellationToken.None)).Value;
             PushStatus = (await PushChannels.GetMineAsync(_user, CancellationToken.None)).Value;
         }
     }
