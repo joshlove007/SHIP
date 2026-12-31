@@ -509,6 +509,18 @@ Here is a complete example with every section. Copy the parts you need:
     "Facility": "AuthPriv",
     "QueueSize": 10000
   },
+  "AdminAlerts": {
+    "GroupChanges": true,
+    "BrokerOffline": true,
+    "LockoutStorms": true,
+    "LockoutStormAccounts": 5,
+    "RecoveryAbuse": true,
+    "RecoveryAbuseAttempts": 30,
+    "Email": true,
+    "Push": true,
+    "WebhookUrl": "https://hooks.example.com/ship",
+    "AllowPrivateNetwork": false
+  },
   "Notifications": {
     "PortalAddress": "https://passwords.example.com",
     "SendTo": "RecoveryEmail",
@@ -1580,7 +1592,7 @@ has a named member.
 |---|---|---|
 | `Group` | none (console off) | sAMAccountName or distinguished name of the group. Nested membership counts |
 | `AllowedNetworks` | `[]` (anywhere) | Address ranges (CIDR such as `192.168.1.0/24` or `fd00::/8`, starting at the range's first address; a single address counts too) the directory admin console, the helpdesk and Settings may be used from. Needs the portal's `Ship__Hosting__TrustedProxyNetworks` set to your reverse proxy's exact address. See "Only from your network" below |
-| `RequireFreshSignIn` | `true` | "Ask for a fresh sign-in before admin changes" (a switch in Settings, Directory admin). On, every action that needs a recent sign-in (the `...MaxSignInAge` settings here and in `Helpdesk`, `Family`) sends older sessions through sign-in first, as before. Off, a valid session with the right role is enough: no re-sign-in for admin, helpdesk, family, creating or copying users, importing, bulk changes or the other Settings sections. The second factor at sign-in is not affected, and neither are the self-service pages, which keep their own rules (a person's own authenticator app, security questions and push channels, and their recovery email and mobile number where `Profile:SaveMaxSignInAge` applies). These always ask, whatever it says: changes to protected accounts, groups and OUs holding them (`adminCount=1`), to the admin's own account and to any account in the SHIP admin group or a group inside it (password, recovery details, authenticator, unlock, enable and every other change; also when SHIP cannot read its groups; signing it out everywhere is not one), whether made one at a time, in bulk, by import or through a fine-grained password policy (a bulk or import preview holding one asks for the sign-in first). Every delegation change (Delegate control, adding or removing) always asks too, since an OU's permissions reach the groups and accounts under it. Signing yourself out of SHIP everywhere is the one exception: it never needs a fresh sign-in, so a compromised account can be secured at once; adding anyone to the SHIP admin group, or to a security group inside it, protected or not (from the Members tab, a new or copied user, a bulk action or an import; also when SHIP cannot tell whether a group is inside it); "Connect an app" and every other way of making an app account (creating the `SHIP Apps` OU, or a user or group in it or in `SHIP App Readers`, by creating, copying or importing), changes to an existing app account such as a password reset, since its password reads the directory; and moving anything into the `SHIP Apps` OU (or an OU in it) or out of it, one at a time or in bulk; every restore from the Recycle Bin (it can put back memberships that make a SHIP admin, which SHIP cannot always read); changing a distribution group that is inside the admin group (or may be) into a security group; the settings of apps that sign in with SHIP (the `OidcClients` section: redirect URIs, who may sign in, client secrets and scopes such as `ship.directory.read`); saving, or resetting to defaults, a section that could be used to take over an account: `Mail` and `MailTemplates` (where reset codes and links go and what the emails say), `Notifications` (the portal address in those links), `PushChannels`, `Recovery`, `SecurityQuestions`, `Authenticator`, `Helpdesk`, `Family`, `Registration` and `Profile` (who may reset or create accounts, how an account is proved, and who may change recovery details); changes to the `DirectLdap` rules and to `AuditForwarding` (where the audit trail goes); changes to who SHIP trusts: the Directory admin settings (the admin group, allowed networks and this switch), Sign in with Microsoft (tenant, client ID and account matching), the direct LDAP connection, unpairing the broker, and pairing, changing or removing a portal (the `Dock` section); showing LAPS passwords and BitLocker recovery keys; OIDC signing keys; and claiming the admin group at setup. Turning it off needs a sign-in at most `ProtectedActionMaxSignInAge` old; turning it on does not. Every change is recorded as a settings change (event 8001, `RequireFreshSignIn = false`) |
+| `RequireFreshSignIn` | `true` | "Ask for a fresh sign-in before admin changes" (a switch in Settings, Directory admin). On, every action that needs a recent sign-in (the `...MaxSignInAge` settings here and in `Helpdesk`, `Family`) sends older sessions through sign-in first, as before. Off, a valid session with the right role is enough: no re-sign-in for admin, helpdesk, family, creating or copying users, importing, bulk changes or the other Settings sections. The second factor at sign-in is not affected, and neither are the self-service pages, which keep their own rules (a person's own authenticator app, security questions and push channels, and their recovery email and mobile number where `Profile:SaveMaxSignInAge` applies). These always ask, whatever it says: changes to protected accounts, groups and OUs holding them (`adminCount=1`), to the admin's own account and to any account in the SHIP admin group or a group inside it (password, recovery details, authenticator, unlock, enable and every other change; also when SHIP cannot read its groups; signing it out everywhere is not one), whether made one at a time, in bulk, by import or through a fine-grained password policy (a bulk or import preview holding one asks for the sign-in first). Every delegation change (Delegate control, adding or removing) always asks too, since an OU's permissions reach the groups and accounts under it. Signing yourself out of SHIP everywhere is the one exception: it never needs a fresh sign-in, so a compromised account can be secured at once; adding anyone to the SHIP admin group, or to a security group inside it, protected or not (from the Members tab, a new or copied user, a bulk action or an import; also when SHIP cannot tell whether a group is inside it); "Connect an app" and every other way of making an app account (creating the `SHIP Apps` OU, or a user or group in it or in `SHIP App Readers`, by creating, copying or importing), changes to an existing app account such as a password reset, since its password reads the directory; and moving anything into the `SHIP Apps` OU (or an OU in it) or out of it, one at a time or in bulk; every restore from the Recycle Bin (it can put back memberships that make a SHIP admin, which SHIP cannot always read); changing a distribution group that is inside the admin group (or may be) into a security group; the settings of apps that sign in with SHIP (the `OidcClients` section: redirect URIs, who may sign in, client secrets and scopes such as `ship.directory.read`); saving, or resetting to defaults, a section that could be used to take over an account: `Mail` and `MailTemplates` (where reset codes and links go and what the emails say), `Notifications` (the portal address in those links), `PushChannels`, `Recovery`, `SecurityQuestions`, `Authenticator`, `Helpdesk`, `Family`, `Registration` and `Profile` (who may reset or create accounts, how an account is proved, and who may change recovery details); changes to the `DirectLdap` rules, to `AuditForwarding` (where the audit trail goes) and `AdminAlerts`; changes to who SHIP trusts: the Directory admin settings (the admin group, allowed networks and this switch), Sign in with Microsoft (tenant, client ID and account matching), the direct LDAP connection, unpairing the broker, and pairing, changing or removing a portal (the `Dock` section); showing LAPS passwords and BitLocker recovery keys; OIDC signing keys; and claiming the admin group at setup. Turning it off needs a sign-in at most `ProtectedActionMaxSignInAge` old; turning it on does not. Every change is recorded as a settings change (event 8001, `RequireFreshSignIn = false`) |
 | `ProtectedActionMaxSignInAge` | `00:15:00` | Password resets, and any change to a protected account (`adminCount=1`), need a sign-in at most this old. Older sessions are sent back through sign-in first |
 | `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts and groups (such as Domain Admins and its members) from the console |
 | `AllowSelfChanges` | `false` | Lets an admin change their own account in a user's Account, Organization and All attributes tabs, even though it's protected and `AllowProtectedAccounts` is `false` (other protected accounts still follow `AllowProtectedAccounts`). Every such change needs a sign-in at most `ProtectedActionMaxSignInAge` old and is recorded (event 7602). The lockout guards below apply either way |
@@ -2919,7 +2931,7 @@ that host: each page's CSP lists only the hosts allowed it), with these on top o
 Without `FullApp` (or without both of the other two), these never show inside a host: the setup wizard, "Wasn't me"
 links, Delegate control, importing users, BitLocker key search, LAPS passwords and BitLocker keys, deleting, renaming and
 restoring objects, bulk changes, and the Settings that change trust: `Dock`, `Admin` (the admin group and
-`AllowedNetworks`), `EntraSignIn`, `OidcClients` (apps that sign in with SHIP), `Authenticator`, `AuditForwarding`, General
+`AllowedNetworks`), `EntraSignIn`, `OidcClients` (apps that sign in with SHIP), `Authenticator`, `AuditForwarding`, `AdminAlerts`, General
 (the site and its home portal address), `Notifications` (the portal address emails link to), the broker or Direct LDAP
 connection, and Import from PWM. With `FullApp` they do, and before each dangerous change there SHIP asks for a current
 authenticator code, or the password without an authenticator app, then checks the grant again (after the last dialog,
@@ -3094,6 +3106,42 @@ forwarding is turned off, aren't sent; the event log still has them.
 **Send test event** (in Settings) sends one message with the saved settings, on a connection of its own, with event ID
 8306 and `outcome="test"`, and shows the result. It changes nothing and doesn't use the queue; events 8304 and 8305 record
 that an admin sent one and whether it failed. It works before `Enabled` is turned on, so the server can be checked first.
+### AdminAlerts: telling the admins
+
+On by default: changes to privileged groups, and the broker being offline. Lockout storms and recovery abuse are off until
+you turn them on. Settings are under **Admin alerts**.
+
+| Alert | When |
+|---|---|
+| `GroupChanges` | Someone is added to or removed from a privileged group, however it was done (ADUC too): Domain, Enterprise and Schema Admins, Administrators, Account, Server, Print and Backup Operators, Group Policy Creator Owners, Key and Enterprise Key Admins (all found by SID, so renaming hides nothing), DnsAdmins and the admin group. Nested and primary-group members count. Also when a watched group disappears. |
+| `LockoutStorms` | `LockoutStormAccounts` (5) or more accounts locked out within 15 minutes. It catches noisy sprays and brute force, not a careful spray that stays under the lockout threshold. At most once an hour. |
+| `RecoveryAbuse` | `RecoveryAbuseAttempts` (30) or more refused password recovery attempts within an hour. At most once an hour. |
+| `BrokerOffline` | The portal hasn't had the broker for 5 minutes, or the broker dropped 3 times in 15 minutes. **Webhook only**: the portal can't send email or push without the broker. It says so again when the broker is back. |
+
+Membership is compared every minute, so someone added and removed again between two looks isn't noticed: Active
+Directory's own auditing (events 4728, 4732, 4756) sees every change. The first look at a group only notes who is there, and
+a group with more than 5000 members isn't compared (event 7703). Turning an alert, `Email`, `Push` or the webhook off (or
+changing its address) is itself an alert, sent the way alerts went before; with the webhook secret removed, only email and
+push can say so.
+
+`Email` sends to the members of the admin group (their `mail`, or recovery email) and `Push` to those with a push
+channel. A change to the group is sent to who was in it before as well as after.
+
+`WebhookUrl` gets a JSON POST (`id`, `source`, `kind`, `title`, `message`, `at`; messages name accounts) and is used only
+once the webhook secret is set in Settings. The same address rules as push servers apply, with `AllowPrivateNetwork` for a
+webhook at home. The portal keeps its own encrypted copy of the address and secret, to report the broker being offline, and
+forgets it when the broker is unpaired. To verify a request, use the raw bytes of the body, refuse timestamps more than 5
+minutes away from now, and compare in constant time:
+
+```python
+expected = "sha256=" + hmac.new(secret, timestamp.encode() + b"." + raw_body, hashlib.sha256).hexdigest()
+ok = hmac.compare_digest(expected, signature) and abs(time.time() - int(timestamp)) <= 300
+```
+
+Alerts are event 7700, one that couldn't be sent 7701, a check that failed 7702. What was last seen is kept in `alerts.json`
+beside `reminders.json` (in direct LDAP mode only in memory, so a change made while the portal was stopped is missed). Direct
+LDAP mode watches Active Directory and Samba, not OpenLDAP.
+
 ### AppAccounts: the app accounts OU and group
 
 The broker writes this section itself; there is no Settings page for it, and there is no need to edit it.
@@ -3676,6 +3724,11 @@ an object's history or activity doesn't name it as a target.
 | 7657 | Information | An admin looked at a report on the Reports page (enrollment or usage), with its scope |
 | 7658 | Warning | Something a stale accounts list or report uses couldn't be read, so it shows less: the DCs (sign-ins stay approximate), whether the AD Recycle Bin is on (deleting isn't offered), a user's methods (counted as not set up) |
 | 7659 | Warning | A report on the Reports page was refused, with the reason (reports off, the activity log off or not available, a scope the admin can't see) |
+| **7700 to 7719** | | **Admin alerts** |
+| 7700 | Warning | An admin alert, with what happened |
+| 7701 | Warning | An admin alert didn't reach someone or the webhook, with why |
+| 7702 | Error | A check for admin alerts failed, with the exception; the other checks went on |
+| 7703 | Warning | A privileged group has too many members to compare |
 | 7660 | Information | Family accounts: a parent (or an admin from the Family page) changed a kid: set their password, paused or unpaused them, granted or ended more time, set their sign-in hours or parents, with the details (never the password) |
 | 7661 | Warning | Family accounts: a request was refused, with the reason (family accounts or parents turned off, direct LDAP mode, not their kid, outside the kids' OUs, protected, an admin or on the helpdesk, a refused password, no recent sign-in, Active Directory denied it) |
 | 7662 | Error | `family.json` (schedules, extensions to take back, pauses and bedtime) can't be read, so family changes and the scheduler stop until it's fixed or removed |

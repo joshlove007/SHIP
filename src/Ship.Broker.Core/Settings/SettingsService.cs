@@ -1153,7 +1153,7 @@ public sealed partial class SettingsService : IDisposable
         AuditForwardingPolicy.SectionName, MailPolicy.SectionName,
         // Where the keys are copied to, and whose key can open the copy.
         Backup.BackupPolicy.SectionName, MailTemplatesPolicy.SectionName, PushChannelsPolicy.SectionName,
-        NotificationsPolicy.SectionName, RecoveryPolicy.SectionName, SecurityQuestionsPolicy.SectionName,
+        NotificationsPolicy.SectionName, Alerts.AdminAlertsPolicy.SectionName, RecoveryPolicy.SectionName, SecurityQuestionsPolicy.SectionName,
         AuthenticatorPolicy.SectionName, HelpdeskPolicy.SectionName, FamilyPolicy.SectionName, RegistrationPolicy.SectionName,
         // Which recovery details people may change, and how recent their sign-in must be to do it.
         ProfilePolicy.SectionName,

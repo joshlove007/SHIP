@@ -54,6 +54,7 @@ internal static class LinuxBrokerServices
         // Admins' saved queries, password expiry reminders, scheduled cleanup and family accounts: one file each, replaced in one step.
         services.AddSingleton<ISavedQueryStore>(new SavedQueryFile(folder.In("queries.json"), PrivateFiles.Secure));
         services.AddSingleton<IReminderStateStore>(new ReminderStateFile(folder.In("reminders.json"), PrivateFiles.Secure));
+        services.AddSingleton(new Ship.Broker.Core.Alerts.AlertStateStore(new ReminderStateFile(folder.In("alerts.json"), PrivateFiles.Secure)));
         services.AddSingleton(new Ship.Broker.Core.Admin.OffboardStore(new ReminderStateFile(folder.In("offboard.json"), PrivateFiles.Secure)));
         services.AddSingleton(new Ship.Broker.Core.Authenticator.InviteEnrollmentStore(new ReminderStateFile(folder.In("invites.json"), PrivateFiles.Secure)));
         services.AddSingleton<ICleanupStore>(new CleanupStateFile(folder.In("cleanup.json"), PrivateFiles.Secure));
@@ -62,6 +63,7 @@ internal static class LinuxBrokerServices
         // Mail over SMTP, with the password (and each push channel's token) sealed in a file of its own, bound to the server it's for.
         services.AddMailPasswordStore(new MailPasswordFile(folder.In("mail-password.bin"), sealer.For("SMTP password")));
         services.AddPushSecretStores(name => new MailPasswordFile(folder.In(name), sealer.For("push token " + name)));
+        Ship.Broker.Core.Alerts.AlertServices.AddAlertWebhookSecret(services, new MailPasswordFile(folder.In("alert-webhook-secret.bin"), sealer.For("alert webhook secret")));
         services.AddSingleton<IBrokerMailer>(provider =>
         {
             var mail = provider.GetRequiredService<IOptionsMonitor<MailPolicy>>();
