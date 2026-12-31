@@ -4,6 +4,7 @@
 @inject IJSRuntime JS
 @inject AntiforgeryStateProvider Antiforgery
 @inject ProfileEditingClient Profiles
+@inject Ship.Portal.Embedding.DockChanges Hints
 @inject SessionActivity Activity
 @inject NavigationManager Navigation
 
@@ -153,6 +154,12 @@
         try
         {
             var result = await _editor.InvokeAsync<UploadResult>("upload", ProfileEditingEndpoints.PhotoPath, token.FormFieldName, token.Value);
+            // The upload is a request of its own, where no framed page is listening: the hint is raised here, in the circuit.
+            if (result.Saved)
+            {
+                Hints.Own(User);
+            }
+
             if (result.Ok)
             {
                 MudDialog.Close(DialogResult.Ok(Outcome.Saved));
@@ -229,5 +236,5 @@
         _self?.Dispose();
     }
 
-    private sealed record UploadResult(bool Ok, int Status, string? Message);
+    private sealed record UploadResult(bool Ok, int Status, string? Message, bool Saved = false);
 }

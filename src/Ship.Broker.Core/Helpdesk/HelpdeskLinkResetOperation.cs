@@ -30,7 +30,7 @@ public sealed partial class HelpdeskLinkResetOperation(
     BrokerOperationOptions options,
     TimeProvider timeProvider,
     DirectoryWriteLock writes,
-    ILogger<HelpdeskLinkResetOperation> logger) : IBrokerOperation, IDisposable
+    ILogger<HelpdeskLinkResetOperation> logger) : IDirectoryChangeOperation, IDisposable
 {
     /// <summary>Links being used at the same time, across the broker; more are told it's busy.</summary>
     public const int MaxConcurrent = 4;

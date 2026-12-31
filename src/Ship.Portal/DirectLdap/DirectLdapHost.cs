@@ -242,7 +242,8 @@ internal sealed partial class DirectLdapHost(
         ChannelProtocol.Version,
         typeof(DirectLdapHost).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown",
         settings.Server,
-        settings.DnsDomain);
+        settings.DnsDomain,
+        settings.Flavor == DirectoryFlavor.OpenLdap);
 
     [LoggerMessage(EventId = 3201, Level = LogLevel.Information, Message = "Direct LDAP mode: {Flavor} at {Server}:{Port} over {Security}, as {BindDn}, with the password from {PasswordFile}.")]
     private static partial void LogStarted(ILogger logger, DirectoryFlavor flavor, string server, int port, LdapSecurity security, string bindDn, string passwordFile);

@@ -55,6 +55,7 @@
     [T.shortcut]: transport.limiter(...dock.rates.shortcut),
     [T.resize]: transport.limiter(...dock.rates.resize),
     [T.open]: transport.limiter(...dock.rates.open),
+    [T.changed]: transport.limiter(...dock.rates.changed),
   };
   const trailing = {};
 
@@ -78,6 +79,15 @@
     }
 
     return true;
+  };
+
+  // dock:changed (§8.2, since 1.5): the latest save not yet sent. Over the rate, or before the welcome, it waits and goes
+  // later; a newer save replaces it, as the host's one read covers both.
+  let unsent = null;
+  const sendChanged = () => {
+    if (unsent && send(T.changed, unsent, sendChanged)) {
+      unsent = null;
+    }
   };
 
   // Docked for someone else: the host's person isn't the one signed in here (both known).
@@ -256,11 +266,13 @@
       frame.setOtherPerson(otherPerson(frame.page()));
       frame.setHost(origin, false);
       resize();
+      sendChanged();
       return;
     }
 
     frame.setHost(origin, granted.has(C.sections));
     publish(frame.page(), true);
+    sendChanged();
   };
 
   // dock:context (§8.1): for this surface only; a subject must be { kind: 'user', id: <lower-case objectGUID> } ('group' for
@@ -452,6 +464,15 @@
   if (!surface) {
     frame.watch((page) => publish(page, false));
   }
+
+  // A save the live page reports (frame.js): exactly the kind and the objectGUID, nothing else.
+  frame.onChanged = (kind, id) => {
+    if ((kind === dock.subjectUser || kind === dock.subjectGroup) && typeof id === 'string' && dock.objectGuid.test(id)) {
+      unsent = { kind, id };
+      sendChanged();
+    }
+  };
+  frame.takeChanged();
 
   // §7: hello to each paired host (the browser delivers it only to the real parent), at 0, 500 and 1,000 ms until welcome.
   const hellos = new Map();

@@ -2,6 +2,7 @@
 @using Ship.Portal.Profile
 @using Ship.Core.Dock
 @implements IAsyncDisposable
+@inject Ship.Portal.Embedding.DockChanges Changes
 @inject AdminClient Admin
 @inject HelpdeskClient Helpdesk
 @inject PeopleClient People
@@ -192,6 +193,7 @@
         {
             _self = DotNetObjectReference.Create(this);
             await Browser.InvokeVoidAsync("shipFrame.connect", _self);
+            Changes.Saved += OnSaved;
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException)
         {
@@ -273,8 +275,22 @@
         }
     }
 
+    // A save this page made: frame.js hands it to the Dock layer, which tells the host if it was granted `changes`.
+    private void OnSaved(string kind, Guid id) => _ = InvokeAsync(async () =>
+    {
+        try
+        {
+            await Browser.InvokeVoidAsync("shipFrame.changed", kind, id.ToString("D"));
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or ObjectDisposedException)
+        {
+            // The page is going; the host reads again on its own schedule.
+        }
+    });
+
     public async ValueTask DisposeAsync()
     {
+        Changes.Saved -= OnSaved;
         Navigation.LocationChanged -= OnLocationChanged;
         FrameHost.Changed -= OnHostChanged;
         Hosts.Changed -= OnHostChanged;
