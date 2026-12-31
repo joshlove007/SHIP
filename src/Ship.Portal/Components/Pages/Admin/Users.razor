@@ -10,6 +10,10 @@
         @if (Capabilities?.DirectoryObjects != false)
         {
             <ExportButton List="AdminObjectFilter.User" What="users" />
+        }
+        @* A limited connection (the Linux broker) creates users too. *@
+        @if (Capabilities?.DirectoryObjects != false || Capabilities.ObjectsLimited)
+        {
             <MudButton Href="@AdminCreateUi.Href(AdminNewObjectKind.User)" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PersonAdd">New user</MudButton>
         }
     </Actions>

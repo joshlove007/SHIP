@@ -18,7 +18,9 @@ gets a signed token saying who they are. The app never sees a password.
 | S6, S7 | Userinfo, the profile picture, sign-out, and the profile, email and group claims | **This release** |
 | S8 | Back-channel logout | Later |
 
-Apps follow the suite's [sign-in profile](suite/sign-in-profile.md).
+Apps follow the suite's [sign-in profile](suite/sign-in-profile.md). An app that also keeps its own people and groups may
+read them through the planned [directory feed](directory-feed.md), with its sign-in registration as the credential and the
+same group filter as the `groups` claim.
 
 ## Broker mode only
 

@@ -27,7 +27,7 @@ public sealed class AdminCreateOptionsOperation(AdminObjectActions actions, Admi
             return refusal!;
         }
 
-        if (AdminCreateOperation.Unavailable(objects, directory, request, admin) is { } unavailable)
+        if (AdminCreateOperation.Unavailable(objects, directory, request, admin, input.Kind) is { } unavailable)
         {
             return unavailable;
         }

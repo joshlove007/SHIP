@@ -120,6 +120,10 @@ public static class AdminErrorCodes
 /// Until when this session counts as a recent sign-in for protected actions (password resets, actions on protected accounts).
 /// </param>
 /// <param name="DirectoryObjects">Whether groups, computers, OUs, the tree and the attribute editor are offered (not in direct LDAP mode).</param>
+/// <param name="ObjectsLimited">
+/// <see cref="DirectoryObjects"/> is false but the tree, groups, OUs and creating objects are offered (a broker that works through one
+/// service account, such as the Linux broker). A broker that doesn't say offers no more than <see cref="DirectoryObjects"/> says.
+/// </param>
 /// <param name="OutsideAllowedNetworks">
 /// The user is an admin, but the request came from outside <c>Admin:AllowedNetworks</c> (or from an address the portal
 /// couldn't be sure of), so <see cref="IsAdmin"/> is false and the console and Settings say they're only available from the
@@ -132,6 +136,7 @@ public sealed record AdminCapabilities(
     bool AllowProtectedAccounts,
     bool DirectoryObjects = true,
     bool OutsideAllowedNetworks = false,
+    bool ObjectsLimited = false,
     bool MicrosoftSignInTimeMissing = false);
 
 /// <summary>Payload of <see cref="AdminOperations.SearchUsers"/>. Pages are zero-based; at most <see cref="MaxPageSize"/> results each.</summary>

@@ -68,8 +68,8 @@ public abstract partial class AdminPageBase : ComponentBase
     /// <summary>
     /// A recent sign-in for an action that then asks <see cref="ConfirmDangerousAsync"/> in a frame: no separate code first.
     /// </summary>
-    private protected Task<bool> EnsureRecentSignInBeforeConfirmingAsync(bool required) =>
-        EnsureRecentSignInAsync(required ? Capabilities?.RecentSignInUntil : DateTimeOffset.MaxValue);
+    private protected Task<bool> EnsureRecentSignInBeforeConfirmingAsync(bool required, Action<ClaimsPrincipal>? keepDraft = null) =>
+        EnsureRecentSignInAsync(required ? Capabilities?.RecentSignInUntil : DateTimeOffset.MaxValue, keepDraft);
 
     /// <summary>
     /// Right before a password for someone else is sent (after any code was typed): whether this frame's host may still set
@@ -177,7 +177,7 @@ public abstract partial class AdminPageBase : ComponentBase
     /// Deals with answers that take the admin somewhere else: an ended session, a needed re-sign-in, or lost admin rights.
     /// True when it navigated away.
     /// </summary>
-    private protected bool TryHandleSessionError(ClaimsPrincipal user, string? errorCode)
+    private protected bool TryHandleSessionError(ClaimsPrincipal user, string? errorCode, Action<ClaimsPrincipal>? keepDraft = null)
     {
         switch (errorCode)
         {
@@ -185,6 +185,7 @@ public abstract partial class AdminPageBase : ComponentBase
                 ShipAuthentication.EndRejectedSession(user, Activity, Navigation);
                 return true;
             case AdminErrorCodes.ReauthenticationRequired:
+                keepDraft?.Invoke(user);
                 Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
                 return true;
             case AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled or AdminErrorCodes.OutsideAllowedNetworks:
@@ -202,12 +203,12 @@ public abstract partial class AdminPageBase : ComponentBase
     /// ahead now. Inside a home portal's frame, a change that needs one also needs a code from the admin's authenticator app,
     /// when they have one (<see cref="Embedding.FramedStepUp"/>).
     /// </summary>
-    private protected async Task<bool> EnsureRecentSignInAsync(bool required) =>
-        await EnsureRecentSignInAsync(required ? Capabilities?.RecentSignInUntil : DateTimeOffset.MaxValue) &&
+    private protected async Task<bool> EnsureRecentSignInAsync(bool required, Action<ClaimsPrincipal>? keepDraft = null) =>
+        await EnsureRecentSignInAsync(required ? Capabilities?.RecentSignInUntil : DateTimeOffset.MaxValue, keepDraft) &&
         (!required || await StepUp.ConfirmAsync(await GetUserAsync(), Embed, Dialogs, Embedding.FramedGrant.Console));
 
     /// <summary>The same, for actions with their own recent sign-in limit (showing LAPS passwords and BitLocker keys): <paramref name="until"/> is when the session stops counting as recent.</summary>
-    private protected async Task<bool> EnsureRecentSignInAsync(DateTimeOffset? until)
+    private protected async Task<bool> EnsureRecentSignInAsync(DateTimeOffset? until, Action<ClaimsPrincipal>? keepDraft = null)
     {
         if (until is { } recent && recent > Time.GetUtcNow())
         {
@@ -219,11 +220,26 @@ public abstract partial class AdminPageBase : ComponentBase
                 "For your security, this needs a recent sign-in. Sign in again and you'll come straight back here.",
                 yesText: "Sign in again", cancelText: "Cancel") == true)
         {
+            keepDraft?.Invoke(await GetUserAsync());
             Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
         }
 
         return false;
     }
+
+    /// <summary>Where this page is, as a sign-in sends the admin back to it: the key for <see cref="SavedDrafts"/>.</summary>
+    private protected string DraftPage => "/" + Navigation.ToBaseRelativePath(Navigation.Uri);
+
+    /// <summary>Keeps what the admin typed through a sign-in round trip (see <see cref="WizardDrafts"/>); never put a password in it.</summary>
+    [Inject]
+    private protected WizardDrafts SavedDrafts { get; set; } = default!;
+
+    /// <summary>
+    /// For a form that ends in an action needing a recent sign-in, called when it opens (interactive, before anything is
+    /// typed): when the session isn't recent enough, offers the sign-in now, so nothing typed later is lost to it. Cancelling
+    /// goes on with the form. True when the session is recent enough, or the setting doesn't ask for one.
+    /// </summary>
+    private protected Task<bool> EnsureRecentSignInOnOpenAsync() => EnsureRecentSignInAsync(Capabilities?.RecentSignInUntil);
 
     /// <summary>
     /// On a list just come back to from an object's page: scrolls that object's row into view and focuses its link, once

@@ -14,6 +14,16 @@ internal sealed partial class LdapDirectory : IPasswordPolicyDirectory
     public Task<AdminEntry?> ReadContainerAsync(DirectoryAccount admin, IReadOnlyCollection<string> attributes, CancellationToken cancellationToken) =>
         throw ObjectsUnavailable();
 
+    public Task<AdminEntry?> ReadDomainPolicyAsync(IReadOnlyCollection<string> attributes, CancellationToken cancellationToken) =>
+        !_ad
+            ? Task.FromResult<AdminEntry?>(null)
+            : AsServiceAccount(async session =>
+            {
+                var domain = await ReadAsync(session, BaseDn, "(objectClass=*)", [.. attributes], cancellationToken);
+                return domain is null ? null : new AdminEntry(
+                    domain.DistinguishedName, domain.AttributeNames.Select(name => new KeyValuePair<string, AdminEntryValues>(name, new AdminEntryValues(domain.Bytes(name)))));
+            }, cancellationToken);
+
     public Task<ResultantPolicyRead> ReadResultantPolicyAsync(DirectoryAccount account, IReadOnlyCollection<string> attributes, CancellationToken cancellationToken) =>
         !_ad
             ? Task.FromResult(ResultantPolicyRead.None)

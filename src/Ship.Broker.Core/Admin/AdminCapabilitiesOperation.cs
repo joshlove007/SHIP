@@ -31,6 +31,7 @@ public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects obje
             gate.Policy.AllowProtectedAccounts,
             objects.IsAvailable,
             access == AdminAccess.OutsideNetwork,
-            isAdmin && signInTime.Missing));
+            ObjectsLimited: objects.IsLimited,
+            MicrosoftSignInTimeMissing: isAdmin && signInTime.Missing));
     }
 }
