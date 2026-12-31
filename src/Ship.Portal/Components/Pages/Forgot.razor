@@ -9,6 +9,8 @@
 <ShipPageTitle Text="Forgot password" />
 
 <AuthShell Title="@StepTitle" Subtitle="@StepSubtitle" Footer="@Paths">
+    <SignedInNote Text="This page is for a password you can't remember." />
+
     @if (_step != Step.Done)
     {
         <ol class="ship-steps" aria-label="Progress">

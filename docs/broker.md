@@ -3566,6 +3566,11 @@ an object's history or activity doesn't name it as a target.
 | 7503 | Warning | Looking at attribute history or SHIP activity was refused, with the reason (turned off, direct LDAP mode, filters that can't be used, no such object, the log busy with other searches) |
 | 7504 | Error | The broker couldn't read its own event log for the Activity page (or the Reports page's usage report), including the exception |
 | 7505 | Warning | Replication metadata values of an object weren't in the format Active Directory writes, so they were left out of its history, with how many |
+| 7506 | Error | Linux broker and direct LDAP: the activity log file has an entry that was changed, removed or moved, with where |
+| 7507 | Error | Linux broker and direct LDAP: an event couldn't be written to the activity log, with why (at most once an hour) |
+| 7508 | Information | Linux broker and direct LDAP, at start: the records the activity log holds and the newest one's hash, to compare later |
+| 7509 | Error | Linux broker and direct LDAP: the activity log can't be read, so it couldn't be checked |
+| 7510 | Warning | Linux broker and direct LDAP: a line of the activity log was never finished (a crash or a full disk), with where. The entries around it still check out |
 | **7530s** | | **Permissions and Delegate control** |
 | 7530 | Information | An admin delegated control of an OU: the OU, who got permissions, and each entry added (who, the rights, which objects it applies to), or that every entry was already there |
 | 7531 | Warning | Reading permissions, an effective access estimate, Delegate control or removing delegated permissions was refused, with the reason (can't read the permissions, not an OU SHIP changes, something critical inside, an entry for the admin, the admin group or a group in it, a trustee SHIP never gives permissions to, turned off in the policy, a task the schema can't support, a secret attribute, too many entries, warnings not confirmed, a plan or permissions that changed meanwhile, an entry SHIP doesn't remove, old sign-in) |
