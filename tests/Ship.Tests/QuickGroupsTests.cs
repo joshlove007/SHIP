@@ -105,7 +105,7 @@ public class QuickGroupsTests
     }
 
     [Fact]
-    public async Task The_groups_page_has_the_quick_form_in_both_modes_and_the_HomePort_card_only_in_Home_mode()
+    public async Task The_groups_page_has_the_quick_form_and_the_HomePort_table_is_with_the_portal_settings()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
         using var browser = portal.CreateBrowser();
@@ -120,6 +120,6 @@ public class QuickGroupsTests
         Assert.Contains("Quick group", company, StringComparison.Ordinal);
         Assert.DoesNotContain("Groups for HomePort", company, StringComparison.Ordinal);
         Assert.Contains("Quick group", home, StringComparison.Ordinal);
-        Assert.Contains("Groups for HomePort", home, StringComparison.Ordinal);
+        Assert.DoesNotContain("Groups for HomePort", home, StringComparison.Ordinal);
     }
 }
