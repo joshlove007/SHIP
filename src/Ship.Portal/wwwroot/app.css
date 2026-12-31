@@ -5502,6 +5502,18 @@ html[data-ship-other-person] .ship-surface > :not(.ship-other-person) {
   min-width: 12rem;
 }
 
+/* The rest of a long help text, under its first sentence. */
+.ship-setting-more {
+  flex-basis: 100%;
+}
+
+.ship-setting-more summary {
+  width: fit-content;
+  padding: .15rem 0;
+  color: var(--mud-palette-primary);
+  cursor: pointer;
+}
+
 /* The sidebar layout: the console keeps only its location tree beside the page. */
 .ship-admin-shell.tree-only {
   grid-template-columns: minmax(0, 1fr);
