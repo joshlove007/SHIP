@@ -1,0 +1,104 @@
+@using MudBlazor
+@implements IAsyncDisposable
+@inject NavigationManager Navigation
+@inject IJSRuntime Browser
+
+@* One menu for the whole app, beside the page: names on wide screens, icons on narrower ones, and on phones a drawer
+   (a native popover, so it opens, closes on Escape or a tap outside, and needs no script) opened by OwSidebarToggle.
+   Its styles are wwwroot/ow-sidebar.css. *@
+
+<nav id="@ElementId" popover class="ow-sidebar" aria-label="@Label">
+    <div class="ow-sidebar-head">
+        <span>@Label</span>
+        <button type="button" class="ow-sidebar-close" popovertarget="@ElementId" popovertargetaction="hide" aria-label="Close the menu">
+            <MudIcon Icon="@Icons.Material.Outlined.Close" Size="Size.Small" aria-hidden="true" />
+        </button>
+    </div>
+    @foreach (var group in Groups)
+    {
+        if (group.Items.Count == 0)
+        {
+            continue;
+        }
+
+        if (group.Title is null)
+        {
+            <div class="ow-nav-group" @key="@("")">
+                @foreach (var item in group.Items)
+                {
+                    @Link(item)
+                }
+            </div>
+            continue;
+        }
+
+        <details class="ow-nav-group" @key="group.Title" open="@(!group.Folded || group.Items.Any(item => item.Current))">
+            <summary class="ow-nav-heading" title="@group.Title"><span class="ow-nav-text">@group.Title</span></summary>
+            @foreach (var item in group.Items)
+            {
+                @Link(item)
+            }
+        </details>
+    }
+</nav>
+
+@code {
+    public const string ElementId = "ow-sidebar";
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<OwNavGroup> Groups { get; set; } = [];
+
+    /// <summary>What the menu is called, for screen readers and at the top of the phone drawer.</summary>
+    [Parameter]
+    public string Label { get; set; } = "Menu";
+
+    private IJSObjectReference? _script;
+
+    private RenderFragment Link(OwNavItem item) => __builder =>
+    {
+        <div class="ow-nav-row" @key="item.Href">
+            <a href="@item.Href" class="ow-nav-link" aria-current="@(item.Current ? "page" : null)" title="@item.Label">
+                <MudIcon Icon="@item.Icon" Size="Size.Small" aria-hidden="true" />
+                <span class="ow-nav-text">@item.Label</span>
+            </a>
+            @if (item.Remove is { } remove)
+            {
+                <button type="button" class="ow-nav-remove" aria-label="@($"Unpin {item.Label}")" title="Unpin" @onclick="remove">
+                    <MudIcon Icon="@Icons.Material.Outlined.Close" Size="Size.Small" aria-hidden="true" />
+                </button>
+            }
+        </div>
+    };
+
+    protected override void OnInitialized() => Navigation.LocationChanged += OnLocationChanged;
+
+    // Following a link in the drawer closes it, so the page it opened is visible.
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => _ = InvokeAsync(async () =>
+    {
+        try
+        {
+            _script ??= await Browser.InvokeAsync<IJSObjectReference>("import", "./Components/Sidebar/OwSidebar.razor.js");
+            await _script.InvokeVoidAsync("close", ElementId);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            // The drawer stays open until it's closed by hand.
+        }
+    });
+
+    public async ValueTask DisposeAsync()
+    {
+        Navigation.LocationChanged -= OnLocationChanged;
+        if (_script is not null)
+        {
+            try
+            {
+                await _script.DisposeAsync();
+            }
+            catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException)
+            {
+                // The page is gone anyway.
+            }
+        }
+    }
+}
