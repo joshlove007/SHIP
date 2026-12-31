@@ -59,10 +59,33 @@
         {
             <CommandBlock Command="docker compose up -d" />
         }
+        <MudText Typo="Typo.subtitle2" HtmlTag="h4" Class="mt-4 mb-1">Your account in the new directory</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">
+            A new directory is empty: the account you use now isn't in it. On its first start it makes one person, a SHIP admin, named by
+            <code>SD_FIRST_USER</code> (<code>alice</code> in SHIP Directory's files; change it to your name before the first start, and
+            don't leave it empty). Read their password with this, using that name, and keep it: you sign in to SHIP with it and then
+            choose a new one.
+        </MudText>
+        <CommandBlock Command="docker exec ship-directory cat /data/secrets/users/alice.password" />
         @if (InSettings)
         {
-            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2 mb-2">
-                If SHIP isn't connected to this directory yet, use <b>Unpair</b> under <b>Settings, Broker</b>. On the setup page that opens,
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-4 mb-2">
+                <b>If SHIP isn't connected to this directory yet,</b> get that password first, because your current account stops working when
+                you switch. Then
+                @if (!DirectLdap)
+                {
+                    <text>use <b>Unpair</b> under <b>Settings, Broker</b>. On the setup page that opens,</text>
+                }
+                else if (DirectLdapFromEnvironment)
+                {
+                    <text>remove the <code>Ship__Ldap__…</code> variables from SHIP's container and restart it. Open setup with the setup code
+                        from the container log (<code>docker logs ship</code>), and there</text>
+                }
+                else
+                {
+                    <text>use <b>Stop using direct LDAP</b> under <b>Settings, Directory connection</b>. Open setup with the new setup code from
+                        the container log (<code>docker logs ship</code>), and there</text>
+                }
                 choose the built-in directory and run the pairing command it shows, which looks like this:
             </MudText>
             <CommandBlock Command="docker exec ship-directory ship-broker enroll <token from SHIP>" />
@@ -89,6 +112,13 @@
     /// <summary>In Settings the pairing steps are shown too; setup has its own, with a real token.</summary>
     [Parameter]
     public bool InSettings { get; set; }
+
+    /// <summary>SHIP is in direct LDAP mode now, so there's no broker to unpair.</summary>
+    [Parameter]
+    public bool DirectLdap { get; set; }
+
+    [Parameter]
+    public bool DirectLdapFromEnvironment { get; set; }
 
     [Parameter]
     public string? Class { get; set; }
