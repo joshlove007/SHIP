@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core.DirectoryFeed;
@@ -15,6 +16,7 @@ public class DirectoryFeedTests
     private static readonly Guid Kids = Id(11);
     private static readonly Guid Staff = Id(12);
     private static readonly Guid Admins = Id(13);
+    private static readonly Guid DomainUsers = Id(14);
 
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 30, 12, 0, 0, TimeSpan.Zero));
     private readonly FakeSource _source = new();
@@ -27,18 +29,21 @@ public class DirectoryFeedTests
         _source.Users = [User(Ann, "ann"), User(Bob, "bob"), User(Cy, "cy"), User(Krbtgt, "krbtgt")];
         _source.Groups =
         [
-            new(Family, "Family", "CN=Family,DC=example,DC=test", [Ann, Kids, Krbtgt]),
-            new(Kids, "Kids", "CN=Kids,DC=example,DC=test", [Bob]),
-            new(Staff, "Staff", "CN=Staff,DC=example,DC=test", [Cy]),
-            new(Admins, "Admins", "CN=Admins,DC=example,DC=test", [Ann, Cy]),
+            new(Family, "Family", "CN=Family,DC=example,DC=test", [Ann, Kids, Krbtgt], Sid(Family)),
+            new(Kids, "Kids", "CN=Kids,DC=example,DC=test", [Bob], Sid(Kids)),
+            new(Staff, "Staff", "CN=Staff,DC=example,DC=test", [Cy], Sid(Staff)),
+            new(Admins, "Admins", "CN=Admins,DC=example,DC=test", [Ann, Cy], Sid(Admins)),
+            new(DomainUsers, "Domain Users", "CN=Domain Users,DC=example,DC=test", [], Sid(DomainUsers)),
         ];
         _feed = new DirectoryFeed(_source, _time, NullLogger<DirectoryFeed>.Instance);
     }
 
     private static Guid Id(int number) => new($"00000000-0000-0000-0000-{number:D12}");
 
-    private static FeedSourceUser User(Guid id, string sam, bool enabled = true, bool locked = false) =>
-        new(id, sam, sam.ToUpperInvariant(), $"{sam}@example.test", enabled, locked);
+    private static string Sid(Guid group) => "S-1-5-21-1-2-3-" + int.Parse(group.ToString("N")[20..], CultureInfo.InvariantCulture);
+
+    private static FeedSourceUser User(Guid id, string sam, bool enabled = true, bool locked = false, Guid? primaryGroup = null) =>
+        new(id, sam, sam.ToUpperInvariant(), $"{sam}@example.test", enabled, locked, Sid(primaryGroup ?? DomainUsers));
 
     private async Task<(List<DirectoryFeedItem> Items, string Cursor)> SnapshotAsync(DirectoryFeedScope? scope = null, int limit = 100)
     {
@@ -84,6 +89,39 @@ public class DirectoryFeedTests
         // Cy isn't in the feed, so Admins doesn't name them.
         Assert.Equal([Ann], groups[Admins].Members);
         Assert.DoesNotContain(items, item => item.Id == Staff || item.Id == Cy || item.Id == Krbtgt);
+    }
+
+    [Theory]
+    [InlineData("Domain Users")]
+    [InlineData("Staff")]
+    public async Task A_primary_group_counts_as_membership_though_member_never_lists_it(string allowed)
+    {
+        // Cy's primary group was changed to Staff; everyone else has Domain Users, whose member attribute is empty.
+        _source.Users = [User(Ann, "ann"), User(Bob, "bob"), User(Cy, "cy", primaryGroup: Staff), User(Krbtgt, "krbtgt")];
+
+        var (items, _) = await SnapshotAsync(new DirectoryFeedScope("homeport", false, [allowed], [allowed]));
+
+        Guid[] expected = allowed == "Staff" ? [Cy] : [Ann, Bob];
+        Assert.Equal(expected, items.Where(item => item.Type == DirectoryFeedTypes.User).Select(item => item.Id).Order());
+        Assert.Equal(expected, Assert.Single(items, item => item.Type == DirectoryFeedTypes.Group).Members);
+    }
+
+    [Fact]
+    public async Task A_group_nested_above_a_primary_group_has_its_people_too()
+    {
+        _source.Groups = [.. _source.Groups.Where(group => group.Id != Staff), new(Staff, "Staff", "CN=Staff,DC=example,DC=test", [DomainUsers], Sid(Staff))];
+
+        var (items, _) = await SnapshotAsync(new DirectoryFeedScope("homeport", false, ["Staff"], []));
+
+        Assert.Equal([Ann, Bob, Cy], items.Where(item => item.Type == DirectoryFeedTypes.User).Select(item => item.Id).Order());
+    }
+
+    [Fact]
+    public async Task A_primary_group_that_wasnt_read_gives_no_answer()
+    {
+        _source.Users = [User(Ann, "ann", primaryGroup: Id(99))];
+
+        await Assert.ThrowsAsync<DirectoryFeedUnreadableException>(() => _feed.SnapshotAsync(Scope, null, 10, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -166,10 +204,11 @@ public class DirectoryFeedTests
         _source.Users = [User(Bob, "bob"), User(Cy, "cy"), User(Krbtgt, "krbtgt")];
         _source.Groups =
         [
-            new(Family, "Family", "CN=Family,DC=example,DC=test", [Kids]),
-            new(Kids, "Kids", "CN=Kids,DC=example,DC=test", []),
-            new(Staff, "Staff", "CN=Staff,DC=example,DC=test", [Cy]),
-            new(Admins, "Admins", "CN=Admins,DC=example,DC=test", [Cy]),
+            new(Family, "Family", "CN=Family,DC=example,DC=test", [Kids], Sid(Family)),
+            new(Kids, "Kids", "CN=Kids,DC=example,DC=test", [], Sid(Kids)),
+            new(Staff, "Staff", "CN=Staff,DC=example,DC=test", [Cy], Sid(Staff)),
+            new(Admins, "Admins", "CN=Admins,DC=example,DC=test", [Cy], Sid(Admins)),
+            new(DomainUsers, "Domain Users", "CN=Domain Users,DC=example,DC=test", [], Sid(DomainUsers)),
         ];
         _time.Advance(TimeSpan.FromSeconds(11));
 
@@ -233,7 +272,7 @@ public class DirectoryFeedTests
     [Fact]
     public async Task Two_groups_with_the_same_name_are_never_guessed_between()
     {
-        _source.Groups = [.. _source.Groups, new FeedSourceGroup(Id(20), "family", "CN=family,OU=Other,DC=example,DC=test", [Cy])];
+        _source.Groups = [.. _source.Groups, new FeedSourceGroup(Id(20), "family", "CN=family,OU=Other,DC=example,DC=test", [Cy], Sid(Id(20)))];
 
         await Assert.ThrowsAsync<DirectoryFeedUnreadableException>(() => _feed.SnapshotAsync(Scope, null, 10, TestContext.Current.CancellationToken));
     }
