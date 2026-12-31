@@ -1,4 +1,6 @@
 @inherits AdminPageBase
+@using Ship.Portal.Preferences
+@inject GridColumns Preferences
 @* A search box and a paged table of directory objects of one kind, with the query and page kept in the URL. *@
 
 <SearchBar Value="@_query" ValueChanged="OnQueryChanged" Placeholder="@Placeholder" Autofocus="true" />
@@ -14,10 +16,24 @@
 @* Screen readers hear how many matched as the results change. *@
 <div class="ship-sr-only" role="status" aria-live="polite">@(_loading ? null : _error ?? (Results is { } found ? ShipText.Found(found.Items.Count, found.HasMore, "result") : null))</div>
 
+@if (Results is { Items.Count: > 0 } shown)
+{
+    <div class="ship-grid-toolbar mb-2">
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">
+            <span>@(shown.Page > 0 || shown.HasMore ? $"Page {shown.Page + 1}: " : null)@Count(shown.Items.Count).</span>
+            @if (shown.Page > 0 || shown.HasMore)
+            {
+                <span class="d-none d-sm-inline"> Sorting a column orders this page only.</span>
+            }
+        </MudText>
+        <ColumnsMenu List="@List" Hidden="_hidden" Changed="ShowColumn" />
+    </div>
+}
+
 <MudTable T="AdminObjectSummary" Items="@(Results?.Items ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_loading && Results is not null)"
-          Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" RowClassFunc="StaleClass" Class="ship-admin-table ship-card-table" RowsPerPage="AdminObjectSearchRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
-    <HeaderContent>@Header(Descriptions)</HeaderContent>
-    <RowTemplate>@Row(new ObjectSearchRow(context, Descriptions))</RowTemplate>
+          Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" RowClassFunc="StaleClass" Class="ship-admin-table ship-card-table ship-grid" RowsPerPage="AdminObjectSearchRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
+    <HeaderContent>@Header(Columns)</HeaderContent>
+    <RowTemplate>@Row(new ObjectSearchRow(context, Columns))</RowTemplate>
     <NoRecordsContent>
         @if (_loading)
         {
@@ -57,14 +73,28 @@
     [Parameter]
     public string EmptyIcon { get; set; } = Icons.Material.Outlined.Search;
 
-    /// <summary>The header row, told whether any row shown has a description (the column is left out when none has).</summary>
+    /// <summary>The header row, told which columns show (Description is left out when no row has one).</summary>
     [Parameter, EditorRequired]
-    public RenderFragment<bool> Header { get; set; } = default!;
+    public RenderFragment<ObjectSearchColumns> Header { get; set; } = default!;
 
     [Parameter, EditorRequired]
     public RenderFragment<ObjectSearchRow> Row { get; set; } = default!;
 
-    private bool Descriptions => Results?.Items.Any(item => !string.IsNullOrWhiteSpace(item.Description)) == true;
+    private IReadOnlySet<string> _hidden = new HashSet<string>();
+
+    private string List => Filter == AdminObjectFilter.Group ? GridLists.Groups : GridLists.Computers;
+
+    private ObjectSearchColumns Columns =>
+        new(!_hidden.Contains("description") && Results?.Items.Any(item => !string.IsNullOrWhiteSpace(item.Description)) == true, _hidden);
+
+    private string Count(int count) => $"{count} {(count == 1 ? Noun.TrimEnd('s') : Noun)}";
+
+    private async Task ShowColumn((string Column, bool Shown) change)
+    {
+        var user = await GetUserAsync();
+        Preferences.Set(user, List, change.Column, change.Shown);
+        _hidden = Preferences.Hidden(user, List);
+    }
 
     [SupplyParameterFromQuery(Name = "q")]
     public string? Query { get; set; }
@@ -89,7 +119,11 @@
     // Rows of an older search stay visible, dimmed, only while the new one loads.
     private string StaleClass(AdminObjectSummary item, int index) => _loading && ResultsKey != Key ? "ship-row-stale" : string.Empty;
 
-    protected override void OnInitialized() => _query = Query;
+    protected override async Task OnInitializedAsync()
+    {
+        _query = Query;
+        _hidden = Preferences.Hidden(await GetUserAsync(), List);
+    }
 
     private bool _revealed;
 

@@ -5652,3 +5652,71 @@ html[data-ship-other-person] .ship-surface > :not(.ship-other-person) {
   padding: .25rem 0;
   border-top: 1px solid var(--mud-palette-lines-default);
 }
+
+/* The console's lists: a count and the column choice above, and on wide screens a header that stays while you scroll. */
+.ship-grid-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .5rem;
+}
+
+.ship-columns {
+  margin-left: auto;
+}
+
+.ship-columns summary {
+  list-style: none;
+}
+
+.ship-columns summary::-webkit-details-marker {
+  display: none;
+}
+
+.ship-columns fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1rem;
+  border: 0;
+  margin: 0;
+  padding: .25rem .5rem;
+}
+
+.ship-columns label {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  min-height: 2rem;
+  cursor: pointer;
+}
+
+/* The table's box normally scrolls sideways, which would keep the header inside it. */
+@media (min-width: 961px) {
+  /* Nothing scrolls sideways now, so long names and addresses wrap instead of widening the page. */
+  .ship-grid .mud-table-cell {
+    overflow-wrap: anywhere;
+  }
+
+  .ship-grid .mud-table-container {
+    overflow: visible;
+  }
+
+  .ship-grid .mud-table-head .mud-table-cell {
+    position: sticky;
+    top: var(--mud-appbar-height);
+    z-index: 2;
+    background-color: var(--mud-palette-surface);
+  }
+}
+
+/* The sort heading's button, which is only there so the keyboard can reach it. */
+.ship-sort {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}

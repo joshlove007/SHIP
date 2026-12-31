@@ -2,6 +2,8 @@
 @using Ship.Portal.Queries
 @inject QueriesClient QueryCalls
 @inject Ship.Portal.Settings.ShipModeStore Modes
+@using Ship.Portal.Preferences
+@inject GridColumns Preferences
 
 <ShipPageTitle Text="@($"{(Modes.IsHome ? "People" : "Users")} · Directory admin")" />
 
@@ -44,6 +46,7 @@
                 }
             }
         </MudText>
+        <ColumnsMenu List="@GridLists.Users" Hidden="_hidden" Changed="ShowColumn" />
         @if (Shortcuts.Count > 0)
         {
             @* The built-in queries look across the whole directory, which a filter on this page couldn't. *@
@@ -70,15 +73,27 @@
 <div class="ship-sr-only" role="status" aria-live="polite">@(_loading ? null : _error ?? (Current is { } found ? ShipText.Found(Listed(found).Count, found.HasMore, Modes.IsHome ? "person" : "user") : null))</div>
 
 <MudTable T="AdminUserSummary" Items="@Listed(Results)" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_loading && Results is not null)"
-          Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" RowClassFunc="StaleClass" Class="ship-admin-table ship-card-table ship-users-table" RowsPerPage="AdminUserSearchRequest.MaxPageSize"
+          Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" RowClassFunc="StaleClass" Class="ship-admin-table ship-card-table ship-users-table ship-grid" RowsPerPage="AdminUserSearchRequest.MaxPageSize"
           LoadingProgressColor="Color.Primary" MultiSelection="@Selectable" SelectionChangeable="@CanActOnRows" SelectOnRowClick="false" @bind-SelectedItems="_selection.Selected"
           ToolBarContent="@(Selectable && _selection.Selected.Count > 0 ? SelectionBar : null)">
     <HeaderContent>
-        <MudTh><MudTableSortLabel T="AdminUserSummary" SortBy="@(user => user.DisplayName)">Name</MudTableSortLabel></MudTh>
-        <MudTh>Username</MudTh>
-        <MudTh>Status</MudTh>
-        <MudTh Class="ship-col-wide"><MudTableSortLabel T="AdminUserSummary" SortBy="@(user => user.OrganizationalUnit)">Location</MudTableSortLabel></MudTh>
-        <MudTh Class="ship-col-wide">Email</MudTh>
+        <SortHeader T="AdminUserSummary" Label="Name" SortBy="@(user => user.DisplayName)" />
+        @if (Shows("username"))
+        {
+            <SortHeader T="AdminUserSummary" Label="Username" SortBy="@(user => user.SamAccountName)" />
+        }
+        @if (Shows("status"))
+        {
+            <MudTh>Status</MudTh>
+        }
+        @if (Shows("location"))
+        {
+            <SortHeader T="AdminUserSummary" Label="Location" SortBy="@(user => user.OrganizationalUnit)" Class="ship-col-wide" />
+        }
+        @if (Shows("email"))
+        {
+            <SortHeader T="AdminUserSummary" Label="Email" SortBy="@(user => user.Mail)" Class="ship-col-wide" />
+        }
         <MudTh><span class="ship-sr-only">Actions</span></MudTh>
     </HeaderContent>
     <RowTemplate>
@@ -93,12 +108,24 @@
                 </div>
             </div>
         </MudTd>
-        <MudTd DataLabel="Username" Class="ship-card-hide">@context.SamAccountName</MudTd>
-        <MudTd DataLabel="Status"><UserStatusChips Summary="context" /></MudTd>
-        <MudTd DataLabel="Location" Class="ship-col-wide ship-card-hide ship-admin-sub-cell">@context.OrganizationalUnit</MudTd>
-        <MudTd DataLabel="Email" Class="ship-col-wide ship-card-hide ship-admin-sub-cell">
-            <DetailValue Value="@context.Mail" Empty="Not set" />
-        </MudTd>
+        @if (Shows("username"))
+        {
+            <MudTd DataLabel="Username" Class="ship-card-hide">@context.SamAccountName</MudTd>
+        }
+        @if (Shows("status"))
+        {
+            <MudTd DataLabel="Status"><UserStatusChips Summary="context" /></MudTd>
+        }
+        @if (Shows("location"))
+        {
+            <MudTd DataLabel="Location" Class="ship-col-wide ship-card-hide ship-admin-sub-cell">@context.OrganizationalUnit</MudTd>
+        }
+        @if (Shows("email"))
+        {
+            <MudTd DataLabel="Email" Class="ship-col-wide ship-card-hide ship-admin-sub-cell">
+                <DetailValue Value="@context.Mail" Empty="Not set" />
+            </MudTd>
+        }
         <MudTd DataLabel="Actions" Class="ship-row-actions">
             @{ var row = context; }
             <div @onclick:stopPropagation="true">
@@ -213,6 +240,17 @@
 
     private string? _signedInSid;
 
+    private IReadOnlySet<string> _hidden = new HashSet<string>();
+
+    private bool Shows(string column) => !_hidden.Contains(column);
+
+    private async Task ShowColumn((string Column, bool Shown) change)
+    {
+        var user = await GetUserAsync();
+        Preferences.Set(user, GridLists.Users, change.Column, change.Shown);
+        _hidden = Preferences.Hidden(user, GridLists.Users);
+    }
+
     private string Count(int count) => $"{count} {(Modes.IsHome ? (count == 1 ? "person" : "people") : (count == 1 ? "user" : "users"))}";
 
     private static string UserHref(AdminUserSummary user) => $"/admin/users/{user.Id:D}";
@@ -222,7 +260,9 @@
     protected override async Task OnInitializedAsync()
     {
         _query = Query;
-        _signedInSid = (await GetUserAsync()).FindFirst(System.Security.Claims.ClaimTypes.PrimarySid)?.Value;
+        var user = await GetUserAsync();
+        _signedInSid = user.FindFirst(System.Security.Claims.ClaimTypes.PrimarySid)?.Value;
+        _hidden = Preferences.Hidden(user, GridLists.Users);
     }
 
     private bool _revealed;
