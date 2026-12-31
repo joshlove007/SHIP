@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core.Sessions;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
@@ -113,6 +114,67 @@ public class ConfirmInlineTests
         Assert.True(await PartAsync(plan));
         Assert.False(await PartAsync(Guid.NewGuid()));
         Assert.False(Allowed(ticket));
+    }
+
+    [Fact]
+    public void Only_listed_operations_read_and_none_of_them_shows_a_secret()
+    {
+        IReadOnlyCollection<string> registered = [];
+        _ = TestBroker.Create(new FakeDirectory(), _time, policyFile: _file,
+            built: services => registered = services.GetServices<Ship.Broker.Core.Operations.IBrokerOperation>().Select(item => item.Name).ToList());
+
+        Assert.All(ConfirmFlow.ReadOnlyOperations, name => Assert.Contains(name, registered));
+        Assert.DoesNotContain(ConfirmFlow.ReadOnlyOperations, name =>
+            name.StartsWith("admin.laps.", StringComparison.Ordinal) || name.StartsWith("admin.bitlocker.", StringComparison.Ordinal) ||
+            name.Contains("reveal", StringComparison.Ordinal) || name.Contains("secret", StringComparison.Ordinal));
+        Assert.All(ConfirmFlow.SingleRequestOperations, name => Assert.Contains(name, registered));
+
+        // A name that only looks like a read isn't one any more.
+        ConfirmFlow.Begin("admin.something.get");
+        Assert.False(ConfirmFlow.Reading);
+        ConfirmFlow.Begin(AdminOperations.SearchUsers);
+        Assert.True(ConfirmFlow.Reading);
+        ConfirmFlow.Begin(AdminSecretOperations.RevealLaps);
+        Assert.True(ConfirmFlow.Alone);
+        Assert.False(ConfirmFlow.Reading);
+    }
+
+    [Fact]
+    public void The_store_forgets_sessions_nobody_used_for_a_session_lifetime()
+    {
+        var confirmations = new ConfirmationStore(_time);
+        for (var i = 0; i < 50; i++)
+        {
+            confirmations.UseFor($"S-1-5-21-{i}", "portal");
+        }
+
+        confirmations.Record("S-1-5-21-0", "portal");
+        Assert.Equal(50, confirmations.Count);
+        _time.Advance(SessionTicketService.Lifetime + ConfirmationStore.PruneEvery);
+        confirmations.UseFor("S-1-5-21-new", "portal");
+
+        Assert.Equal(1, confirmations.Count);
+    }
+
+    [Fact]
+    public void A_full_store_asks_a_new_session_and_keeps_its_confirm()
+    {
+        var confirmations = new ConfirmationStore(_time);
+        for (var i = 0; i < ConfirmationStore.MaxSessions; i++)
+        {
+            confirmations.UseFor($"S-1-5-21-{i}", "portal");
+        }
+
+        var now = _time.GetUtcNow();
+        var ticket = new SessionTicket("S-1-5-21-late", "admin", "password", now, now.AddHours(10), now, ["pwd"]) { Use = confirmations.UseFor("S-1-5-21-late", "portal") };
+
+        // Just signed in would count, but a use can't be remembered, so it asks.
+        Assert.False(Allowed(ticket));
+        Assert.Equal(ConfirmationStore.MaxSessions, confirmations.Count);
+
+        confirmations.Record("S-1-5-21-late", "portal");
+        var confirmed = ticket with { ConfirmedAt = _time.GetUtcNow(), Use = confirmations.UseFor("S-1-5-21-late", "portal") };
+        Assert.True(Allowed(confirmed));
     }
 
     private bool Allowed(SessionTicket ticket) => ticket.IsRecentSignIn(ConfirmGroup.ProtectedAccounts, TimeSpan.FromMinutes(15), _time.GetUtcNow());

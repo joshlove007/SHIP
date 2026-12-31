@@ -40,7 +40,7 @@ public sealed class PushChannelsPolicy : IValidatableObject, IEveryTimeAge
     public bool AllowPrivateNetwork { get; set; }
 
     /// <summary>Adding or changing a destination needs a sign-in at most this old. Default: 15 minutes.</summary>
-    [Display(Name = "Recent sign-in needed for changes", GroupName = "General", Order = 3)]
+    [Display(Name = "Recent sign-in needed for changes", Description = "Adding or changing a destination needs a confirm at most this old. Only matters while its group is set to Every time, and only below 5 minutes: a confirm then counts for one action, or for 5 minutes if unused, whichever is shorter.", GroupName = "General", Order = 3)]
     [Range(typeof(TimeSpan), "00:01:00", "1.00:00:00")]
     public TimeSpan SaveMaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
 

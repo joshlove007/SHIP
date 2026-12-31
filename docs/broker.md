@@ -1621,10 +1621,10 @@ the window. After the broker restarts, people are asked again.
 | Choice | What it does |
 |---|---|
 | Follow the setting | On: asks once `ConfirmEveryHours` have passed since the window started, never past the session's end. Off: doesn't ask |
-| Every time | One confirm per action: a confirm (or a sign-in) waits at most five minutes, the first action uses it up, and it then covers only the next 60 seconds. A bulk action, an import, or sending a code and entering it asks once. A confirm or sign-in must also be at most `ProtectedActionMaxSignInAge` old (LAPS and BitLocker: `RevealMaxSignInAge`; helpdesk and family actions: their `MaxSignInAge`; your own account security: the section's `SaveMaxSignInAge`) |
+| Every time | One confirm per action: a confirm (or a sign-in) waits at most five minutes, the first action uses it up, and it then covers only the next 60 seconds (the requests of one save). Showing a LAPS password or a BitLocker key gets no 60 seconds: each one asks. Only reads on a fixed list (previews, lists, searches) never use a confirm up; nothing that shows a secret is on it. A bulk action, an import, or sending a code and entering it asks once. A confirm or sign-in must also be at most `ProtectedActionMaxSignInAge` old (LAPS and BitLocker: `RevealMaxSignInAge`; helpdesk and family actions: their `MaxSignInAge`; your own account security: the section's `SaveMaxSignInAge`) |
 | Don't ask | Never asks |
 
-Those `...MaxSignInAge` settings only matter for a group set to Every time.
+Those `...MaxSignInAge` settings only matter for a group set to Every time, and only below five minutes, since an unused confirm never waits longer than that.
 
 | Group | What's in it |
 |---|---|

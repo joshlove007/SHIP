@@ -1,5 +1,7 @@
 using Ship.Broker.Core.OneTimeCodes;
+using Ship.Channel;
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
 
 namespace Ship.Broker.Core.Sessions;
 
@@ -10,19 +12,27 @@ namespace Ship.Broker.Core.Sessions;
 /// </summary>
 public sealed class ConfirmationStore(TimeProvider timeProvider)
 {
+    /// <summary>
+    /// The most sessions kept without a confirm. Past it, a session that hasn't confirmed gets nothing from "Every time" until
+    /// it does: it's asked, and the confirm is kept.
+    /// </summary>
+    internal const int MaxSessions = 20_000;
+
+    /// <summary>How often stale sessions are looked for, at most.</summary>
+    internal static readonly TimeSpan PruneEvery = TimeSpan.FromMinutes(1);
+
     private readonly ConcurrentDictionary<(string Sid, string PortalSession), Entry> _sessions = new();
+    private long _prunedAt = long.MinValue;
+
+    internal int Count => _sessions.Count;
 
     public void Record(string sid, string portalSessionId)
     {
         ArgumentException.ThrowIfNullOrEmpty(sid);
         var now = timeProvider.GetUtcNow();
-        // Nothing outlives its session, so what's older than a session can go.
-        foreach (var stale in _sessions.Where(entry => now - entry.Value.Touched > SessionTicketService.Lifetime).Select(entry => entry.Key).ToList())
-        {
-            _sessions.TryRemove(stale, out _);
-        }
-
-        var entry = For(sid, portalSessionId);
+        Prune(now);
+        // A confirm is always kept, even past the cap: it's the person's own act and stepping up is rate limited.
+        var entry = _sessions.GetOrAdd((sid, portalSessionId ?? string.Empty), _ => new Entry { Touched = now });
         lock (entry)
         {
             entry.Confirmed = now;
@@ -35,10 +45,43 @@ public sealed class ConfirmationStore(TimeProvider timeProvider)
         _sessions.TryGetValue((sid, portalSessionId ?? string.Empty), out var entry) && entry.Confirmed is { } at && at >= issuedAt ? at : null;
 
     /// <summary>What "Every time" actions have used of this session's proofs.</summary>
-    public ProofUse UseFor(string sid, string portalSessionId) => new(For(sid, portalSessionId), timeProvider);
+    public ProofUse UseFor(string sid, string portalSessionId)
+    {
+        var now = timeProvider.GetUtcNow();
+        Prune(now);
+        var key = (sid, portalSessionId ?? string.Empty);
+        if (!_sessions.TryGetValue(key, out var entry))
+        {
+            // Over the cap nothing new is stored, so a use can't be remembered: every proof counts as used already, and the
+            // person is asked. Their confirm is then kept (Record), and from then on this session works as usual.
+            entry = _sessions.Count >= MaxSessions ? new Entry { Touched = now, Spent = true } : _sessions.GetOrAdd(key, _ => new Entry { Touched = now });
+        }
 
-    private Entry For(string sid, string portalSessionId) =>
-        _sessions.GetOrAdd((sid, portalSessionId ?? string.Empty), _ => new Entry { Touched = timeProvider.GetUtcNow() });
+        lock (entry)
+        {
+            entry.Touched = now;
+        }
+
+        return new ProofUse(entry, timeProvider);
+    }
+
+    // What nobody has used for longer than a session lives can go. So can what nobody has used for five minutes when the
+    // store is full: a used proof only matters while the proof itself is younger than that (SessionTicket.JustSignedIn), so
+    // forgetting it then never lets it count again, it only means the next action asks.
+    private void Prune(DateTimeOffset now)
+    {
+        var last = Interlocked.Read(ref _prunedAt);
+        if ((last != long.MinValue && now.UtcTicks - last < PruneEvery.Ticks) || Interlocked.CompareExchange(ref _prunedAt, now.UtcTicks, last) != last)
+        {
+            return;
+        }
+
+        var idle = _sessions.Count >= MaxSessions ? SessionTicket.JustSignedIn : SessionTicketService.Lifetime;
+        foreach (var stale in _sessions.Where(entry => now - entry.Value.Touched > idle).Select(entry => entry.Key).ToList())
+        {
+            _sessions.TryRemove(stale, out _);
+        }
+    }
 
     internal sealed class Entry
     {
@@ -47,6 +90,7 @@ public sealed class ConfirmationStore(TimeProvider timeProvider)
         public DateTimeOffset? UsedProof;
         public DateTimeOffset UsedAt;
         public string? Flow;
+        public bool Spent;
     }
 }
 
@@ -76,9 +120,20 @@ public sealed class ProofUse
     {
         lock (_entry)
         {
+            if (_entry.Spent)
+            {
+                return DateTimeOffset.MinValue;
+            }
+
             if (_entry.UsedProof != proof)
             {
                 return null;
+            }
+
+            // A secret reveal is one request on its own, so a used proof is spent at once: the next reveal asks again.
+            if (ConfirmFlow.Alone)
+            {
+                return _entry.UsedAt - TimeSpan.FromTicks(1);
             }
 
             if (ConfirmFlow.Current is not { } flow || flow != _entry.Flow)
@@ -124,6 +179,32 @@ public static class ConfirmFlow
 {
     private static readonly AsyncLocal<string?> Flow = new();
     private static readonly AsyncLocal<bool> ReadOnly = new();
+    private static readonly AsyncLocal<bool> Single = new();
+
+    /// <summary>
+    /// The operations that only read (a preview, a list, a search), so they never use a confirm up. An explicit list, never
+    /// guessed from a name: an operation that isn't here uses up the proof it relies on. Nothing that shows a secret
+    /// belongs here (a test checks).
+    /// </summary>
+    internal static readonly FrozenSet<string> ReadOnlyOperations = new[]
+    {
+        AdminHistoryOperations.Activity, AppAccountOperations.Get, AdminObjectOperations.Attributes, AdminQueryOperations.BulkPreview,
+        AdminOperations.Capabilities, AdminCreateOperations.Options, AdminDelegationOperations.Options, AdminDelegationOperations.Preview,
+        AdminImportExportOperations.Preview, AdminObjectOperations.Get, AdminObjectOperations.Search, AdminDelegationOperations.Permissions,
+        AdminQueryOperations.Catalog, AdminQueryOperations.Get, AdminRegistrationOperations.List, AdminAccountOperations.Get,
+        AdminOperations.GetUser, AdminOffboardOperations.Preview, AdminAccountOperations.GetOrganization, AdminOperations.SearchUsers,
+        AppTileOperations.Mine, AuthenticatorOperations.Mine, DockOperations.Status, FamilyOperations.Capabilities, FamilyOperations.Mine,
+        HelpdeskOperations.Capabilities, HelpdeskOperations.Get, HelpdeskOperations.Search, PeopleOperations.Get, PeopleOperations.Options,
+        PeopleOperations.Search, ProfileOperations.GetOptions, PushChannelOperations.Mine, QuestionsOperations.Mine,
+        RecoveryOperations.SetupStatus, SettingsOperations.SearchDirectory, SettingsOperations.Get, PwmImportOperations.Preview,
+        SetupOperations.Status,
+    }.ToFrozenSet(StringComparer.Ordinal);
+
+    /// <summary>The operations that show a secret in one request, so "Every time" gives them no grace.</summary>
+    internal static readonly FrozenSet<string> SingleRequestOperations = new[]
+    {
+        AdminSecretOperations.RevealLaps, AdminSecretOperations.RevealBitLocker,
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>The start of a bulk action's or an import's flow name.</summary>
     public const string Plan = "plan:";
@@ -134,6 +215,9 @@ public static class ConfirmFlow
     /// <summary>The request only reads (a preview, a list), so it doesn't use a confirm up.</summary>
     public static bool Reading => ReadOnly.Value;
 
+    /// <summary>The request shows a secret on its own, so a proof it used counts for nothing more.</summary>
+    public static bool Alone => Single.Value;
+
     /// <summary>
     /// Says which multi-step flow this request is a part of, so its later steps don't ask again. Called from an operation's
     /// own async method, so it ends with the request.
@@ -143,7 +227,7 @@ public static class ConfirmFlow
     internal static void Begin(string operation)
     {
         Flow.Value = null;
-        ReadOnly.Value = operation.EndsWith("preview", StringComparison.OrdinalIgnoreCase) ||
-            operation[(operation.LastIndexOf('.') + 1)..] is "mine" or "status" or "get" or "list" or "capabilities" or "options" or "search" or "catalog";
+        ReadOnly.Value = ReadOnlyOperations.Contains(operation);
+        Single.Value = SingleRequestOperations.Contains(operation);
     }
 }
