@@ -1,5 +1,8 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging.Console;
+using Microsoft.Extensions.Options;
 using Ship.Broker.Linux;
 
 namespace Ship.Tests.LinuxBroker;
@@ -51,5 +54,17 @@ public sealed class ConsoleFormatterTests
         var line = Format(new ShipConsoleFormatter(systemd: true), level, 3005, "The SHIP portal closed the connection; reconnecting.");
 
         Assert.Equal($"{priority}[3005] The SHIP portal closed the connection; reconnecting.\n", line);
+    }
+
+    [Fact]
+    public void SHIPs_formatter_stays_when_systemd_picks_its_own_afterwards()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging(BrokerHost.ConfigureLogging);
+        // What AddSystemd does under systemd, after the logging is set up.
+        services.Configure<ConsoleLoggerOptions>(options => options.FormatterName = ConsoleFormatterNames.Systemd);
+        using var provider = services.BuildServiceProvider();
+
+        Assert.Equal(ShipConsoleFormatter.FormatterName, provider.GetRequiredService<IOptions<ConsoleLoggerOptions>>().Value.FormatterName);
     }
 }
