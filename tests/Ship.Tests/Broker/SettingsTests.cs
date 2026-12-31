@@ -230,6 +230,28 @@ public class SettingsTests
         Assert.True(File(_file)["Admin"]!["RequireFreshSignIn"]!.GetValue<bool>());
     }
 
+    [Theory]
+    [InlineData("EntraSignIn")]
+    [InlineData("Dock")]
+    public async Task With_fresh_sign_ins_off_settings_that_decide_who_ship_trusts_still_need_one(string section)
+    {
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins", "RequireFreshSignIn": false } }""");
+        var session = await Broker.SignInAsync(_time);
+        _time.Advance(TimeSpan.FromHours(2));
+        var shown = await GetAsync(session, section);
+
+        var update = await UpdateAsync(session, section, new Dictionary<string, object?>());
+        var reset = await SendAsync(SettingsOperations.Reset, new SettingsResetRequest(session, section, (await SectionAsync(session, section)).Version));
+        var capabilities = (await SendAsync(AdminOperations.Capabilities, session)).PayloadAs<AdminCapabilities>()!;
+
+        Assert.True(shown.RecentSignInUntil < _time.GetUtcNow());
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, update.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, reset.ErrorCode);
+        Assert.True(capabilities.FreshSignInNotAsked);
+        Assert.True(capabilities.StrictRecentSignInUntil < _time.GetUtcNow());
+        Assert.True(capabilities.RecentSignInUntil > _time.GetUtcNow());
+    }
+
     [Fact]
     public async Task Values_that_break_the_rules_come_back_per_setting_and_nothing_is_saved()
     {

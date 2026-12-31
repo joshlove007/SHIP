@@ -52,6 +52,14 @@ internal sealed partial class BulkPreviewOperation(QueryAccess access, BulkActio
             }
         }
 
+        // As a single change would: the whole preview asks for the sign-in, so the page can offer it.
+        if (evaluations.Any(evaluation => evaluation.Code == AdminErrorCodes.ReauthenticationRequired))
+        {
+            return access.RefuseBulk(request, admin!, AdminErrorCodes.ReauthenticationRequired,
+                "Some of these are protected or your own account, so this needs a recent sign-in. Sign in again to continue.",
+                "the selection holds protected objects or the admin's own account, and the sign-in isn't recent");
+        }
+
         var items = evaluations.Select(evaluation => evaluation.ToItem()).ToList();
         var changes = items.Where(item => item.State == AdminBulkItemState.Change).ToDictionary(item => item.Id, item => item.Name);
         var expected = evaluations.Where(evaluation => evaluation.State == AdminBulkItemState.Change && evaluation.Before is not null)

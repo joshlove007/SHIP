@@ -4,6 +4,8 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
+using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.Dock;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
@@ -272,8 +274,8 @@ public sealed partial class SettingsService : IDisposable
             var secrets = ReadSecrets(section, input.Secrets, errors);
             if (!freshSignIn && NeedsFreshSignIn(section, before, policy, secrets.Count))
             {
-                RecordRefusal(admin, section.Name, "the Directory admin settings need a recent sign-in, whatever Ask for a fresh sign-in says");
-                return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Changing the Directory admin settings needs a recent sign-in. Sign in again to continue.");
+                RecordRefusal(admin, section.Name, "these settings need a recent sign-in, whatever Ask for a fresh sign-in says");
+                return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Changing these settings needs a recent sign-in. Sign in again to continue.");
             }
 
             var keep = ReadKeepWritten(section, input.KeepWritten, errors);
@@ -388,10 +390,10 @@ public sealed partial class SettingsService : IDisposable
             return BrokerResponse.Fail(request.Id, SettingsErrorCodes.UnknownSection, "This broker doesn't have that settings section. Reload the page.");
         }
 
-        if (!freshSignIn && string.Equals(section.Name, AdminPolicy.SectionName, StringComparison.Ordinal))
+        if (!freshSignIn && AlwaysAsksFreshSignIn(section.Name))
         {
-            RecordRefusal(admin, section.Name, "the Directory admin settings need a recent sign-in, whatever Ask for a fresh sign-in says");
-            return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Changing the Directory admin settings needs a recent sign-in. Sign in again to continue.");
+            RecordRefusal(admin, section.Name, "these settings need a recent sign-in, whatever Ask for a fresh sign-in says");
+            return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Changing these settings needs a recent sign-in. Sign in again to continue.");
         }
 
         await _gate.WaitAsync(cancellationToken);
@@ -1060,15 +1062,27 @@ public sealed partial class SettingsService : IDisposable
     }
 
     /// <summary>
+    /// The sections that decide who SHIP trusts: who is an admin (Admin), Sign in with Microsoft (tenant, app and account
+    /// matching) and the paired portals (Dock). Changing them needs a recent sign-in whatever the policy asks for.
+    /// </summary>
+    internal static bool AlwaysAsksFreshSignIn(string? section) =>
+        new[] { AdminPolicy.SectionName, EntraSignInPolicy.SectionName, DockPolicy.SectionName }.Contains(section, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Whether saving <paramref name="after"/> over <paramref name="before"/> in this section needs a fresh sign-in even when the
-    /// policy doesn't ask for them: the Directory admin settings do (who is an admin, the allowed networks, turning fresh sign-ins
-    /// off), except for just turning "Ask for a fresh sign-in" on, which only makes SHIP stricter.
+    /// policy doesn't ask for them (<see cref="AlwaysAsksFreshSignIn"/>), except for just turning "Ask for a fresh sign-in" on,
+    /// which only makes SHIP stricter.
     /// </summary>
     private static bool NeedsFreshSignIn(Section section, object before, object after, int secretsChanged)
     {
-        if (!string.Equals(section.Name, AdminPolicy.SectionName, StringComparison.Ordinal))
+        if (!AlwaysAsksFreshSignIn(section.Name))
         {
             return false;
+        }
+
+        if (!string.Equals(section.Name, AdminPolicy.SectionName, StringComparison.Ordinal))
+        {
+            return true;
         }
 
         if (before is not AdminPolicy was || after is not AdminPolicy now || secretsChanged > 0 || (was.RequireFreshSignIn && !now.RequireFreshSignIn))

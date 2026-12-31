@@ -493,7 +493,7 @@ public sealed partial class AdminDelegationActions(
     public BrokerResponse? RecentSignIn(BrokerRequest request, AdminSession admin, AdminObjectState state, string action)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        if (gate.HasRecentSignIn(admin))
+        if (state.Details.Summary.IsProtected ? gate.HasStrictRecentSignIn(admin) : gate.HasRecentSignIn(admin))
         {
             return null;
         }

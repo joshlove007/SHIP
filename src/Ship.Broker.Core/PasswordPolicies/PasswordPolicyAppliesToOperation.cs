@@ -81,6 +81,13 @@ public sealed class PasswordPolicyAppliesToOperation(PasswordSettingsObjects pol
                 return protectedRefusal;
             }
 
+            // Applying a policy to the admin's own account (or taking it off) is a change to it.
+            if (AdminSelfChanges.IsSelf(admin, summary.Kind, summary.Id, principal.Details.Sid) &&
+                policies.CheckFreshSignIn(request, admin, action, pso.Label) is { } stale)
+            {
+                return stale;
+            }
+
             principals.Add(principal);
         }
 

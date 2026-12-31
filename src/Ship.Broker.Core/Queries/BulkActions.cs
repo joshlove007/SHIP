@@ -106,6 +106,26 @@ internal sealed partial class BulkActions(
         }
 
         var self = AdminSelfChanges.IsSelf(admin, summary.Kind, summary.Id, sid);
+        var always = AsksAlways(admin, target, summary, sid);
+        return Guard(admin, always, await EvaluateReadAsync(admin, target, summary, entry, sid, self, cancellationToken));
+    }
+
+    // Protected accounts and groups, and the admin's own account, need a recent sign-in whatever Admin:RequireFreshSignIn
+    // says, exactly as when they're changed one at a time.
+    private static bool AsksAlways(AdminSession admin, BulkTarget target, AdminObjectSummary summary, string? sid) =>
+        summary.IsProtected || target.Group?.Details.Summary.IsProtected == true || AdminSelfChanges.IsSelf(admin, summary.Kind, summary.Id, sid);
+
+    private BulkEvaluation Guard(AdminSession admin, bool always, BulkEvaluation evaluation) =>
+        !always || evaluation.State != AdminBulkItemState.Change || gate.HasStrictRecentSignIn(admin)
+            ? evaluation
+            : new(evaluation.Id, evaluation.Name, evaluation.Kind, evaluation.Location, AdminBulkItemState.Skip,
+                "It's protected (adminCount=1), in a protected group change, or your own account, so this needs a recent sign-in. Sign in again, then preview again.",
+                AdminErrorCodes.ReauthenticationRequired);
+
+    private async Task<BulkEvaluation> EvaluateReadAsync(
+        AdminSession admin, BulkTarget target, AdminObjectSummary summary, AdminEntry entry, string? sid, bool self, CancellationToken cancellationToken)
+    {
+        var id = summary.Id;
         var effective = new HashSet<string>(entry.Texts("allowedAttributesEffective"), StringComparer.OrdinalIgnoreCase);
         BulkEvaluation Result(AdminBulkItemState state, string detail, string? code = null) =>
             new(summary.Id, summary.Name, summary.Kind, summary.Location, state, detail, code, entry);
@@ -547,6 +567,13 @@ internal sealed partial class BulkActions(
             return refused;
         }
 
+        var sid = AdminObjectText.SidText(sheet.Head.Bytes("objectSid"));
+        return Guard(admin, AsksAlways(admin, target, summary, sid), await EvaluateSheetAsync(admin, target, sheet, cancellationToken));
+    }
+
+    private async Task<BulkEvaluation> EvaluateSheetAsync(AdminSession admin, BulkTarget target, AdminSheetSource sheet, CancellationToken cancellationToken)
+    {
+        var summary = sheet.Summary;
         var attribute = target.Attribute!;
         var note = target.Request.Action == AdminBulkAction.AddNote;
         var current = sheet.Values.Texts(attribute);

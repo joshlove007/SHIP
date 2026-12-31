@@ -255,6 +255,23 @@ public class AdminTests
     }
 
     [Fact]
+    public async Task With_fresh_sign_ins_off_changes_to_the_admins_own_account_still_need_one()
+    {
+        _policy["Admin:RequireFreshSignIn"] = "false";
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromHours(2));
+
+        var reset = await ResetAsync(session, FakeDirectory.JoshAsTarget);
+        var join = await SendAsync(AdminObjectOperations.ChangeMembership, new AdminMembershipChangeRequest(session,
+            [FakeDirectory.StaffGroupId.ToString("D")], [FakeDirectory.JoshAsTarget.Summary.Id.ToString("D")], Add: true));
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, reset.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, join.ErrorCode);
+        Assert.Empty(Changes());
+        Assert.True((await ResetAsync(await SignInAsync(), FakeDirectory.JoshAsTarget)).Success);
+    }
+
+    [Fact]
     public async Task Must_change_at_next_sign_in_is_refused_for_a_password_that_never_expires_and_nothing_changes()
     {
         _directory.UpdateAdminUser(FakeDirectory.LockedBob.Summary.Id, user => user with { PasswordNeverExpires = true });

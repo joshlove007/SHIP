@@ -292,7 +292,7 @@
         }
 
         // The broker answers now (never a cached answer): an admin, signed in recently, from a network allowed for admin work.
-        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(user, CancellationToken.None);
+        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(user, CancellationToken.None, alwaysAsks: true);
         if (!allowed)
         {
             _signInAgain = errorCode is AdminErrorCodes.ReauthenticationRequired or BrokerErrorCodes.InvalidSession;

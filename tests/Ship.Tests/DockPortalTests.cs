@@ -583,11 +583,13 @@ public class DockPortalTests
         Assert.DoesNotContain("Dock", file.Read(), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task Only_an_admin_with_a_recent_sign_in_can_pair()
+    [Theory]
+    [InlineData("""{ "Admin": { "Group": "SHIP Admins" } }""")]
+    [InlineData("""{ "Admin": { "Group": "SHIP Admins", "RequireFreshSignIn": false } }""")]
+    public async Task Only_an_admin_with_a_recent_sign_in_can_pair(string policy)
     {
         var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        var file = new InMemoryPolicyFile(policy);
         await using var portal = await PortalWithBroker.StartAsync(portalTime: time, policyFile: file);
         using var browser = await SignInAsync(portal);
         var html = await browser.GetStringAsync(new Uri(PairingQuery(), UriKind.Relative), Ct);

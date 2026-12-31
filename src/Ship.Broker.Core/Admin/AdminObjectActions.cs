@@ -61,7 +61,8 @@ public sealed partial class AdminObjectActions(AdminGate gate, AdminObjects obje
     /// The shared rules for one object the change touches (the target, or a group or member along the way); null when they
     /// pass. With <paramref name="ownAccountTab"/> (a change from a user's Account, Organization or All attributes tab), the
     /// admin's own account may be changed when <see cref="AdminSelfChanges.Allowed"/> even if it's protected and the policy
-    /// doesn't allow changes to protected accounts, and always needs a recent sign-in.
+    /// doesn't allow changes to protected accounts. A change to a protected object or to the admin's own account always needs a recent
+    /// sign-in, whatever <see cref="AdminPolicy.RequireFreshSignIn"/> says.
     /// </summary>
     public BrokerResponse? Check(BrokerRequest request, AdminSession admin, AdminObjectState state, string action, bool needsRecentSignIn, bool ownAccountTab = false)
     {
@@ -82,7 +83,8 @@ public sealed partial class AdminObjectActions(AdminGate gate, AdminObjects obje
                 "protected object (adminCount=1) and the policy doesn't allow it");
         }
 
-        return (isProtected || self ? !gate.HasStrictRecentSignIn(admin) : needsRecentSignIn && !gate.HasRecentSignIn(admin))
+        var always = isProtected || AdminSelfChanges.IsSelf(admin, state.Details.Summary.Kind, state.Id, state.Details.Sid);
+        return (always ? !gate.HasStrictRecentSignIn(admin) : needsRecentSignIn && !gate.HasRecentSignIn(admin))
             ? Refuse(request, admin, action, state, AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.",
                 admin.Ticket.SignedInAt is { } signedIn
                     ? $"signed in {signedIn:u}, longer ago than the policy allows for this action"

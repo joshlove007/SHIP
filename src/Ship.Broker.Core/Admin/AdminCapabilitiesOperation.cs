@@ -29,6 +29,8 @@ public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects obje
             isAdmin ? gate.RecentSignInUntil(session!.Ticket) : null,
             gate.Policy.AllowProtectedAccounts,
             objects.IsAvailable,
-            access == AdminAccess.OutsideNetwork));
+            access == AdminAccess.OutsideNetwork,
+            !gate.Policy.RequireFreshSignIn,
+            isAdmin ? gate.StrictRecentSignInUntil(session!.Ticket) : null));
     }
 }

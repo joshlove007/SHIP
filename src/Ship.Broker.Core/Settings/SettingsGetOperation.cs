@@ -22,9 +22,9 @@ public sealed class SettingsGetOperation(AdminGate gate, SettingsService setting
             return refusal!;
         }
 
-        // The Directory admin settings (who is an admin, and this very switch) always need a fresh sign-in, so that section's editors
-        // unlock by the strict time; the others by the one the policy asks for.
-        var until = string.Equals(input.Section, AdminPolicy.SectionName, StringComparison.OrdinalIgnoreCase)
+        // Sections that decide who SHIP trusts always need a fresh sign-in, so their editors unlock by the strict time; the others
+        // by the one the policy asks for.
+        var until = SettingsService.AlwaysAsksFreshSignIn(input.Section)
             ? gate.StrictRecentSignInUntil(admin.Ticket)
             : gate.RecentSignInUntil(admin.Ticket);
         return settings.Describe(input.Section, until) is { } overview

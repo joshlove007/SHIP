@@ -92,7 +92,8 @@ public sealed partial class AdminLifecycleActions(
                 "protected object (adminCount=1) and the policy doesn't allow it");
         }
 
-        return (isProtected ? !gate.HasStrictRecentSignIn(admin) : needsRecentSignIn && !gate.HasRecentSignIn(admin)) ? RecentSignInNeeded(admin) : null;
+        var always = isProtected || AdminSelfChanges.IsSelf(admin, state.Details.Summary.Kind, state.Id, state.Details.Sid);
+        return (always ? !gate.HasStrictRecentSignIn(admin) : needsRecentSignIn && !gate.HasRecentSignIn(admin)) ? RecentSignInNeeded(admin) : null;
     }
 
     public static (string Code, string Message, string Reason) RecentSignInNeeded(AdminSession admin)
