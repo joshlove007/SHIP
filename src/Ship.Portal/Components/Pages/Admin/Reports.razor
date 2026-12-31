@@ -391,5 +391,5 @@
     }
 
     private static string Share(int count, int total) =>
-        total == 0 ? "–" : $"{count:N0} ({Math.Round(100.0 * count / total):0}%)";
+        total == 0 ? "–" : $"{count:N0} ({(count > 0 && 100.0 * count / total < 0.5 ? "<1" : $"{Math.Round(100.0 * count / total):0}")}%)";
 }
