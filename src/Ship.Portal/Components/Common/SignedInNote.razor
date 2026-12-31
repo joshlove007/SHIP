@@ -1,0 +1,13 @@
+@* On the pages for people who can't sign in (forgot password, create an account), says so to someone who already has. *@
+<AuthorizeView>
+    <Authorized>
+        <div class="ship-auth-alert ship-auth-alert-info" role="status">
+            You're signed in as <strong>@ShipClaims.DisplayNameOf(context.User)</strong>. @Text <a href="/me">Go to My profile</a> instead.
+        </div>
+    </Authorized>
+</AuthorizeView>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Text { get; set; } = default!;
+}

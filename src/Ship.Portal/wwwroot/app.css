@@ -941,6 +941,46 @@ span.ship-appbar-wide {
   text-decoration: none;
 }
 
+/* The password field with its Show button inside its right edge. */
+.ship-auth-password {
+  display: grid;
+}
+
+.ship-auth-password > * {
+  grid-area: 1 / 1;
+}
+
+.ship-auth-password input {
+  padding-right: 4.5rem;
+}
+
+.ship-auth-form .ship-auth-reveal {
+  justify-self: end;
+  align-self: center;
+  margin: 0 .25rem 0 0;
+  min-height: 36px;
+  padding: .25rem .6rem;
+  background: none;
+  color: var(--mud-palette-primary);
+  font-size: .85rem;
+}
+
+.ship-auth-form .ship-auth-reveal:hover {
+  background: var(--mud-palette-action-default-hover);
+  filter: none;
+}
+
+.ship-auth-link {
+  display: block;
+  margin-top: .75rem;
+  padding: .55rem;
+  border: 1px solid var(--mud-palette-lines-inputs, #cbd5e1);
+  border-radius: 8px;
+  text-align: center;
+  text-decoration: none;
+  color: var(--mud-palette-primary);
+}
+
 .ship-auth-code,
 .ship-auth-card .ship-code-input input {
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
@@ -5459,4 +5499,9 @@ html[data-ship-other-person] .ship-surface > :not(.ship-other-person) {
   padding: .15rem 0;
   color: var(--mud-palette-primary);
   cursor: pointer;
+}
+
+/* Toasts sit under the app bar, not over the account menu. */
+#mud-snackbar-container.mud-snackbar-location-top-right {
+  top: calc(var(--mud-appbar-height) + .5rem);
 }
