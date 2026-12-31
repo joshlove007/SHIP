@@ -93,6 +93,7 @@ internal static class SecondFactorSignIn
             return Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.InvalidSession, returnUrl));
         }
 
+        returnUrl = await context.RequestServices.GetRequiredService<RecoverySetupGate>().AfterSignInAsync(context, signIn, portalSessionId, returnUrl);
         if (signIn.RecoveryCodes is { Count: > 0 } codes)
         {
             context.RequestServices.GetRequiredService<RecoveryCodeHandoff>().Hold(portalSessionId, codes);

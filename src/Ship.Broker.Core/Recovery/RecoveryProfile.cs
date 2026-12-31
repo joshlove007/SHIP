@@ -83,6 +83,22 @@ public sealed class RecoveryProfile : IValidatableObject
     [Display(Name = "Tell the user after a reset or unlock", Description = "So they notice one they didn't make.", GroupName = "After the reset", Order = 21)]
     public bool NotifyOnReset { get; set; } = true;
 
+    /// <summary>
+    /// After signing in, asks the person to set up enough of this profile's methods, until a forgotten password could be
+    /// reset with them. Default: off.
+    /// </summary>
+    [Display(Name = "Ask people to set this up when they sign in", Description = "After signing in, people who couldn't recover their password with this profile are asked to set up what's missing.", GroupName = "Set-up at sign-in", Order = 30)]
+    public bool RequireSetup { get; set; }
+
+    /// <summary>How many sign-ins may put the set-up off. Default: 3.</summary>
+    [Display(Name = "Times they can skip it", Description = "After that, they set it up before going on. 0 means they can't skip.", GroupName = "Set-up at sign-in", Order = 31)]
+    [Range(0, 20)]
+    public int SetupSkips { get; set; } = 3;
+
+    /// <summary>Asks once a year whether what's set up is still right. Default: on (only with <see cref="RequireSetup"/>).</summary>
+    [Display(Name = "Ask once a year if it's still right", Description = "Phone numbers and addresses change. Only used while set-up at sign-in is on.", GroupName = "Set-up at sign-in", Order = 32)]
+    public bool ReconfirmSetupYearly { get; set; } = true;
+
     /// <summary>True when it names groups or OUs (not just blank entries), which is what lets it apply to protected accounts.</summary>
     public bool IsExplicit => Groups.Any(group => !string.IsNullOrWhiteSpace(group)) || Ous.Any(ou => !string.IsNullOrWhiteSpace(ou));
 
