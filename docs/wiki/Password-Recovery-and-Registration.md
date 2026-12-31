@@ -67,6 +67,13 @@ group or OU **and** turns on **Allow protected accounts**. That's the point of t
 on the DC, so no domain admin credential has to sit in the portal. Give such a profile strong methods. The built-in
 Administrator, Guest and krbtgt accounts never can.
 
+## Ask people to set it up
+
+Recovery only works for people who set it up beforehand. In the same section, turn on **Ask people to set this up when
+they sign in** (for everyone, or per profile). After signing in, anyone who couldn't recover yet sees what's missing. They
+can skip it a few times (**Times they can skip it**), and once a year they're asked whether it's still right. It's off
+until you turn it on.
+
 ## What users see
 
 1. **Forgot your password?** on the sign-in page, then their username.

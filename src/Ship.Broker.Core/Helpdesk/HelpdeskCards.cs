@@ -83,7 +83,8 @@ public sealed partial class HelpdeskCards(
                 policy.SetPasswordLinkLifetime,
                 policy.AllowGeneratedPassword,
                 policy.AllowTypedPassword,
-                policy.RequireMustChange)
+                policy.RequireMustChange,
+                policy.AllowSetPasswordLink && policy.AllowGeneratedPassword)
             : null;
 
         return card with

@@ -41,7 +41,7 @@ internal static partial class OidcSignInEndpoints
 
     public static async Task<IResult> AuthorizeAsync(
         HttpContext context, OidcIssuer issuer, BrokerClient broker, OidcGrants grants, OidcReauthentication reauthentication,
-        OidcKeyCache cache, ILogger<OidcKeyCache> logger)
+        OidcKeyCache cache, ILogger<OidcKeyCache> logger, RecoverySetupGate recoverySetup)
     {
         NoStore(context);
         // The same gate as discovery, so the response's iss is never one the broker doesn't sign with.
@@ -170,6 +170,15 @@ internal static partial class OidcSignInEndpoints
         if (mustSignIn && !promptNone && proof is null)
         {
             return returning ? Back("login_required", NotThisSignIn) : Results.Redirect(SignInAgain());
+        }
+
+        // Someone who has to set up password recovery first does that before reaching an app: a silent request is told so, and
+        // any other goes to the page and comes back. Not between a new sign-in and its answer, which would spend the proof.
+        if (proof is null && recoverySetup.IsHeld(context.User.FindFirst(ShipClaims.PortalSession)?.Value) &&
+            (await recoverySetup.StatusAsync(ShipClaims.ToSessionRequest(context.User), context.RequestAborted)).Due)
+        {
+            return promptNone ? Back("interaction_required")
+                : Results.Redirect(context.Request.PathBase + RecoverySetupGate.PageFor(ReturnUrl(parameters, demand: null)));
         }
 
         // Two separate bounds on how old the authentication may be. Where a new one is asked for, it's newer than the demand.
