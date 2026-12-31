@@ -19,7 +19,7 @@
             <div class="ship-auth-alert" role="alert">@Message</div>
         }
 
-        <AuthenticatorSetupSteps Setup="_setup" />
+        <AuthenticatorSetupSteps Setup="_setup" KeyOpen="@(Error == AuthenticatorErrorCodes.InvalidCode)" />
 
         <form method="post" action="@SecondFactorSignIn.PostPath" class="ship-auth-form">
             <AntiforgeryToken />
@@ -83,5 +83,8 @@
         }
     }
 
-    private string? Message => SecondFactorText.Describe(Error);
+    // There are no recovery codes yet during set-up, so the usual wrong-code message (which offers one) doesn't fit.
+    private string? Message => Error == AuthenticatorErrorCodes.InvalidCode
+        ? "That code didn't work. The QR code and key below haven't changed. Enter the newest code from your app, and check that the time on your phone is right. After several wrong codes, codes are refused for a while."
+        : SecondFactorText.Describe(Error);
 }

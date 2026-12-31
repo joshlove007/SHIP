@@ -12,6 +12,8 @@
 <ShipPageTitle Text="Create an account" />
 
 <AuthShell Title="@HeaderTitle" Subtitle="@HeaderSubtitle" Footer="@(Settings?.Enabled == true && _result is null ? SignInLink : null)" Wide="true">
+    <SignedInNote Text="This page makes a second account." />
+
     @if (Settings is null)
     {
         @if (_unavailable)

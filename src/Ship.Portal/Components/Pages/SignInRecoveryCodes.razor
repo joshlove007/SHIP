@@ -8,6 +8,8 @@
 <AuthShell Title="Save your recovery codes" Subtitle="@(_codes is { Count: > 0 } ? Explanation : null)">
     @if (_codes is { Count: > 0 } codes)
     {
+        @* ship.js asks before the page is left while this is here: the codes are shown only until "continue". *@
+        <span data-ship-keep-page hidden></span>
         <RecoveryCodeList Codes="codes" />
         <p class="ship-auth-note">
             Keep them somewhere safe, away from your phone, such as a password manager or a printout. You can make new ones in My profile.
