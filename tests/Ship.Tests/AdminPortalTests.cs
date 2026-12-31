@@ -574,6 +574,7 @@ public class AdminPortalTests
         var computers = WebUtility.HtmlDecode(await GetAsync("/admin/computers"));
 
         Assert.Contains("href=\"/admin/groups\"", users, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/new/user\"", users, StringComparison.Ordinal);
         Assert.Contains("href=\"/admin/browse\"", users, StringComparison.Ordinal);
         Assert.DoesNotContain("href=\"/admin/computers\"", users, StringComparison.Ordinal);
         Assert.DoesNotContain("href=\"/admin/queries\"", users, StringComparison.Ordinal);
