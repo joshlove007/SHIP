@@ -3385,7 +3385,7 @@ an object's history or activity doesn't name it as a target.
 | **7250s** | | **Creating objects** |
 | 7250 | Information | An admin created a user, group, OU, contact or computer: its name, objectGUID and container, the template it came from, and whether it's disabled or protected from accidental deletion. Groups it joined are 7101 events |
 | 7251 | Warning | Creating an object was refused, with the reason (invalid fields, a name in use, the container, the template, an old sign-in for a new user, or Active Directory said no). A member or group to join that's refused (critical, protected, old sign-in, the wrong kind of object) is a 7102 event, as in the Members tab |
-| 7252 | Warning | Active Directory refused creating an object or a step after it (password, flags, protection, removing it again), with its result code and message |
+| 7252 | Warning | Active Directory (or, for the Linux broker, the directory over LDAP) refused creating an object or a step after it (password, flags, protection, removing it again), with its result code and message |
 | 7253 | Warning | The domain refused a new user's password; the user was removed again |
 | 7254 | Error | A step after creating an object failed (its password or flags, or protection); it's being removed |
 | 7255 | Critical | An object was created but couldn't be finished or removed. Delete it by hand |

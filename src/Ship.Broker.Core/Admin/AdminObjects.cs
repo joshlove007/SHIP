@@ -80,6 +80,12 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
             return null;
         }
 
+        return NotOffered(request, admin);
+    }
+
+    /// <summary>The refusal, logged, of something this directory connection doesn't offer.</summary>
+    internal BrokerResponse NotOffered(BrokerRequest request, AdminSession admin)
+    {
         LogUnavailable(logger, admin.Account.SamAccountName, request.Operation);
         return BrokerResponse.Fail(request.Id, AdminErrorCodes.ObjectsUnavailable, UnavailableMessage);
     }

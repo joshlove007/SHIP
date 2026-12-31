@@ -24,6 +24,12 @@ internal interface ILdapSession : IDisposable
         SearchAsync(baseDn, scope, filter, attributes, sizeLimit, cancellationToken);
 
     /// <summary>
+    /// The DACL of one entry's security descriptor (Active Directory: <c>nTSecurityDescriptor</c> asked for with the SD flags
+    /// control, so it needs no right beyond reading it), or null when it isn't there or the server doesn't give it.
+    /// </summary>
+    Task<byte[]?> ReadDaclAsync(string distinguishedName, CancellationToken cancellationToken) => Task.FromResult<byte[]?>(null);
+
+    /// <summary>
     /// Like <see cref="SearchAsync"/> without a size limit, handing each entry to <paramref name="onEntry"/> as it arrives
     /// (page by page) instead of collecting them all; stops when it returns false.
     /// </summary>
