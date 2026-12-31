@@ -45,7 +45,7 @@ public static class ConfirmGroups
 
     /// <summary>Sections that decide who SHIP trusts.</summary>
     public static IReadOnlyList<string> TrustSections { get; } =
-        ["Admin", "EntraSignIn", "Dock", "OidcClients", "DirectLdap", "AuditForwarding", "AdminAlerts", "Backup"];
+        ["Admin", "EntraSignIn", "Dock", "OidcClients", "DirectLdap", "AuditForwarding", "AdminAlerts", "Backup", "BrokerUpdates"];
 
     /// <summary>Sections that could be used to take over an account.</summary>
     public static IReadOnlyList<string> TakeoverSections { get; } =

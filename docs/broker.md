@@ -316,7 +316,48 @@ key session tickets are signed with is kept in `ticket-key.bin` (see [Sessions](
 nobody is signed out by an upgrade or a restart. The one exception is the upgrade to the first version that keeps it:
 that version makes the key when it starts, so everyone signs in again once (event 5230).
 
-So the usual order is: update the portal container, then paste the update command on the DC. To go back, stop the service,
+### Updating from the portal
+
+From SHIP 1.6, a broker can update itself when an admin selects **Update now** on the banner. The portal only asks for the
+version it was released with; the broker decides the rest:
+
+1. It refuses unless the admin is allowed the console from where they are and confirmed it's them within
+   `Admin:ProtectedActionMaxSignInAge` (15 minutes by default), whatever **Confirm it's you** is set to. Not from a frame,
+   not more than three times an hour, and one update at a time.
+2. It downloads `broker-manifest.json`, `broker-manifest.sig` and `ship-broker.exe` from
+   `https://github.com/joshlove007/SHIP/releases/download/v<version>/` only (redirects only to GitHub's own hosts, over
+   HTTPS), through the system proxy if there is one, in at most 10 minutes. A DC that can't reach github.com gets a clear
+   refusal; paste the command instead.
+3. It checks the manifest's signature against the release keys compiled into the broker, that it's for this product,
+   repository and version, that the version is newer than the running one (never older, and a prerelease only for a broker
+   that runs one), and the file's SHA-256 (events 3111 or 3112).
+4. It puts the release in `C:\Program Files\SHIP Broker.update`, copies itself to `SHIP Broker.updater` and starts the
+   one-off scheduled task **SHIP Broker update** (SYSTEM), which runs that copy with `apply-update`. All these folders get
+   the install folder's locked permissions, and an update refuses to start while any of them exists and can't be trusted.
+5. The updater checks the staged files again, stops the service, renames `SHIP Broker` to `SHIP Broker.previous` and
+   `SHIP Broker.update` to `SHIP Broker`, and starts the service (3113). Sign-ins and changes pause for about a minute.
+6. When the portal accepts the new broker (it sends a request, or keeps the connection open for 15 seconds after the
+   hello), the broker writes `connected.json`; seeing it within five minutes means success (3114). A broker the portal turns
+   away at once doesn't count. Otherwise the updater renames the new folder to `SHIP Broker.failed`, puts
+   `SHIP Broker.previous` back and starts it (3115). If the portal itself doesn't answer, it waits up to 30 minutes longer
+   before deciding; "answers" means it accepts a TCP connection on the channel port, which is enough to tell "the portal is
+   down" from "the new broker is broken" without a second HTTP client and certificate check in the updater. After a reboot
+   mid-wait, the new broker gets a fresh five minutes.
+7. Where it is lives in `C:\ProgramData\SHIP Broker\update.json`, so after a crash or a reboot the task (it also runs at
+   startup) finishes the update or rolls it back. If neither version can be put back, it logs 3116 with what is on disk:
+   install again with the pasted command. The task deletes itself at the end, and the next service start removes
+   `SHIP Broker.updater`. Installing by hand with the pasted command also deletes a leftover task and an unfinished
+   `update.json`, so an update the install replaced can't carry on after the next reboot.
+
+The pasted command keeps working and stays under **Or do it by hand**. Brokers older than 1.6 can't update themselves, so
+each one is upgraded once more by pasting the command. Until SHIP's release keys are set up (see "Release signing keys" in
+[development.md](development.md)), brokers say they can't update themselves and the banner shows only the command.
+
+The `BrokerUpdates` settings section turns it off (`AllowFromPortal`) and can have the broker check GitHub once a day and
+report a newer release (`CheckDaily`, off by default, event 3117). The daily check never installs anything.
+
+So the usual order is: update the portal container, then update the broker from the banner or paste the update command on
+the DC. To go back, stop the service,
 rename `C:\Program Files\SHIP Broker` to something else, rename `SHIP Broker.previous` to `SHIP Broker` and start the
 service again. Going back to a version without `ticket-key.bin` signs everyone out, and such a version refuses a
 `policy.json` with a `Sessions` section (an unknown section), so remove that section first if you added one.
@@ -331,7 +372,8 @@ PowerShell opened with **Run as administrator**:
 ```
 
 It stops and deletes the service, removes the *SHIP Broker channel* certificate and its key from `LocalMachine\My`, and
-deletes `C:\Program Files\SHIP Broker` and the `SHIP Broker.previous` folders earlier upgrades left behind. It leaves any
+deletes `C:\Program Files\SHIP Broker`, the `SHIP Broker.previous` folders earlier upgrades left behind, and an update's
+`SHIP Broker.update`, `.updater` and `.failed` folders and its **SHIP Broker update** scheduled task. It leaves any
 `SHIP Broker.untrusted-<date and time>` folder (and an install folder that can't be trusted) for you to look at and delete,
 and lists them. It keeps `C:\ProgramData\SHIP Broker` (`policy.json` and the mail password) for a
 later reinstall; add `-RemoveData` to delete that too. A reinstalled broker has to be paired again. To pair a different
@@ -3470,6 +3512,7 @@ an object's history or activity doesn't name it as a target.
 | 2004 | Warning | Unexpected message from the portal, ignored |
 | 2005 | Warning | Request rejected because it was expired or replayed |
 | 2006 | Error | A request failed with an error, including the exception (also when a `policy.json` setting can't be read). Written with the request's actor and targets, and the object a bulk action was working on when it failed, so the activity log finds it |
+| 2007 | Warning | The portal accepted the broker but it couldn't write `connected.json`, so an update waiting for it will roll back |
 | **3000s** | | **Service** (3100s: the installer) |
 | 3001 | Error | The settings folder could be changed by other users, so its contents were discarded. Pair again |
 | 3002 | Warning | Not paired with a portal yet |
@@ -3485,6 +3528,16 @@ an object's history or activity doesn't name it as a target.
 | 3104 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose GitHub attestation didn't verify |
 | 3105 | Information | `install-broker.ps1` uninstalled the broker, and whether its settings were kept |
 | 3106 | Warning | `install-broker.ps1` found an install folder it can't trust (owned by or writable for someone other than SYSTEM and Administrators, or it couldn't be checked) and moved it aside, or couldn't move it and installed nothing; or a failed install left the service stopped and disabled because the folder it would run from isn't known to be trusted |
+| 3110 | Information | An admin asked the broker to update itself: who, from where, and both versions |
+| 3111 | Information | A release was downloaded and verified: version, SHA-256 and which release key signed it |
+| 3112 | Warning | An update was refused and nothing was changed: not an admin, no recent confirm, not a newer version, a bad signature or hash, a folder that can't be trusted, too many requests, a download that failed |
+| 3113 | Information | The updater started replacing the broker |
+| 3114 | Information | The update succeeded and the new broker connected |
+| 3115 | Error | The new broker didn't work, so the old one was put back, with why |
+| 3116 | Error | The update failed and so did putting the old broker back, with what is on disk |
+| 3117 | Information | The daily check found a newer signed release |
+| 3118 | Warning | The updater couldn't start the service or tidy up after an update |
+| 3119 | Warning | The daily update check couldn't reach GitHub; it tries again in an hour |
 | **3200s** | | **Direct LDAP mode** (in the portal's container log; see [ldap.md](ldap.md)) |
 | 3201 | Information | Direct LDAP mode started: the kind of directory, server, port, encryption, service account and password file |
 | 3202 | Error | Direct LDAP mode can't start: its settings can't be used, or a broker is paired too |

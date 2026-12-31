@@ -4,6 +4,7 @@ using Ship.Broker.Core;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Sessions;
+using Ship.Broker.Core.Updates;
 using Ship.Channel;
 
 namespace Ship.Broker;
@@ -18,6 +19,9 @@ internal sealed partial class BrokerService(
     IOptionsMonitor<EntraSignInPolicy> entraSignIn,
     AuthenticatorKeyCheck authenticatorKey,
     ITicketKey ticketKey,
+    BrokerUpdates updates,
+    ConnectedFile connectedFile,
+    TimeProvider timeProvider,
     ILogger<BrokerService> logger) : BackgroundService
 {
     private static readonly TimeSpan NotEnrolledPollInterval = TimeSpan.FromSeconds(30);
@@ -94,7 +98,12 @@ internal sealed partial class BrokerService(
                 using (socket)
                 {
                     backoff = TimeSpan.FromSeconds(1);
-                    await client.RunSessionAsync(socket, BrokerInfo.CreateHello(), stoppingToken);
+                    var hello = BrokerInfo.CreateHello() with { CanSelfUpdate = updates.CanSelfUpdate };
+                    await client.RunSessionAsync(socket, hello, stoppingToken, () =>
+                    {
+                        connectedFile.Write(hello.BrokerVersion, timeProvider.GetUtcNow());
+                        BrokerDataDirectory.Protect(WindowsUpdateFolders.ConnectedFile);
+                    });
                 }
 
                 LogDisconnected(logger);

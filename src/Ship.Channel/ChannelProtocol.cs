@@ -55,7 +55,11 @@ public sealed record ChannelMessage
 /// The directory has no objectGUID (OpenLDAP), so the portal never names a saved user or group to a Dock host
 /// (<c>dock:changed</c>, §17). Brokers that leave it out serve Active Directory.
 /// </param>
-public sealed record BrokerHello(int ProtocolVersion, string BrokerVersion, string MachineName, string? DomainName, bool NoObjectGuid = false);
+/// <param name="CanSelfUpdate">
+/// The broker can update itself when the portal asks (<see cref="BrokerUpdateOperations"/>). Brokers from before 1.6 don't
+/// send it, so the portal keeps offering them the command to paste.
+/// </param>
+public sealed record BrokerHello(int ProtocolVersion, string BrokerVersion, string MachineName, string? DomainName, bool NoObjectGuid = false, bool CanSelfUpdate = false);
 
 /// <summary>A request from the portal. The broker rejects it outside <see cref="IssuedAt"/>..<see cref="ExpiresAt"/> or when its id was already seen.</summary>
 /// <param name="ClientAddress">

@@ -123,7 +123,7 @@ public class FramedAccountTests
         Assert.All(sections, key => Assert.True(
             FramePaths.TrustSettings.Contains(key, StringComparer.OrdinalIgnoreCase) ^ FramePaths.FramableSettings.Contains(key, StringComparer.OrdinalIgnoreCase), key));
         // The panels that change trust, by name, so one can't slip off the list unnoticed.
-        Assert.Equal(["Dock", "Admin", "EntraSignIn", "OidcClients", "Authenticator", "Passkeys", "AuditForwarding", "AdminAlerts", "general", "Notifications", "broker", "DirectLdap", "import", "transfer", "Backup"], FramePaths.TrustSettings);
+        Assert.Equal(["Dock", "Admin", "EntraSignIn", "OidcClients", "Authenticator", "Passkeys", "AuditForwarding", "AdminAlerts", "general", "Notifications", "broker", "DirectLdap", "import", "transfer", "Backup", "BrokerUpdates"], FramePaths.TrustSettings);
     }
 
     [Theory]
