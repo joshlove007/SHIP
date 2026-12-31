@@ -1,3 +1,4 @@
+using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Sessions;
 using Ship.Channel;
@@ -5,7 +6,7 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Admin;
 
 /// <summary><see cref="AdminOperations.Capabilities"/>: whether this session may use the console. Non-admins get a "no", not an error.</summary>
-public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects objects) : IBrokerOperation
+public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects objects, EntraSignInTimeStatus signInTime) : IBrokerOperation
 {
     public string Name => AdminOperations.Capabilities;
 
@@ -29,6 +30,7 @@ public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects obje
             isAdmin ? gate.RecentSignInUntil(session!.Ticket) : null,
             gate.Policy.AllowProtectedAccounts,
             objects.IsAvailable,
-            access == AdminAccess.OutsideNetwork));
+            access == AdminAccess.OutsideNetwork,
+            isAdmin && signInTime.Missing));
     }
 }

@@ -81,7 +81,7 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
   `prompt=login` without `max_age` has 15 minutes.
 - **Sign in with Microsoft** needs Entra's optional [`auth_time` claim](entra.md) for this: without it SHIP can't tell
   when the person entered their credentials, so `prompt=login`, `max_age=0` (and any `max_age`) can't succeed for
-  Microsoft sign-ins. While an app's demand is pending, the sign-in page has Microsoft ask again, also after a failed or
+  Microsoft sign-ins (SHIP warns admins when the claim is missing). While an app's demand is pending, the sign-in page has Microsoft ask again, also after a failed or
   cancelled attempt.
 - **`auth_time`** is when the whole sign-in finished: with a password and then an authenticator code (or setting one up),
   when the code checked out. With Microsoft it's Entra's `auth_time`, moved to the code only when Microsoft had

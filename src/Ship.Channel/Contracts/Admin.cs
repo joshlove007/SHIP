@@ -131,7 +131,8 @@ public sealed record AdminCapabilities(
     DateTimeOffset? RecentSignInUntil,
     bool AllowProtectedAccounts,
     bool DirectoryObjects = true,
-    bool OutsideAllowedNetworks = false);
+    bool OutsideAllowedNetworks = false,
+    bool MicrosoftSignInTimeMissing = false);
 
 /// <summary>Payload of <see cref="AdminOperations.SearchUsers"/>. Pages are zero-based; at most <see cref="MaxPageSize"/> results each.</summary>
 public sealed record AdminUserSearchRequest(SessionRequest Session, string? Query, int Page = 0, int PageSize = AdminUserSearchRequest.DefaultPageSize)
