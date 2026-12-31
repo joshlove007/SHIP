@@ -85,7 +85,8 @@ allowed attribute, expire LAPS passwords), always after a dry run that lists wha
 
 ### Activity
 
-Everything SHIP did, read from the broker's event log on the DC: sign-ins, resets, console changes, settings changes. Filter
+Everything SHIP did, read from the broker's event log on the DC (with the Linux broker or direct LDAP, from SHIP's own
+hash-chained [activity log file](https://github.com/joshlove007/SHIP/blob/main/docs/linux-broker.md#the-activity-log)): sign-ins, resets, console changes, settings changes. Filter
 by date, part of SHIP, outcome, who did it or what it was about, and export CSV. Each object's **History** tab shows the
 same for that object. Every search here is recorded too.
 

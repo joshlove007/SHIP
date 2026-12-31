@@ -18,7 +18,7 @@ public sealed partial class HistoryAccess(
         "Attribute history comes from Active Directory's replication metadata, which SHIP reads through its broker on a domain controller, as you. It isn't available in direct LDAP mode.";
 
     public const string ActivityUnavailableMessage =
-        "SHIP's activity log is the broker's event log on the domain controller. In direct LDAP mode there's no broker, and the portal keeps no log of its own to browse here: its events go to the container's log.";
+        "There's no activity log to read with this directory connection.";
 
     public enum Need
     {
@@ -51,7 +51,7 @@ public sealed partial class HistoryAccess(
             Need.Activity when !current.Activity =>
                 Refuse(request, admin, action, AdminHistoryErrorCodes.ActivityDisabled, "The activity log is turned off in the broker policy.", "the activity log is turned off"),
             Need.Activity when !log.IsAvailable =>
-                Refuse(request, admin, action, AdminHistoryErrorCodes.ActivityUnavailable, ActivityUnavailableMessage, "there is no event log to read here (direct LDAP mode)"),
+                Refuse(request, admin, action, AdminHistoryErrorCodes.ActivityUnavailable, ActivityUnavailableMessage, "there is no activity log to read here"),
             _ => null,
         };
         return refused is null ? (admin, current, null) : (admin, null, refused);
@@ -109,7 +109,7 @@ public sealed partial class HistoryAccess(
     [LoggerMessage(EventId = 7503, Level = LogLevel.Warning, Message = "Admin {Admin}: {Action} refused: {Reason}.")]
     private static partial void LogRefused(ILogger logger, string admin, string action, string reason);
 
-    [LoggerMessage(EventId = 7504, Level = LogLevel.Error, Message = "The broker couldn't read its own event log for admin {Admin} ({Action}).")]
+    [LoggerMessage(EventId = 7504, Level = LogLevel.Error, Message = "The broker couldn't read its own activity log for admin {Admin} ({Action}).")]
     private static partial void LogUnreadableLog(ILogger logger, Exception exception, string admin, string action);
 
     [LoggerMessage(EventId = 7505, Level = LogLevel.Warning, Message = "Admin {Admin}: {Count} replication metadata values of {Target} weren't in the format Active Directory writes, so they were left out.")]
