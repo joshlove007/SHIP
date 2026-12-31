@@ -12,7 +12,7 @@ internal sealed class AuthenticatorKeyFile : IAuthenticatorKey
 {
     public static string DefaultPath { get; } = Path.Combine(BrokerDataDirectory.Path, "authenticator-key.bin");
 
-    private static readonly byte[] Entropy = "SHIP Broker authenticator key v1"u8.ToArray();
+    private static readonly byte[] Entropy = System.Text.Encoding.UTF8.GetBytes(Ship.Broker.Core.Backup.DpapiBackupFolder.AuthenticatorKeyEntropy);
 
     private readonly Lock _gate = new();
     private byte[]? _value;

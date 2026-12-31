@@ -3353,6 +3353,31 @@ Passwords stored before this check existed have no fingerprint, so enter the pas
 `mail-password.endpoint` file is removed then). `mail test`
 sends a test message with the current `Mail` settings and prints the server's error if it fails.
 
+## Backups
+
+**Settings > Backup** writes an encrypted copy of what a rebuilt domain controller's broker needs: **Back up now**, or a schedule.
+The files go to `C:\ProgramData\SHIP Broker\backups`, or a local folder you name; copy them to another machine. Make the key
+pair and set the public key as described for the [Linux broker](linux-broker.md#backups).
+
+In a backup: `policy.json`, the authenticator key, the security answer pepper, the saved SMTP password and push tokens, per-user
+authenticators, passkeys, answers and push destinations, and the queries, reminders, cleanup, family, offboarding, admin alert and invite files. The secrets are unsealed
+from DPAPI into the encrypted file and sealed again by whichever DC restores it. Not in it: the "Sign in with SHIP" signing keys,
+the pairing with the portal, the session and "Wasn't me" keys and used-link lists. Active Directory itself is backed up your
+usual way.
+
+To restore, in an elevated prompt, with the private key outside the data folder:
+
+```powershell
+Stop-Service "SHIP Broker"
+.\ship-broker.exe restore C:\temp\ship-backup-20260101-023000Z.shipbak C:\temp\backup-private.pem
+Remove-Item C:\temp\backup-private.pem
+Start-Service "SHIP Broker"
+```
+
+It lists what's in the backup, asks before changing anything, and copies what's there now to `before-restore-...` in the data
+folder. Restore only backups from a place you trust. As on the [Linux broker](linux-broker.md#backups), a restore keeps your
+stronger "Confirm it's you" choices and says so, and a policy with the old `RequireFreshSignIn` name restores as usual.
+
 ## 7. Event IDs
 
 The broker writes to the Windows **Application** event log, source *SHIP Broker*. Each feature has its own range. Messages
@@ -3825,6 +3850,11 @@ an object's history or activity doesn't name it as a target.
 | 7801 | Information | A user removed a passkey, with its name |
 | 7802 | Warning | Adding or removing a passkey was refused, with the reason (turned off, sign in again, the answer didn't check out, too many) |
 | 7803 | Error | A user's passkeys couldn't be read or saved, including the exception |
+| 7900 | Information | A backup was written, with the file, its size, the public key's fingerprint and whether it was scheduled |
+| 7901 | Error | A backup failed, including the exception |
+| 7902 | Warning | An old backup couldn't be deleted |
+| 7904 | Error | A backup wasn't written because its folder doesn't exist or is a system folder |
+| 7903 | Warning | Another process holds the data folder's running lock: a second broker or a restore |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

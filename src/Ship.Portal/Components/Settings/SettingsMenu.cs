@@ -84,6 +84,7 @@ public static class SettingsMenu
         ["Reports"] = (Maintenance, Icons.Material.Outlined.Assessment, "reports enrollment usage expiring email schedule"),
         ["AuditForwarding"] = (Maintenance, Icons.Material.Outlined.Forward, "audit forwarding syslog siem events log"),
         ["ImportExport"] = (Maintenance, Icons.Material.Outlined.ImportExport, "import export csv ldif objects"),
+        ["Backup"] = (Maintenance, Icons.Material.Outlined.Save, "backup back up restore encrypted keys schedule disaster recovery"),
         [Transfer] = (Maintenance, Icons.Material.Outlined.SwapHoriz, "export import backup copy restore settings file json diff compare migrate"),
         [Import] = (Maintenance, Icons.Material.Outlined.UploadFile, "pwm import migrate migration configuration"),
     };

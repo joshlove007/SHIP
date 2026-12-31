@@ -15,7 +15,7 @@ internal sealed class BrokerAuthenticatorFiles : IAuthenticatorStore
 {
     public static string DefaultPath { get; } = Path.Combine(BrokerDataDirectory.Path, "authenticators");
 
-    private static readonly byte[] Entropy = "SHIP Broker authenticators v1"u8.ToArray();
+    private static readonly byte[] Entropy = System.Text.Encoding.UTF8.GetBytes(Ship.Broker.Core.Backup.DpapiBackupFolder.AuthenticatorsEntropy);
 
     public AuthenticatorStorage Storage => AuthenticatorStorage.BrokerFiles;
 

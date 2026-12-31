@@ -1,3 +1,5 @@
+using System.Text;
+using Ship.Broker.Core.Backup;
 using Ship.WebAuthn;
 
 namespace Ship.Broker;
@@ -9,7 +11,7 @@ namespace Ship.Broker;
 /// </summary>
 internal static class BrokerPasskeyFiles
 {
-    private static readonly byte[] Entropy = "SHIP Broker passkeys v1"u8.ToArray();
+    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes(DpapiBackupFolder.PasskeysEntropy);
 
     public static FilePasskeyStore Create(string folder) => new(
         folder,
