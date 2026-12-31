@@ -73,6 +73,34 @@ public class ShipModeTests
     }
 
     [Fact]
+    public void A_save_from_a_page_opened_before_someone_elses_change_is_refused()
+    {
+        using var folder = new TempDirectory();
+        var store = new ShipModeStore(folder.Path);
+        var loaded = store.Current;
+        var theirs = store.Save(new ModeChoice(ShipMode.Home)).After;
+
+        var mine = store.SaveIfUnchanged(loaded, new ModeChoice(ShipMode.Home, DirectorySource.BuiltIn));
+
+        Assert.Null(mine);
+        Assert.Equal(theirs, store.Current);
+        Assert.Equal(theirs, new ShipModeStore(folder.Path).Current);
+        Assert.NotNull(store.SaveIfUnchanged(theirs, new ModeChoice()));
+        Assert.Equal(new ModeChoice(), store.Current);
+    }
+
+    [Fact]
+    public void A_save_rereads_the_mode_file()
+    {
+        using var folder = new TempDirectory();
+        var store = new ShipModeStore(folder.Path);
+        File.WriteAllText(Path.Combine(folder.Path, ShipModeStore.FileName), """{"mode":"home","source":"existing"}""");
+
+        Assert.Null(store.SaveIfUnchanged(new ModeChoice(), new ModeChoice(ShipMode.Home, DirectorySource.BuiltIn)));
+        Assert.Equal(new ModeChoice(ShipMode.Home), store.Current);
+    }
+
+    [Fact]
     public void Saving_a_mode_that_does_not_exist_is_refused()
     {
         using var folder = new TempDirectory();

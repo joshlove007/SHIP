@@ -59,18 +59,25 @@ public sealed partial class ShipModeStore
     public ShipModeStore(string dataPath)
     {
         _path = Path.Combine(dataPath, FileName);
+        _current = Read();
+    }
+
+    // Unreadable or missing: Company AD until an admin chooses again.
+    private ModeChoice Read()
+    {
         try
         {
             if (File.Exists(_path) && JsonSerializer.Deserialize<ModeChoice>(File.ReadAllBytes(_path), ChannelProtocol.JsonOptions) is { } stored &&
                 Enum.IsDefined(stored.Mode) && Enum.IsDefined(stored.Source))
             {
-                _current = stored.Normalized();
+                return stored.Normalized();
             }
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
         {
-            // Unreadable: Company AD until an admin chooses again.
         }
+
+        return new ModeChoice();
     }
 
     public event Action? Changed;
@@ -117,6 +124,30 @@ public sealed partial class ShipModeStore
 
         Changed?.Invoke();
         return (previous, updated);
+    }
+
+    /// <summary>
+    /// Saves the choice only if <c>mode.json</c> still says what <paramref name="expected"/> says, so a page that was opened before
+    /// someone else's change can't undo it.
+    /// </summary>
+    /// <returns>The choice just before and just after, or null when it changed meanwhile and nothing was saved.</returns>
+    public (ModeChoice Before, ModeChoice After)? SaveIfUnchanged(ModeChoice expected, ModeChoice choice)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        lock (_gate)
+        {
+            var stored = Read();
+            if (stored == expected.Normalized())
+            {
+                _current = stored;
+                return Save(choice);
+            }
+
+            _current = stored;
+        }
+
+        Changed?.Invoke();
+        return null;
     }
 
     /// <summary>
