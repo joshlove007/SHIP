@@ -92,6 +92,14 @@ internal static class BrokerServices
             .AddSingleton(new Ship.Broker.Core.Alerts.AlertStateStore(new ReminderStateFile(Path.Combine(BrokerDataDirectory.Path, "alerts.json"), BrokerDataDirectory.Protect)));
 
     /// <summary>
+    /// The groups each offboarding removed, in <c>offboard.json</c> in the data folder, written in one step and owned like the
+    /// policy file. Registered before the broker core, which otherwise keeps it in memory.
+    /// </summary>
+    public static IServiceCollection AddOffboardStateFile(this IServiceCollection services) =>
+        services.AddSingleton(new Core.Admin.OffboardStore(
+            new ReminderStateFile(Path.Combine(BrokerDataDirectory.Path, "offboard.json"), BrokerDataDirectory.Protect)));
+
+    /// <summary>
     /// Who still has to set up an authenticator app after an invite, in <c>invites.json</c> in the data folder, written in one
     /// step and owned like the policy file. Registered before the broker core, which otherwise keeps it in memory.
     /// </summary>

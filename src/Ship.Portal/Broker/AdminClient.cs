@@ -197,6 +197,41 @@ internal sealed class AdminClient(
         Saved(broker.CallAsync<AdminAttributeSheet>(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(Session(user), Target(id), edits, confirmSelfLockout), cancellationToken),
             sheet => { if (sheet is not null) { changes.Object(sheet.Target.Kind, id); } else { changes.User(id); } });
 
+    public Task<BrokerResult<AdminOffboardPreview>> PreviewOffboardAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminOffboardPreview>(AdminOffboardOperations.Preview, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
+
+    /// <summary>
+    /// Offboards or locks down the account, then signs it out of SHIP everywhere. Signed out too when the answer is lost,
+    /// since it may have been done. Each step is a directory change, so this waits longer than one change does.
+    /// </summary>
+    public async Task<BrokerResult<AdminOffboardResult>> OffboardAsync(
+        ClaimsPrincipal user, AdminUserSummary account, bool removeGroups, Guid? moveTo, IReadOnlyList<Guid> shown, CancellationToken cancellationToken)
+    {
+        var result = await broker.CallAsync<AdminOffboardResult>(AdminOffboardOperations.Apply,
+            new AdminOffboardRequest(Session(user), Target(account.Id), removeGroups, moveTo?.ToString("D"), shown), cancellationToken, ReplayGuard.MaxRequestLifetime);
+        if (result.Value is { } done)
+        {
+            revocations.SignOutByAdmin(user, done.Sid, done.SamAccountName);
+            // One hint for the whole run: the host's read finds the groups and the move.
+            changes.User(account.Id);
+            if (done.Steps.Any(step => step is { Step: AdminOffboardSteps.Authenticator, Done: true }))
+            {
+                enrolled.Removed(done.Sid);
+            }
+        }
+        else if (result.ErrorCode is BrokerErrorCodes.BrokerError or BrokerErrorCodes.Unavailable)
+        {
+            revocations.SignOutByAdmin(user, account.Sid, account.SamAccountName);
+        }
+
+        return result;
+    }
+
+    public Task<BrokerResult<AdminOffboardResult>> RestoreGroupsAsync(ClaimsPrincipal user, Guid id, IReadOnlyList<Guid> shown, CancellationToken cancellationToken) =>
+        Saved(broker.CallAsync<AdminOffboardResult>(AdminOffboardOperations.Restore, new AdminOffboardRestoreRequest(Session(user), Target(id), shown), cancellationToken,
+                ReplayGuard.MaxRequestLifetime),
+            result => { if (result?.Steps.Any(step => step is { Step: AdminOffboardSteps.Groups, Done: true }) == true) { changes.User(id); } });
+
     public Task<BrokerResult<AdminInviteResult>> InviteAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminInviteResult>(AdminInviteOperations.Create, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
 
