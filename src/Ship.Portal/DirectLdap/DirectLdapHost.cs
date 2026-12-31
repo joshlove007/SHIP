@@ -12,6 +12,7 @@ using Ship.Broker.Core.Sessions;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
 using Ship.Ldap;
+using Ship.Ldap.History;
 using Ship.Portal.Broker;
 
 namespace Ship.Portal.DirectLdap;
@@ -36,6 +37,9 @@ internal sealed partial class DirectLdapHost(
     private ServiceProvider? _broker;
     private PortalPolicyFile? _policyFile;
     private BackgroundWork? _background;
+
+    // One for the portal's lifetime: setting direct LDAP up again mustn't give the same file a second writer.
+    private readonly FileAuditLog _activity = new(Path.Combine(options.DataPath, "activity"));
 
     /// <summary>Why direct LDAP mode is configured but not running, or null.</summary>
     public string? Problem { get; private set; }
@@ -83,7 +87,10 @@ internal sealed partial class DirectLdapHost(
         var policyFile = PortalPolicyFile.In(options.DataPath);
         var services = new ServiceCollection();
         // Audit forwarding, as on a DC: the broker logic's events also go to the syslog server its policy names.
-        services.AddSingleton<ILoggerFactory>(provider => new ForwardingLoggerFactory(loggers, ObservabilityServices.LoggerProvider(provider)));
+        // And to the activity log file the console's Activity page reads.
+        services.AddSingleton<ILoggerFactory>(provider => new ForwardingLoggerFactory(
+            new ForwardingLoggerFactory(loggers, new FileAuditLogLoggerProvider(_activity, time)), ObservabilityServices.LoggerProvider(provider)));
+        services.AddSingleton<Ship.Broker.Core.History.IAuditLogReader>(_activity);
         services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
         services.AddSingleton(time);
         services.AddSingleton<IAnswerPepper>(new AnswerPepperKeyFile(options.KeysPath));
@@ -160,6 +167,7 @@ internal sealed partial class DirectLdapHost(
         // Security notices and password expiry reminders, as the broker service runs them on a DC.
         background.Start(broker.GetRequiredService<NotificationWorker>(), broker.GetRequiredService<AuditForwarder>());
         LogStarted(logger, settings.Flavor, settings.Server, settings.EffectivePort, settings.Security, settings.BindDn, password.Path);
+        FileAuditLogReport.Start(_activity, broker.GetRequiredService<ILogger<FileAuditLog>>());
         if (document.Problem is { } policyProblem)
         {
             LogPolicyUnreadable(logger, policyFile.Path, policyProblem);

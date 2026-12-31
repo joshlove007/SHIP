@@ -67,7 +67,7 @@ public sealed class ActivityRunner(HistoryAccess access, ActivityLog activity)
         {
             access.LogFailed(admin!, action, ex);
             return BrokerResponse.Fail(request.Id, AdminHistoryErrorCodes.LogUnreadable,
-                "The broker couldn't read its event log on the domain controller. The broker's event log has the details.");
+                "SHIP couldn't read its activity log. The broker's log has the details.");
         }
 
         if (found is null)

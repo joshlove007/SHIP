@@ -95,6 +95,12 @@ public sealed class DirectLdapPortalTests : IDisposable
         var capabilities = await hub.SendAsync(AdminOperations.Capabilities, new SessionRequest(signIn.PayloadAs<SignInResult>()!.Ticket, Broker.TestBroker.PortalSession), ct);
         Assert.True(capabilities.PayloadAs<AdminCapabilities>()!.IsAdmin);
 
+        // The Activity page reads SHIP's own log file here: the sign-in just made is in it.
+        var activity = await hub.SendAsync(AdminHistoryOperations.Activity,
+            new AdminActivityRequest(new SessionRequest(signIn.PayloadAs<SignInResult>()!.Ticket, Broker.TestBroker.PortalSession)), ct);
+        Assert.Contains(activity.PayloadAs<AdminActivityPage>()!.Events, item => item.Actor == "jordan.langley" && item.Feature == "signin");
+        Assert.True(File.Exists(Path.Combine(options.DataPath, "activity", "activity.jsonl")));
+
         setup.Stop("jordan.langley");
         Assert.True(factory.Services.GetRequiredService<SetupCodeService>().IsSetupOpen);
         Assert.False(factory.Services.GetRequiredService<SetupCodeService>().CodeShownInWebsite);

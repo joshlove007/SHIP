@@ -6,6 +6,7 @@ using Ship.Broker.Core.Settings;
 using Ship.Broker.Linux.Pairing;
 using Ship.Channel;
 using Ship.Ldap;
+using Ship.Ldap.History;
 
 namespace Ship.Broker.Linux;
 
@@ -67,6 +68,7 @@ internal static partial class BrokerHost
         services.AddSingleton(BrokerInfo.CreateHello(ldap.Server, ldap.DnsDomain, ldap.Flavor == DirectoryFlavor.OpenLdap));
         services.AddLinuxBroker(folder, ldap, password, policy);
         services.AddSingleton<BrokerChannelClient>();
+        services.AddHostedService<ActivityLogCheck>();
         services.AddHostedService<BrokerService>();
         services.AddHostedService<NotificationService>();
         services.AddHostedService<CleanupService>();
@@ -75,6 +77,10 @@ internal static partial class BrokerHost
         // The same events can go to a syslog server too (AuditForwarding in policy.json); the provider only queues them.
         builder.Logging.Services.AddSingleton<ILoggerProvider>(ObservabilityServices.LoggerProvider);
         builder.Logging.AddFilter<AuditForwardingLoggerProvider>("Ship", LogLevel.Information);
+        // And to the activity log file the console's Activity page reads.
+        builder.Logging.Services.AddSingleton<ILoggerProvider>(provider =>
+            new FileAuditLogLoggerProvider(provider.GetRequiredService<FileAuditLog>(), provider.GetRequiredService<TimeProvider>()));
+        builder.Logging.AddFilter<FileAuditLogLoggerProvider>("Ship", LogLevel.Information);
     }
 
     internal static void ConfigureLogging(ILoggingBuilder logging)
