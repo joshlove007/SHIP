@@ -45,7 +45,7 @@ internal sealed class AdminClient(
     /// <summary>
     /// Asks the broker now, bypassing the cache, for decisions the portal makes itself (portal settings, unpairing): only a
     /// current admin who signed in recently passes. With <paramref name="alwaysAsks"/>, for changes to who SHIP trusts (the
-    /// directory connection, the paired broker, portals), the sign-in must be recent whatever <c>Admin:RequireFreshSignIn</c> says.
+    /// directory connection, the paired broker, portals), the "who SHIP trusts" group of "Confirm it's you" decides.
     /// </summary>
     public async Task<(bool Allowed, string? ErrorCode)> AuthorizeChangeAsync(ClaimsPrincipal user, CancellationToken cancellationToken, bool alwaysAsks = false)
     {
@@ -63,7 +63,9 @@ internal sealed class AdminClient(
             null => (false, result.ErrorCode),
             { OutsideAllowedNetworks: true } => (false, AdminErrorCodes.OutsideAllowedNetworks),
             { IsAdmin: false } => (false, AdminErrorCodes.NotAdmin),
-            { } value when (alwaysAsks && value.FreshSignInNotAsked ? value.StrictRecentSignInUntil : value.RecentSignInUntil) is { } until &&
+            { } value when (!alwaysAsks ? value.RecentSignInUntil
+                           : value.ByGroup ? value.TrustRecentSignInUntil
+                           : value.FreshSignInNotAsked ? value.StrictRecentSignInUntil : value.RecentSignInUntil) is { } until &&
                            until > timeProvider.GetUtcNow() => (true, null),
             _ => (false, AdminErrorCodes.ReauthenticationRequired),
         };

@@ -44,6 +44,11 @@ public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects obje
             FamilyAccountsOn: isAdmin && familyPolicy?.Enabled == true && kids.Directory.FamilyAvailable,
             // With family accounts off there's no parent, so the manager is just the manager.
             FamilyParentIsManager: familyPolicy is not { Enabled: true, ParentAttribute: FamilyParentLink.Secretary } || !kids.Directory.FamilyAvailable,
-            RegistrationApprovalOn: isAdmin && registration.CurrentOrNull() is { Enabled: true, RequireApproval: true }));
+            RegistrationApprovalOn: isAdmin && registration.CurrentOrNull() is { Enabled: true, RequireApproval: true })
+        {
+            ByGroup = true,
+            TrustRecentSignInUntil = isAdmin ? gate.RecentSignInUntil(session!.Ticket, ConfirmGroup.TrustSettings) : null,
+            PasswordResetSignInUntil = isAdmin ? gate.RecentSignInUntil(session!.Ticket, ConfirmGroup.PasswordResets) : null,
+        });
     }
 }

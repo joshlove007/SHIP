@@ -147,7 +147,17 @@ public sealed record AdminCapabilities(
     DateTimeOffset? StrictRecentSignInUntil = null,
     bool FamilyAccountsOn = false,
     bool FamilyParentIsManager = true,
-    bool RegistrationApprovalOn = false);
+    bool RegistrationApprovalOn = false)
+{
+    /// <summary>The broker knows the "Confirm it's you" groups, so the two times below are its answer (null: never).</summary>
+    public bool ByGroup { get; init; }
+
+    /// <summary>Until when the session may change who SHIP trusts without confirming (the portal's own changes, such as unpairing).</summary>
+    public DateTimeOffset? TrustRecentSignInUntil { get; init; }
+
+    /// <summary>Until when the session may set passwords without confirming.</summary>
+    public DateTimeOffset? PasswordResetSignInUntil { get; init; }
+}
 
 /// <summary>Payload of <see cref="AdminOperations.SearchUsers"/>. Pages are zero-based; at most <see cref="MaxPageSize"/> results each.</summary>
 public sealed record AdminUserSearchRequest(SessionRequest Session, string? Query, int Page = 0, int PageSize = AdminUserSearchRequest.DefaultPageSize)

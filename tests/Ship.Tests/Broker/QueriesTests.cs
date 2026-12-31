@@ -17,7 +17,7 @@ public class QueriesTests
     private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly FakeDirectory _directory = new();
     private readonly FakeLogCollector _logs = new();
-    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
+    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup, ["Admin:ConfirmAccountChanges"] = "EveryTime", ["Admin:ConfirmPasswordResets"] = "EveryTime" };
     private InMemorySavedQueryStore? _store;
     private int? _exportPartChars;
     private IBrokerRequestHandler? _broker;
@@ -87,6 +87,8 @@ public class QueriesTests
     public async Task With_fresh_sign_ins_off_bulk_actions_still_need_one_for_protected_objects_and_the_admins_own(string what)
     {
         _policy["Admin:RequireFreshSignIn"] = "false";
+        _policy.Remove("Admin:ConfirmAccountChanges");
+        _policy.Remove("Admin:ConfirmPasswordResets");
         var session = await SignInAsync();
         if (what == "protected group")
         {
@@ -121,6 +123,8 @@ public class QueriesTests
     public async Task With_fresh_sign_ins_off_an_object_protected_after_the_preview_is_left_alone()
     {
         _policy["Admin:RequireFreshSignIn"] = "false";
+        _policy.Remove("Admin:ConfirmAccountChanges");
+        _policy.Remove("Admin:ConfirmPasswordResets");
         var session = await SignInAsync();
         _time.Advance(TimeSpan.FromHours(2));
         var plan = await PlanAsync(session, AdminBulkAction.Disable, [Ann]);

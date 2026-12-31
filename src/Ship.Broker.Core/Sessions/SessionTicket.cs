@@ -1,3 +1,5 @@
+using Ship.Channel;
+
 namespace Ship.Broker.Core.Sessions;
 
 /// <summary>What a valid session ticket says: who signed in, how, and when.</summary>
@@ -29,6 +31,12 @@ public sealed record SessionTicket(
     DateTimeOffset? MfaAt = null,
     DateTimeOffset? FinishedAt = null)
 {
+    /// <summary>
+    /// The "Confirm it's you" choices as they apply now (<see cref="SessionResolver"/> sets them on every request; they aren't
+    /// part of the signed ticket). Null when the Admin section can't be used: every group then asks every time.
+    /// </summary>
+    public Admin.AdminPolicy? Confirm { get; init; }
+
     /// <summary>Whether a second factor was proven for this session.</summary>
     public bool HasMfa => Amr.Contains(Ship.Channel.AuthenticationMethodReferences.MultiFactor);
 
@@ -40,14 +48,30 @@ public sealed record SessionTicket(
     public DateTimeOffset? AuthTime => SignedInAt is null ? null : FinishedAt ?? SignedInAt;
 
     /// <summary>
-    /// Until when the session counts as a recent sign-in, for actions that need one: <see cref="SignedInAt"/> plus
-    /// <paramref name="maxAge"/>. Null when it never does (an Entra sign-in without auth_time). Never <see cref="IssuedAt"/>:
-    /// an Entra single sign-on issues a fresh ticket for a sign-in that may be days old.
+    /// Until when the session may make <paramref name="group"/>'s changes without confirming it's them: every "sign in again" rule
+    /// in SHIP ends up here. Don't ask: until the session ends. Follow: <see cref="SignedInAt"/> plus the hours, or the session's
+    /// end with the switch off. Every time: <see cref="SignedInAt"/> plus <paramref name="maxAge"/>. Null when it never does (an
+    /// Entra sign-in without auth_time). Never <see cref="IssuedAt"/>: an Entra single sign-on issues a fresh ticket for a sign-in
+    /// that may be days old.
     /// </summary>
-    public DateTimeOffset? RecentSignInUntil(TimeSpan maxAge) => SignedInAt + maxAge;
+    public DateTimeOffset? RecentSignInUntil(ConfirmGroup group, TimeSpan maxAge) => (Confirm?.ChoiceFor(group) ?? ConfirmChoice.EveryTime) switch
+    {
+        ConfirmChoice.DontAsk => ExpiresAt,
+        ConfirmChoice.Follow when !Confirm!.RequireFreshSignIn => ExpiresAt,
+        ConfirmChoice.Follow => SignedInAt + TimeSpan.FromHours(Confirm!.ConfirmEveryHours) is { } until
+            ? until < ExpiresAt ? until : ExpiresAt
+            : null,
+        _ => SignedInAt + maxAge,
+    };
 
-    /// <summary>Whether the sign-in is recent enough at <paramref name="now"/> (see <see cref="RecentSignInUntil"/>).</summary>
-    public bool IsRecentSignIn(TimeSpan maxAge, DateTimeOffset now) => RecentSignInUntil(maxAge) is { } until && now <= until;
+    /// <summary>Whether it's confirmed at <paramref name="now"/> (see <see cref="RecentSignInUntil"/>).</summary>
+    public bool IsRecentSignIn(ConfirmGroup group, TimeSpan maxAge, DateTimeOffset now) => RecentSignInUntil(group, maxAge) is { } until && now <= until;
+
+    /// <summary>
+    /// Whether the user really proved who they are within <paramref name="maxAge"/>, whatever the choices say: for making them
+    /// weaker, and for choosing the admin group.
+    /// </summary>
+    public bool ProvedWithin(TimeSpan maxAge, DateTimeOffset now) => SignedInAt + maxAge is { } until && now <= until;
 }
 
 /// <summary>A second factor a sign-in proved, for the ticket.</summary>

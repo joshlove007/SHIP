@@ -22,7 +22,7 @@ public class AdminCreateTests
     private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly FakeDirectory _directory = new();
     private readonly FakeLogCollector _logs = new();
-    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
+    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup, ["Admin:ConfirmAccountChanges"] = "EveryTime", ["Admin:ConfirmPasswordResets"] = "EveryTime" };
     private IBrokerRequestHandler? _broker;
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy, logs: _logs);
@@ -288,6 +288,8 @@ public class AdminCreateTests
     public async Task With_fresh_sign_ins_off_users_are_created_from_an_old_session_but_protected_groups_still_ask()
     {
         _policy["Admin:RequireFreshSignIn"] = "false";
+        _policy.Remove("Admin:ConfirmAccountChanges");
+        _policy.Remove("Admin:ConfirmPasswordResets");
         var session = await SignInAsync();
         _time.Advance(TimeSpan.FromHours(3));
 

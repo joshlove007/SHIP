@@ -14,7 +14,7 @@ public class PasswordPolicyTests
     private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly FakeDirectory _directory = new();
     private readonly FakeLogCollector _logs = new();
-    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
+    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup, ["Admin:ConfirmAccountChanges"] = "EveryTime", ["Admin:ConfirmPasswordResets"] = "EveryTime" };
     private IBrokerRequestHandler? _broker;
 
     private static readonly PasswordSettings Strict = new(14, true, false, 24, TimeSpan.FromDays(1), TimeSpan.FromDays(60), 5, null, TimeSpan.FromMinutes(30));
@@ -185,6 +185,8 @@ public class PasswordPolicyTests
     public async Task With_fresh_sign_ins_off_policies_reaching_protected_accounts_or_the_admins_own_still_need_one()
     {
         _policy["Admin:RequireFreshSignIn"] = "false";
+        _policy.Remove("Admin:ConfirmAccountChanges");
+        _policy.Remove("Admin:ConfirmPasswordResets");
         var session = await Broker.SignInAsync(_time);
         var admins = await GetAsync(session, Admins);
         _time.Advance(TimeSpan.FromMinutes(16));

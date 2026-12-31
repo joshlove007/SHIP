@@ -97,7 +97,8 @@ public class SettingsTests
         Assert.Equal(["Admin", "AdminTemplates", "AdminLifecycle", "Queries", "RecycleBin", "PasswordPolicies", "History", "AdminDelegation", "Helpdesk", "AdminLockout", "Cleanup", "Reports", "Family", "ImportExport", "EntraSignIn", "OidcClients", "Registration", "PasswordRules", "Recovery", "SecurityQuestions", "Authenticator", "ProofOfWork", "SecureAccount", "Profile", "People", "AppTiles", "Dock", "Notifications", "Mail", "MailTemplates", "PushChannels", "AuditForwarding", TestProfilesPolicy.SectionName], overview.Sections.Select(section => section.Key));
         Assert.Equal(overview.Sections.Count, overview.Details.Count);
         Assert.Null(overview.Problem);
-        Assert.Equal(_time.GetUtcNow() + TimeSpan.FromMinutes(15), overview.RecentSignInUntil);
+        // Ordinary settings follow the switch: 8 hours, not the old 15 minutes.
+        Assert.Equal(_time.GetUtcNow() + TimeSpan.FromHours(8), overview.RecentSignInUntil);
 
         var admin = overview.Details[0];
         var group = admin.Fields.Single(field => field.Key == "Group");

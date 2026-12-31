@@ -267,6 +267,12 @@ public sealed record SettingsUpdateRequest(
 {
     public const int MaxKeepWritten = 50;
 
+    /// <summary>
+    /// The values come from a settings file or a backup: the "Confirm it's you" choices keep whichever is stronger, the current one
+    /// or the imported one. An import must set this.
+    /// </summary>
+    public bool Imported { get; init; }
+
     public override string ToString() =>
         $"{nameof(SettingsUpdateRequest)} {{ Section = {Section}, Version = {Version}, Secrets = {Secrets?.Count ?? 0} }}";
 }

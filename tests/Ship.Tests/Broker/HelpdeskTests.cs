@@ -35,7 +35,7 @@ public partial class HelpdeskTests
     private readonly FixedAuthenticatorKey _authenticatorKey = new(6);
     private readonly Dictionary<string, string?> _policy = new()
     {
-        ["Admin:Group"] = FakeDirectory.AdminGroup,
+        ["Admin:Group"] = FakeDirectory.AdminGroup, ["Admin:ConfirmHelpdesk"] = "EveryTime",
         ["SecurityQuestions:Enabled"] = "true",
         ["Authenticator:Enabled"] = "true",
         ["Helpdesk:Enabled"] = "true",
@@ -902,6 +902,7 @@ public partial class HelpdeskTests
     {
         _policy["Helpdesk:VerificationLifetime"] = "01:00:00";
         _policy["Admin:RequireFreshSignIn"] = "false";
+        _policy.Remove("Admin:ConfirmHelpdesk");
         var kim = await SignInAsync();
         await VerifyByCodeAsync(kim, FakeDirectory.LockedBob);
 

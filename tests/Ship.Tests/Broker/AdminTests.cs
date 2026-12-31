@@ -19,7 +19,7 @@ public class AdminTests
     private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly FakeDirectory _directory = new();
     private readonly FakeLogCollector _logs = new();
-    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup, ["SecurityQuestions:Enabled"] = "true" };
+    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup, ["Admin:ConfirmAccountChanges"] = "EveryTime", ["Admin:ConfirmPasswordResets"] = "EveryTime", ["SecurityQuestions:Enabled"] = "true" };
     private IBrokerRequestHandler? _broker;
 
     private readonly FakeAuthenticatorFiles _authenticators = new();
@@ -242,6 +242,8 @@ public class AdminTests
     public async Task With_fresh_sign_ins_off_an_old_session_is_enough_except_for_protected_accounts()
     {
         _policy["Admin:RequireFreshSignIn"] = "false";
+        _policy.Remove("Admin:ConfirmAccountChanges");
+        _policy.Remove("Admin:ConfirmPasswordResets");
         var session = await SignInAsync();
         _time.Advance(TimeSpan.FromHours(2));
 
@@ -259,6 +261,8 @@ public class AdminTests
     public async Task With_fresh_sign_ins_off_changes_to_the_admins_own_account_still_need_one()
     {
         _policy["Admin:RequireFreshSignIn"] = "false";
+        _policy.Remove("Admin:ConfirmAccountChanges");
+        _policy.Remove("Admin:ConfirmPasswordResets");
         var session = await SignInAsync();
         _time.Advance(TimeSpan.FromHours(2));
 
