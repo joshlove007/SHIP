@@ -8,4 +8,9 @@
     <ProjectReference Include="..\Ship.Channel\Ship.Channel.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The Public Suffix List, checked in (never fetched at run time): see Dock/PublicSuffixes.cs. -->
+    <EmbeddedResource Include="Dock\public_suffix_list.dat" LogicalName="Ship.Core.Dock.public_suffix_list.dat" />
+  </ItemGroup>
+
 </Project>

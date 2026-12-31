@@ -47,12 +47,19 @@ public static class DockOrigin
 
     /// <summary>Whether a host on <paramref name="hostOrigin"/> and SHIP on <paramref name="appHost"/> are known to be on the same site.</summary>
     /// <remarks>
-    /// Without the Public Suffix List (including private suffixes), only the same DNS name or IP address is conclusive.
-    /// Different DNS names (including a trailing dot distinction) are unknown, not necessarily different sites. An absolute
-    /// SHIP address also checks the scheme (schemeful sites); a bare host leaves that to the caller. The approval page uses
-    /// this to warn, never to allow anything.
+    /// A browser's site: the same registrable domain by the Public Suffix List, ICANN and private sections
+    /// (<see cref="PublicSuffixes"/>), so home.example.com and ship.example.com are one site while alice.duckdns.org and
+    /// bob.duckdns.org aren't. An IP address is only the same site as itself. An absolute SHIP address also checks the scheme
+    /// (schemeful sites); a bare host leaves that to the caller. The approval page uses this to warn and to pick what starts
+    /// ticked, never to allow anything.
     /// </remarks>
-    public static bool LooksSameSite(string hostOrigin, string appHost)
+    public static bool LooksSameSite(string hostOrigin, string appHost) => LooksSameSite(hostOrigin, appHost, PublicSuffixes.List);
+
+    /// <summary>
+    /// <see cref="LooksSameSite(string, string)"/> with the given list: names under one registrable domain count as one site
+    /// (a trailing dot makes a different name, as for cookies). Without a list, only the same name does.
+    /// </summary>
+    public static bool LooksSameSite(string hostOrigin, string appHost, PublicSuffixes.Rules? suffixes)
     {
         if (!Uri.TryCreate(hostOrigin, UriKind.Absolute, out var host) ||
             (host.Scheme != Uri.UriSchemeHttps && host.Scheme != Uri.UriSchemeHttp) || string.IsNullOrEmpty(appHost))
@@ -86,7 +93,19 @@ public static class DockOrigin
             return uri.IdnHost.ToLowerInvariant();
         }
 
-        return DnsName(left) is { } dns && dns == DnsName(right);
+        if (DnsName(left) is not { } leftName || DnsName(right) is not { } rightName)
+        {
+            return false;
+        }
+
+        // A trailing dot is a different name to the browser ("example.com." is not "example.com").
+        if (leftName == rightName)
+        {
+            return true;
+        }
+
+        return suffixes is not null && leftName.EndsWith('.') == rightName.EndsWith('.') &&
+            suffixes.RegistrableDomainOf(leftName) is { } site && site == suffixes.RegistrableDomainOf(rightName);
     }
 
     private static bool IsLoopbackLiteral(Uri uri) =>

@@ -57,11 +57,11 @@
                 <div class="ship-auth-alert ship-auth-alert-info" role="status">
                     @if (_sharedParent is { } parent)
                     {
-                        @* Advice only: nothing is ticked for them, since a shared parent can belong to many people. *@
-                        <text>SHIP can't confirm this portal is on the same site as SHIP (@_appHost) by itself. Both names are under
-                        <b>@parent</b>. If that's a domain of your own (not one shared with other people, such as a dynamic DNS
-                        service), they are one site: tick both "Also allow" boxes below, and you can then choose to have everything
-                        work inside @request.DisplayName.</text>
+                        @* Both sit under one name that isn't one site: it's on the Public Suffix List, shared by many people. *@
+                        <text>This portal and SHIP (@_appHost) are both under <b>@parent</b>, which many people share (it's on the
+                        Public Suffix List, like a dynamic DNS service). Browsers treat them as different sites and keep SHIP's
+                        sign-in apart from it, so people would have to sign in every time, or can't at all. Use names under a
+                        domain of your own, for example home.example.com and ship.example.com.</text>
                     }
                     else
                     {
@@ -175,13 +175,13 @@
                     </span>
                 </label>
 
-                @* Offered only when the broker knows it; shown only with both of the above ticked, and never ticked for a portal
-                   that didn't have it. *@
+                @* Offered only when the broker knows it, and shown only with both of the above ticked. A portal already paired keeps
+                   what it had; a new one on SHIP's own site over https starts with it ticked, like the account pages. *@
                 @if (_offersFullApp)
                 {
                     <input type="hidden" name="@DockRoutes.FullAppOfferedField" value="on" />
                     <label class="ship-connect-cap ship-connect-sub ship-connect-full" for="ship-full">
-                        <input type="checkbox" id="ship-full" name="@DockRoutes.FullAppField" checked="@(_current?.FullApp == true)" />
+                        <input type="checkbox" id="ship-full" name="@DockRoutes.FullAppField" checked="@(_current is { } paired ? paired.FullApp : _accountPagesByDefault)" />
                         <span>
                             <span class="ship-connect-cap-label">Everything works inside @request.DisplayName</span>
                             <span class="ship-auth-muted">
@@ -396,9 +396,10 @@
     }
 
     /// <summary>
-    /// Whether "Account and password pages" starts ticked. With no Public Suffix List (including private suffixes), only
-    /// the same DNS name over https is conclusive. Different names, IP addresses and single-label hosts start unticked;
-    /// the admin may still tick it. The app address may be a bare host when its scheme is already known.
+    /// Whether "Account and password pages" (and with them "Everything works inside") starts ticked: a DNS name over https on
+    /// SHIP's own site by the Public Suffix List (home.example.com and ship.example.com). Other sites, IP addresses and
+    /// single-label hosts start unticked; the admin may still tick it. The app address may be a bare host when its scheme is
+    /// already known.
     /// </summary>
     internal static bool AccountPagesByDefault(string hostOrigin, string appHost)
     {
