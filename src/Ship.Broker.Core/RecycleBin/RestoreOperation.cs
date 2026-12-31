@@ -9,7 +9,8 @@ namespace Ship.Broker.Core.RecycleBin;
 /// <see cref="RecycleBinOperations.Restore"/>, as the admin. Every check of the preview runs again: the object, where it goes
 /// (its last known parent, or an OU or container the admin chose, read as the admin) and, when it was in OUs deleted too and
 /// the admin named exactly those (as the preview showed them), those OUs, restored first, outermost first. A new name is
-/// checked like a rename. Restoring a protected object needs a recent sign-in. Each restore is recorded (event 7450).
+/// checked like a rename. Every restore needs a recent sign-in, whatever the
+/// policy asks for: it can put back memberships that make a SHIP admin, and SHIP can't always read them to tell. Each restore is recorded (event 7450).
 /// </summary>
 public sealed class RestoreOperation(RecycleBinActions actions, RestorePlans plans) : IDirectoryWriteOperation
 {
@@ -126,7 +127,7 @@ public sealed class RestoreOperation(RecycleBinActions actions, RestorePlans pla
             (parent, deletedParents) = (plan.Parent!, plan.DeletedParents);
         }
 
-        if (plan.NeedsRecentSignIn && !actions.Gate.HasStrictRecentSignIn(admin))
+        if (!actions.Gate.HasStrictRecentSignIn(admin))
         {
             var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
             return actions.Refuse(request, admin, Action, target.Label, code, message, reason);

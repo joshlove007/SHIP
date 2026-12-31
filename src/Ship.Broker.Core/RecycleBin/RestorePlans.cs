@@ -7,8 +7,8 @@ namespace Ship.Broker.Core.RecycleBin;
 
 /// <summary>
 /// What restoring a deleted object would do, checked the same way for the preview and again for the restore itself: SHIP
-/// never restores critical objects, protected ones follow <see cref="AdminPolicy.AllowProtectedAccounts"/> (and need a recent
-/// sign-in), a recycled object can't come back, nor one whose username or sign-in name another account uses now. By default it
+/// never restores critical objects, protected ones follow <see cref="AdminPolicy.AllowProtectedAccounts"/>, every restore needs a
+/// recent sign-in, a recycled object can't come back, nor one whose username or sign-in name another account uses now. By default it
 /// goes back to its last known parent: an OU or container the admin can read that SHIP puts objects in, or, when that OU was
 /// deleted too, behind the deleted OUs it was in (outermost first), restored before it.
 /// </summary>
@@ -19,7 +19,7 @@ public sealed class RestorePlans(RecycleBinActions actions, IAdminLifecycleDirec
     /// <param name="ParentProblem">Why it can't go back where it was, or null.</param>
     /// <param name="NameTaken">Something in <paramref name="Parent"/> has its name.</param>
     /// <param name="Blocker">Why SHIP won't restore it at all (code, message, reason for the log), or null.</param>
-    /// <param name="NeedsRecentSignIn">It's protected, or restoring it can make a SHIP admin; asked whatever the policy says.</param>
+    /// <param name="ProtectedOrAdmin">It's protected, or restoring it can make a SHIP admin; only for what the dialog says.</param>
     public sealed record Plan(
         DeletedObject Target,
         AdminObjectState? Parent,
@@ -27,10 +27,10 @@ public sealed class RestorePlans(RecycleBinActions actions, IAdminLifecycleDirec
         string? ParentProblem,
         bool NameTaken,
         (string Code, string Message, string Reason)? Blocker,
-        bool NeedsRecentSignIn)
+        bool ProtectedOrAdmin)
     {
         public AdminRestorePreview ToPreview() =>
-            new(Target.Item, Parent?.Details.Summary, [.. DeletedParents.Select(parent => parent.Item)], ParentProblem, NameTaken, NeedsRecentSignIn, Blocker?.Message);
+            new(Target.Item, Parent?.Details.Summary, [.. DeletedParents.Select(parent => parent.Item)], ParentProblem, NameTaken, NeedsRecentSignIn: true, Blocker?.Message, ProtectedOrAdmin);
     }
 
     public async Task<Plan> PlanAsync(AdminSession admin, DeletedObject target, CancellationToken cancellationToken)
@@ -42,8 +42,8 @@ public sealed class RestorePlans(RecycleBinActions actions, IAdminLifecycleDirec
         var blocker = await BlockerAsync(admin, target, cancellationToken);
         var (parent, chain, problem) = await WhereAsync(admin, target, cancellationToken);
         var nameTaken = parent is not null && chain.Count == 0 && await IsNameTakenAsync(admin, parent, item.Name, cancellationToken);
-        var fresh = item.IsProtected || (blocker is null && await MakesAdminAsync(admin, target, cancellationToken));
-        return new Plan(target, parent, chain, problem, nameTaken, blocker, fresh);
+        var protectedOrAdmin = item.IsProtected || (blocker is null && await MakesAdminAsync(admin, target, cancellationToken));
+        return new Plan(target, parent, chain, problem, nameTaken, blocker, protectedOrAdmin);
     }
 
     // Restoring puts the memberships back, so an object that was in the admin group (directly or through groups) comes back

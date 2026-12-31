@@ -125,7 +125,9 @@
                 }
                 @if (preview.NeedsRecentSignIn)
                 {
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">It's protected, or restoring it may make a SHIP admin, so this needs a recent sign-in.</MudText>
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">@(preview.ProtectedOrAdmin
+                        ? "It's protected, or restoring it may make a SHIP admin, so this needs a recent sign-in."
+                        : "Restoring needs a recent sign-in.")</MudText>
                 }
             </form>
         }

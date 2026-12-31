@@ -129,6 +129,7 @@ public sealed record AdminDeletedObjectList(
 /// <param name="ParentProblem">Why it can't go back where it was (so another place must be chosen), or null.</param>
 /// <param name="NameTaken">Something in the default place already has its name, so it needs a new one there.</param>
 /// <param name="Blocker">Why SHIP won't restore it at all, or null.</param>
+/// <param name="ProtectedOrAdmin">It's protected, or restoring it may make a SHIP admin. Only changes what the dialog says.</param>
 public sealed record AdminRestorePreview(
     AdminDeletedObject Target,
     AdminObjectSummary? Parent,
@@ -136,7 +137,8 @@ public sealed record AdminRestorePreview(
     string? ParentProblem,
     bool NameTaken,
     bool NeedsRecentSignIn,
-    string? Blocker);
+    string? Blocker,
+    bool ProtectedOrAdmin = false);
 
 /// <summary>Payload of <see cref="RecycleBinOperations.Restore"/>.</summary>
 /// <param name="Target">The deleted object (objectGUID).</param>
