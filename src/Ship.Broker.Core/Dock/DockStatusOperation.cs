@@ -3,6 +3,7 @@ using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.PasswordPolicies;
 using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Sessions;
 using Ship.Channel;
@@ -26,6 +27,8 @@ public sealed partial class DockStatusOperation(
     RecoveryProfiles profiles,
     RecoveryFlow flow,
     Authenticators authenticators,
+    IPasswordPolicyDirectory passwordPolicies,
+    TimeProvider timeProvider,
     ILogger<DockStatusOperation> logger) : IBrokerOperation
 {
     // The per-account reads with the broker's rights, at most this many at once.
@@ -119,12 +122,11 @@ public sealed partial class DockStatusOperation(
             LogUnreadable(logger, ex, summary.SamAccountName, "recovery and authenticator status");
         }
 
+        var lockedUntil = await LockedUntilAsync(user, cancellationToken);
         return new DockAccountStatus(
             summary.Id,
             summary.LockedOut,
-            // When a lockout ends isn't given yet: a fine-grained password policy can set its own duration, and whether one
-            // applies can't be told reliably with the person's rights.
-            null,
+            lockedUntil,
             !summary.Enabled,
             user.PasswordNeverExpires ? null : user.PasswordExpires,
             user.PasswordNeverExpires,
@@ -134,6 +136,54 @@ public sealed partial class DockStatusOperation(
             user.LastLogon,
             // SHIP's protected test, as the helpdesk applies it: adminCount, a protected group, or membership that can't be read.
             summary.IsProtected || account is null || RecoveryEligibility.IsProtected(account));
+    }
+
+    // When the lockout ends: when it began plus the lockout duration that applies, the fine-grained policy's (msDS-ResultantPSO,
+    // read with the broker's rights, as a person can't read policies) or else the domain's. Left out (null) when the account
+    // isn't locked, when a policy applies but can't be read (never the domain's duration instead), when the duration can't be
+    // read, when the lockout lasts until an admin unlocks it, and when the end has passed already (the directory still says locked).
+    private async Task<DateTimeOffset?> LockedUntilAsync(AdminUserDetails user, CancellationToken cancellationToken)
+    {
+        if (!user.Summary.LockedOut || user.LockedOutSince is not { } since)
+        {
+            return null;
+        }
+
+        // Only its SID is used, to find the account's policy.
+        var summary = user.Summary;
+        var account = new DirectoryAccount(summary.Sid, summary.SamAccountName, summary.UserPrincipalName, summary.DisplayName, user.DistinguishedName, summary.Enabled, summary.Id);
+        try
+        {
+            var read = await passwordPolicies.ReadResultantPolicyAsync(account, [PasswordSettingsText.LockoutDuration, "objectClass"], cancellationToken);
+            (bool Read, TimeSpan? Duration) found;
+            if (read.Applies)
+            {
+                found = read.Policy is { } policy && PasswordSettingsText.IsPasswordSettings(policy)
+                    ? PasswordSettingsText.LockoutDurationOf(policy, PasswordSettingsText.LockoutDuration)
+                    : (false, null);
+            }
+            else
+            {
+                found = await passwordPolicies.ReadDomainPolicyAsync(["lockoutDuration"], cancellationToken) is { } domain
+                    ? PasswordSettingsText.LockoutDurationOf(domain, "lockoutDuration")
+                    : (false, null);
+            }
+
+            if (!found.Read)
+            {
+                LogUnreadable(logger, null, account.SamAccountName, "the lockout duration");
+                return null;
+            }
+
+            return found.Duration is { } duration && since + duration is var until && until > timeProvider.GetUtcNow() ? until : null;
+        }
+#pragma warning disable CA1031 // What couldn't be read is left out (unknown).
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogUnreadable(logger, ex, account.SamAccountName, "the lockout duration");
+            return null;
+        }
     }
 
     // Whether the account has everything its recovery profile needs, as "Check a user" in Settings decides it.
