@@ -105,6 +105,9 @@ seasons with years, a minimum strength, and a **breached-password check** agains
 characters of the password's SHA-1 hash leave the DC) or an offline copy. The checklist under every password field
 shows them as people type.
 
+These extra rules are **enforced only in SHIP**: Windows sign-in screens, ADUC and PowerShell don't apply them. The domain
+password policy and fine-grained policies are **enforced by Windows everywhere**.
+
 ![Change password with the live checklist](images/change-password.png)
 
 ## When it doesn't work
