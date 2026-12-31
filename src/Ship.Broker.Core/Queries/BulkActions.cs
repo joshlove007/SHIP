@@ -113,7 +113,7 @@ internal sealed partial class BulkActions(
     }
 
     // Protected accounts and groups, the admin's own account and adding to the admin group need a recent sign-in whatever
-    // Admin:RequireFreshSignIn says, exactly as when they're changed one at a time.
+    // Admin:ConfirmItsYou says, exactly as when they're changed one at a time.
     private async Task<bool> AsksAlwaysAsync(AdminSession admin, BulkTarget target, AdminObjectSummary summary, string? sid, CancellationToken cancellationToken) =>
         summary.IsProtected || target.Group?.Details.Summary.IsProtected == true || AdminSelfChanges.IsSelf(admin, summary.Kind, summary.Id, sid) ||
         await gate.StaleForAdminAccountAsync(admin, summary.Kind, sid, cancellationToken) ||

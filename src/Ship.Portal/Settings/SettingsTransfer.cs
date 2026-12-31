@@ -36,6 +36,8 @@ internal static class SettingsTransfer
 
     public const int MaxBytes = 1024 * 1024;
 
+    public const string KeptStrongerNote = "Your stronger \"Confirm it's you\" choices were kept; the file's weaker ones weren't applied.";
+
     private const string AppsSection = "OidcClients";
 
     private const string AppsSetting = "Clients";
@@ -223,7 +225,7 @@ internal static class SettingsTransfer
     public static async Task<SettingsTransferOutcome> ApplyAsync(
         IReadOnlyCollection<SettingsTransferChange> picked,
         Func<string, Task<BrokerResult<SettingsOverview>>> read,
-        Func<string, string, JsonElement, Task<BrokerResult<SettingsUpdateResult>>> save,
+        Func<string, string, JsonElement, bool, Task<BrokerResult<SettingsUpdateResult>>> save,
         TimeProvider time,
         Func<bool> stillAllowed)
     {
@@ -261,10 +263,11 @@ internal static class SettingsTransfer
                 values[change.Setting] = change.Value?.DeepClone();
             }
 
-            var result = await save(section.Key, section.First().Version, JsonSerializer.SerializeToElement(values));
+            // Always as an import, so the broker never lets a file ask less often.
+            var result = await save(section.Key, section.First().Version, JsonSerializer.SerializeToElement(values), true);
             if (result.Value is { Saved: true })
             {
-                outcomes.Add((title, true, null));
+                outcomes.Add((title, true, result.Value.KeptStronger ? KeptStrongerNote : null));
             }
             else if (result.Value is { Errors: { Count: > 0 } errors })
             {

@@ -1,24 +1,41 @@
 @using System.Text.Json.Nodes
+@inject ShipModeStore Modes
 @* A group of settings, with headings where the settings' groups change. Used for a whole section and for nested groups. *@
 
 @foreach (var (heading, fields) in Grouped)
 {
-    @if (heading is not null)
+    // Home mode shows just the switch and its hours; the choice per kind of change is folded away until asked for.
+    if (heading == ByKind && Modes.IsHome)
     {
-        <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="ship-settings-group">@heading</MudText>
+        <details class="mb-3">
+            <summary>Advanced: @heading</summary>
+            @Group(heading, fields)
+        </details>
     }
+    else
+    {
+        if (heading is not null)
+        {
+            <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="ship-settings-group">@heading</MudText>
+        }
 
-    <CascadingValue Name="ShipSettingsGroup" Value="heading">
-        <div class="ship-settings-fields">
-            @foreach (var field in fields)
-            {
-                <SettingFieldEditor @key="field.Key" Field="field" Values="Values" Path="@PathOf(field)" />
-            }
-        </div>
-    </CascadingValue>
+        @Group(heading, fields)
+    }
 }
 
 @code {
+    private const string ByKind = "Confirm it's you, by kind of change";
+
+    private RenderFragment Group(string? heading, List<SettingField> fields) =>
+        @<CascadingValue Name="ShipSettingsGroup" Value="heading">
+            <div class="ship-settings-fields">
+                @foreach (var field in fields)
+                {
+                    <SettingFieldEditor @key="field.Key" Field="field" Values="Values" Path="@PathOf(field)" />
+                }
+            </div>
+        </CascadingValue>;
+
     [Parameter, EditorRequired]
     public IReadOnlyList<SettingField> Fields { get; set; } = [];
 

@@ -42,7 +42,7 @@ public sealed partial class OidcClientSecretOperation(
         }
 
         var account = admin.Account.SamAccountName;
-        if (!gate.HasStrictRecentSignIn(admin))
+        if (!gate.HasStrictRecentSignIn(admin, ConfirmGroup.AppSecrets))
         {
             settings.RecordRefusal(admin, OidcClientsPolicy.SectionName, $"new client secret for {clientId}: signed in {admin.Ticket.IssuedAt:u}, longer ago than the policy allows");
             return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.");
@@ -56,7 +56,7 @@ public sealed partial class OidcClientSecretOperation(
 
         for (var attempt = 0; attempt < Attempts; attempt++)
         {
-            var section = settings.Describe(OidcClientsPolicy.SectionName, admin.Ticket.RecentSignInUntil(gate.Policy.ProtectedActionMaxSignInAge))?.Details.SingleOrDefault();
+            var section = settings.Describe(OidcClientsPolicy.SectionName, gate.RecentSignInUntil(admin.Ticket, ConfirmGroup.AppSecrets))?.Details.SingleOrDefault();
             if (section is null || !section.CanSave)
             {
                 return BrokerResponse.Fail(request.Id, SettingsErrorCodes.Unreadable, section?.Problem ?? "The Apps settings can't be read.");
@@ -83,7 +83,7 @@ public sealed partial class OidcClientSecretOperation(
             client[nameof(OidcClient.ClientSecretHash)] = hash;
             var values = JsonSerializer.SerializeToElement(new JsonObject { [nameof(OidcClientsPolicy.Clients)] = new JsonArray([.. clients]) });
             var saved = await settings.UpdateAsync(
-                request, admin, new SettingsUpdateRequest(input.Session, OidcClientsPolicy.SectionName, section.Version, values), freshSignIn: true, cancellationToken);
+                request, admin, new SettingsUpdateRequest(input.Session, OidcClientsPolicy.SectionName, section.Version, values), freshSignIn: true, proofNow: false, cancellationToken);
             if (saved.ErrorCode == SettingsErrorCodes.Conflict)
             {
                 secrets.Forget(hash);

@@ -1,6 +1,8 @@
 using System.ComponentModel.DataAnnotations;
 using Ship.Broker.Core.Settings;
 
+using Ship.Broker.Core.Sessions;
+
 namespace Ship.Broker.Core.PushChannels;
 
 /// <summary>
@@ -20,7 +22,7 @@ namespace Ship.Broker.Core.PushChannels;
 /// </code>
 /// </example>
 [SettingsSection("Push channels", Description = "ntfy, Gotify, Pushover, Telegram and Signal: other places users can get recovery codes and security notices.", Order = 91)]
-public sealed class PushChannelsPolicy : IValidatableObject
+public sealed class PushChannelsPolicy : IValidatableObject, IEveryTimeAge
 {
     public const string SectionName = "PushChannels";
 
@@ -41,6 +43,8 @@ public sealed class PushChannelsPolicy : IValidatableObject
     [Display(Name = "Recent sign-in needed for changes", GroupName = "General", Order = 3)]
     [Range(typeof(TimeSpan), "00:01:00", "1.00:00:00")]
     public TimeSpan SaveMaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
+
+    TimeSpan IEveryTimeAge.EveryTimeAge { get => SaveMaxSignInAge; set => SaveMaxSignInAge = value; }
 
     /// <summary>Where confirmed destinations are kept. Default: <see cref="PushDestinationStorage.BrokerFiles"/>.</summary>
     [Display(Name = "Where destinations are stored", Description = "Encrypted files SHIP keeps, or an attribute on the user (encrypted and tied to the account either way).", GroupName = "Storage", Order = 5)]
