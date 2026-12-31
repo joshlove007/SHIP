@@ -18,7 +18,7 @@ internal static class ProfileEditingEndpoints
     internal const int MaxUploadBytes = ProfilePhotoLimits.MaxPhotoBytes + ProfilePhotoLimits.MaxThumbnailBytes + (16 * 1024);
 
     public static void AddShipProfileEditing(this WebApplicationBuilder builder) =>
-        builder.Services.AddSingleton<ProfileEditingClient>();
+        builder.Services.AddScoped<ProfileEditingClient>();
 
     public static void MapShipProfileEditing(this WebApplication app) =>
         // The form is read with tighter limits than the defaults before the antiforgery check, so that's done by hand.
@@ -81,7 +81,13 @@ internal static class ProfileEditingEndpoints
         var result = await profiles.SetPhotoAsync(context.User, await ReadAsync(photo, context.RequestAborted), await ReadAsync(thumbnail, context.RequestAborted), context.RequestAborted);
         if (result.Value is not null)
         {
-            return Results.Json(new { message = "Your photo was updated." });
+            return Results.Json(new { message = "Your photo was updated.", saved = true });
+        }
+
+        // Half of it went in (the photo but not the thumbnail, say): the page still has to tell a host something changed.
+        if (result.ErrorCode == ProfileErrorCodes.PartlySaved)
+        {
+            return Results.Json(new { message = ProfileEditingClient.Explain(result), saved = true }, statusCode: StatusCodes.Status502BadGateway);
         }
 
         return result.ErrorCode switch

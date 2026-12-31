@@ -358,8 +358,8 @@ public abstract partial class AdminPageBase : ComponentBase
             return false;
         }
 
-        var ids = items.Select(item => item.Id).ToList();
-        var result = await Admin.MoveAsync(principal, ids, destination.Id, confirmSelf: false, CancellationToken.None);
+        var moved = items.ToList();
+        var result = await Admin.MoveAsync(principal, moved, destination.Id, confirmSelf: false, CancellationToken.None);
         if (result.ErrorCode == AdminLifecycleErrorCodes.SelfMoveUnconfirmed)
         {
             if (!await GuardedConfirmDialog.AskAsync(Dialogs, "Move your own account?", result.ErrorMessage ?? "This includes your own account.", "Move it anyway", "admin") ||
@@ -368,7 +368,7 @@ public abstract partial class AdminPageBase : ComponentBase
                 return false;
             }
 
-            result = await Admin.MoveAsync(principal, ids, destination.Id, confirmSelf: true, CancellationToken.None);
+            result = await Admin.MoveAsync(principal, moved, destination.Id, confirmSelf: true, CancellationToken.None);
         }
 
         var place = destination.Kind == AdminObjectKind.Domain ? destination.Name : $"{destination.Location}/{destination.Name}";

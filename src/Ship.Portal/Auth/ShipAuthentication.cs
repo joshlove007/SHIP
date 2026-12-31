@@ -115,7 +115,7 @@ internal static class ShipAuthentication
     public static void AddShipAuthentication(this WebApplicationBuilder builder, string dataPath)
     {
         builder.Services.AddSingleton<BrokerClient>();
-        builder.Services.AddSingleton<Profile.AuthenticatorClient>();
+        builder.Services.AddScoped<Profile.AuthenticatorClient>();
         builder.Services.AddSingleton<RecoveryCodeHandoff>();
         builder.Services.AddSingleton<PasswordAttemptLimiter>();
         builder.Services.AddSingleton(services => new SessionActivity(

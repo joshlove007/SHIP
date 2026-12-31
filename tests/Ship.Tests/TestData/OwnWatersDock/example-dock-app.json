@@ -16,7 +16,7 @@
     "sandbox": ["allow-downloads", "allow-modals"],
     "hostGate": "refused"
   },
-  "capabilities": ["theme", "navigate", "sections", "badge", "search", "shortcuts", "surfaces", "status"],
+  "capabilities": ["theme", "navigate", "sections", "badge", "search", "shortcuts", "surfaces", "status", "changes"],
   "sections": [
     { "id": "home", "label": "Home", "path": "/", "requires": "signed-in", "icon": "/dock/sections/home.svg" },
     { "id": "me", "label": "My profile", "path": "/me", "requires": "signed-in" },

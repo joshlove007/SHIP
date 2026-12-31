@@ -34,7 +34,7 @@ public sealed partial class HelpdeskLinkResetOperation(
     AdminInvites invites,
     InviteEnrollments enrollments,
     Authenticators authenticators,
-    ILogger<HelpdeskLinkResetOperation> logger) : IBrokerOperation, IDisposable
+    ILogger<HelpdeskLinkResetOperation> logger) : IDirectoryChangeOperation, IDisposable
 {
     /// <summary>Links being used at the same time, across the broker; more are told it's busy.</summary>
     public const int MaxConcurrent = 4;

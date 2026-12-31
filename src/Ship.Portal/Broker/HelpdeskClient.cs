@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Claims;
 using Ship.Channel;
 using Ship.Portal.Auth;
+using Ship.Portal.Embedding;
 
 namespace Ship.Portal.Broker;
 
@@ -11,7 +12,7 @@ namespace Ship.Portal.Broker;
 /// address (<see cref="ClientAddress"/>), since <c>Admin:AllowedNetworks</c> limits the helpdesk like the admin console.
 /// </summary>
 internal sealed class HelpdeskClient(
-    BrokerClient broker, HelpdeskCapabilitiesCache cache, ClientAddress address, SessionRevocations revocations, TimeProvider timeProvider)
+    BrokerClient broker, HelpdeskCapabilitiesCache cache, ClientAddress address, SessionRevocations revocations, TimeProvider timeProvider, DockChanges changes)
 {
     private static readonly TimeSpan CapabilitiesCacheTime = TimeSpan.FromMinutes(1);
     private const int MaxCachedSessions = 1000;
@@ -85,6 +86,7 @@ internal sealed class HelpdeskClient(
         if (result.Value is { LinkSentTo: null, Link: null } reset && reset.User.Summary.Id == id)
         {
             revocations.PasswordResetByAdmin(user, reset.Sid, reset.User.Summary.SamAccountName);
+            changes.User(id);
         }
 
         return result;
@@ -95,14 +97,22 @@ internal sealed class HelpdeskClient(
         broker.CallAsync<HelpdeskPasswordRules>(HelpdeskOperations.PasswordRules, Request(user, id), cancellationToken);
 
     /// <summary>Unlock, clear security questions or reset the authenticator app.</summary>
-    public Task<BrokerResult<HelpdeskUserCard>> RunAsync(ClaimsPrincipal user, Guid id, HelpdeskAction action, CancellationToken cancellationToken) =>
-        broker.CallAsync<HelpdeskUserCard>(action switch
+    public async Task<BrokerResult<HelpdeskUserCard>> RunAsync(ClaimsPrincipal user, Guid id, HelpdeskAction action, CancellationToken cancellationToken)
+    {
+        var result = await broker.CallAsync<HelpdeskUserCard>(action switch
         {
             HelpdeskAction.Unlock => HelpdeskOperations.Unlock,
             HelpdeskAction.ClearQuestions => HelpdeskOperations.ClearQuestions,
             HelpdeskAction.ResetAuthenticator => HelpdeskOperations.ResetAuthenticator,
             _ => throw new ArgumentOutOfRangeException(nameof(action)),
         }, Request(user, id), cancellationToken);
+        if (result.Value is not null)
+        {
+            changes.User(id);
+        }
+
+        return result;
+    }
 
     public Task<BrokerResult<HelpdeskLinkInfo>> CheckLinkAsync(string token, CancellationToken cancellationToken) =>
         broker.CallAsync<HelpdeskLinkInfo>(HelpdeskOperations.LinkCheck, new HelpdeskLinkRequest(token), cancellationToken);

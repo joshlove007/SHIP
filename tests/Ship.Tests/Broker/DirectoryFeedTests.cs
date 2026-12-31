@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
 using Ship.Broker.Core.DirectoryFeed;
+using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Oidc;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
@@ -184,6 +185,76 @@ public class DirectoryFeedTests
         // The cursor moved on: asking from it gives nothing more.
         _time.Advance(TimeSpan.FromSeconds(11));
         Assert.Empty((await ChangesAsync(changes.Page.Cursor)).Page!.Items);
+    }
+
+    [Fact]
+    public async Task After_a_committed_change_the_next_call_reads_again_without_waiting()
+    {
+        var (_, cursor) = await SnapshotAsync();
+        var reads = _source.UserReads;
+        _source.Users = [User(Ann, "ann", enabled: false), .. _source.Users.Skip(1)];
+        Assert.Empty((await ChangesAsync(cursor)).Page!.Items);
+
+        _feed.Expire();
+
+        var changed = Assert.Single((await ChangesAsync(cursor)).Page!.Items);
+        Assert.Equal(Ann, changed.Id);
+        Assert.False(changed.Enabled);
+        Assert.Equal(reads + 1, _source.UserReads);
+        await ChangesAsync(cursor);
+        Assert.Equal(reads + 1, _source.UserReads);
+    }
+
+    [Fact]
+    public async Task A_change_committed_while_a_read_runs_leaves_that_read_expired()
+    {
+        var (_, cursor) = await SnapshotAsync();
+        _time.Advance(DirectoryFeed.MinimumReadInterval);
+        // The read gets the old state, and the change commits before it finishes.
+        _source.OnRead = () => _feed.Expire();
+        await ChangesAsync(cursor);
+        _source.OnRead = null;
+        _source.Users = [User(Ann, "ann", enabled: false), .. _source.Users.Skip(1)];
+
+        Assert.Single((await ChangesAsync(cursor)).Page!.Items);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_router_expires_the_feed_after_a_change_even_one_that_fails(bool fails)
+    {
+        var (_, cursor) = await SnapshotAsync();
+        _source.Users = [User(Ann, "ann", enabled: false), .. _source.Users.Skip(1)];
+        using var writes = new DirectoryWriteLock();
+        var router = new BrokerOperationRouter(
+            [new FakeChange(fails), new PingOperation(_time)], writes, _time, NullLogger<BrokerOperationRouter>.Instance, _feed);
+        BrokerRequest Request(string operation) => new(Guid.NewGuid(), operation, _time.GetUtcNow(), _time.GetUtcNow().AddMinutes(1));
+
+        await router.HandleAsync(Request(BrokerOperations.Ping), TestContext.Current.CancellationToken);
+        Assert.Empty((await ChangesAsync(cursor)).Page!.Items);
+
+        var call = router.HandleAsync(Request(FakeChange.OperationName), TestContext.Current.CancellationToken);
+        if (fails)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => call);
+        }
+        else
+        {
+            await call;
+        }
+
+        Assert.Single((await ChangesAsync(cursor)).Page!.Items);
+    }
+
+    private sealed class FakeChange(bool fails) : IDirectoryWriteOperation
+    {
+        public const string OperationName = "test.change";
+
+        public string Name => OperationName;
+
+        public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken) =>
+            fails ? throw new InvalidOperationException("It failed part way.") : Task.FromResult(BrokerResponse.Ok(request.Id, "done"));
     }
 
     [Fact]
@@ -434,6 +505,8 @@ public class DirectoryFeedTests
 
         public IReadOnlyList<FeedSourceGroup> Groups { get; set; } = [];
 
+        public Action? OnRead { get; set; }
+
         public Exception? Failure { get; set; }
 
         public int UserReads { get; private set; }
@@ -441,6 +514,7 @@ public class DirectoryFeedTests
         public Task<IReadOnlyList<FeedSourceUser>> ReadUsersAsync(CancellationToken cancellationToken)
         {
             UserReads++;
+            OnRead?.Invoke();
             return Failure is { } failure ? throw failure : Task.FromResult(Users);
         }
 

@@ -63,6 +63,8 @@ public class ProfilePhotoUploadTests
         using (var response = await PostAsync(browser, content))
         {
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            // What the dialog raises dock:changed on.
+            Assert.True(JsonElement.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).GetProperty("saved").GetBoolean());
             Assert.Equal(photo, portal.Directory.Written(FakeDirectory.Jordan, ProfileAttributes.Photo)?.Binary);
 
             using var served = await browser.GetAsync(new Uri("/me/photo", UriKind.Relative), TestContext.Current.CancellationToken);

@@ -2110,6 +2110,12 @@ img.ship-avatar {
 }
 
 /* Secondary columns (email, location): the table's size, in the secondary color. */
+/* A table scrolls sideways inside its own box. Without this, the screen-reader text in a column off to the right is
+   positioned against the whole page, which then scrolls sideways too. */
+.mud-table-container {
+  position: relative;
+}
+
 .mud-table-cell.ship-admin-sub-cell {
   color: var(--mud-palette-text-secondary);
 }
