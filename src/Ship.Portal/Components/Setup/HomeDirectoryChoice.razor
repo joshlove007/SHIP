@@ -36,6 +36,37 @@
                 </span>
             </div>
         </div>
+
+        <MudText Typo="Typo.subtitle2" HtmlTag="h4" Class="mt-4 mb-1">What to run</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">
+            SHIP doesn't start or change the directory's container, and these choices don't either. On the machine that runs it, with the
+            files from <MudLink Href="https://github.com/joshlove007/SHIP-Directory" Target="_blank" rel="noopener">SHIP Directory</MudLink>:
+        </MudText>
+        @if (FullDomainController)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">
+                Copy <code>.env.example</code> to <code>.env</code> and fill in <code>SD_IP</code> (a free address for the directory),
+                <code>SD_SUBNET</code> (your network), <code>SD_GATEWAY</code> (your router) and <code>SD_PARENT</code> (the server's network
+                connection), then run:
+            </MudText>
+            <CommandBlock Command="docker compose -f compose.full-dc.yaml up -d" />
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">
+                Then add the shim on your server from <code>docs/full-domain-controller.md</code>, or the server and the directory can't
+                reach each other.
+            </MudText>
+        }
+        else
+        {
+            <CommandBlock Command="docker compose up -d" />
+        }
+        @if (InSettings)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2 mb-2">
+                If SHIP isn't connected to this directory yet, use <b>Unpair</b> under <b>Settings, Broker</b>. On the setup page that opens,
+                choose the built-in directory and run the pairing command it shows, which looks like this:
+            </MudText>
+            <CommandBlock Command="docker exec ship-directory ship-broker enroll <token from SHIP>" />
+        }
     }
 </div>
 
@@ -54,6 +85,10 @@
 
     [Parameter]
     public bool Disabled { get; set; }
+
+    /// <summary>In Settings the pairing steps are shown too; setup has its own, with a real token.</summary>
+    [Parameter]
+    public bool InSettings { get; set; }
 
     [Parameter]
     public string? Class { get; set; }
