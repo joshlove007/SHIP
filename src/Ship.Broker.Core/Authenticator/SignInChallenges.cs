@@ -32,11 +32,15 @@ public sealed class SignInChallenges(TimeProvider timeProvider)
     /// <summary>A waiting sign-in. <see cref="SetupSecret"/> is the new secret once a setup has started.</summary>
     /// <param name="ProvenMfa">The first proof already included a second factor the policy trusts (an Entra token whose amr says mfa).</param>
     /// <param name="JustProven">The first proof was at most <see cref="NewProof"/> old when the sign-in started waiting.</param>
+    /// <param name="Passkey">A passkey may finish it instead of a code.</param>
     public sealed record Pending(
         string Sid, string SamAccountName, string Method, DateTimeOffset? SignedInAt, byte[] SessionHash, bool Setup, DateTimeOffset ExpiresAt, bool ProvenMfa = false,
-        bool JustProven = false)
+        bool JustProven = false, bool Passkey = false)
     {
         public byte[]? SetupSecret { get; set; }
+
+        /// <summary>The passkey request the browser was given, until its answer is checked (once).</summary>
+        public Ship.WebAuthn.PasskeyAssertionStart? PasskeyStart { get; set; }
 
         public int WrongAttempts { get; set; }
 
@@ -45,14 +49,14 @@ public sealed class SignInChallenges(TimeProvider timeProvider)
 
     /// <returns>The token, or null when the table is full of live sign-ins (refused rather than evicting one).</returns>
     public (string Token, DateTimeOffset ExpiresAt)? Issue(
-        DirectoryAccount account, string portalSessionId, string method, DateTimeOffset? signedInAt, bool setup, bool provenMfa = false)
+        DirectoryAccount account, string portalSessionId, string method, DateTimeOffset? signedInAt, bool setup, bool provenMfa = false, bool passkey = false)
     {
         ArgumentNullException.ThrowIfNull(account);
         var now = timeProvider.GetUtcNow();
         var token = Prefix + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
         var pending = new Pending(
             account.Sid, account.SamAccountName, method, signedInAt, HashSession(portalSessionId), setup, now + Lifetime, provenMfa,
-            JustProven: signedInAt is { } at && now - at <= NewProof);
+            JustProven: signedInAt is { } at && now - at <= NewProof, Passkey: passkey && !setup);
         lock (_gate)
         {
             if (_pending.Count >= MaxTracked)
@@ -120,6 +124,39 @@ public sealed class SignInChallenges(TimeProvider timeProvider)
         lock (_gate)
         {
             return _pending.TryGetValue(Key(token), out var current) && ReferenceEquals(current, pending) && pending.SetupSecret is { } secret ? [.. secret] : null;
+        }
+    }
+
+    /// <summary>Keeps the passkey request given to the browser for this sign-in, replacing an earlier one. False once it ended.</summary>
+    public bool SetPasskeyStart(string token, Pending pending, Ship.WebAuthn.PasskeyAssertionStart start)
+    {
+        ArgumentNullException.ThrowIfNull(pending);
+        lock (_gate)
+        {
+            if (!_pending.TryGetValue(Key(token), out var current) || !ReferenceEquals(current, pending))
+            {
+                return false;
+            }
+
+            pending.PasskeyStart = start;
+            return true;
+        }
+    }
+
+    /// <summary>The passkey request given to the browser, taken: each is checked once, whether or not the answer works.</summary>
+    public Ship.WebAuthn.PasskeyAssertionStart? TakePasskeyStart(string token, Pending pending)
+    {
+        ArgumentNullException.ThrowIfNull(pending);
+        lock (_gate)
+        {
+            if (!_pending.TryGetValue(Key(token), out var current) || !ReferenceEquals(current, pending))
+            {
+                return null;
+            }
+
+            var start = pending.PasskeyStart;
+            pending.PasskeyStart = null;
+            return start;
         }
     }
 

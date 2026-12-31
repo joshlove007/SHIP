@@ -483,6 +483,13 @@ html .ship-tile-link:focus-visible {
   filter: var(--ship-action-hover);
 }
 
+/* The second way to finish a step, such as "Use a passkey" under the code form: outlined, so Continue stays the main one. */
+.ship-auth-form button.ship-auth-button-secondary {
+  color: var(--ship-action-start);
+  background: transparent;
+  border: 1px solid currentColor;
+}
+
 /* Inside a frame, a guarded button has to stay "visible" to IntersectionObserver v2 (click-guard.js), which counts a filter,
    opacity, a transform other than moving or a blend on it as hidden. So there, hovering, focusing or pressing one changes
    none of those, and a shade over its background marks the hover instead. */

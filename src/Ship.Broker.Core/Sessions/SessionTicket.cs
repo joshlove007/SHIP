@@ -77,4 +77,5 @@ public sealed record SessionTicket(
 /// <summary>A second factor a sign-in proved, for the ticket.</summary>
 /// <param name="OneTimeCode">A code from the account's authenticator app (or a recovery code), as opposed to Entra's own MFA.</param>
 /// <param name="ProvedAt">When it was proven; null when unknown (an Entra token without <c>auth_time</c>).</param>
-public sealed record SecondFactorProof(bool OneTimeCode, DateTimeOffset? ProvedAt);
+/// <param name="Key">For a passkey, what's known about its key (<c>swk</c> or <c>hwk</c>); null otherwise.</param>
+public sealed record SecondFactorProof(bool OneTimeCode, DateTimeOffset? ProvedAt, string? Key = null);

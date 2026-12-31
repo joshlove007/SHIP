@@ -20,6 +20,12 @@ internal static class SecondFactorSignIn
     public const string RecoveryCodesPath = "/signin/recovery-codes";
     public const string PostPath = "/auth/signin/code";
 
+    /// <summary>Gets a passkey request for the waiting sign-in (JSON), for the code page's "Use a passkey".</summary>
+    public const string PasskeyOptionsPath = "/auth/signin/passkey/options";
+
+    /// <summary>Posts the passkey's answer; like <see cref="PostPath"/>, only the broker's answer creates the session.</summary>
+    public const string PasskeyPostPath = "/auth/signin/passkey";
+
     /// <summary>"I've saved them" on <see cref="RecoveryCodesPath"/>: lets go of the codes and goes on.</summary>
     public const string RecoveryCodesSavedPath = "/auth/signin/recovery-codes";
 
@@ -36,9 +42,10 @@ internal static class SecondFactorSignIn
     /// <param name="Sid">The account the first step proved, so a code isn't even sent to the broker once its sessions were ended.</param>
     /// <param name="Account">The account's username, for the same check.</param>
     /// <param name="Silent">The first step was made without a click, so finishing it doesn't count as one.</param>
+    /// <param name="Passkey">A passkey may be used instead of the code.</param>
     internal sealed record Pending(
         string Challenge, string PortalSessionId, string ReturnUrl, bool Setup, string? Method = null, DateTimeOffset? ProvedAt = null, string? Sid = null, string? Account = null,
-        bool Silent = false)
+        bool Silent = false, bool Passkey = false)
     {
         public override string ToString() => $"{nameof(Pending)} {{ ReturnUrl = {ReturnUrl}, Setup = {Setup} }}";
     }
@@ -46,6 +53,8 @@ internal static class SecondFactorSignIn
     public static void MapShipSecondFactor(this WebApplication app)
     {
         app.MapPost(PostPath, VerifyAsync);
+        app.MapPost(PasskeyOptionsPath, PasskeyOptionsAsync);
+        app.MapPost(PasskeyPostPath, PasskeyVerifyAsync);
         app.MapPost(RecoveryCodesSavedPath, ([FromForm] string? returnUrl, HttpContext context, RecoveryCodeHandoff handoff) =>
         {
             handoff.Release(context.User.FindFirst(ShipClaims.PortalSession)?.Value);
@@ -74,7 +83,7 @@ internal static class SecondFactorSignIn
             var lifetime = challenge.ExpiresAt - context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
             lifetime = lifetime > MaxLifetime || lifetime <= TimeSpan.Zero ? MaxLifetime : lifetime;
             var pending = new Pending(challenge.Token, portalSessionId, returnUrl, challenge.SetupRequired, method, provedAt, signIn.Account.Sid, signIn.Account.SamAccountName,
-                context.Items.ContainsKey(SilentSignInMark.SilentItem));
+                context.Items.ContainsKey(SilentSignInMark.SilentItem), challenge.PasskeyAllowed && !challenge.SetupRequired);
             var cookie = CookieOptions(context);
             cookie.MaxAge = lifetime;
             context.Response.Cookies.Append(PendingCookie, Protector(context).Protect(JsonSerializer.Serialize(pending), lifetime), cookie);
@@ -167,33 +176,10 @@ internal static class SecondFactorSignIn
         [FromForm] string? code, [FromForm(Name = FrameHostField)] string? frameHost, [FromForm] string? returnUrl,
         HttpContext context, AuthenticatorClient authenticators, PasswordAttemptLimiter limiter, SessionActivity activity)
     {
-        if (ReadPending(context) is not { } pending)
+        var (found, stop) = Checked(context, returnUrl, limiter, activity);
+        if (found is not { } pending)
         {
-            // The fixed popup completion address is safe too: a retry must still tell the frame that opened this sign-in.
-            return Results.LocalRedirect(ShipAuthentication.SignInPage(AuthenticatorErrorCodes.ChallengeExpired,
-                Embedding.DockRoutes.SafeSurfaceReturn(returnUrl) ?? "/"));
-        }
-
-        // Signed in by a click since this sign-in, made without one, started: that account stays.
-        if (pending.Silent && context.User.Identity?.IsAuthenticated == true)
-        {
-            context.Response.Cookies.Delete(PendingCookie, CookieOptions(context));
-            return Results.LocalRedirect(pending.ReturnUrl);
-        }
-
-        // Checked before the broker sees the code: a sign-in that started before the account's sessions were ended (a password
-        // reset, "Wasn't me") mustn't finish, and mustn't set up an authenticator on the account either. One from before this
-        // check existed names no account and is treated the same. So is one made without a click, once signed out here.
-        if (pending is not { Sid.Length: > 0, Account.Length: > 0, ProvedAt: { } proved } || activity.EndedSince(pending.Sid, pending.Account, proved) ||
-            (pending.Silent && SilentSignInMark.IsSignedOut(context)))
-        {
-            context.Response.Cookies.Delete(PendingCookie, CookieOptions(context));
-            return Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.InvalidSession, pending.ReturnUrl));
-        }
-
-        if (!limiter.TryAcquire(context.Connection.RemoteIpAddress?.ToString()))
-        {
-            return Results.LocalRedirect(PageWithError(pending.Setup, BrokerErrorCodes.Throttled, pending.ReturnUrl));
+            return stop!;
         }
 
         if (string.IsNullOrWhiteSpace(code) || code.Length > 64)
@@ -224,6 +210,104 @@ internal static class SecondFactorSignIn
         }
 
         return Results.LocalRedirect(PageWithError(pending.Setup, result.ErrorCode ?? BrokerErrorCodes.BrokerError, pending.ReturnUrl));
+    }
+
+    /// <summary>
+    /// A passkey request for the waiting sign-in, as JSON for the code page's script: <c>{ "options": ... }</c>, or
+    /// <c>{ "error": ... }</c> with nothing to try (go to <c>redirect</c> when it's there). Checks nothing, so it doesn't count.
+    /// </summary>
+    private static async Task<IResult> PasskeyOptionsAsync([FromForm] string? returnUrl, HttpContext context, PasskeyClient passkeys, SessionActivity activity)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var (found, stop) = Checked(context, returnUrl, limiter: null, activity);
+        if (found is not { Passkey: true } pending)
+        {
+            return Results.Json(new { error = "expired", redirect = stop is null ? null : ShipAuthentication.SignInPage(AuthenticatorErrorCodes.ChallengeExpired, "/") });
+        }
+
+        var result = await passkeys.SignInBeginAsync(pending.Challenge, pending.PortalSessionId, context.RequestAborted);
+        if (result.Value is { } setup)
+        {
+            return Results.Json(new { options = setup.OptionsJson });
+        }
+
+        return result.ErrorCode == AuthenticatorErrorCodes.ChallengeExpired
+            ? Results.Json(new { error = result.ErrorCode, redirect = ShipAuthentication.SignInPage(AuthenticatorErrorCodes.ChallengeExpired, pending.ReturnUrl) })
+            : Results.Json(new { error = result.ErrorCode ?? BrokerErrorCodes.BrokerError });
+    }
+
+    /// <summary>The passkey's answer: like a code, it goes to the broker, and only its answer creates the session.</summary>
+    private static async Task<IResult> PasskeyVerifyAsync(
+        [FromForm] string? response, [FromForm] string? returnUrl, HttpContext context, PasskeyClient passkeys, PasswordAttemptLimiter limiter, SessionActivity activity)
+    {
+        var (found, stop) = Checked(context, returnUrl, limiter, activity);
+        if (found is not { } pending)
+        {
+            return stop!;
+        }
+
+        if (!pending.Passkey || string.IsNullOrEmpty(response) || response.Length > 64 * 1024)
+        {
+            return Results.LocalRedirect(PageWithError(false, "passkey_missing", pending.ReturnUrl));
+        }
+
+        var result = await passkeys.SignInVerifyAsync(pending.Challenge, pending.PortalSessionId, response, context.Connection.RemoteIpAddress?.ToString(), context.RequestAborted);
+        if (result.Value is { } signIn)
+        {
+            if (pending.Silent)
+            {
+                context.Items[SilentSignInMark.SilentItem] = true;
+            }
+
+            return await FinishAsync(context, signIn, pending.PortalSessionId, pending.ReturnUrl, SignInMethods.Known(pending.Method), pending.ProvedAt ?? DateTimeOffset.MinValue);
+        }
+
+        if (result.ErrorCode is AuthenticatorErrorCodes.ChallengeExpired or AuthenticatorErrorCodes.Unavailable)
+        {
+            context.Response.Cookies.Delete(PendingCookie, CookieOptions(context));
+            return Results.LocalRedirect(ShipAuthentication.SignInPage(result.ErrorCode, pending.ReturnUrl));
+        }
+
+        return Results.LocalRedirect(PageWithError(false, result.ErrorCode ?? BrokerErrorCodes.BrokerError, pending.ReturnUrl));
+    }
+
+    /// <summary>
+    /// What every second step checks before the broker sees it: a waiting sign-in in this browser, sessions not ended since it
+    /// started, and the per-address limit. The pending sign-in, or where to send the browser instead.
+    /// </summary>
+    /// <param name="limiter">The per-address limit, for a step that checks a code or a passkey; null for one that checks nothing.</param>
+    private static (Pending? Pending, IResult? Stop) Checked(HttpContext context, string? returnUrl, PasswordAttemptLimiter? limiter, SessionActivity activity)
+    {
+        if (ReadPending(context) is not { } pending)
+        {
+            // The fixed popup completion address is safe too: a retry must still tell the frame that opened this sign-in.
+            return (null, Results.LocalRedirect(ShipAuthentication.SignInPage(AuthenticatorErrorCodes.ChallengeExpired,
+                Embedding.DockRoutes.SafeSurfaceReturn(returnUrl) ?? "/")));
+        }
+
+        // Signed in by a click since this sign-in, made without one, started: that account stays.
+        if (pending.Silent && context.User.Identity?.IsAuthenticated == true)
+        {
+            context.Response.Cookies.Delete(PendingCookie, CookieOptions(context));
+            return (null, Results.LocalRedirect(pending.ReturnUrl));
+        }
+
+        // Checked before the broker sees the code: a sign-in that started before the account's sessions were ended (a password
+        // reset, "Wasn't me") mustn't finish, and mustn't set up an authenticator on the account either. One from before this
+        // check existed names no account and is treated the same. So is one made without a click, once signed out here.
+        if (pending is not { Sid.Length: > 0, Account.Length: > 0, ProvedAt: { } proved } || activity.EndedSince(pending.Sid, pending.Account, proved) ||
+            (pending.Silent && SilentSignInMark.IsSignedOut(context)))
+        {
+            context.Response.Cookies.Delete(PendingCookie, CookieOptions(context));
+            return (null, Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.InvalidSession, pending.ReturnUrl)));
+        }
+
+        if (limiter is not null && !limiter.TryAcquire(context.Connection.RemoteIpAddress?.ToString()))
+        {
+            return (null, Results.LocalRedirect(PageWithError(pending.Setup, BrokerErrorCodes.Throttled, pending.ReturnUrl)));
+        }
+
+        return (pending, null);
     }
 
     private static ITimeLimitedDataProtector FrameHostProtector(HttpContext context) =>

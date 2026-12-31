@@ -1202,7 +1202,7 @@ with its proxy account instead. To see who can write it, check the attribute's p
 ### Passkeys: passkeys
 
 People add passkeys (WebAuthn: a phone, computer or security key that checks who's holding it) in **My profile**, name
-them and remove them. **In this version they can't be used to sign in yet**, so the authenticator app stays as it is.
+them and remove them. At sign-in, after the password, one can stand in for the code from the authenticator app.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -1223,6 +1223,22 @@ them and remove them. **In this version they can't be used to sign in yet**, so 
 - Passkeys are added and removed only in SHIP's own window. Inside a home portal's frame the list is read-only, with
   **Open in SHIP**.
 - The owner gets a security notice when one is added or removed (`Notifications:AuthenticatorChanged`).
+- **At sign-in.** When a sign-in waits for the authenticator code, the code page also offers **Use a passkey** if the
+  account has one that counts. The broker makes the request (used once, tied to that waiting sign-in), checks the answer
+  against `SiteAddress` and the stored public key, and refuses a counter that went backwards. The ticket's `amr` is
+  `pwd`, `swk`, `mfa` (suite sign-in profile 1.3): never `hwk`, since no attestation is asked for. Wrong answers count
+  with wrong codes: the same `Authenticator:MaxWrongCodes` pause for the account, and the same 5 tries per waiting sign-in.
+  Inside a home portal's frame the page links to SHIP's own window instead, since browsers don't let a framed page use
+  a passkey unless the host allows it.
+- **Which passkeys count at sign-in:** only those added from a session that proved a second factor (an authenticator
+  code, a recovery code, a passkey, or Microsoft's MFA where it's trusted). One added with just a password, as an
+  account's first, never counts: whoever had only the password could have added it. My profile says which ones don't,
+  and how to fix it (sign in with the code, remove it and add it again).
+- **A passkey stands in for the code, it doesn't replace the app yet.** Passkeys are offered only where the sign-in asks
+  for a code, so the account always has its recovery codes as well. An account with only passkeys signs in as it did
+  before (with just the password, unless the policy requires an app).
+- **Removing a passkey that counts at sign-in** needs a session that proved a second factor, besides the recent sign-in,
+  so someone with only the password can't swap it for their own. Others can be removed with just the recent sign-in.
 - **Admins and the helpdesk** can remove all of someone's passkeys from their page (**Remove passkeys**), for a lost phone
   or security key; the page shows how many they have. It needs a recent sign-in and Confirm it's you, like resetting an
   authenticator app. The helpdesk may do it where `Helpdesk:AllowResetAuthenticator` is on, after checking the caller as
@@ -1611,8 +1627,9 @@ upgrade. Later upgrades and restarts keep everyone signed in.
 
 **What a ticket records.** Besides the account, when it was issued and when the user last proved who they are, a ticket
 records the account's objectGUID and how the user signed in as an ordered `amr` list (as in RFC 8176): `pwd` for the
-password or Microsoft sign-in, `otp` for a code from the authenticator app (or a recovery code), and `mfa` last when a
-second factor was proven, with when it was (`mfaAt`): a password and an authenticator code is `pwd otp mfa`, and a
+password or Microsoft sign-in, `otp` for a code from the authenticator app (or a recovery code), `swk` for a passkey used
+instead of that code, and `mfa` last when a second factor was proven, with when it was (`mfaAt`): a password and an
+authenticator code is `pwd otp mfa`, a password and a passkey `pwd swk mfa`, and a
 Microsoft sign-in that asked for MFA is `pwd mfa`, proven at its `auth_time`, as long as `Authenticator:TrustEntraMfa` trusts it (otherwise it's just `pwd`).
 The portal keeps these with the session for later features (step-up for framed pages, an OIDC provider's `amr`, `acr` and
 `auth_time`). When a code from the authenticator app finishes a sign-in whose password (or Microsoft authentication) was
@@ -3862,6 +3879,11 @@ an object's history or activity doesn't name it as a target.
 | 7803 | Error | A user's passkeys couldn't be read or saved, including the exception |
 | 7804 | Information | An admin removed a user's passkeys, with how many (-1 for a file that couldn't be read). The console's own event (7001) records the action as well |
 | 7805 | Information | The helpdesk removed a user's passkeys, with how many (-1 for a file that couldn't be read). The helpdesk's own event records the action and how the caller was checked |
+| 7806 | Information | A sign-in was finished with a passkey instead of the authenticator code: its name and `amr` key value |
+| 7807 | Warning | A sign-in with a passkey was refused, with the reason (the answer didn't check out, its counter went backwards, the request was already used, paused after too many wrong tries) |
+| 7808 | Warning | A passkey was asked for at sign-in, but the account has none that may be used now |
+| 7809 | Warning | Second steps (codes and passkeys) for an account are paused after too many wrong ones, from a wrong passkey |
+| 7810 | Warning | A sign-in with a passkey worked, but its counter and last use couldn't be saved |
 | 7900 | Information | A backup was written, with the file, its size, the public key's fingerprint and whether it was scheduled |
 | 7901 | Error | A backup failed, including the exception |
 | 7902 | Warning | An old backup couldn't be deleted |

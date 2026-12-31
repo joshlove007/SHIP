@@ -66,6 +66,7 @@ internal sealed class PortalMetrics
                     _signIns[1, Outcome(response, SignInIncomplete)]++;
                     break;
                 case AuthenticatorOperations.SignInVerify:
+                case PasskeyOperations.SignInVerify:
                     _signIns[2, Outcome(response, SignInIncomplete)]++;
                     break;
                 case AuthenticatorOperations.SignInSetup:

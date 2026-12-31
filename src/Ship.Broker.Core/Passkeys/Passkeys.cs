@@ -196,7 +196,70 @@ public sealed partial class Passkeys(
             PasskeyErrorCodes.SecondFactorRequired,
             hasAuthenticator
                 ? "Adding a passkey needs a sign-in with your authenticator app. Sign out, then sign in with your password and the code."
-                : "You can't add another passkey yet: that needs a second step at sign-in, and passkeys can't be used to sign in yet.");
+                : "You can't add another passkey yet: that needs a second step at sign-in. Set up an authenticator app first; then a passkey can stand in for its code.");
+    }
+
+    /// <summary>
+    /// Whether a passkey may stand in for the authenticator code at sign-in: made for this site, from a session that proved a
+    /// second factor. One added with only a password (an account's first, before it had a code) never does: whoever had just
+    /// the password could have added it, so it would add nothing to the password.
+    /// </summary>
+    public static bool CountsAtSignIn(Passkey passkey, PasskeySite site)
+    {
+        ArgumentNullException.ThrowIfNull(passkey);
+        ArgumentNullException.ThrowIfNull(site);
+        return passkey.AddedWithSecondFactor && passkey.SiteId == site.Id;
+    }
+
+    /// <summary>
+    /// The passkeys that may finish a sign-in for <paramref name="account"/>, with the site; null while passkeys are off, the
+    /// account has no objectGUID, or they can't be read (logged). Not being able to read them only takes the passkey away:
+    /// the code still works.
+    /// </summary>
+    public async Task<(PasskeySite Site, IReadOnlyList<Passkey> Usable)?> ForSignInAsync(DirectoryAccount account, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        if (Policy is not { Site: { } site } || account.ObjectGuid is not { } user || user == Guid.Empty ||
+            await ReadAsync(user, account.SamAccountName, cancellationToken) is not { } stored)
+        {
+            return null;
+        }
+
+        return (site, [.. stored.Where(passkey => CountsAtSignIn(passkey, site))]);
+    }
+
+    /// <summary>Stores what a sign-in learned about a passkey (its counter, backup state and last use). False when it couldn't be saved.</summary>
+    public async Task<bool> RecordUseAsync(DirectoryAccount account, Passkey used, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        ArgumentNullException.ThrowIfNull(used);
+        if (account.ObjectGuid is not { } user)
+        {
+            return false;
+        }
+
+        await Gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (await ReadAsync(user, account.SamAccountName, cancellationToken) is not { } stored || !stored.Any(passkey => passkey.Id == used.Id))
+            {
+                return false;
+            }
+
+            await store.WriteAsync(user, [.. stored.Select(passkey => passkey.Id == used.Id ? used : passkey)], cancellationToken);
+            return true;
+        }
+#pragma warning disable CA1031 // The sign-in already checked out; a counter that couldn't be saved is logged.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogStoreFailed(logger, ex, account.SamAccountName);
+            return false;
+        }
+        finally
+        {
+            Gate.Release();
+        }
     }
 
     public static PasskeyStatus Status(PasskeyCaller caller, IReadOnlyList<Passkey> passkeys)
@@ -205,7 +268,9 @@ public sealed partial class Passkeys(
         return new PasskeyStatus(
             true,
             [.. passkeys.OrderBy(passkey => passkey.CreatedAt)
-                .Select(passkey => new PasskeyItem(passkey.Id, passkey.Name, passkey.CreatedAt, passkey.LastUsedAt, passkey.BackupEligible, passkey.SiteId == caller.Site.Id))],
+                .Select(passkey => new PasskeyItem(
+                    passkey.Id, passkey.Name, passkey.CreatedAt, passkey.LastUsedAt, passkey.BackupEligible, passkey.SiteId == caller.Site.Id,
+                    CountsAtSignIn(passkey, caller.Site)))],
             caller.ChangesAllowedUntil);
     }
 
