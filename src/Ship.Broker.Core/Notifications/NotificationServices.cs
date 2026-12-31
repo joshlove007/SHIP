@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Ship.Broker.Core.Alerts;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Settings;
 
@@ -23,6 +24,11 @@ internal static class NotificationServices
         services.AddSingleton<ExpiryReminders>();
         services.AddSingleton<LockoutNotices>();
         services.AddSingleton<NotificationWorker>();
+        services.AddBrokerPolicy<AdminAlertsPolicy>(policy, AdminAlertsPolicy.SectionName);
+        services.TryAddSingleton(_ => new AlertStateStore(new InMemoryReminderStateStore()));
+        services.TryAddSingleton<RecoveryRefusals>();
+        services.AddSingleton<AdminAlerts>();
+        services.AddSingleton<IBrokerOperation, OfflineAlertsOperation>();
         services.AddSingleton<IBrokerOperation, NewSignInNoticeOperation>();
         services.AddSingleton<ISettingsAction, ReminderPreviewAction>();
         services.AddSingleton<ISettingsAction, ReminderRunAction>();

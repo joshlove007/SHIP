@@ -66,7 +66,7 @@ public sealed class AdminPolicy : IValidatableObject
     [Display(Name = "Admins and protected accounts", Description = "Protected accounts and groups, your own account, SHIP admins, adding to the admin group, delegation, app accounts, invite links and Recycle Bin restores.", GroupName = ByGroup, Order = 15)]
     public ConfirmChoice ConfirmProtectedAccounts { get; set; } = ConfirmChoice.EveryTime;
 
-    [Display(Name = "Who SHIP trusts", Description = "Directory admin (this page), Microsoft sign-in, Dock, connected apps, direct LDAP, audit forwarding and unpairing.", GroupName = ByGroup, Order = 16)]
+    [Display(Name = "Who SHIP trusts", Description = "Directory admin (this page), Microsoft sign-in, Dock, connected apps, direct LDAP, audit forwarding, admin alerts and unpairing.", GroupName = ByGroup, Order = 16)]
     public ConfirmChoice ConfirmTrustSettings { get; set; } = ConfirmChoice.EveryTime;
 
     [Display(Name = "Settings that could take over an account", Description = "Mail, emails, notifications, recovery, security questions, authenticator, helpdesk, family, registration and profile editing.", GroupName = ByGroup, Order = 17)]

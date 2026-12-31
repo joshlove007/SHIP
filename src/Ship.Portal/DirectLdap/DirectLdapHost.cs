@@ -102,6 +102,7 @@ internal sealed partial class DirectLdapHost(
         services.AddSingleton(new Ship.Broker.Core.SecureAccount.SecureLinkStorage(Path.Combine(options.KeysPath, "secure-links-used.json")));
         services.AddMailPasswordStore(new MailPasswordFile(Path.Combine(options.KeysPath, "mail-password.bin"), new DataProtectedMailPassword(dataProtection)));
         services.AddPushSecretStores(name => new MailPasswordFile(Path.Combine(options.KeysPath, name), new DataProtectedMailPassword(dataProtection, "Ship.DirectLdap.PushToken.v1." + name)));
+        Ship.Broker.Core.Alerts.AlertServices.AddAlertWebhookSecret(services, new MailPasswordFile(Path.Combine(options.KeysPath, "alert-webhook-secret.bin"), new DataProtectedMailPassword(dataProtection, "Ship.DirectLdap.AlertWebhook.v1")));
         services.AddSingleton<IBrokerMailer>(provider =>
         {
             var mail = provider.GetRequiredService<IOptionsMonitor<MailPolicy>>();

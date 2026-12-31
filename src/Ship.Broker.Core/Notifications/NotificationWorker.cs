@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Alerts;
 using Ship.Broker.Core.Operations;
 
 namespace Ship.Broker.Core.Notifications;
@@ -10,7 +11,7 @@ namespace Ship.Broker.Core.Notifications;
 /// asked for them. Stops when <see cref="RunAsync"/>'s token is cancelled.
 /// </summary>
 public sealed partial class NotificationWorker(
-    NotificationOutbox queue, SecurityNoticeSender sender, ExpiryReminders reminders, LockoutNotices lockouts, TimeProvider timeProvider,
+    NotificationOutbox queue, SecurityNoticeSender sender, ExpiryReminders reminders, LockoutNotices lockouts, AdminAlerts alerts, TimeProvider timeProvider,
     ILogger<NotificationWorker> logger)
 {
     /// <summary>Notices sent at once, so one waiting to be retried doesn't hold up the rest.</summary>
@@ -93,6 +94,15 @@ public sealed partial class NotificationWorker(
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 LogFailed(logger, ex, "checking for locked out accounts");
+            }
+
+            try
+            {
+                await alerts.CheckAsync(stoppingToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogFailed(logger, ex, "checking for admin alerts");
             }
 
             try

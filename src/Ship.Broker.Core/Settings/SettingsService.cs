@@ -1156,7 +1156,7 @@ public sealed partial class SettingsService : IDisposable
         return node;
     }
 
-    /// <summary>The sections in a sensitive group (<see cref="ConfirmGroups.ForSection"/>): who SHIP trusts, and takeover risks.</summary>
+    // Whether what would be saved asks someone to confirm less often than what is there now.
     private static bool AsksLessOften(object before, object after) => (before, after) switch
     {
         (AdminPolicy was, AdminPolicy now) => AdminPolicy.IsWeaker(was, now),

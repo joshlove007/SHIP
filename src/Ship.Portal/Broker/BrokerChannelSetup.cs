@@ -41,6 +41,7 @@ internal static partial class BrokerChannelSetup
         builder.Services.AddSingleton(SetupOptionsFrom(builder.Configuration, hosting));
         builder.Services.AddSingleton<SetupCodeService>();
         builder.Services.AddSingleton<BrokerHub>();
+        builder.Services.AddHostedService(services => ActivatorUtilities.CreateInstance<OfflineAlerts>(services, dataPath));
         builder.Services.AddSingleton(BrokerRelease.FromConfiguration(builder.Configuration));
 
         var address = hosting.GetListenAddress();
