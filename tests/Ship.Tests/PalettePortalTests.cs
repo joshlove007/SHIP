@@ -60,6 +60,13 @@ public class PalettePortalTests
         Assert.Contains(items, item => item.Label == "Unlock Jane Doe" && item.Href == $"/admin/users/{Jane.Id:D}?do=unlock");
 
         // Direct LDAP mode: users only.
+        // A limited connection (the Linux broker) lists Groups and Browse, and no page it refuses.
+        var limited = Admin with { DirectoryObjects = false, ObjectsLimited = true };
+        Assert.Contains(PaletteCatalog.Build(limited, "groups", [], null), item => item.Href == "/admin/groups");
+        Assert.Contains(PaletteCatalog.Build(limited, "browse", [], null), item => item.Href == "/admin/browse");
+        Assert.DoesNotContain(PaletteCatalog.Build(limited, "computers", [], null), item => item.Href == "/admin/computers");
+        Assert.DoesNotContain(PaletteCatalog.Build(Admin with { DirectoryObjects = false }, "groups", [], null), item => item.Href == "/admin/groups");
+
         items = PaletteCatalog.Build(Admin with { DirectoryObjects = false }, "jan", [], Found("jan"));
         Assert.DoesNotContain(items, item => item.Group == PaletteCatalog.GroupsGroup || item.Href == "/admin/groups");
     }

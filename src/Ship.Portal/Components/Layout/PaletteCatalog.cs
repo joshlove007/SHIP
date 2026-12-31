@@ -15,7 +15,8 @@ public sealed record PaletteItem(string Group, string Label, string? Detail, str
 /// What the palette may offer this person, from the broker's answers; anything but a clear yes leaves it out. Only admins
 /// get console pages, Settings, the directory search, quick actions and pins.
 /// </summary>
-public sealed record PaletteAccess(bool IsAdmin, bool DirectoryObjects, bool AllowProtectedAccounts, bool IsHelpdesk, bool PeopleEnabled)
+public sealed record PaletteAccess(
+    bool IsAdmin, bool DirectoryObjects, bool AllowProtectedAccounts, bool IsHelpdesk, bool PeopleEnabled, bool ObjectsLimited = false)
 {
     public static readonly PaletteAccess None = new(false, false, false, false, false);
 }
@@ -253,7 +254,8 @@ public static class PaletteCatalog
             yield break;
         }
 
-        foreach (var section in AdminShell.Sections.Where(section => access.DirectoryObjects || AdminShell.OfferedWithoutObjects.Contains(section.Href)))
+        var offered = access.ObjectsLimited ? AdminShell.OfferedWithLimitedObjects : AdminShell.OfferedWithoutObjects;
+        foreach (var section in AdminShell.Sections.Where(section => access.DirectoryObjects || offered.Contains(section.Href)))
         {
             yield return new Page(section.Label, section.Href, section.Icon, "Directory admin", section.Group);
         }
