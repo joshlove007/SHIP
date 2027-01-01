@@ -236,6 +236,21 @@ public class DockPortalTests
         Assert.Equal($"'self' {Host} {Console}", FrameAncestorsOf(selfService));
     }
 
+    [Fact]
+    public async Task FrameScope_SelfService_never_promises_the_console_or_everything_inside_on_the_approval_page()
+    {
+        var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file, factory: new PortalFactory(("Ship:Hosting:FrameScope", "SelfService")));
+        using var browser = await SignInAsync(portal);
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(PairingQuery(), UriKind.Relative), Ct));
+
+        Assert.Contains("SHIP will let it:", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-ship-for=\"ship-console\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"ship-full\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain($"name=\"{DockRoutes.FullAppOfferedField}\"", page, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(false, "https://localhost", true)]
     [InlineData(true, "http://ship.example.com", true)]
