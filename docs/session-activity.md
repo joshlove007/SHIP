@@ -66,4 +66,6 @@ HttpOnly, 30 days), and the portal keeps the links in `session-chains.json` in i
   every `sid` of the linked sessions it was given, not only the newest.
 
 An idle timeout on its own still sends nothing. 8462 and 8463 on the portal say `session-chains.json` couldn't be read or
-saved.
+saved. When a save fails, the file is removed (or, if that fails too, marked with `session-chains.json.stale`) until a
+save works again, so a restart never brings back links to sign-ins that were ended: it starts without them (8466), and
+apps sign in again rather than renew.

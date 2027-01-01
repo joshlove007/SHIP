@@ -71,6 +71,14 @@ internal sealed partial class SessionChains
             return;
         }
 
+        // A save failed, the file couldn't be removed either, and no save worked since: it may still link sign-ins that were
+        // ended, so it's not read. Losing the links is the safe way: apps sign in again instead of renewing.
+        if (File.Exists(StaleMarkerPath(path)))
+        {
+            LogStale(_logger, path);
+            return;
+        }
+
         try
         {
             if (new FileInfo(path).Length > MaxFileBytes)
@@ -354,6 +362,7 @@ internal sealed partial class SessionChains
             }
 
             StagedFile.Write(_path, content, PrivateFile.Create, PrivateFile.Secure);
+            File.Delete(StaleMarkerPath(_path));
             _unsaved = false;
             return true;
         }
@@ -361,9 +370,47 @@ internal sealed partial class SessionChains
         {
             LogSaveFailed(_logger, ex, _path);
             _unsaved = true;
+            NotCurrent(_path);
             return false;
         }
     }
+
+    internal static string StaleMarkerPath(string path) => path + ".stale";
+
+    // The file is older than what's in memory, and may link a sign-in that was ended since: a restart mustn't trust it. It's
+    // removed, or when that fails too, marked as not current. (What's in memory is written again with the next save.)
+    private void NotCurrent(string path)
+    {
+        try
+        {
+            File.Delete(path);
+            if (!File.Exists(path))
+            {
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+
+        try
+        {
+            if (!File.Exists(StaleMarkerPath(path)))
+            {
+                PrivateFile.Create(StaleMarkerPath(path)).Dispose();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LogCantMarkStale(_logger, ex, path);
+        }
+    }
+
+    [LoggerMessage(EventId = 8466, Level = LogLevel.Warning, Message = "The list of linked sign-ins, {Path}, isn't current (a save failed), so it's not read; apps whose sign-ins were linked sign in again.")]
+    private static partial void LogStale(ILogger logger, string path);
+
+    [LoggerMessage(EventId = 8467, Level = LogLevel.Error, Message = "The list of linked sign-ins, {Path}, couldn't be saved, removed, or marked as not current; a restart may bring back links to ended sign-ins.")]
+    private static partial void LogCantMarkStale(ILogger logger, Exception exception, string path);
 
     [LoggerMessage(EventId = 8462, Level = LogLevel.Warning, Message = "The list of linked sign-ins, {Path}, couldn't be read; earlier sign-ins in a browser are no longer linked to the newest one.")]
     private static partial void LogUnreadable(ILogger logger, Exception exception, string path);

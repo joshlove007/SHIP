@@ -668,10 +668,9 @@ public class SessionActivityCallTests
             Assert.Equal($"r{SessionChains.MaxChains - 1}-{perChain - 1}",
                 read.NewestFor(Ship.Channel.OidcSessionIds.ForSessionRecord($"r{SessionChains.MaxChains - 1}-0"), "app-0"));
 
-            // A save that would be bigger than it can be read back with is refused, and the file stays readable.
+            // A save that would be bigger than it can be read back with is refused, and the older file isn't left to be trusted.
             Assert.False(read.AddClient("r0-2", new string('x', (int)SessionChains.MaxFileBytes)));
-            Assert.Equal($"r0-{perChain - 1}", new SessionChains(path, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionChains>.Instance)
-                .NewestFor(Ship.Channel.OidcSessionIds.ForSessionRecord("r0-0"), "app-0"));
+            Assert.False(File.Exists(path));
 
             // A file bigger than that isn't read.
             File.WriteAllBytes(path, new byte[SessionChains.MaxFileBytes + 1]);
@@ -704,6 +703,55 @@ public class SessionActivityCallTests
         }
         finally
         {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_removal_that_couldnt_be_saved_leaves_nothing_a_restart_would_trust()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "ship-chains-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "session-chains.json");
+        try
+        {
+            var log = Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionChains>.Instance;
+            string Sid(string record) => Ship.Channel.OidcSessionIds.ForSessionRecord(record);
+
+            // The file can't be removed: a failed save marks it as not current.
+            var chains = new SessionChains(path, _time, log);
+            var browser = chains.Link(null, "record-a", FakeDirectory.Jordan.Sid, FakeDirectory.Jordan.SamAccountName).BrowserId;
+            chains.Link(browser, "record-b", FakeDirectory.Jordan.Sid, FakeDirectory.Jordan.SamAccountName);
+            Assert.True(chains.AddClient("record-a", "homeport"));
+            File.SetAttributes(path, FileAttributes.ReadOnly);
+            // A save that fails (too big to be read back), in place of the removal's own.
+            Assert.False(chains.AddClient("record-b", new string('x', (int)SessionChains.MaxFileBytes)));
+            Assert.True(File.Exists(SessionChains.StaleMarkerPath(path)));
+            chains.DropAccount(FakeDirectory.Jordan.Sid, FakeDirectory.Jordan.SamAccountName);
+
+            // After a restart, the old links aren't read: an ended sid renews nothing.
+            var restarted = new SessionChains(path, _time, log);
+            Assert.False(restarted.Knows(Sid("record-a")));
+            Assert.Null(restarted.NewestFor(Sid("record-a"), "homeport"));
+
+            // A save that works makes the file current again.
+            File.SetAttributes(path, FileAttributes.Normal);
+            restarted.Link(null, "record-c", FakeDirectory.Jordan.Sid, FakeDirectory.Jordan.SamAccountName);
+            Assert.False(File.Exists(SessionChains.StaleMarkerPath(path)));
+            Assert.True(new SessionChains(path, _time, log).Knows(Sid("record-c")));
+
+            // When the file can be removed, a failed save removes it.
+            Assert.False(restarted.AddClient("record-c", new string('x', (int)SessionChains.MaxFileBytes)));
+            Assert.False(File.Exists(path));
+            Assert.False(new SessionChains(path, _time, log).Knows(Sid("record-c")));
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(directory))
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
+
             Directory.Delete(directory, recursive: true);
         }
     }
