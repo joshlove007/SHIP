@@ -196,11 +196,11 @@ public class SessionActivityCallTests
         return [.. app.Sids];
     }
 
-    private static async Task SignOutAsync(HttpClient browser)
+    private static async Task SignOutAsync(HttpClient browser, string from = "/me")
     {
-        var page = await browser.GetStringAsync(new Uri("/me", UriKind.Relative), Ct);
+        var page = await browser.GetStringAsync(new Uri(from, UriKind.Relative), Ct);
         var token = Regex.Match(page, "name=\"__RequestVerificationToken\" type=\"hidden\" value=\"([^\"]+)\"|name=\"__RequestVerificationToken\" value=\"([^\"]+)\"");
-        Assert.True(token.Success, "no antiforgery token on /me");
+        Assert.True(token.Success, "no antiforgery token on " + from);
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/auth/signout", UriKind.Relative))
         {
             Content = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -905,5 +905,28 @@ public class SessionActivityCallTests
         Assert.Equal("Session activity calls refused lately: 1 x 429.", logs.GetSnapshot()[^1].Message);
         _time.Advance(TimeSpan.FromMinutes(2));
         Assert.Equal(3, logs.GetSnapshot().Count);
+    }
+
+    [Fact]
+    public async Task Signing_out_after_the_session_ran_out_still_ends_the_browsers_linked_sign_ins()
+    {
+        var (portal, _, app) = await StartAsync();
+        await using var _portal = portal;
+        var chains = portal.Factory.Services.GetRequiredService<SessionChains>();
+        using var browser = await SignedInAsync(portal);
+        var a = await SidAsync(portal, browser);
+
+        // The session runs out (idle, then past its 8 hours); the person signs out from the page still open.
+        _time.Advance(TimeSpan.FromHours(9));
+        Assert.Empty(Live(portal));
+        await SignOutAsync(browser, ShipAuthentication.SignInPath);
+
+        Assert.Equal([a], await ReceivedAsync(app, 1));
+        Assert.False(chains.Knows(a));
+
+        // Signing in again as the same person starts afresh: the old sid moves nothing.
+        await SignInAsync(browser);
+        Assert.False(chains.Knows(a));
+        Assert.Null(chains.NewestFor(a, "homeport"));
     }
 }

@@ -224,6 +224,30 @@ internal sealed partial class SessionChains
         }
     }
 
+    /// <summary>
+    /// The browser whose chain id is <paramref name="browserId"/> signed out: its chain is taken out and returned (its apps
+    /// are told), or null. Only that browser has the id (in its own cookie), so no one can end another's chain with it.
+    /// </summary>
+    public Chain? TakeBrowser(string? browserId)
+    {
+        if (browserId is not { Length: > 0 and <= 64 })
+        {
+            return null;
+        }
+
+        lock (_gate)
+        {
+            if (!_chains.TryGetValue(Key(browserId), out var chain))
+            {
+                return null;
+            }
+
+            Remove(chain);
+            Save();
+            return chain;
+        }
+    }
+
     /// <summary>Whether <paramref name="sid"/> is in a chain (then only the chain decides what it stands for).</summary>
     public bool Knows(string sid)
     {

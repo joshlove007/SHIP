@@ -226,6 +226,9 @@ internal static class ShipAuthentication
             // which is for ending a whole account): an app it never signed in to, the home portal framing it included, isn't told.
             var portalSession = context.User.FindFirstValue(ShipClaims.PortalSession);
             activity.End(portalSession, form?[SignInRedirect.FormField]);
+            // The browser's linked sign-ins go too, also when its session had already run out (nothing above took them):
+            // signing in again mustn't bring their sids back to life. Only this browser has its chain's id.
+            EndBrowserChain(context);
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             // A Dock surface signs out back to itself, where it offers its own sign-in (in its frame or SHIP's window).
             return Results.LocalRedirect(Embedding.DockRoutes.SurfaceOf(form?[SurfaceReturnField].ToString()) is { } surface
@@ -382,6 +385,28 @@ internal static class ShipAuthentication
             Path = "/",
             MaxAge = SessionChains.Lifetime,
         });
+    }
+
+    private static void EndBrowserChain(HttpContext context)
+    {
+        if (!context.Request.Cookies.TryGetValue(SessionChains.CookieName, out var browserId))
+        {
+            return;
+        }
+
+        var services = context.RequestServices;
+        if (services.GetRequiredService<SessionChains>().TakeBrowser(browserId) is { } chain)
+        {
+            var activity = services.GetRequiredService<SessionActivity>();
+            foreach (var member in chain.Members)
+            {
+                activity.EndRecord(member.RecordId, tellApps: false);
+            }
+
+            services.GetRequiredService<Oidc.OidcBackchannelLogout>().EnqueueChain(chain);
+        }
+
+        context.Response.Cookies.Delete(SessionChains.CookieName, new CookieOptions { Secure = context.Request.IsHttps, Path = "/", SameSite = SameSiteMode.Lax });
     }
 
     /// <summary>Tells the sign-in page to run the bot check before the next try (it can't know the username in advance).</summary>
