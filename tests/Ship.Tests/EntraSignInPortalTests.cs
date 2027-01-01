@@ -635,6 +635,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.Equal(ProfileSurface + "?auto=done", back.Headers.Location!.OriginalString);
         Assert.Contains("data-ship-signed-in=\"true\"", await BodyAsync(signedIn), StringComparison.Ordinal);
         Assert.Contains(back.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith(DirectWorks + ";", StringComparison.Ordinal));
+        Assert.Contains(back.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith(EntraSignInEndpoints.DirectOffCookie + "=;", StringComparison.Ordinal));
         // The attempt is over once the callback is reached.
         Assert.Contains(card.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith(EntraSignInEndpoints.DirectTriedCookie + "=", StringComparison.Ordinal) &&
             cookie.Contains("max-age=120", StringComparison.OrdinalIgnoreCase));
@@ -656,45 +657,70 @@ public sealed class EntraSignInPortalTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, underWay.StatusCode);
         Assert.Contains("data-ship-silent", await BodyAsync(underWay), StringComparison.Ordinal);
-        Assert.False(underWay.Headers.TryGetValues("Set-Cookie", out var kept) && kept.Any(cookie => cookie.StartsWith(EntraSignInEndpoints.DirectWorksCookie, StringComparison.Ordinal)));
+        Assert.False(underWay.Headers.TryGetValues("Set-Cookie", out var kept) && kept.Any(cookie =>
+            cookie.StartsWith(EntraSignInEndpoints.DirectWorksCookie, StringComparison.Ordinal) || cookie.StartsWith(EntraSignInEndpoints.DirectOffCookie, StringComparison.Ordinal)));
         foreach (var failed in new[] { lost, garbled })
         {
             Assert.Equal(HttpStatusCode.OK, failed.StatusCode);
             Assert.Contains("data-ship-silent", await BodyAsync(failed), StringComparison.Ordinal);
             var cookies = failed.Headers.GetValues("Set-Cookie").ToList();
             Assert.Contains(cookies, cookie => cookie.StartsWith(EntraSignInEndpoints.DirectWorksCookie + "=;", StringComparison.Ordinal));
+            Assert.Contains(cookies, cookie => cookie.StartsWith(EntraSignInEndpoints.DirectOffCookie + "=1;", StringComparison.Ordinal));
             Assert.Contains(cookies, cookie => cookie.StartsWith(EntraSignInEndpoints.DirectTriedCookie + "=;", StringComparison.Ordinal));
         }
     }
 
     [Fact]
-    public async Task A_card_goes_to_Microsoft_itself_only_in_a_browser_where_a_framed_sign_in_has_worked()
+    public async Task With_a_portal_whose_CSP_keeps_Microsoft_out_a_browser_loses_one_card_load_then_uses_the_hidden_frame_for_30_days()
     {
-        await using var portal = await StartAsync(Silent(docked: true));
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var factory = new PortalFactory
+        {
+            TestServices = services =>
+            {
+                services.AddHttpClient(EntraTokenClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => _server);
+                services.AddSingleton<TimeProvider>(time);
+            },
+        };
+        await using var portal = await PortalWithBroker.StartAsync(
+            portalTime: time, policy: Silent(docked: true), factory: factory,
+            brokerServices: services => services.AddSingleton<IEntraMetadata>(new EntraMetadata(_entra, time, NullLogger<EntraMetadata>.Instance)));
+        _server.Certificate = portal.Factory.Services.GetRequiredService<EntraClientCertificate>().Create();
         await portal.Factory.Services.GetRequiredService<Ship.Portal.Embedding.DockHosts>().RefreshNowAsync();
         using var browser = portal.CreateBrowser();
+        static bool Sets(HttpResponseMessage response, string prefix) =>
+            response.Headers.TryGetValues("Set-Cookie", out var cookies) && cookies.Any(cookie => cookie.StartsWith(prefix, StringComparison.Ordinal));
 
-        // Never yet here: the portal's CSP or Microsoft may keep a frame from getting there and back, so the hidden frame asks.
-        using var first = await FrameAsync(browser, ProfileSurface, "same-site");
+        // Neither worked nor failed here yet: one card may try. The portal's frame-src blocks Microsoft, so nothing comes back.
+        using var tried = await FrameAsync(browser, ProfileSurface, "same-site");
+        time.Advance(TimeSpan.FromSeconds(30));
+        using var next = await FrameAsync(browser, ProfileSurface, "same-site");
+
+        // The hidden frame is held to SHIP's CSP, not the portal's: it signs in, but proves nothing about the card's frame.
         using var start = await FrameAsync(browser, $"{EntraSignInEndpoints.SilentStartPath}?returnUrl={Uri.EscapeDataString(ProfileSurface)}");
         var authorize = start.Headers.Location!;
-        using var done = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}", "cross-site");
-        var mark = done.Headers.GetValues("Set-Cookie").Single(cookie => cookie.StartsWith(EntraSignInEndpoints.DirectWorksCookie + "=", StringComparison.Ordinal));
-        // A try that was only refused proves nothing.
-        using var refusedBrowser = portal.CreateBrowser();
-        using var refusedStart = await FrameAsync(refusedBrowser, $"{EntraSignInEndpoints.SilentStartPath}?returnUrl={Uri.EscapeDataString(ProfileSurface)}");
-        using var refused = await FrameAsync(refusedBrowser, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state={Query(refusedStart.Headers.Location!)["state"]}", "cross-site");
-        using var marked = await FrameAsync(portal.CreateBrowser(), ProfileSurface, "same-site", DirectWorks);
+        using var hidden = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}", "cross-site");
+        time.Advance(SessionActivity.IdleTimeout + TimeSpan.FromMinutes(1));
+        using var afterIdle = await FrameAsync(browser, ProfileSurface, "same-site");
 
-        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
-        Assert.Contains("data-ship-silent", await BodyAsync(first), StringComparison.Ordinal);
-        Assert.Contains("httponly", mark, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("samesite=lax", mark, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("max-age=2592000", mark, StringComparison.OrdinalIgnoreCase);
-        Assert.False(refused.Headers.TryGetValues("Set-Cookie", out var refusedCookies) &&
-            refusedCookies.Any(cookie => cookie.StartsWith(DirectWorks, StringComparison.Ordinal)));
-        Assert.Equal(HttpStatusCode.Redirect, marked.StatusCode);
-        Assert.Equal("login.microsoftonline.com", marked.Headers.Location!.Host);
+        Assert.Equal(HttpStatusCode.Redirect, tried.StatusCode);
+        Assert.Equal("login.microsoftonline.com", tried.Headers.Location!.Host);
+        Assert.Equal(HttpStatusCode.OK, next.StatusCode);
+        Assert.Contains("data-ship-silent", await BodyAsync(next), StringComparison.Ordinal);
+        var off = next.Headers.GetValues("Set-Cookie").Single(cookie => cookie.StartsWith(EntraSignInEndpoints.DirectOffCookie + "=1", StringComparison.Ordinal));
+        Assert.Contains("max-age=2592000", off, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("httponly", off, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=lax", off, StringComparison.OrdinalIgnoreCase);
+        Assert.True(Sets(next, EntraSignInEndpoints.DirectTriedCookie + "=;"));
+        Assert.Contains($"data-ship-silent-result=\"{ProfileSurface}\"", await BodyAsync(hidden), StringComparison.Ordinal);
+        Assert.False(Sets(hidden, EntraSignInEndpoints.DirectWorksCookie));
+        Assert.False(Sets(hidden, EntraSignInEndpoints.DirectOffCookie));
+        // Signed out again (idle): still the hidden frame, with no second lost load.
+        Assert.Equal(HttpStatusCode.OK, afterIdle.StatusCode);
+        Assert.Null(afterIdle.Headers.Location);
+        // A browser marked off, even with the old mark, never goes.
+        using var marked = await FrameAsync(portal.CreateBrowser(), ProfileSurface, "same-site", $"{EntraSignInEndpoints.DirectOffCookie}=1; {DirectWorks}");
+        Assert.Equal(HttpStatusCode.OK, marked.StatusCode);
     }
 
     [Fact]
@@ -715,8 +741,8 @@ public sealed class EntraSignInPortalTests : IDisposable
         using var forged = await FrameAsync(other, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state=silent.direct.elsewhere.lost&again=1");
 
         Assert.Equal(ProfileSurface + "?auto=off", refused.Headers.Location!.OriginalString);
-        // The mark goes: until the hidden frame signs someone in again, no card goes to Microsoft itself.
-        Assert.Contains(refused.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith(EntraSignInEndpoints.DirectWorksCookie + "=;", StringComparison.Ordinal));
+        // Off for 30 days: the cards use the hidden frame, whatever it signs in.
+        Assert.Contains(refused.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith(EntraSignInEndpoints.DirectOffCookie + "=1;", StringComparison.Ordinal));
         Assert.Equal(HttpStatusCode.OK, asItWas.StatusCode);
         Assert.DoesNotContain("data-ship-silent", await BodyAsync(asItWas), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, next.StatusCode);

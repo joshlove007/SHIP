@@ -58,11 +58,17 @@ internal static partial class EntraSignInEndpoints
     internal static readonly IReadOnlyList<string> DirectFlowCookies = [.. Ship.Core.Dock.DockProtocol.SurfaceNames.All.Select(DirectFlowCookie)];
 
     /// <summary>
-    /// Set when a sign-in from Microsoft inside a frame finished in this browser (the hidden frame's, or a card's own): only then
-    /// may a card go to Microsoft itself, since then its frame can get there and back. A card's try that signs nobody in clears
-    /// it, so the cards ask with the hidden frame again, which can't break the card.
+    /// Set when a card's own trip to Microsoft came back signed in, in this browser. Only that proves the card's frame can get
+    /// there and back: the hidden frame is held to SHIP's own CSP, not the portal's <c>frame-src</c>, so it never sets this.
     /// </summary>
     internal const string DirectWorksCookie = "ship.entra-direct-ok";
+
+    /// <summary>
+    /// Set for 30 days when a card's trip failed (it signed nobody in, or never came back): the cards use the hidden frame. Only
+    /// a later card's own sign-in clears it, never the hidden frame's. With neither this nor <see cref="DirectWorksCookie"/>, a
+    /// browser may try once, so at most one card load in 30 days is lost to a frame that can't reach Microsoft.
+    /// </summary>
+    internal const string DirectOffCookie = "ship.entra-direct-off";
 
     // Long enough to tell the next card load a trip never came back.
     private static readonly TimeSpan DirectStartedLifetime = TimeSpan.FromMinutes(2);
@@ -73,6 +79,8 @@ internal static partial class EntraSignInEndpoints
 
     // As long as the frame's way to Microsoft is likely to stay the same (the portal's CSP, the app registration).
     private static readonly TimeSpan DirectWorksLifetime = TimeSpan.FromDays(30);
+
+    private static readonly TimeSpan DirectOffLifetime = TimeSpan.FromDays(30);
 
     /// <summary>
     /// The same address, marked so loading it doesn't sign anyone in by itself (before any #fragment, which the browser
@@ -225,20 +233,20 @@ internal static partial class EntraSignInEndpoints
         var time = context.RequestServices.GetRequiredService<TimeProvider>();
         if (request.Cookies[DirectTriedCookie] is { } tried)
         {
-            // An earlier trip never came back: the frame can't get there and back any more. Only the hidden frame, until it works.
+            // An earlier trip never came back: the frame can't get there and back. The hidden frame, for 30 days.
             var started = long.TryParse(tried, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seconds)
                 ? DateTimeOffset.FromUnixTimeSeconds(Math.Min(seconds, DateTimeOffset.MaxValue.ToUnixTimeSeconds() - 1))
                 : DateTimeOffset.MinValue;
             if (time.GetUtcNow() - started >= DirectStillUnderWay)
             {
-                context.Response.Cookies.Delete(DirectWorksCookie, DirectCookieOptions(context, null));
-                context.Response.Cookies.Delete(DirectTriedCookie, DirectCookieOptions(context, null));
+                DirectOff(context);
             }
 
             return null;
         }
 
-        if (!request.Cookies.ContainsKey(DirectWorksCookie))
+        // Tried and failed (no mark and no "off" means it may try once).
+        if (request.Cookies.ContainsKey(DirectOffCookie))
         {
             return null;
         }
@@ -292,10 +300,18 @@ internal static partial class EntraSignInEndpoints
         MaxAge = lifetime,
     };
 
-    // A card's trip that signed nobody in: back to the card as it is, which then asks with the hidden frame, until that works.
+    // A card's trip failed: the cards use the hidden frame for 30 days, or until a card's own trip comes back signed in.
+    private static void DirectOff(HttpContext context)
+    {
+        context.Response.Cookies.Append(DirectOffCookie, "1", DirectCookieOptions(context, DirectOffLifetime));
+        context.Response.Cookies.Delete(DirectWorksCookie, DirectCookieOptions(context, null));
+        context.Response.Cookies.Delete(DirectTriedCookie, DirectCookieOptions(context, null));
+    }
+
+    // A card's trip that signed nobody in: back to the card as it is, which then asks with the hidden frame.
     private static IResult DirectFailed(HttpContext context, string fallback)
     {
-        context.Response.Cookies.Delete(DirectWorksCookie, DirectCookieOptions(context, null));
+        DirectOff(context);
         context.Response.Headers.CacheControl = "no-store";
         return Results.LocalRedirect(fallback);
     }
@@ -362,22 +378,20 @@ internal static partial class EntraSignInEndpoints
         var next = (result as RedirectHttpResult)?.Url is { } url && !url.StartsWith(ShipAuthentication.SignInPath + "?error=", StringComparison.Ordinal)
             ? url
             : null;
-        // A sign-in that came back from Microsoft inside a frame: this browser's frames can get there and back.
-        // (Not a second step: that's no sign-in yet.)
         var page = next?.Split('?', '#')[0];
-        if (page is not null && FramePaths.IsNested(context.Request) && !page.StartsWith(ShipAuthentication.SignInPath, StringComparison.OrdinalIgnoreCase) &&
-            (!direct || DockRoutes.SurfaceOf(page) is not null))
-        {
-            context.Response.Cookies.Append(DirectWorksCookie, "1", DirectCookieOptions(context, DirectWorksLifetime));
-        }
-
         if (direct)
         {
             // A card goes back to itself signed in, saying so for SHIP's other frames (frame.js), or as it was. A second step
             // isn't for a card's own frame: that's the card's Sign in button.
-            return page is not null && DockRoutes.SurfaceOf(page) is not null
-                ? Results.LocalRedirect(QueryHelpers.AddQueryString(next!, NotAgainParameter, DirectDone))
-                : DirectFailed(context, fallback);
+            if (page is null || DockRoutes.SurfaceOf(page) is null)
+            {
+                return DirectFailed(context, fallback);
+            }
+
+            // The card's own frame got to Microsoft and back: cards may keep doing so.
+            context.Response.Cookies.Append(DirectWorksCookie, "1", DirectCookieOptions(context, DirectWorksLifetime));
+            context.Response.Cookies.Delete(DirectOffCookie, DirectCookieOptions(context, null));
+            return Results.LocalRedirect(QueryHelpers.AddQueryString(next!, NotAgainParameter, DirectDone));
         }
 
         return FramePaths.IsNested(context.Request) ? await InFrameAsync(context, next) : Results.LocalRedirect(next ?? fallback);
