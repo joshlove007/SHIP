@@ -55,6 +55,10 @@ internal sealed partial class SessionActivity
     private DateTimeOffset _lastSave;
     private bool _unsaved;
 
+    // An app was added to a session's list and the save that carried it failed: the list on disk may be missing it. Apart from
+    // _unsaved, which an ordinary LastSeen move sets too, so a repeat sign-in to an app that's already saved writes nothing.
+    private bool _clientsUnsaved;
+
     // Sessions ended since the list was last saved: until a save works, every save is one after sessions ended.
     private bool _endedUnsaved;
 
@@ -127,6 +131,84 @@ internal sealed partial class SessionActivity
     /// </summary>
     public event Action<string, string>? SignedOut;
 
+    /// <summary>
+    /// Raised after sessions were ended by someone (signed out, signed out elsewhere, by an admin, after a password change or
+    /// reset, "Wasn't me"), with their records as they were, so the apps they signed in to can be told (back-channel logout).
+    /// Not for sessions that only went idle or expired, or that a newer one pushed out. Handlers run on the caller's thread.
+    /// </summary>
+    public event Action<IReadOnlyList<SessionRecord>>? SessionsEnded;
+
+    /// <summary>The most apps one session's record keeps for back-channel logout.</summary>
+    public const int MaxOidcClients = Ship.Broker.Core.Oidc.OidcClientsPolicy.MaxClients;
+
+    /// <summary>
+    /// Raised after every session of an account was ended at once (a password change or reset, an admin, "Wasn't me"), with
+    /// the account's SID and username as given and whether the session it was done from was kept. Handlers run on the caller's
+    /// thread.
+    /// </summary>
+    public event Action<string?, string?, bool>? AccountEnded;
+
+    /// <summary>What <see cref="AddOidcClient"/> did.</summary>
+    public enum OidcClientRecord
+    {
+        /// <summary>Recorded, and in the saved list, so the app is told when the session ends, also after a restart.</summary>
+        Recorded,
+
+        /// <summary>The session isn't live any more (it ended meanwhile).</summary>
+        SessionEnded,
+
+        /// <summary>The session list couldn't be saved, so after a restart nothing would tell the app.</summary>
+        NotSaved,
+    }
+
+    /// <summary>
+    /// Remembers that this session signed in to the app <paramref name="clientId"/> with "Sign in with SHIP", before the app gets
+    /// its code. Anything but <see cref="OidcClientRecord.Recorded"/> means the app must not be signed in, since nothing would
+    /// tell it when the session ended.
+    /// </summary>
+    public OidcClientRecord AddOidcClient(string? portalSessionId, string clientId)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(clientId);
+        if (string.IsNullOrEmpty(portalSessionId))
+        {
+            return OidcClientRecord.SessionEnded;
+        }
+
+        var id = IdOf(portalSessionId);
+        var now = _timeProvider.GetUtcNow();
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(id, out var session) || !IsLive(session, now))
+            {
+                return OidcClientRecord.SessionEnded;
+            }
+
+            // Already there, and the list on disk is current: nothing to write. An earlier save that failed is tried again, since
+            // the app may be on the list only in memory.
+            if (session.OidcClients?.Contains(clientId, StringComparer.Ordinal) == true && !_clientsUnsaved)
+            {
+                return OidcClientRecord.Recorded;
+            }
+
+            if (session.OidcClients?.Contains(clientId, StringComparer.Ordinal) != true)
+            {
+                // As many as there can be apps, so none is forgotten; the cap only bounds a broken list.
+                var clients = (session.OidcClients ?? []).TakeLast(MaxOidcClients - 1).Append(clientId).ToList();
+                _sessions[id] = session with { OidcClients = clients };
+            }
+
+            // Written now: an app that isn't told when the session ends stays signed in. Kept in memory when the save fails, so
+            // it's still told while SHIP runs.
+            if (Save(now, removed: false))
+            {
+                return OidcClientRecord.Recorded;
+            }
+
+            _clientsUnsaved = true;
+            return OidcClientRecord.NotSaved;
+        }
+    }
+
     /// <summary>How a session is named in memory, in the file and on pages: a hash of its id, which can't be turned back into one.</summary>
     public static string IdOf(string portalSessionId) =>
         Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes(portalSessionId)));
@@ -145,6 +227,15 @@ internal sealed partial class SessionActivity
     }
 
     /// <summary>True while the session was used within <see cref="IdleTimeout"/>, hasn't expired and hasn't been ended.</summary>
+    /// <summary>Whether the session with this record id (<see cref="IdOf"/>) is known and live.</summary>
+    public bool IsActiveRecord(string id)
+    {
+        lock (_gate)
+        {
+            return _sessions.TryGetValue(id, out var session) && IsLive(session, _timeProvider.GetUtcNow());
+        }
+    }
+
     public bool IsActive(string? portalSessionId)
     {
         if (string.IsNullOrEmpty(portalSessionId))
@@ -285,7 +376,11 @@ internal sealed partial class SessionActivity
     /// <param name="fromPage">
     /// For Sign out, the <see cref="SignInRedirect.PageId"/> of the open page whose button it was, when the form sent one.
     /// </param>
-    public void End(string? portalSessionId, string? fromPage = null)
+    /// <param name="tellApps">
+    /// Whether the apps the session signed in to are told (<see cref="SessionsEnded"/>): not for a session the broker turned
+    /// down, which may only have run out.
+    /// </param>
+    public void End(string? portalSessionId, string? fromPage = null, bool tellApps = true)
     {
         if (string.IsNullOrEmpty(portalSessionId))
         {
@@ -298,7 +393,7 @@ internal sealed partial class SessionActivity
             SignedOut?.Invoke(id, fromPage);
         }
 
-        Remove(id);
+        Remove(id, tellApps);
     }
 
     /// <summary>The account's live sessions, most recently used first.</summary>
@@ -332,7 +427,7 @@ internal sealed partial class SessionActivity
             }
         }
 
-        return Remove(id);
+        return Remove(id, tellApps: true);
     }
 
     /// <summary>
@@ -348,6 +443,7 @@ internal sealed partial class SessionActivity
 
         var keep = string.IsNullOrEmpty(keepPortalSessionId) ? null : IdOf(keepPortalSessionId);
         var ended = new HashSet<string>(StringComparer.Ordinal);
+        var records = new List<SessionRecord>();
         lock (_gate)
         {
             // Read under the lock, so of two at once the later time is the one kept.
@@ -356,6 +452,7 @@ internal sealed partial class SessionActivity
             {
                 _sessions.Remove(session.Id);
                 ended.Add(session.Id);
+                records.Add(session);
                 RememberSignedOut(session.Id);
             }
 
@@ -366,24 +463,42 @@ internal sealed partial class SessionActivity
         }
 
         Notify(ended);
+        NotifyEnded(records);
+        AccountEnded?.Invoke(sid, account, keep is not null);
         return ended.Count;
     }
 
-    private bool Remove(string id)
+    private bool Remove(string id, bool tellApps)
     {
+        SessionRecord? record;
+        bool live;
         lock (_gate)
         {
-            if (!_sessions.Remove(id))
+            if (!_sessions.Remove(id, out record))
             {
                 return false;
             }
 
+            // A session that had already gone idle or expired ended on its own: its apps aren't told now either.
+            live = IsLive(record, _timeProvider.GetUtcNow());
             RememberSignedOut(id);
             Save(_timeProvider.GetUtcNow(), removed: true);
         }
 
         Notify(new HashSet<string>(StringComparer.Ordinal) { id });
+        if (tellApps && live)
+        {
+            NotifyEnded([record]);
+        }
         return true;
+    }
+
+    private void NotifyEnded(List<SessionRecord> records)
+    {
+        if (records.Count > 0)
+        {
+            SessionsEnded?.Invoke(records);
+        }
     }
 
     /// <summary>
@@ -470,12 +585,13 @@ internal sealed partial class SessionActivity
     // Under the lock. When a save fails after sessions ended, a marker of its own tells the next start to ignore the file (and
     // refuse sign-ins that were under way), or else the file is removed, so a restart can't bring those sessions back. Either
     // way the next save tries again.
-    private void Save(DateTimeOffset now, bool removed)
+    // True when the list is in the file now (or there's no file).
+    private bool Save(DateTimeOffset now, bool removed)
     {
         _lastSave = now;
         if (_store is null)
         {
-            return;
+            return true;
         }
 
         removed |= _endedUnsaved;
@@ -484,6 +600,8 @@ internal sealed partial class SessionActivity
             _store.Save([.. _sessions.Values], _endedAt, now - _everythingEndedAt < EndedMarkLifetime ? _everythingEndedAt : null, _needClick);
             _unsaved = false;
             _endedUnsaved = false;
+            _clientsUnsaved = false;
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -494,6 +612,8 @@ internal sealed partial class SessionActivity
                 _endedUnsaved = true;
                 KeepEndedOut(_store);
             }
+
+            return false;
         }
     }
 

@@ -23,7 +23,7 @@ internal static partial class OidcEndpoints
     /// <summary>The claims SHIP's ID tokens and userinfo carry (<c>picture</c> in userinfo alone), as discovery lists them.</summary>
     public static readonly IReadOnlyList<string> Claims =
     [
-        "iss", "sub", "aud", "exp", "iat", "auth_time", "nonce", "acr", "amr",
+        "iss", "sub", "aud", "exp", "iat", "auth_time", "nonce", "acr", "amr", "sid",
         "name", "given_name", "family_name", "preferred_username", "upn", "picture",
         "email", "email_verified", "groups", "_ship_groups_truncated",
         "ship_roles", "ship_pwd_expires_at", "ship_recovery_ready", "ship_mfa_enrolled",
@@ -38,6 +38,7 @@ internal static partial class OidcEndpoints
         builder.Services.AddSingleton<DirectoryFeedReadLimiter>();
         builder.Services.AddSingleton<OidcReauthentication>();
         builder.Services.AddSingleton<OidcContinue>();
+        OidcBackchannelLogout.AddTo(builder.Services);
         builder.Services.AddShipOidcUserInfo();
         builder.Services.AddScoped<ISettingsPanel, OidcSettingsPanel>();
         builder.Services.AddScoped<ISettingsPanel, OidcClientsPanel>();
@@ -80,9 +81,8 @@ internal static partial class OidcEndpoints
             // Both default to true when left out.
             ["request_parameter_supported"] = false,
             ["request_uri_parameter_supported"] = false,
-            // TODO(S8): true once back-channel logout is built.
-            ["backchannel_logout_supported"] = false,
-            ["backchannel_logout_session_supported"] = false,
+            ["backchannel_logout_supported"] = true,
+            ["backchannel_logout_session_supported"] = true,
         };
     }
 

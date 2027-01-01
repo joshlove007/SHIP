@@ -236,6 +236,8 @@ public sealed partial class OidcIdTokenOperation(
             ["amr"] = new JsonArray([.. ticket.Amr.Select(method => (JsonNode)JsonValue.Create(method))]),
             ["acr"] = ticket.HasMfa ? AcrMfa : AcrPassword,
             ["auth_time"] = authTime.ToUnixTimeSeconds(),
+            // The same for every app this session signs in to, and in the logout token when it ends (Back-Channel Logout §2.1).
+            ["sid"] = OidcSessionIds.ForPortalSession(input.Session.PortalSessionId),
         };
 
         foreach (var (name, value) in person.Claims)

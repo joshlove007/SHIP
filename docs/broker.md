@@ -4029,6 +4029,7 @@ an object's history or activity doesn't name it as a target.
 | 8426 | Warning | The claims of an account couldn't be read (the profile, a role or group), so nothing was sent to the app |
 | 8427 | Warning | Recovery readiness or authenticator enrolment couldn't be read, so the app isn't told it |
 | 8428 | Warning | An ID token was too long to come back as `id_token_hint`, so the groups (and if need be the profile and email claims) were left out of it; userinfo has them |
+| 8429 | Information | The broker signed a back-channel logout token for an app (one session, or all of a person's), with where it goes and the key's `kid` |
 | 8450 | Warning | The directory feed couldn't read the directory (cut short or unreadable), so it has no answer |
 | 8451 | Warning | An admin turned an app's directory feed on or off (naming the admin and the app) |
 | 8452 | Information | An app was given a token for the directory feed |
@@ -4037,8 +4038,18 @@ an object's history or activity doesn't name it as a target.
 | 8455 | Information | An app read the directory feed (a snapshot page or changes, how many items, never what was in them) |
 | 8456 | Warning | A directory feed read was refused: no live proof from the app's token, or an admin turned the feed off |
 | 8457 | Warning | The directory feed has no answer because a group in the app's settings doesn't resolve to exactly one group (naming it): renamed, deleted or never there |
+| 8430 | Warning | (Portal) `oidc-apps.json`, which apps accounts signed in to lately, couldn't be read; an account-wide sign-out then only reaches apps through sessions still open |
+| 8431 | Warning | (Portal) `oidc-apps.json` couldn't be saved |
 | 8440 | Warning | (Portal) The signing keys couldn't be read from the broker, with why; the last key set read is served for at most an hour. Once per outage |
 | 8441 | Warning | (Portal) The provider (discovery, key set, sign-in, userinfo, sign-out) answers 404, with why (`Ship__Hosting__PublicUrl` not set or not a valid issuer, or the broker's issuer differs from it). Once per reason |
+| 8442 | Information | (Portal) An app was told that someone signed out of SHIP (back-channel logout) |
+| 8443 | Warning | (Portal) An app refused a back-channel logout (its status code); it isn't sent again |
+| 8444 | Information | (Portal) A back-channel logout try failed (busy, a server error, no answer in time); it's tried again shortly |
+| 8445 | Warning | (Portal) An app couldn't be told about a sign-out after four tries, so the person may still be signed in there |
+| 8446 | Warning | (Portal) The broker didn't sign a back-channel logout token; it's tried again shortly |
+| 8447 | Warning | (Portal) Too many back-channel logouts were waiting, so one wasn't sent |
+| 8448 | Error | (Portal) A back-channel logout failed unexpectedly |
+| 8449 | Information | (Portal) Someone signed out of SHIP with Yes on **Sign out of SHIP?** after signing out of an app |
 | **9000s** | | **People search** |
 | 9001 | Debug | Someone searched for people, with how many they found (never the search text). Not written to the Application log, which only gets Information and above |
 | 9002 | Information | Someone opened a person's card, naming the person by objectGUID |
