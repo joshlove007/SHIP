@@ -496,7 +496,7 @@ public class SessionActivityCallTests
     }
 
     [Fact]
-    public void Ending_an_earlier_sign_in_while_the_newest_goes_on_keeps_the_chain_and_ending_the_newest_ends_it()
+    public void Ending_an_earlier_sign_in_while_the_newest_goes_on_takes_only_it_out_and_ending_the_newest_ends_the_chain()
     {
         var path = Path.Combine(Path.GetTempPath(), "ship-chains-" + Guid.NewGuid().ToString("N") + ".json");
         try
@@ -508,18 +508,21 @@ public class SessionActivityCallTests
             chains.AddClient("record-b", "homeport");
             var sidA = Ship.Channel.OidcSessionIds.ForSessionRecord("record-a");
 
-            // A password change from the newest session ends the earlier one: its sid still stands for the newest session.
-            Assert.Null(chains.TakeChainOf("record-a", id => id == "record-b", out var goesOn));
+            // The earlier one signed out on its own, the newest going on: only it leaves, and its sid stands for nothing now.
+            var left = chains.TakeChainOf("record-a", id => id == "record-b", out var goesOn);
             Assert.True(goesOn);
-            Assert.Equal("record-b", chains.NewestFor(sidA, "homeport"));
+            Assert.Equal(["record-a"], left!.Members.Select(member => member.RecordId));
+            Assert.Null(chains.NewestFor(sidA, "homeport"));
+            Assert.False(chains.Knows(sidA));
+            Assert.Equal("record-b", chains.NewestFor(Ship.Channel.OidcSessionIds.ForSessionRecord("record-b"), "homeport"));
 
             // Signing out of the newest, with an earlier one still open, ends the whole chain.
             chains.Link(first.BrowserId, "record-c", FakeDirectory.Jordan.Sid, FakeDirectory.Jordan.SamAccountName);
             var chain = chains.TakeChainOf("record-c", _ => true, out goesOn);
             Assert.False(goesOn);
             Assert.NotNull(chain);
-            Assert.Equal(["record-a", "record-b", "record-c"], chain.Members.Select(member => member.RecordId));
-            Assert.False(chains.Knows(sidA));
+            Assert.Equal(["record-b", "record-c"], chain.Members.Select(member => member.RecordId));
+            Assert.False(chains.Knows(Ship.Channel.OidcSessionIds.ForSessionRecord("record-b")));
         }
         finally
         {
@@ -789,5 +792,30 @@ public class SessionActivityCallTests
         {
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task Signing_out_an_earlier_linked_sign_in_tells_its_apps_and_its_sid_no_longer_moves_the_newest()
+    {
+        var (portal, _, app) = await StartAsync();
+        await using var _portal = portal;
+        var activity = portal.Factory.Services.GetRequiredService<SessionActivity>();
+        var chains = portal.Factory.Services.GetRequiredService<SessionChains>();
+        using var browser = await SignedInAsync(portal);
+        var a = await SidAsync(portal, browser);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        await SignInAsync(browser);
+        var b = await SidAsync(portal, browser);
+        var records = Live(portal).OrderBy(record => record.SignedInAt).ToList();
+        Assert.Equal(2, records.Count);
+
+        // Signed out of A alone (the sessions card), B going on.
+        Assert.True(activity.EndOne(FakeDirectory.Jordan.Sid, records[0].Id));
+
+        Assert.Equal([a], await ReceivedAsync(app, 1));
+        Assert.False(chains.Knows(a));
+        Assert.Null(chains.NewestFor(a, "homeport"));
+        Assert.Equal(records[1].Id, chains.NewestFor(b, "homeport"));
+        Assert.Equal(records[1].Id, Assert.Single(Live(portal)).Id);
     }
 }

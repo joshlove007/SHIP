@@ -233,7 +233,11 @@ internal sealed partial class SessionChains
         }
     }
 
-    /// <summary>The session <paramref name="recordId"/> really ended: its chain is taken out and returned, or null.</summary>
+    /// <summary>
+    /// The session <paramref name="recordId"/> really ended: what it takes with it is returned (its apps are told), or null. The
+    /// newest ending ends the chain. An earlier one ending while the newest goes on (signed out on its own) leaves the chain
+    /// alone, <paramref name="goesOn"/>: only it is returned, so its sid no longer stands for the newest.
+    /// </summary>
     public Chain? TakeChainOf(string recordId, Func<string, bool> stillLive, out bool goesOn)
     {
         ArgumentNullException.ThrowIfNull(stillLive);
@@ -245,13 +249,16 @@ internal sealed partial class SessionChains
                 return null;
             }
 
-            // The chain's newest sign-in goes on (a password change keeps the session it was made from, or an earlier one was
-            // ended on its own): by C30 §2 this sign-in's sid stands for the newest session, so it stays linked and its apps
-            // aren't told. Ending the newest ends them all.
+            // The chain's newest sign-in goes on: only this one leaves it. (A password change that keeps a session is
+            // TrimAccount's.) Ending the newest ends them all.
             if (chain.Members[^1].RecordId != recordId && stillLive(chain.Members[^1].RecordId))
             {
                 goesOn = true;
-                return null;
+                var leaving = chain.Members.Single(member => member.RecordId == recordId);
+                Unindex(leaving);
+                Put(chain with { Members = [.. chain.Members.Where(member => member.RecordId != recordId)] });
+                Save();
+                return chain with { Members = [leaving] };
             }
 
             Remove(chain);
@@ -261,7 +268,8 @@ internal sealed partial class SessionChains
     }
 
     /// <summary>Every session of an account was ended at once: its chains are dropped (the apps are told by account).</summary>
-    public void DropAccount(string? accountSid, string? account)
+    /// <summary>Every session of the account ended: its chains go, and are returned so each app is told of each sid.</summary>
+    public IReadOnlyList<Chain> DropAccount(string? accountSid, string? account)
     {
         lock (_gate)
         {
@@ -275,6 +283,8 @@ internal sealed partial class SessionChains
             {
                 Save();
             }
+
+            return gone;
         }
     }
 

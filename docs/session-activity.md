@@ -58,8 +58,10 @@ HttpOnly, 30 days), and the portal keeps the links in `session-chains.json` in i
 
 - **The same person signs in again:** the earlier sessions are linked to the new one. No logout token is sent, and an
   app's call with an earlier `sid` moves the newest session, if SHIP gave that app the earlier `sid`.
-- **An earlier sign-in ends while the newest goes on** (a password change keeps the session it was made from): its `sid`
-  still stands for the newest session, so no logout token is sent for it.
+- **An earlier sign-in ends while the newest goes on** (signed out of it alone, on the sessions card): it leaves the
+  chain, its apps get a logout token for its `sid`, and that `sid` no longer moves the newest session.
+- **A password change keeps the session it was made from**: every other sign-in of the account's chains ends, also those
+  no longer open, and each app is told of each `sid`; the kept session stays, wherever it was in its chain.
 - **Someone else signs in in that browser:** the earlier person's sessions there end, and each app is sent a logout token
   for every `sid` of theirs it was given. Their old `sid`s move nothing.
 - **A real end** (Sign out, an admin's sign-out, a password change, "Wasn't me"): every app is sent a logout token for
