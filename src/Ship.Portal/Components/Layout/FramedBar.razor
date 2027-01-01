@@ -16,6 +16,7 @@
 @inject IJSRuntime Browser
 @inject FrameHost FrameHost
 @inject FramedStepUp StepUp
+@inject FrameGuard Guard
 @inject IDialogService Dialogs
 
 @* SHIP's one slim row inside a portal's frame, instead of the top bar: SHIP's sections, search, "Open in a new tab", the
@@ -240,6 +241,12 @@
     /// </summary>
     [JSInvokable]
     public void HostWelcomed(string? hostOrigin) => FrameHost.Welcomed(hostOrigin);
+
+    /// <summary>
+    /// The click guard let a click through (click-guard.js): the pass a framed sensitive change needs (<see cref="FrameGuard"/>).
+    /// </summary>
+    [JSInvokable]
+    public void GuardPassed(bool visible, bool spared) => Guard.Passed(visible, spared);
 
     /// <summary>
     /// A guarded button was clicked in a browser that can't say whether it was really in sight (no IntersectionObserver v2):

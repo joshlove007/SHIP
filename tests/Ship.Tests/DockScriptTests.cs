@@ -954,13 +954,16 @@ public class DockScriptTests
         const dir = process.argv[2];
         let now = 0;
 
-        const makeGuard = ({ framed = true, v2 = true, observer = true, signedIn = 'true' } = {}) => {
+        const makeGuard = ({ framed = true, v2 = true, observer = true, signedIn = 'true', bridge = true, guards = null, height = 460 } = {}) => {
           const listeners = {};
           const observers = [];
           const clicked = [];
           class Element {
             constructor(guard, dataset = {}) { this.guard = guard; this.dataset = dataset; this.attributes = {}; this.style = {}; this.hidden = false; this.textContent = ''; }
-            closest(selector) { return selector === '[data-guard]' && this.guard ? this : null; }
+            matches(selector) { return selector === '[data-guard]' ? !!this.guard : selector === '[data-guard-region]' ? this.dataset.guardRegion !== undefined : false; }
+            closest(selector) { for (let node = this; node; node = node.parentElement) { if (node.matches && node.matches(selector)) { return node; } } return null; }
+            querySelectorAll() { return this.buttons || []; }
+            blur() { if (document.activeElement === this) { document.activeElement = null; } }
             getBoundingClientRect() {
               // The note is 160 by 32; a button is where its box says.
               const [left, top, width, height] = this.box || [0, 0, 160, 32];
@@ -981,13 +984,15 @@ public class DockScriptTests
             visibilityState: 'visible',
             focused: true,
             hasFocus() { return this.focused; },
-            querySelectorAll: (selector) => selector === '[data-guard]' ? [button, proof] : [],
-            querySelector: (selector) => selector === '[data-ship-framed-bar]' ? { dataset: { shipSignedIn: signedIn } } : null,
+            querySelectorAll: (selector) => selector === '[data-guard]' ? (guards || [button, proof]) : [],
+            querySelector: (selector) => selector === '[data-ship-framed-bar]' ? { dataset: { shipSignedIn: signedIn } }
+              : (prepended.find((node) => selector === `button[data-ship-no-default="${node.attributes['data-ship-no-default']}"]`) || null),
             addEventListener: (type, handler) => { (listeners['doc:' + type] ||= []).push(handler); },
             createElement: () => new Element(false),
-            body: { append: (node) => appended.push(node) },
+            body: { append: (node) => appended.push(node), prepend: (node) => prepended.push(node) },
           };
-          const window = { innerWidth: 700, innerHeight: 460, addEventListener: (type, handler, capture) => { (listeners[type] ||= []).push({ handler, capture }); } };
+          const prepended = [];
+          const window = { innerWidth: 700, innerHeight: height, addEventListener: (type, handler, capture) => { (listeners[type] ||= []).push({ handler, capture }); } };
           window.top = framed ? {} : window;
           window.self = window;
           class IntersectionObserver {
@@ -1004,19 +1009,36 @@ public class DockScriptTests
           if (observer && v2) { context.IntersectionObserverEntry = class { get isVisible() { return false; } }; }
           const stepUps = [];
           let answer = true;
+          const passes = [];
           window.shipFrame = { stepUp: () => { stepUps.push(now); return Promise.resolve(answer); } };
+          if (bridge) { window.shipFrame.guardPassed = (visible, spared) => { passes.push([visible, spared]); return true; }; }
           vm.createContext(context);
           vm.runInContext(fs.readFileSync(`${dir}/click-guard.js`, 'utf8'), context);
-          const dispatch = (target, trusted) => {
+          const fire = (type, event) => (listeners['doc:' + type] || []).forEach((handler) => handler(event));
+          // The pointer arrives over a guarded button, or the focus moves to it, now.
+          let lastHover = null;
+          const hover = (target) => { lastHover = target; fire('pointerover', { target }); };
+          const leave = (target, to = null) => { lastHover = to; fire('pointerout', { target, relatedTarget: to }); };
+          const focus = (target) => fire('focusin', { target });
+          // By default a mouse click with the pointer resting on the button long since, so other rules can be seen alone.
+          const rest = (target) => { if (lastHover !== target) { const was = now; now -= 60000; hover(target); now = was; } };
+          const dispatch = (target, trusted, kind = 'mouse') => {
             const event = { target, isTrusted: trusted, prevented: false, stopped: false,
+              detail: kind === 'keyboard' ? 0 : 1, pointerType: kind === 'keyboard' ? '' : kind,
               preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; } };
             (listeners.click || []).forEach(({ handler }) => handler(event));
             return !(event.prevented || event.stopped);
           };
-          const click = (target = button, trusted = true) => dispatch(target, trusted);
-          const seen = (entry) => observers.forEach((o) => o.callback([button, proof].map((target) => Object.assign({ target }, entry))));
+          let resting = true;
+          const click = (target = button, trusted = true, kind = 'mouse') => {
+            if (resting && kind === 'mouse' && target && target.guard) { rest(target); }
+            return dispatch(target, trusted, kind);
+          };
+          // The browser's reading of every observed element (or of those given).
+          const seen = (entry, only = null) => observers.forEach((o) => o.callback((only || o.targets).map((target) => Object.assign({ target }, entry))));
           const tab = (state) => { document.visibilityState = state; (listeners['doc:visibilitychange'] || []).forEach((handler) => handler()); };
-          return { click, seen, tab, button, other, proof, document, observers, listeners, appended, stepUps, clicked,
+          return { click, seen, tab, button, other, proof, document, observers, listeners, appended, stepUps, clicked, passes, prepended,
+            hover, leave, focus, Element, realPointer: () => { resting = false; },
             answer: (value) => { answer = value; }, note: () => appended[0] };
         };
 
@@ -1148,6 +1170,178 @@ public class DockScriptTests
             page.click(page.button, false);
             page.listeners['doc:scroll'].forEach((handler) => handler());
             assert.strictEqual(page.note().hidden, true);
+            """);
+    }
+
+    [Fact]
+    public void A_guarded_click_needs_half_a_second_of_the_pointer_over_it_or_the_focus_on_it()
+    {
+        RunInNode(GuardPage + """
+            now = 0;
+            const page = makeGuard();
+            page.realPointer();
+            page.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            now = 1000;
+            page.hover(page.button);
+            now = 1499;
+            assert.strictEqual(page.click(), false, 'the pointer only just arrived');
+            now = 1500;
+            assert.strictEqual(page.click(), true, 'half a second over the button');
+
+            // Leaving starts it over; moving within the button doesn't.
+            page.leave(page.button, page.other);
+            page.hover(page.button);
+            now = 1700;
+            assert.strictEqual(page.click(), false);
+            page.leave(page.button, page.button);
+            now = 2000;
+            assert.strictEqual(page.click(), true);
+            page.hover(page.proof);
+            now = 2400;
+            assert.strictEqual(page.click(page.proof), false, 'over the other button for less than half a second');
+
+            // The keyboard: half a second of focus, and the pointer resting there doesn't count for it.
+            page.hover(page.button);
+            now = 5000;
+            page.focus(page.button);
+            now = 5499;
+            assert.strictEqual(page.click(page.button, true, 'keyboard'), false, 'focused only just now');
+            now = 5500;
+            assert.strictEqual(page.click(page.button, true, 'keyboard'), true);
+            page.focus(page.proof);
+            assert.strictEqual(page.click(page.button, true, 'keyboard'), false, 'the focus moved away');
+
+            // A touch tap can't hover (a residual risk the spec names): the other rules still hold.
+            assert.strictEqual(page.click(page.proof, true, 'touch'), true);
+            assert.strictEqual(page.click(page.proof, false, 'touch'), false);
+            """);
+    }
+
+    [Fact]
+    public void A_click_the_guard_lets_through_tells_the_server_and_without_a_live_page_none_goes_through()
+    {
+        RunInNode(GuardPage + """
+            (async () => {
+              now = 0;
+              const page = makeGuard();
+              page.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+              now = 500;
+              assert.strictEqual(page.click(page.button, false), false, 'refused: a script made it');
+              assert.deepStrictEqual(page.passes, [], 'a refused click tells the server nothing');
+              now = 1000;
+              assert.strictEqual(page.click(), true);
+              assert.strictEqual(page.click(page.proof), true);
+              assert.deepStrictEqual(page.passes, [[true, false], [true, true]], 'one pass per click, v2 proved it visible');
+
+              now = 0;
+              const v1 = makeGuard({ v2: false });
+              v1.seen({ isIntersecting: true, intersectionRatio: 1 });
+              now = 500;
+              assert.strictEqual(v1.click(), false);
+              assert.deepStrictEqual(v1.passes, [], 'nothing until the step-up');
+              await new Promise((resolve) => setImmediate(resolve));
+              assert.deepStrictEqual(v1.passes, [[false, false]], 'after it, for the one repeat of the click');
+              assert.strictEqual(v1.clicked.length, 1);
+              assert.strictEqual(v1.click(v1.proof), true);
+              assert.deepStrictEqual(v1.passes[1], [false, true], 'spared the step-up, and the server is told so');
+
+              now = 0;
+              const dead = makeGuard({ bridge: false });
+              dead.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+              now = 500;
+              assert.strictEqual(dead.click(), false, 'no live page to take the pass: the click waits');
+              assert.strictEqual(dead.note().textContent, 'Try again in a moment');
+              console.log('passed');
+            })().catch((error) => { console.error(error); process.exit(1); });
+            """, reportsItself: true);
+    }
+
+    [Fact]
+    public void The_guard_watches_the_button_with_the_words_that_explain_it_and_no_guarded_button_is_a_default_or_autofocused()
+    {
+        RunInNode(GuardPage + """
+            now = 0;
+            // A card: a heading saying who, a sentence saying what, and the button.
+            const build = (Element, cardHeight) => {
+              const card = new Element(false);
+              const heading = new Element(false);
+              const button = new Element(true, { guard: 'reset' });
+              const cancel = new Element(false);
+              heading.textContent = 'Alex Smith';
+              button.textContent = 'Reset password';
+              cancel.textContent = 'Cancel';
+              card.textContent = 'Alex Smith Reset password Cancel';
+              card.buttons = [button, cancel];
+              card.box = [0, 0, 600, cardHeight];
+              heading.parentElement = card;
+              button.parentElement = card;
+              cancel.parentElement = card;
+              button.previousElementSibling = heading;
+              button.box = [20, cardHeight - 50, 120, 36];
+              return { card, heading, button };
+            };
+
+            const small = makeGuard({ guards: [] });
+            const fitting = build(small.Element, 200);
+            small.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [fitting.button] : [];
+            small.click(fitting.button);
+            assert.deepStrictEqual(small.observers[0].targets, [fitting.card], 'the card, button and words, not the button alone');
+            small.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            now = 500;
+            assert.strictEqual(small.click(fitting.button), true);
+            small.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 0.9 });
+            now = 2000;
+            assert.strictEqual(small.click(fitting.button), false, 'the explanation clipped away, the button still in view');
+
+            // A card taller than the frame can never be wholly in view: the button and the nearest words before it.
+            now = 0;
+            const tall = makeGuard({ guards: [], height: 460 });
+            const big = build(tall.Element, 900);
+            tall.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [big.button] : [];
+            tall.click(big.button);
+            assert.deepStrictEqual(tall.observers[0].targets, [big.button, big.heading]);
+            tall.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 }, [big.button]);
+            tall.seen({ isVisible: false, isIntersecting: true, intersectionRatio: 1 }, [big.heading]);
+            now = 500;
+            assert.strictEqual(tall.click(big.button), false, 'the words are covered');
+            tall.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 }, [big.heading]);
+            now = 999;
+            assert.strictEqual(tall.click(big.button), false, 'and only just uncovered');
+            now = 1000;
+            assert.strictEqual(tall.click(big.button), true);
+
+            // A region the page marks wins.
+            now = 0;
+            const marked = makeGuard({ guards: [] });
+            const row = build(marked.Element, 900);
+            row.card.dataset.guardRegion = '';
+            marked.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [row.button] : [];
+            marked.click(row.button);
+            assert.deepStrictEqual(marked.observers[0].targets, [row.card]);
+
+            // A guarded submit button: a disabled one comes first, so Enter in the form submits nothing; never autofocused.
+            now = 0;
+            const forms = makeGuard({ guards: [] });
+            const form = { id: '' };
+            const save = new forms.Element(true, { guard: 'settings' });
+            save.type = 'submit';
+            save.form = form;
+            save.autofocus = true;
+            forms.document.activeElement = save;
+            forms.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [save] : [];
+            forms.click(save);
+            assert.strictEqual(form.id, 'ship-guarded-form-1');
+            assert.strictEqual(forms.prepended.length, 1);
+            const blocker = forms.prepended[0];
+            assert.strictEqual(blocker.type, 'submit');
+            assert.strictEqual(blocker.disabled, true);
+            assert.strictEqual(blocker.hidden, true);
+            assert.strictEqual(blocker.attributes.form, 'ship-guarded-form-1');
+            assert.strictEqual(save.autofocus, false);
+            assert.strictEqual(forms.document.activeElement, null, 'the focus it had at load is taken away');
+            forms.listeners['doc:visibilitychange'].forEach((handler) => handler());
+            forms.click(save);
+            assert.strictEqual(forms.prepended.length, 1, 'once per form');
             """);
     }
 

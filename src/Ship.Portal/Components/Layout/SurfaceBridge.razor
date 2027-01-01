@@ -3,6 +3,7 @@
 @inject IJSRuntime Browser
 @inject FrameHost FrameHost
 @inject FramedStepUp StepUp
+@inject FrameGuard Guard
 @inject IDialogService Dialogs
 @inject DockSurfaceContext Context
 
@@ -48,6 +49,12 @@
     /// <summary>A surface offers no search.</summary>
     [JSInvokable]
     public Task<IReadOnlyList<FramedSearchResult>> Search(string? query, string? hostOrigin) => Task.FromResult<IReadOnlyList<FramedSearchResult>>([]);
+
+    /// <summary>
+    /// The click guard let a click through (click-guard.js): the pass a framed sensitive change needs (<see cref="FrameGuard"/>).
+    /// </summary>
+    [JSInvokable]
+    public void GuardPassed(bool visible, bool spared) => Guard.Passed(visible, spared);
 
     /// <summary>The click guard's step-up, as on other framed pages (FramedBar.StepUpForGuard).</summary>
     [JSInvokable]

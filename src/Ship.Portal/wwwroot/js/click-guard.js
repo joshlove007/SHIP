@@ -1,17 +1,25 @@
 // SHIP inside a portal's frame: a guard against clicks a portal could steer (clickjacking) on the buttons that change a
-// password, an authenticator, recovery details, an account or Settings, marked data-guard. Inside a frame, a click on one
-// only goes through when the browser says a person made it (isTrusted, from a pointer or the keyboard), this page has the
-// focus, and the button has been visible for at least half a second. Otherwise the click is stopped before Blazor sees it,
-// and "Click again to confirm" appears near the button, clear of every guarded one: v2 counts anything drawn over a button,
-// this note included, or over the room its shadow takes, as covering it. Top-level pages load none of this.
+// password, an authenticator, recovery details, an account or Settings, marked data-guard (Dock 1.6 §12.2). Inside a frame, a
+// click on one only goes through when:
+// - the browser says a person made it (isTrusted) and this page has the focus;
+// - the button and the words that say what it does and to whom (its region, below) have been wholly in view for at least half
+//   a second, and, with IntersectionObserver v2 (trackVisibility, Chromium), not covered, faded or transformed by anything;
+// - for a pointer, the pointer has been over the button for half a second (a touch tap can't show that, a residual risk);
+//   for the keyboard, the button has had the focus for half a second.
+// Otherwise the click is stopped before Blazor sees it, and "Click again to confirm" appears near the button, clear of every
+// guarded one: v2 counts anything drawn over a region, this note included, as covering it.
 //
-// Visible means the whole button in view (a portal can't clip it to a sliver) and, with IntersectionObserver v2
-// (trackVisibility, Chromium), not covered, faded or transformed by anything, the portal's page included. Where the browser
-// doesn't have v2 (Firefox, Safari), only on screen with the tab showing,
-// which a portal could fake by covering the frame, so there (Dock 1.1 §12.2) the click also waits for the person to
-// confirm it's them: a code from their authenticator app, or their current password (the live page asks, FramedBar). A
-// button whose form already proves who's there (data-guard-proof: a current password, a recovery step, a set-password
-// link, registration), pages nobody is signed in to, and the confirmation's own button are spared that.
+// When a click goes through, the guard tells the live page's server (window.shipFrame.guardPassed), which sends a framed
+// sensitive change only with that pass, one per click (FrameGuard). No guarded button is a form's default button (Enter in a
+// field does nothing: a disabled submit comes first) or autofocused.
+//
+// The region is the nearest element marked data-guard-region, else the nearest element around the button with words of its
+// own (not just other buttons) that fits in the frame; when that's taller than the frame, the button plus the nearest words
+// before it. Where the browser doesn't have v2 (Firefox, Safari), "in view" is only on screen with the tab showing, which a
+// portal could fake by covering the frame, so there the click also waits for the person to confirm it's them, every time: a
+// code from their authenticator app, or their current password (the live page asks, FramedBar). A button whose form already
+// proves who's there (data-guard-proof: a current password, a recovery step, a set-password link, registration), pages nobody
+// is signed in to, and the confirmation's own button are spared that. Top-level pages load none of this.
 (() => {
   const root = document.documentElement;
   if (root.dataset.shipEmbed !== 'framed' || window.top === window.self) {
@@ -19,9 +27,14 @@
   }
 
   const MIN_VISIBLE_MS = 500;
-  // Fully in view, allowing for sub-pixel rounding; observed as the button crosses into and out of that.
+  const MIN_DWELL_MS = 500;
+  // Fully in view, allowing for sub-pixel rounding; observed as a region crosses into and out of that.
   const FULL_RATIO = 0.99;
   const THRESHOLDS = [0, FULL_RATIO, 1];
+  // A region may take up to this much of the frame's height, so it can be wholly in view with room to scroll.
+  const REGION_SHARE = 0.9;
+  // How far up from the button the region is looked for.
+  const REGION_DEPTH = 8;
   const NOTE_MS = 6000;
   // How far the note stays from any guarded button: more than the furthest a button's shadow or focus ring reaches.
   const CLEAR_PX = 24;
@@ -29,7 +42,9 @@
   const STEP_UP_TEXT = 'Confirm it\'s you to go on';
   const NOT_READY_TEXT = 'Try again in a moment';
   const states = new WeakMap();
+  const regions = new WeakMap();
   const watched = new WeakSet();
+  const observedTargets = new WeakSet();
   const now = () => Date.now();
   const tabShowing = () => document.visibilityState !== 'hidden';
 
@@ -37,7 +52,9 @@
   const tracksVisibility = typeof IntersectionObserverEntry === 'function' && !!IntersectionObserverEntry.prototype &&
     'isVisible' in IntersectionObserverEntry.prototype;
 
-  // Per button: whether the browser last said it's visible (v2) or on screen (v1), and since when it has been, tab showing.
+  const guardOf = (node) => (node instanceof Element && typeof node.closest === 'function' ? node.closest('[data-guard]') : null);
+
+  // Per observed element: whether the browser last said it's visible (v2) or on screen (v1), and since when, tab showing.
   const state = (element) => {
     let value = states.get(element);
     if (!value) {
@@ -57,12 +74,65 @@
     }
   };
 
+  // Words of an element's own: its text without the text of the buttons in it (other buttons' labels say nothing about this one).
+  const textOf = (element) => (typeof element.textContent === 'string' ? element.textContent : '').replace(/\s+/g, ' ').trim();
+  const ownWords = (element) => {
+    let length = textOf(element).length;
+    const buttons = typeof element.querySelectorAll === 'function' ? element.querySelectorAll('button, [role="button"]') : [];
+    for (const button of buttons) {
+      length -= textOf(button).length;
+    }
+
+    return length >= 3;
+  };
+  const fits = (element) => {
+    if (typeof element.getBoundingClientRect !== 'function') {
+      return false;
+    }
+
+    const rect = element.getBoundingClientRect();
+    return rect.height <= window.innerHeight * REGION_SHARE && rect.width <= window.innerWidth;
+  };
+  // The nearest words before the button in the page: a heading, a label, a sentence.
+  const wordsBefore = (button) => {
+    for (let node = button; node && node !== document.body; node = node.parentElement) {
+      for (let sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+        if (ownWords(sibling)) {
+          return sibling;
+        }
+      }
+    }
+
+    return null;
+  };
+  // What must be in view for a guarded button: its region (see the top), as one or two elements.
+  const regionOf = (button) => {
+    const marked = typeof button.closest === 'function' ? button.closest('[data-guard-region]') : null;
+    if (marked && marked !== button) {
+      return [marked];
+    }
+
+    let node = button.parentElement;
+    for (let depth = 0; node && node !== document.body && depth < REGION_DEPTH; depth++, node = node.parentElement) {
+      if (ownWords(node)) {
+        if (fits(node)) {
+          return [node];
+        }
+
+        break;
+      }
+    }
+
+    const words = wordsBefore(button);
+    return words ? [button, words] : [button];
+  };
+
   let observer = null;
   if (typeof IntersectionObserver === 'function') {
     const seen = (entries) => {
       for (const entry of entries) {
         const value = state(entry.target);
-        // v2 says whether anything covers, fades or transforms it; v1 only whether it's on screen. Either way the whole button
+        // v2 says whether anything covers, fades or transforms it; v1 only whether it's on screen. Either way the whole region
         // must be in view (a sliver of it clipped out by the portal shows no label), with room for sub-pixel rounding.
         const whole = entry.isIntersecting === true && typeof entry.intersectionRatio === 'number' && entry.intersectionRatio >= FULL_RATIO;
         value.shown = whole && (tracksVisibility && typeof entry.isVisible === 'boolean' ? entry.isVisible : true);
@@ -76,6 +146,34 @@
     }
   }
 
+  const observe = (target) => {
+    if (observedTargets.has(target)) {
+      return;
+    }
+
+    observedTargets.add(target);
+    if (observer) {
+      observer.observe(target);
+    } else {
+      // Nothing can say whether it's on screen: from when it appeared, with the tab showing.
+      const value = state(target);
+      value.shown = true;
+      settle(value);
+    }
+  };
+  // The button's region, looked for again when the page has changed around it; a new region starts its half second over.
+  const targetsOf = (button) => {
+    const fresh = regionOf(button);
+    const known = regions.get(button);
+    if (!known || known.length !== fresh.length || known.some((target, index) => target !== fresh[index])) {
+      regions.set(button, fresh);
+      fresh.forEach(observe);
+      return fresh;
+    }
+
+    return known;
+  };
+
   let note = null;
   let hideNote = null;
   const clearNote = () => {
@@ -86,13 +184,49 @@
 
     clearTimeout(hideNote);
   };
-  // Asks the browser for a fresh reading of a button that isn't counted as visible, so one that's in plain sight again
-  // never stays refused for want of an update. Only the browser's answer counts, and the half second starts over with it.
-  const recheck = (element) => {
-    if (observer && typeof observer.unobserve === 'function' && watched.has(element) && state(element).since === null) {
-      observer.unobserve(element);
-      observer.observe(element);
+  // Asks the browser for a fresh reading of a region that isn't counted as visible, so one that's in plain sight again never
+  // stays refused for want of an update. Only the browser's answer counts, and the half second starts over with it.
+  const recheck = (button) => {
+    if (!observer || typeof observer.unobserve !== 'function' || !regions.has(button)) {
+      return;
     }
+
+    for (const target of regions.get(button)) {
+      if (state(target).since === null) {
+        observer.unobserve(target);
+        observer.observe(target);
+      }
+    }
+  };
+
+  // A disabled submit button before every form a guarded submit button belongs to, so the guarded one is never the form's
+  // default button and Enter in one of its fields submits nothing. It sits at the top of the page, outside what Blazor draws,
+  // tied to the form by its id.
+  let formIds = 0;
+  const noDefault = (button) => {
+    const form = button.form;
+    if (!form || button.type !== 'submit' || typeof document.createElement !== 'function') {
+      return;
+    }
+
+    if (!form.id) {
+      formIds += 1;
+      form.id = `ship-guarded-form-${formIds}`;
+    }
+
+    if (document.querySelector(`button[data-ship-no-default="${form.id}"]`)) {
+      return;
+    }
+
+    const blocker = document.createElement('button');
+    blocker.type = 'submit';
+    blocker.disabled = true;
+    blocker.hidden = true;
+    blocker.tabIndex = -1;
+    blocker.setAttribute('form', form.id);
+    blocker.setAttribute('aria-hidden', 'true');
+    blocker.setAttribute('data-ship-no-default', form.id);
+    document.body.prepend(blocker);
   };
 
   // Buttons appear and go as Blazor renders; each is watched from when it's first seen.
@@ -105,22 +239,63 @@
       watched.add(element);
       // It may have appeared under the note.
       clearNote();
-      if (observer) {
-        observer.observe(element);
-      } else {
-        // Nothing can say whether it's on screen: from when it appeared, with the tab showing.
-        const value = state(element);
-        value.shown = true;
-        settle(value);
+      // Never autofocused: the half second of focus must come from the person.
+      if (element.autofocus) {
+        element.autofocus = false;
       }
+
+      if (document.activeElement === element && typeof element.blur === 'function') {
+        element.blur();
+      }
+
+      noDefault(element);
+      targetsOf(element);
     }
   };
 
   document.addEventListener('visibilitychange', () => {
     for (const element of document.querySelectorAll('[data-guard]')) {
-      settle(state(element));
+      for (const target of regions.get(element) || []) {
+        settle(state(target));
+      }
     }
   });
+
+  // How long the pointer has been over a guarded button, and the focus on one.
+  let hovered = null;
+  let hoveredSince = null;
+  let focused = null;
+  let focusedSince = null;
+  document.addEventListener('pointerover', (event) => {
+    const target = guardOf(event.target);
+    if (target !== hovered) {
+      hovered = target;
+      hoveredSince = target ? now() : null;
+    }
+
+    if (target) {
+      recheck(target);
+    }
+  }, true);
+  document.addEventListener('pointerout', (event) => {
+    if (hovered && guardOf(event.relatedTarget) !== hovered) {
+      hovered = null;
+      hoveredSince = null;
+    }
+  }, true);
+  document.addEventListener('focusin', (event) => {
+    const target = guardOf(event.target);
+    if (target !== focused) {
+      focused = target;
+      focusedSince = target ? now() : null;
+    }
+  }, true);
+  document.addEventListener('focusout', (event) => {
+    if (focused && guardOf(event.relatedTarget) !== focused) {
+      focused = null;
+      focusedSince = null;
+    }
+  }, true);
 
   // Below the button, or above or beside it, or else at the bottom or top of the frame: wherever it's clear of every
   // guarded button. With nowhere clear it goes out of sight, where screen readers still announce it.
@@ -167,11 +342,28 @@
     hideNote = setTimeout(clearNote, NOTE_MS);
   };
 
+  // A click from the keyboard (Enter or Space on a focused button) carries no pointer; a touch tap can't hover.
+  const fromKeyboard = (event) => event.detail === 0 && !event.pointerType;
+  const dwelled = (event, element) => {
+    const at = now();
+    if (fromKeyboard(event)) {
+      return focused === element && focusedSince !== null && at - focusedSince >= MIN_DWELL_MS;
+    }
+
+    return event.pointerType === 'touch' || (hovered === element && hoveredSince !== null && at - hoveredSince >= MIN_DWELL_MS);
+  };
+
   // Whether a click on a guarded button may go through as far as the browser can tell.
   const allowed = (event, element) => {
-    const value = states.get(element);
-    return event.isTrusted === true && typeof document.hasFocus === 'function' && document.hasFocus() &&
-      !!value && value.since !== null && tabShowing() && now() - value.since >= MIN_VISIBLE_MS;
+    if (event.isTrusted !== true || typeof document.hasFocus !== 'function' || !document.hasFocus() || !tabShowing()) {
+      return false;
+    }
+
+    const targets = targetsOf(element);
+    return targets.every((target) => {
+      const value = states.get(target);
+      return !!value && value.since !== null && now() - value.since >= MIN_VISIBLE_MS;
+    }) && dwelled(event, element);
   };
 
   // Spared the confirmation: its own button, a form that proves who's there itself, and pages nobody is signed in to
@@ -182,6 +374,12 @@
     return !!bar && !!bar.dataset && bar.dataset.shipSignedIn === 'false';
   };
   const spared = (element) => (element.dataset && (element.dataset.guard === 'stepup' || element.dataset.guardProof !== undefined)) || signedOut();
+
+  // Tells the server this click passed, before Blazor sees it. False when there's no live page to tell yet.
+  const pass = (visible, isSpared) => {
+    const frame = window.shipFrame;
+    return !!frame && typeof frame.guardPassed === 'function' && frame.guardPassed(visible, isSpared) === true;
+  };
 
   // The button the person just confirmed for, while its own repeat of the click is dispatched.
   let confirmedFor = null;
@@ -194,7 +392,7 @@
 
   // Before Blazor (which listens on the document) and before the button itself: the window's capturing phase.
   window.addEventListener('click', (event) => {
-    const target = event.target instanceof Element ? event.target.closest('[data-guard]') : null;
+    const target = guardOf(event.target);
     if (!target) {
       return;
     }
@@ -212,6 +410,12 @@
     }
 
     if (tracksVisibility || spared(target)) {
+      if (!pass(tracksVisibility, spared(target))) {
+        stop(event);
+        showNote(target, NOT_READY_TEXT);
+        return;
+      }
+
       clearNote();
       return;
     }
@@ -231,7 +435,7 @@
     showNote(target, STEP_UP_TEXT);
     frame.stepUp().then((confirmed) => {
       confirming = false;
-      if (confirmed === true) {
+      if (confirmed === true && pass(false, false)) {
         clearNote();
         // Dispatched at once, so the pass can't outlive this one click.
         confirmedFor = target;
@@ -241,7 +445,7 @@
           confirmedFor = null;
         }
       } else {
-        showNote(target, confirmed === null ? NOT_READY_TEXT : NOTE_TEXT);
+        showNote(target, confirmed === null || confirmed === true ? NOT_READY_TEXT : NOTE_TEXT);
       }
     }, () => {
       confirming = false;
@@ -258,12 +462,6 @@
       recheck(element);
     }
   });
-  document.addEventListener('pointerover', (event) => {
-    const target = event.target instanceof Element ? event.target.closest('[data-guard]') : null;
-    if (target) {
-      recheck(target);
-    }
-  }, true);
 
   watch();
   if (typeof MutationObserver === 'function') {

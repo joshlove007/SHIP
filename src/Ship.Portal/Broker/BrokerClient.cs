@@ -80,6 +80,12 @@ internal sealed class BrokerClient(BrokerHub hub, Profile.EnrolledAuthenticators
     internal async Task<BrokerResult<T>> CallAsync<T>(string operation, object? payload, CancellationToken cancellationToken, TimeSpan? timeout = null, string? clientAddress = null)
         where T : class
     {
+        // In a Dock host's frame, a sensitive change goes only with the page's own click guard having passed for it.
+        if (Embedding.FrameGuard.Of is { Framed: true } guard && Embedding.FramedOperations.IsSensitive(operation) && !await guard.TakeAsync())
+        {
+            return new BrokerResult<T>(null, Embedding.FrameGuard.Refused, Embedding.FrameGuard.RefusedMessage);
+        }
+
         try
         {
             var response = await hub.SendAsync(operation, payload, cancellationToken, timeout, clientAddress);
