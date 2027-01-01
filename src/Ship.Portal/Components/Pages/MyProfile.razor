@@ -304,6 +304,7 @@ else
             <MudItem xs="12" Class="ship-docked-only">
                 <form method="post" action="/auth/signout" class="ship-inline-form">
                     <AntiforgeryToken />
+                    <SignOutFrameHostField />
                     <input type="hidden" name="@SignInRedirect.FormField" value="@Redirect.PageId" />
                     <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Outlined" Color="Color.Default" StartIcon="@Icons.Material.Outlined.Logout">
                         Sign out of @Branding.Current.SiteName

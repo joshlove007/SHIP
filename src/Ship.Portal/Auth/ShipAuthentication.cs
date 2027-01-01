@@ -124,6 +124,8 @@ internal static class ShipAuthentication
             new SessionStore(Path.Combine(dataPath, SessionStore.FileName)),
             services.GetRequiredService<ILogger<SessionActivity>>()));
         builder.Services.AddSingleton<SessionRevocations>();
+        builder.Services.AddSingleton(services => new Oidc.OidcAccountApps(
+            Path.Combine(dataPath, Oidc.OidcAccountApps.FileName), services.GetRequiredService<TimeProvider>(), services.GetRequiredService<ILogger<Oidc.OidcAccountApps>>()));
         builder.Services.AddScoped<SignInRedirect>();
         builder.Services.AddScoped<AuthenticationStateProvider, ShipAuthenticationStateProvider>();
         builder.Services.AddScoped<CircuitHandler, SessionActivityCircuitHandler>();
@@ -209,14 +211,19 @@ internal static class ShipAuthentication
             // The page the button was on, so that page isn't sent to sign-in again (see SignInRedirect). The antiforgery
             // check has read the form already.
             var form = context.Request.HasFormContentType ? await context.Request.ReadFormAsync(context.RequestAborted) : null;
-            // Inside the home portal's frame, signing out of SHIP signs out of the portal too (back-channel logout).
+            // Inside the home portal's own frame, signing out of SHIP signs out of the portal too (back-channel logout). The broker
+            // sends it only when the host the page's CSP named is the home portal, and not when this session signed in to it
+            // (ending the session tells it then, for this session only).
+            var portalSession = context.User.FindFirstValue(ShipClaims.PortalSession);
             if (Embedding.DockEndpoints.IsFramed(context.Request, context.RequestServices.GetRequiredService<Embedding.FrameAncestors>()) &&
-                ShipClaims.DockPersonOf(context.User) is { } person)
+                ShipClaims.DockPersonOf(context.User) is { } person &&
+                SignOutFrameHost.Read(context.RequestServices.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), form?[SignOutFrameHost.Field]) is { } frameHost)
             {
-                context.RequestServices.GetRequiredService<Oidc.OidcBackchannelLogout>().EnqueueHomePortal(person, context.User.Identity?.Name ?? "someone");
+                context.RequestServices.GetRequiredService<Oidc.OidcBackchannelLogout>().EnqueueHomePortal(
+                    person, context.User.Identity?.Name ?? "someone", frameHost, activity.OidcClientsOf(portalSession));
             }
 
-            activity.End(context.User.FindFirstValue(ShipClaims.PortalSession), form?[SignInRedirect.FormField]);
+            activity.End(portalSession, form?[SignInRedirect.FormField]);
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             // A Dock surface signs out back to itself, where it offers its own sign-in (in its frame or SHIP's window).
             return Results.LocalRedirect(Embedding.DockRoutes.SurfaceOf(form?[SurfaceReturnField].ToString()) is { } surface

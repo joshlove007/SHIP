@@ -26,6 +26,8 @@ public class OidcBackchannelLogoutTests
     private const string Backchannel = HomePort + OidcHomePort.BackchannelPath;
     private const string SignedOut = HomePort + OidcHomePort.SignedOutPath;
     private const string Secret = "backchannel-test-secret-only-not-for-production";
+    private const string HomePortOrigin = "https://home.example.test";
+    private const string OtherHost = "https://other.example.test";
 
     private static readonly CancellationToken Ct = TestContext.Current.CancellationToken;
     private static readonly Guid JordanGuid = Guid.Parse("6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11");
@@ -112,8 +114,8 @@ public class OidcBackchannelLogoutTests
         Assert.Equal(BrokerErrorCodes.InvalidRequest, (await Sign(broker, new("homeport", null))).ErrorCode);
         Assert.Equal(BrokerErrorCodes.InvalidRequest, (await Sign(broker, new("homeport", "not a sid"))).ErrorCode);
         Assert.Equal(BrokerErrorCodes.InvalidRequest, (await Sign(broker, new("homeport", null, "not-a-guid"))).ErrorCode);
-        // No client ID: the home portal.
-        Assert.Equal(Backchannel, (await Sign(broker, new(null, null, JordanGuid.ToString("D")))).PayloadAs<OidcLogoutTokenResult>()!.Address);
+        // No client ID: the home portal, signing out in its own frame.
+        Assert.Equal(Backchannel, (await Sign(broker, new(null, null, JordanGuid.ToString("D"), HomePortOrigin))).PayloadAs<OidcLogoutTokenResult>()!.Address);
 
         // Not ticked Home portal: SHIP can't tell it's a HomePort.
         Assert.Equal(OidcErrorCodes.NoBackchannel, (await Sign(Broker(Policy(homePortal: false)), new("homeport", sid))).ErrorCode);
@@ -165,13 +167,19 @@ public class OidcBackchannelLogoutTests
         }
     }
 
-    private static async Task<PortalWithBroker> PortalAsync(FakeApp app, bool docked = false)
+    private static async Task<PortalWithBroker> PortalAsync(FakeApp app, bool docked = false, bool onlyHomePort = false)
     {
         var policy = Policy();
         if (docked)
         {
-            policy["Dock:Hosts:0:Origin"] = "https://home.example.test";
+            policy["Dock:Hosts:0:Origin"] = HomePortOrigin;
             policy["Dock:Hosts:0:Name"] = "HomePort";
+            policy["Dock:Hosts:0:AccountPages"] = "true";
+            if (!onlyHomePort)
+            {
+                policy["Dock:Hosts:1:Origin"] = OtherHost;
+                policy["Dock:Hosts:1:Name"] = "Another portal";
+            }
         }
 
         var portal = await PortalWithBroker.StartAsync(policy: policy,
@@ -224,14 +232,17 @@ public class OidcBackchannelLogoutTests
         return JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!["id_token"]!.GetValue<string>();
     }
 
-    private static async Task<HttpResponseMessage> SignOutAsync(HttpClient browser, Action<HttpRequestMessage>? more = null)
+    private static async Task<HttpResponseMessage> SignOutAsync(HttpClient browser, Action<HttpRequestMessage>? more = null, Dictionary<string, string>? fields = null)
     {
         var page = await browser.GetStringAsync(new Uri("/me", UriKind.Relative), Ct);
         var token = Regex.Match(page, "name=\"__RequestVerificationToken\" type=\"hidden\" value=\"([^\"]+)\"|name=\"__RequestVerificationToken\" value=\"([^\"]+)\"");
         Assert.True(token.Success, "no antiforgery token on /me");
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/auth/signout", UriKind.Relative))
         {
-            Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token.Groups[1].Success ? token.Groups[1].Value : token.Groups[2].Value }),
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>(fields ?? [])
+            {
+                ["__RequestVerificationToken"] = token.Groups[1].Success ? token.Groups[1].Value : token.Groups[2].Value,
+            }),
         };
         more?.Invoke(request);
         return await browser.SendAsync(request, Ct);
@@ -279,16 +290,30 @@ public class OidcBackchannelLogoutTests
         await app.Got.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
     }
 
+    // Signing out in a frame: the frame header, and the host the page's CSP named, as the page puts it in the form.
+    private static Task<HttpResponseMessage> SignOutFramedAsync(PortalWithBroker portal, HttpClient browser, string host) =>
+        SignOutAsync(browser, request => request.Headers.Add("Sec-Fetch-Dest", "iframe"), new Dictionary<string, string>
+        {
+            [Ship.Portal.Auth.SignOutFrameHost.Field] = Ship.Portal.Auth.SignOutFrameHost.Protect(
+                portal.Factory.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), host),
+        });
+
+    private static async Task<PortalWithBroker> DockedAsync(FakeApp app, bool onlyHomePort = false)
+    {
+        var portal = await PortalAsync(app, docked: true, onlyHomePort);
+        await portal.Factory.Services.GetRequiredService<Ship.Portal.Embedding.FrameAncestors>().EnsureFreshAsync(Ct);
+        return portal;
+    }
+
     [Fact]
-    public async Task Signing_out_inside_the_home_portals_frame_signs_the_person_out_of_it()
+    public async Task Signing_out_in_the_home_portals_frame_of_a_session_that_never_signed_in_to_it_signs_the_person_out_of_it()
     {
         var app = new FakeApp();
-        await using var portal = await PortalAsync(app, docked: true);
-        await portal.Factory.Services.GetRequiredService<Ship.Portal.Embedding.FrameAncestors>().EnsureFreshAsync(Ct);
+        await using var portal = await DockedAsync(app);
         // The frame's own SHIP session never signed in to HomePort (a browser may keep a frame's cookies apart).
         using var framed = await SignedInAsync(portal);
 
-        (await SignOutAsync(framed, request => request.Headers.Add("Sec-Fetch-Dest", "iframe"))).Dispose();
+        (await SignOutFramedAsync(portal, framed, HomePortOrigin)).Dispose();
         await app.Got.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
 
         // The person, not a session: HomePort ends all of their sessions from SHIP.
@@ -297,6 +322,138 @@ public class OidcBackchannelLogoutTests
         var claims = Part(token, 1);
         Assert.Equal(JordanGuid.ToString("D"), claims["sub"]!.GetValue<string>());
         Assert.False(claims.ContainsKey("sid"));
+    }
+
+    [Fact]
+    public async Task Signing_out_in_the_home_portals_frame_of_the_session_it_signed_in_with_ends_only_that_session()
+    {
+        var app = new FakeApp();
+        await using var portal = await DockedAsync(app);
+        using var framed = await SignedInAsync(portal);
+        var idToken = await SignInToHomePortAsync(portal, framed);
+
+        (await SignOutFramedAsync(portal, framed, HomePortOrigin)).Dispose();
+        await app.Got.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await Task.Delay(300, Ct);
+
+        // Only its sid: the person's sessions elsewhere stay.
+        var (_, token) = Assert.Single(app.Received);
+        Assert.Equal(Part(idToken, 1)["sid"]!.GetValue<string>(), Part(token, 1)["sid"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_framed_pages_sign_out_carries_the_host_its_CSP_named()
+    {
+        var app = new FakeApp();
+        // The one host that may show it, so its CSP names just that one.
+        await using var portal = await DockedAsync(app, onlyHomePort: true);
+        using var browser = await SignedInAsync(portal);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/me", UriKind.Relative));
+        request.Headers.Add("Sec-Fetch-Dest", "iframe");
+
+        using var response = await browser.SendAsync(request, Ct);
+        var page = await response.Content.ReadAsStringAsync(Ct);
+
+        var field = Regex.Match(page, $"name=\"{Ship.Portal.Auth.SignOutFrameHost.Field}\" value=\"([^\"]+)\"");
+        Assert.True(field.Success, "no frame host in the framed page's sign-out");
+        Assert.Equal(HomePortOrigin, Ship.Portal.Auth.SignOutFrameHost.Read(
+            portal.Factory.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), WebUtility.HtmlDecode(field.Groups[1].Value)));
+    }
+
+    [Fact]
+    public async Task Signing_out_in_another_hosts_frame_never_signs_the_person_out_of_the_home_portal()
+    {
+        var app = new FakeApp();
+        await using var portal = await DockedAsync(app);
+        using var framed = await SignedInAsync(portal);
+        using var noHost = await SignedInAsync(portal);
+
+        (await SignOutFramedAsync(portal, framed, OtherHost)).Dispose();
+        // A frame whose page named no single host.
+        (await SignOutAsync(noHost, request => request.Headers.Add("Sec-Fetch-Dest", "iframe"))).Dispose();
+
+        await Task.Delay(500, Ct);
+        Assert.Empty(app.Received);
+    }
+
+    [Fact]
+    public async Task The_broker_signs_a_home_portal_sign_out_only_for_its_own_frame()
+    {
+        var broker = Broker();
+        var sub = JordanGuid.ToString("D");
+        Task<BrokerResponse> Sign(OidcLogoutTokenRequest request) => broker.SendAsync(_time, OidcOperations.SignLogoutToken, request);
+
+        Assert.True((await Sign(new(null, null, sub, HomePortOrigin))).Success);
+        Assert.True((await Sign(new(null, null, sub, HomePortOrigin + "/portal/whatever"))).Success);
+        Assert.Equal(OidcErrorCodes.NoBackchannel, (await Sign(new(null, null, sub, OtherHost))).ErrorCode);
+        Assert.Equal(OidcErrorCodes.NoBackchannel, (await Sign(new(null, null, sub, "http://home.example.test"))).ErrorCode);
+        Assert.Equal(OidcErrorCodes.NoBackchannel, (await Sign(new(null, null, sub, HomePortOrigin, ["homeport"]))).ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, (await Sign(new(null, null, sub))).ErrorCode);
+    }
+
+    [Fact]
+    public async Task An_account_wide_sign_out_reaches_apps_whose_SHIP_session_is_already_gone()
+    {
+        var app = new FakeApp();
+        await using var portal = await PortalAsync(app);
+        using var browser = await SignedInAsync(portal);
+        await SignInToHomePortAsync(portal, browser);
+        (await SignOutAsync(browser)).Dispose();
+        await app.Got.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await Task.Delay(300, Ct);
+        app.Received.Clear();
+
+        // "Wasn't me", with no SHIP session left that signed in to HomePort.
+        portal.Factory.Services.GetRequiredService<Ship.Portal.Auth.SessionRevocations>().SecureAccount(FakeDirectory.Jordan.Sid, "jordan.langley");
+
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (app.Received.IsEmpty && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(50, Ct);
+        }
+
+        var (_, token) = Assert.Single(app.Received);
+        var claims = Part(token, 1);
+        Assert.Equal(JordanGuid.ToString("D"), claims["sub"]!.GetValue<string>());
+        Assert.False(claims.ContainsKey("sid"));
+    }
+
+    [Fact]
+    public async Task A_session_that_ends_while_its_app_sign_in_is_under_way_gives_the_app_nothing()
+    {
+        var app = new FakeApp();
+        PortalWithBroker? started = null;
+        await using var portal = started = await PortalWithBroker.StartAsync(policy: Policy(),
+            factory: new PortalFactory(("Ship:Hosting:PublicUrl", Issuer))
+            {
+                TestServices = services => services.AddHttpClient(OidcBackchannelLogout.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => app),
+            },
+            brokerServices: services => services.AddSingleton<IOidcKeyStore>(new FakeOidcKeyStore()),
+            wrapBroker: inner => new EndsSessionsWhileSigning(inner, () => started!));
+        portal.Directory.Replace(FakeDirectory.Jordan with { ObjectGuid = JordanGuid });
+        using var browser = await SignedInAsync(portal);
+
+        using var response = await browser.GetAsync(new Uri(AuthorizeRequest(Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32))), UriKind.Relative), Ct);
+        var page = await response.Content.ReadAsStringAsync(Ct);
+
+        var back = new Uri(Refresh(page));
+        Assert.Equal("login_required", QueryHelpers.ParseQuery(back.Query)["error"].ToString());
+        Assert.False(QueryHelpers.ParseQuery(back.Query).ContainsKey("code"));
+    }
+
+    // Ends every session of the account just as the broker signs its ID token: another tab signing out, an admin, "Wasn't me".
+    private sealed class EndsSessionsWhileSigning(IBrokerRequestHandler inner, Func<PortalWithBroker> portal) : IBrokerRequestHandler
+    {
+        public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+        {
+            var response = await inner.HandleAsync(request, cancellationToken);
+            if (request.Operation == OidcOperations.SignIdToken)
+            {
+                portal().Factory.Services.GetRequiredService<Ship.Portal.Auth.SessionActivity>().EndAll(FakeDirectory.Jordan.Sid, null, null);
+            }
+
+            return response;
+        }
     }
 
     [Fact]

@@ -42,7 +42,8 @@ internal static partial class OidcSignInEndpoints
 
     public static async Task<IResult> AuthorizeAsync(
         HttpContext context, OidcIssuer issuer, BrokerClient broker, OidcGrants grants, OidcReauthentication reauthentication,
-        OidcKeyCache cache, ILogger<OidcKeyCache> logger, RecoverySetupGate recoverySetup, OidcContinue proceed, SessionActivity sessions)
+        OidcKeyCache cache, ILogger<OidcKeyCache> logger, RecoverySetupGate recoverySetup, OidcContinue proceed, SessionActivity sessions,
+        OidcAccountApps accountApps)
     {
         NoStore(context);
         // The same gate as discovery, so the response's iss is never one the broker doesn't sign with.
@@ -226,15 +227,25 @@ internal static partial class OidcSignInEndpoints
             return Back("login_required");
         }
 
-        var code = subject is null || tokenIssuer is null ? null
-            : grants.IssueCode(expires => new OidcCodeGrant(clientId, redirectUri, challenge, token.IdToken, subject, scopes, expires, token.UserInfoProof));
+        if (subject is null || tokenIssuer is null)
+        {
+            return Back("temporarily_unavailable");
+        }
+
+        // Recorded before the app gets anything, so it's told when this session ends (back-channel logout). A session that
+        // ended meanwhile (signed out in another tab, by an admin) gives the app nothing: nothing would tell it.
+        if (!sessions.AddOidcClient(context.User.FindFirstValue(ShipClaims.PortalSession), clientId))
+        {
+            return Back("login_required");
+        }
+
+        accountApps.Remember(context.User.FindFirstValue(ClaimTypes.PrimarySid), context.User.Identity?.Name, subject, clientId);
+        var code = grants.IssueCode(expires => new OidcCodeGrant(clientId, redirectUri, challenge, token.IdToken, subject, scopes, expires, token.UserInfoProof));
         if (code is null)
         {
             return Back("temporarily_unavailable");
         }
 
-        // So the app is told when this session ends (back-channel logout).
-        sessions.AddOidcClient(context.User.FindFirstValue(ShipClaims.PortalSession), clientId);
         OidcSignedOutMark.Clear(context);
         return Redirect(redirectUri, iss, state, ("code", code));
     }

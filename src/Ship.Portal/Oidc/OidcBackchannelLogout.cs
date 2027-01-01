@@ -35,24 +35,54 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
         SingleReader = true,
     });
 
+    /// <summary>How many apps are told at once.</summary>
+    internal const int MaxConcurrent = 8;
+
+    private readonly SemaphoreSlim _sending = new(MaxConcurrent);
+    private readonly OidcAccountApps _accountApps;
     private readonly BrokerClient _broker;
     private readonly IHttpClientFactory _http;
     private readonly TimeProvider _time;
     private readonly ILogger<OidcBackchannelLogout> _logger;
 
-    public OidcBackchannelLogout(SessionActivity sessions, BrokerClient broker, IHttpClientFactory http, TimeProvider time, ILogger<OidcBackchannelLogout> logger)
+    public OidcBackchannelLogout(
+        SessionActivity sessions, OidcAccountApps accountApps, BrokerClient broker, IHttpClientFactory http, TimeProvider time, ILogger<OidcBackchannelLogout> logger)
     {
         ArgumentNullException.ThrowIfNull(sessions);
+        _accountApps = accountApps;
         _broker = broker;
         _http = http;
         _time = time;
         _logger = logger;
         sessions.SessionsEnded += Enqueue;
+        sessions.AccountEnded += EnqueueAccount;
+    }
+
+    /// <summary>
+    /// Every session of an account was ended (not keeping the one it was done from): each app the account signed in to lately
+    /// ends all of the person's sessions (<c>sub</c> alone), also those whose SHIP session has already gone idle.
+    /// </summary>
+    internal void EnqueueAccount(string? sid, string? account, bool keptOne)
+    {
+        if (keptOne || _accountApps.Take(sid, account) is not { } entry)
+        {
+            return;
+        }
+
+        foreach (var client in entry.Clients)
+        {
+            if (!_queue.Writer.TryWrite(new Job(client, null, entry.Account, entry.Subject)))
+            {
+                LogDropped(_logger, client, entry.Account);
+            }
+        }
     }
 
     /// <summary>One app to tell about one ended session (<see cref="Sid"/>), or about a person (<see cref="Subject"/> alone).</summary>
     /// <param name="ClientId">The app; null for the one ticked Home portal.</param>
-    internal sealed record Job(string? ClientId, string? Sid, string Account, string? Subject = null);
+    /// <param name="FramedBy">For the home portal: the host whose frame the person signed out in.</param>
+    /// <param name="SessionApps">For the home portal: the apps the framed session signed in to.</param>
+    internal sealed record Job(string? ClientId, string? Sid, string Account, string? Subject = null, string? FramedBy = null, IReadOnlyList<string>? SessionApps = null);
 
     public static void AddTo(IServiceCollection services)
     {
@@ -82,9 +112,9 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
     /// Signing out inside the home portal's frame: the home portal ends all of the person's sessions from SHIP (<c>sub</c>
     /// alone), since the frame's SHIP session may not be the one they signed in to the portal with. Returns at once.
     /// </summary>
-    internal void EnqueueHomePortal(string subject, string account)
+    internal void EnqueueHomePortal(string subject, string account, string framedBy, IReadOnlyList<string> sessionApps)
     {
-        if (!_queue.Writer.TryWrite(new Job(null, null, account, subject)))
+        if (!_queue.Writer.TryWrite(new Job(null, null, account, subject, framedBy, sessionApps)))
         {
             LogDropped(_logger, "home portal", account);
         }
@@ -94,8 +124,19 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
     {
         await foreach (var job in _queue.Reader.ReadAllAsync(stoppingToken))
         {
-            // One at a time would let one slow app hold up every other; each job runs on its own.
-            _ = Task.Run(() => SendAsync(job, stoppingToken), stoppingToken);
+            // One at a time would let one slow app hold up every other, and all at once would flood them after a mass sign-out.
+            await _sending.WaitAsync(stoppingToken);
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await SendAsync(job, stoppingToken);
+                }
+                finally
+                {
+                    _sending.Release();
+                }
+            }, CancellationToken.None);
         }
     }
 
@@ -113,9 +154,10 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
                 }
 
                 // A fresh token every try: each has its own jti and a recent iat.
-                var signed = await _broker.CallAsync<OidcLogoutTokenResult>(OidcOperations.SignLogoutToken, new OidcLogoutTokenRequest(job.ClientId, job.Sid, job.Subject), cancellationToken);
+                var signed = await _broker.CallAsync<OidcLogoutTokenResult>(OidcOperations.SignLogoutToken, new OidcLogoutTokenRequest(job.ClientId, job.Sid, job.Subject, job.FramedBy, job.SessionApps), cancellationToken);
                 if (signed.Value is not { } token)
                 {
+                    // Final: nothing to send. Unavailable is only direct LDAP mode, which never changes while running.
                     if (signed.ErrorCode is OidcErrorCodes.NoBackchannel or OidcErrorCodes.UnknownClient or OidcErrorCodes.NotConfigured or OidcErrorCodes.Unavailable or BrokerErrorCodes.InvalidRequest)
                     {
                         return null;

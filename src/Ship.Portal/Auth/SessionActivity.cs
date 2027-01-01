@@ -137,27 +137,60 @@ internal sealed partial class SessionActivity
     /// <summary>The most apps one session's record keeps for back-channel logout.</summary>
     public const int MaxOidcClients = 20;
 
-    /// <summary>Remembers that this live session signed in to the app <paramref name="clientId"/> with "Sign in with SHIP".</summary>
-    public void AddOidcClient(string? portalSessionId, string clientId)
+    /// <summary>
+    /// Raised after every session of an account was ended at once (a password change or reset, an admin, "Wasn't me"), with
+    /// the account's SID and username as given and whether the session it was done from was kept. Handlers run on the caller's
+    /// thread.
+    /// </summary>
+    public event Action<string?, string?, bool>? AccountEnded;
+
+    /// <summary>
+    /// Remembers that this session signed in to the app <paramref name="clientId"/> with "Sign in with SHIP", before the app gets
+    /// its code. False when the session isn't live any more (it ended meanwhile): then the app must not be signed in, since
+    /// nothing would tell it when the session ended.
+    /// </summary>
+    public bool AddOidcClient(string? portalSessionId, string clientId)
     {
         ArgumentException.ThrowIfNullOrEmpty(clientId);
         if (string.IsNullOrEmpty(portalSessionId))
         {
-            return;
+            return false;
         }
 
         var id = IdOf(portalSessionId);
+        var now = _timeProvider.GetUtcNow();
         lock (_gate)
         {
-            if (!_sessions.TryGetValue(id, out var session) || session.OidcClients?.Contains(clientId, StringComparer.Ordinal) == true ||
-                session.OidcClients?.Count >= MaxOidcClients)
+            if (!_sessions.TryGetValue(id, out var session) || !IsLive(session, now))
             {
-                return;
+                return false;
             }
 
-            _sessions[id] = session with { OidcClients = [.. session.OidcClients ?? [], clientId] };
+            if (session.OidcClients?.Contains(clientId, StringComparer.Ordinal) == true)
+            {
+                return true;
+            }
+
+            // Past the cap, the oldest app is no longer told: the newest sign-in matters most.
+            var clients = (session.OidcClients ?? []).TakeLast(MaxOidcClients - 1).Append(clientId).ToList();
+            _sessions[id] = session with { OidcClients = clients };
             // Written now: an app that isn't told when the session ends stays signed in.
-            Save(_timeProvider.GetUtcNow(), removed: false);
+            Save(now, removed: false);
+            return true;
+        }
+    }
+
+    /// <summary>The apps this live session signed in to (<see cref="AddOidcClient"/>).</summary>
+    public IReadOnlyList<string> OidcClientsOf(string? portalSessionId)
+    {
+        if (string.IsNullOrEmpty(portalSessionId))
+        {
+            return [];
+        }
+
+        lock (_gate)
+        {
+            return _sessions.TryGetValue(IdOf(portalSessionId), out var session) ? session.OidcClients ?? [] : [];
         }
     }
 
@@ -403,6 +436,7 @@ internal sealed partial class SessionActivity
 
         Notify(ended);
         NotifyEnded(records);
+        AccountEnded?.Invoke(sid, account, keep is not null);
         return ended.Count;
     }
 

@@ -12,6 +12,7 @@
                 <MudText Class="mb-4">That isn't the person signed in to this portal. Switch account to use @Branding.Current.SiteName as yourself here.</MudText>
                 <form method="post" action="/auth/signout" class="ship-inline-form">
                     <AntiforgeryToken />
+                    <SignOutFrameHostField />
                     <input type="hidden" name="@SignInRedirect.FormField" value="@Redirect.PageId" />
                     @if (SurfacePath is { } surface)
                     {

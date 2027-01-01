@@ -81,7 +81,6 @@ internal static partial class OidcEndpoints
             // Both default to true when left out.
             ["request_parameter_supported"] = false,
             ["request_uri_parameter_supported"] = false,
-            // TODO(S8): true once back-channel logout is built.
             ["backchannel_logout_supported"] = true,
             ["backchannel_logout_session_supported"] = true,
         };

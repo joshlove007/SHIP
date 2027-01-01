@@ -207,17 +207,31 @@ back-channel address gets a POST with a form field `logout_token`:
 It's sent from the portal's server in the background, so it never holds up the sign-out: five seconds a try, and a `429`,
 a `5xx` or no answer is tried again after 2, 10 and 30 seconds with a new token. Any other answer is final (`200`, also
 when the app had no such session; `400` for a token it refused; `404` while it has this off). Redirects aren't followed.
-Sessions that only went idle or expired send nothing: the app keeps its own session as long as it likes.
+At most 8 apps are told at once. SHIP records the app on the session before the app gets its code, so a session that
+ended meanwhile gives the app `login_required` and nothing else.
+
+Sessions that only went idle or expired send nothing: the app keeps its own session as long as it likes. But when every
+session of an account is ended at once (a password change or reset, an admin's **Sign out all sessions**, "Wasn't me"),
+each app the account signed in to in the last 30 days also gets a token with only `sub`, which ends all of the person's
+sessions there, even where SHIP's own session has long gone idle. The portal keeps that list in `oidc-apps.json` in its
+data folder. A password change that keeps the session it was made from doesn't send these.
 
 **HomePort, with nothing to copy.** For the app ticked **Home portal** whose redirect URI is HomePort's SHIP callback
 (`https://home.example.com[/base]/api/v2/oidc/ship/callback`), SHIP works out HomePort's back-channel address
 (`.../api/v2/oidc/ship/backchannel-logout`) and its sign-out return page (`.../signed-out`) from that callback, so existing
 setups get both as soon as SHIP is upgraded. An address an admin entered in **Back-channel logout URI** or
-**Sign-out redirect URIs** always wins, and nothing is written to the settings. Signing out inside HomePort's frame also
-sends HomePort a token with only `sub` (the person's objectGUID): a browser may keep a frame's cookies apart, so the frame's
-SHIP session needn't be the one HomePort was signed in with, and HomePort then ends all of that person's sessions from SHIP.
+**Sign-out redirect URIs** always wins, and nothing is written to the settings.
 
-Events: 8429 on the broker for each token signed (the app, the address, one session or a person); on the portal 8442 sent,
+Signing out inside HomePort's own frame signs the person out of HomePort too:
+- when the frame's SHIP session is the one HomePort signed in with, its `sid` token ends just that HomePort session;
+- when it isn't (a browser may keep a frame's cookies apart), HomePort gets a token with only `sub` and ends all of that
+  person's sessions from SHIP.
+The frame's host is the one origin the page's CSP named (so the browser showed it only there), carried in the sign-out form,
+protected, and the broker signs only when it's the home portal's own origin. Signing out in another paired host's frame, or
+in a frame whose page named no single host, never does this.
+
+Events: 8429 on the broker for each token signed (the app, the address, one session or a person); on the portal 8430 and
+8431 when `oidc-apps.json` can't be read or saved, 8442 sent,
 8443 refused by the app, 8444 a try that failed and will be retried, 8445 given up, 8446 the broker didn't sign,
 8447 too many waiting, 8448 an unexpected failure, and 8449 someone said Yes to **Sign out of SHIP?**.
 
