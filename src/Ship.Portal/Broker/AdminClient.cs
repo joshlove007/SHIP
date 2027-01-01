@@ -48,9 +48,13 @@ internal sealed class AdminClient(
     /// directory connection, the paired broker, portals), the "who SHIP trusts" group of "Confirm it's you" decides. From a
     /// click in a frame it also takes that click's guard pass, refusing with <see cref="Embedding.FrameGuard.Refused"/> without one.
     /// With <paramref name="hostTrust"/>, for changes to which portals may show SHIP, only a new step-up passes (Dock 1.6 §12.2),
-    /// whatever the choices say.
+    /// whatever the choices say. With <paramref name="fresh"/> (approving a portal), a broker without new step-ups needs its
+    /// <see cref="AdminCapabilities.ProofUntil"/>: the sign-in itself, never looser than the other. A broker with neither
+    /// refuses with <see cref="BrokerTooOld"/>, and a Microsoft sign-in without its time with <see cref="SignInTimeMissing"/>,
+    /// since signing in again helps with neither.
     /// </summary>
-    public async Task<(bool Allowed, string? ErrorCode)> AuthorizeChangeAsync(ClaimsPrincipal user, CancellationToken cancellationToken, bool alwaysAsks = false, bool hostTrust = false)
+    public async Task<(bool Allowed, string? ErrorCode)> AuthorizeChangeAsync(ClaimsPrincipal user, CancellationToken cancellationToken, bool alwaysAsks = false,
+        bool fresh = false, bool hostTrust = false)
     {
         var key = user.FindFirstValue(ShipClaims.PortalSession);
         if (user.Identity?.IsAuthenticated != true || string.IsNullOrEmpty(key))
@@ -73,16 +77,54 @@ internal sealed class AdminClient(
             null => (false, result.ErrorCode),
             { OutsideAllowedNetworks: true } => (false, AdminErrorCodes.OutsideAllowedNetworks),
             { IsAdmin: false } => (false, AdminErrorCodes.NotAdmin),
-            // Which portals may show SHIP: a new step-up for each change, whatever the choices say (Dock 1.6 §12.2). The
-            // broker checks it again, and uses it up, when the change is saved. An older broker doesn't, so its own rules hold.
-            { NewStepUpOffered: true } value when hostTrust => value.NewStepUpUntil is { } fresh && fresh > timeProvider.GetUtcNow()
-                ? (true, null) : (false, AdminErrorCodes.ReauthenticationRequired),
-            { } value when (!alwaysAsks ? value.RecentSignInUntil
-                           : value.ByGroup ? value.TrustRecentSignInUntil
-                           : value.FreshSignInNotAsked ? value.StrictRecentSignInUntil : value.RecentSignInUntil) is { } until &&
-                           until > timeProvider.GetUtcNow() => (true, null),
-            _ => (false, AdminErrorCodes.ReauthenticationRequired),
+            { } value => Decide(value, alwaysAsks, fresh, hostTrust, timeProvider.GetUtcNow()),
         };
+    }
+
+    // The answer for an admin on an allowed network: whether this sign-in is recent enough for the change.
+    internal static (bool Allowed, string? ErrorCode) Decide(AdminCapabilities value, bool alwaysAsks, bool fresh, bool hostTrust, DateTimeOffset now)
+    {
+        // Which portals may show SHIP: a new step-up for each change, whatever the choices say (Dock 1.6 §12.2). The broker
+        // checks it again, and uses it up, when the change is saved. It's at least as strict as a fresh sign-in.
+        if (hostTrust && value.NewStepUpOffered)
+        {
+            return value.NewStepUpUntil is { } step && step > now ? (true, null)
+                : (false, fresh && NoSignInTime(value) ? SignInTimeMissing : AdminErrorCodes.ReauthenticationRequired);
+        }
+
+        // Approving a portal needs the sign-in itself to be fresh; a broker that can't say so is refused, with why, since
+        // signing in again wouldn't help.
+        if (fresh && value.ProofUntil is null)
+        {
+            return (false, !value.ProofOffered ? BrokerTooOld : NoSignInTime(value) ? SignInTimeMissing : AdminErrorCodes.ReauthenticationRequired);
+        }
+
+        return RecentUntil(value, alwaysAsks, fresh) is { } until && until > now ? (true, null) : (false, AdminErrorCodes.ReauthenticationRequired);
+    }
+
+    // This session's own sign-in time isn't known (its ProofUntil is null) and Microsoft is leaving it out. The broker-wide
+    // flag alone says only that some recent Microsoft token had no auth_time, maybe someone else's.
+    private static bool NoSignInTime(AdminCapabilities value) => value.MicrosoftSignInTimeMissing && value.ProofOffered && value.ProofUntil is null;
+
+    /// <summary>The broker is older than the portal and can't tell a fresh sign-in apart: signing in again won't help.</summary>
+    public const string BrokerTooOld = "portal.broker_too_old";
+
+    /// <summary>Microsoft doesn't send the sign-in time, so no sign-in counts as fresh: signing in again won't help.</summary>
+    public const string SignInTimeMissing = "portal.signin_time_missing";
+
+    // Until when the session counts as recently signed in for this change (null: not at all).
+    internal static DateTimeOffset? RecentUntil(AdminCapabilities value, bool alwaysAsks, bool fresh)
+    {
+        var asked = !alwaysAsks ? value.RecentSignInUntil
+            : value.ByGroup ? value.TrustRecentSignInUntil
+            : value.FreshSignInNotAsked ? value.StrictRecentSignInUntil : value.RecentSignInUntil;
+        if (!fresh)
+        {
+            return asked;
+        }
+
+        // The sign-in itself, whatever the "Confirm it's you" choices say; a broker that doesn't say asks for a sign-in.
+        return asked is { } a && value.ProofUntil is { } b ? (a < b ? a : b) : null;
     }
 
     /// <summary>Drops the cached capabilities, for example after the broker said the user is no longer an admin.</summary>

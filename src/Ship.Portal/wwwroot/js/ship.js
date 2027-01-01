@@ -826,6 +826,25 @@ window.addEventListener('click', (event) => {
   }
 }, true);
 
+// The pairing page's "SHIP will let it" lines: each shows only while every box it needs (data-ship-requires, the server's
+// rule) is ticked, so the list stays what Allow grants.
+document.addEventListener('change', (event) => {
+  const box = event.target;
+  if (box && box.type === 'checkbox' && box.closest && box.closest('.ship-connect-form')) {
+    const ticked = (id) => {
+      const needed = document.getElementById(id);
+      return !!needed && needed.checked;
+    };
+    const allTicked = (ids) => ids.split(' ').filter((id) => id).every(ticked);
+    document.querySelectorAll('.ship-connect-summary [data-ship-requires]').forEach((line) => {
+      // data-ship-requires-any: groups split by "|", at least one wholly ticked (a surface the answer would keep). Empty: none.
+      const any = line.getAttribute('data-ship-requires-any');
+      line.hidden = !allTicked(line.getAttribute('data-ship-requires')) ||
+        (any !== null && !any.split('|').some((group) => group.trim() && allTicked(group.trim())));
+    });
+  }
+});
+
 // The pairing page's "SHIP's tab" field: a hash link copied from the portal's address bar becomes the tab's path, and
 // anything else that won't do is explained under the field instead of in the browser's own bubble. The server does the same.
 (() => {
@@ -856,12 +875,16 @@ window.addEventListener('click', (event) => {
       showProblem(input, false);
     }
   });
-  // "invalid" doesn't bubble, so it's caught on the way down.
+  // "invalid" doesn't bubble, so it's caught on the way down. The field may sit in the closed "Change what it may do".
   document.addEventListener('invalid', (event) => {
     const input = field(event);
     if (input) {
       event.preventDefault();
       showProblem(input, true);
+      const more = input.closest('details');
+      if (more && !more.open) {
+        more.open = true;
+      }
       input.focus();
     }
   }, true);

@@ -493,9 +493,63 @@ public class FramedAccountTests
             var query = DockPortalTests.PairingQuery(origin: origin, returnUri: origin + "/admin/tabs/dock-return");
             var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
             Assert.Contains("SHIP can't confirm this portal is on the same site", page, StringComparison.Ordinal);
-            Assert.Contains("It starts off because this portal isn't using https or SHIP can't confirm it's on its own site.", page, StringComparison.Ordinal);
+            Assert.Contains("It starts off because this portal isn't using https or isn't on SHIP's own site.", page, StringComparison.Ordinal);
+            // One approval page: the address first and largest, docking only for another site, the full list under Change.
+            Assert.Matches("class=\"ship-connect-address\"><strong class=\"ship-connect-origin\">" + System.Text.RegularExpressions.Regex.Escape(origin), page);
+            Assert.Contains("Docking only.", page, StringComparison.Ordinal);
+            Assert.Contains("<summary>Change what it may do</summary>", page, StringComparison.Ordinal);
+            Assert.DoesNotMatch("id=\"ship-console\" name=\"console\" checked", page);
             Assert.DoesNotMatch("id=\"ship-account\" name=\"account\" checked", page);
         }
+    }
+
+    [Fact]
+    public async Task Parts_of_SHIP_are_never_promised_to_a_portal_that_names_no_surfaces()
+    {
+        await using var portal = await StartAsync();
+        using var browser = await DockPortalTests.SignInAsync(portal);
+        var query = DockPortalTests.PairingQuery(capabilities: "theme surfaces");
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
+
+        // The capability box starts ticked, but with no surface the answer keeps none, so the line is hidden whatever is ticked.
+        Assert.Matches("id=\"ship-cap-surfaces\"[^>]*checked", page);
+        Assert.Matches("<li data-ship-requires=\"ship-cap-surfaces\" data-ship-requires-any=\"\"\\s+hidden", page);
+    }
+
+    [Fact]
+    public async Task Docking_only_leaves_every_surface_unticked_and_the_summary_lists_each_grant()
+    {
+        await using var portal = await StartAsync();
+        using var browser = await DockPortalTests.SignInAsync(portal);
+        var origin = "https://alice.gitlab.io";
+        var query = DockPortalTests.PairingQuery(origin: origin, returnUri: origin + "/admin/tabs/dock-return",
+            capabilities: "theme search surfaces", surfaces: "account.profile account.security admin.user") + "&permissions=clipboard-write";
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
+
+        Assert.Contains("Docking only.", page, StringComparison.Ordinal);
+        foreach (var surface in new[] { "account-profile", "account-security", "admin-user" })
+        {
+            Assert.DoesNotMatch($"id=\"ship-surface-{surface}\"[^>]*checked", page);
+            Assert.Matches($"<li data-ship-requires=\"ship-cap-surfaces ship-surface-{surface}[^\"]*\" hidden", page);
+        }
+
+        // Requested capabilities start ticked and are listed, navigate isn't (not asked for); the console and account lines
+        // start hidden, like their boxes.
+        Assert.Matches("<li data-ship-requires=\"ship-cap-theme\">", page);
+        Assert.Matches("<li data-ship-requires=\"ship-cap-search\">", page);
+        // Every surface starts unticked, so "Show parts of SHIP" does too: the answer would keep none.
+        Assert.Matches("<li data-ship-requires=\"ship-cap-surfaces\" data-ship-requires-any=\"ship-cap-surfaces ship-surface-account-profile \\| [^\"]+\"\\s+hidden", page);
+        Assert.DoesNotContain("ship-cap-navigate", page, StringComparison.Ordinal);
+        Assert.Matches("<li data-ship-requires=\"ship-console\" hidden", page);
+        Assert.Matches("<li data-ship-requires=\"ship-account\" hidden", page);
+        // Each line names every box it needs, as the answer does: a console editor needs the console, directory search needs search and the console.
+        Assert.Contains("data-ship-requires=\"ship-cap-surfaces ship-surface-admin-user ship-console\"", page, StringComparison.Ordinal);
+        Assert.Contains("data-ship-requires=\"ship-cap-surfaces ship-surface-account-profile\"", page, StringComparison.Ordinal);
+        Assert.Contains("data-ship-requires=\"ship-cap-search ship-cap-directory ship-console\"", page, StringComparison.Ordinal);
+        // The portal's permissions ride along in the form, so a trip back to the page keeps them.
+        Assert.Contains("name=\"permissions\" value=\"clipboard-write\"", page, StringComparison.Ordinal);
     }
 
     [Fact]

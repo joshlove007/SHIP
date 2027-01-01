@@ -2057,6 +2057,75 @@ public class DockScriptTests
             """);
     }
 
+    // ship.js on the pairing page: each "SHIP will let it" line follows the boxes it needs, and "Show parts of SHIP" needs at
+    // least one surface the answer would keep, so it's hidden with every surface unticked or only a console editor left.
+    [Fact]
+    public void The_pairing_summary_shows_parts_of_SHIP_only_while_a_surface_would_be_kept()
+    {
+        RunInNode("""
+            const vm = require('vm');
+            const fs = require('fs');
+            const assert = require('assert');
+            const dir = process.argv[2];
+            const listeners = {};
+            const boxes = {};
+            const lines = [];
+            const any = () => new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => '' : any(), apply: () => any(), construct: () => any() });
+            const document = new Proxy({
+              addEventListener: (type, handler) => { (listeners[type] ||= []).push(handler); },
+              querySelectorAll: (selector) => selector === '.ship-connect-summary [data-ship-requires]' ? lines : [],
+              querySelector: () => null,
+              getElementById: (id) => boxes[id] || null,
+              documentElement: { dataset: {}, classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } }, getAttribute: () => null, setAttribute() {} },
+              readyState: 'loading',
+            }, { get: (t, k) => (k in t ? t[k] : any()) });
+            const window = new Proxy({ addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }), location: { pathname: '/', search: '' } },
+              { get: (t, k) => (k in t ? t[k] : any()) });
+            vm.runInContext(fs.readFileSync(`${dir}/ship.js`, 'utf8'), vm.createContext({
+              document, window, console, setTimeout, clearTimeout, navigator: {}, localStorage: { getItem: () => null, setItem() {} },
+              Element: function () {}, HTMLElement: function () {}, CSS: { escape: (s) => s }, URL, URLSearchParams,
+              MutationObserver: class { observe() {} }, ResizeObserver: class { observe() {} }, IntersectionObserver: class { observe() {} },
+            }));
+
+            const box = (id, checked) => { boxes[id] = { id, type: 'checkbox', checked, closest: (selector) => selector === '.ship-connect-form' ? {} : null }; return boxes[id]; };
+            const line = (requires, requiresAny) => {
+              const element = { hidden: false, getAttribute: (name) => name === 'data-ship-requires' ? requires : name === 'data-ship-requires-any' ? (requiresAny ?? null) : null };
+              lines.push(element);
+              return element;
+            };
+            const change = (target) => listeners.change.forEach((handler) => handler({ target }));
+
+            const caps = box('ship-cap-surfaces', true);
+            const profile = box('ship-surface-account-profile', true);
+            const user = box('ship-surface-admin-user', true);
+            const consoleBox = box('ship-console', false);
+            const parts = line('ship-cap-surfaces', 'ship-cap-surfaces ship-surface-account-profile | ship-cap-surfaces ship-surface-admin-user ship-console');
+            const none = line('ship-cap-surfaces', '');
+            const profileLine = line('ship-cap-surfaces ship-surface-account-profile');
+
+            change(caps);
+            assert.strictEqual(parts.hidden, false, 'the profile would be kept');
+            assert.strictEqual(none.hidden, true, 'no surface offered: never shown');
+            assert.strictEqual(profileLine.hidden, false);
+
+            profile.checked = false;
+            change(profile);
+            assert.strictEqual(parts.hidden, true, 'only a console editor left, with the console unticked');
+            consoleBox.checked = true;
+            change(consoleBox);
+            assert.strictEqual(parts.hidden, false, 'the console editor would be kept now');
+            user.checked = false;
+            change(user);
+            assert.strictEqual(parts.hidden, true, 'every surface unticked');
+            profile.checked = true;
+            user.checked = true;
+            caps.checked = false;
+            change(caps);
+            assert.strictEqual(parts.hidden, true, 'the capability unticked');
+            assert.strictEqual(profileLine.hidden, true);
+            """);
+    }
+
     private static void RunInNode(string script, bool reportsItself = false)
     {
         var node = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)

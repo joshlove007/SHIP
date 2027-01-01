@@ -314,6 +314,20 @@ public class DockFullAppTests
         WebUtility.HtmlDecode(await browser.GetStringAsync(
             new Uri(DockPortalTests.PairingQuery(origin: origin, returnUri: origin + "/admin/tabs/dock-return", capabilities: "theme"), UriKind.Relative), Ct));
 
+    [Fact]
+    public async Task A_paired_portal_on_another_site_is_told_what_it_has_not_docking_only()
+    {
+        await using var portal = await StartAsync();
+        using var browser = await DockPortalTests.SignInAsync(portal);
+
+        var page = await ApprovalPageAsync(browser, Both);
+
+        Assert.DoesNotContain("Docking only.", page, StringComparison.Ordinal);
+        Assert.Contains("This portal already has the admin console or the sign-in and password pages", page, StringComparison.Ordinal);
+        Assert.Matches("id=\"ship-console\" name=\"console\" checked", page);
+        Assert.Matches("<li data-ship-requires=\"ship-console\">", page);
+    }
+
     [Theory]
     [InlineData("https://home.example.com", true)]
     [InlineData("https://alice.gitlab.io", false)]

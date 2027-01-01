@@ -6,6 +6,7 @@
 @inject FrameAncestors Ancestors
 @inject NavigationManager Navigation
 @inject DockPairing Pairing
+@inject BrokerHub Hub
 @inject TimeProvider Time
 
 @* A home portal (a Dock host) asks to show SHIP inside it (Dock protocol §10). It opens this page top-level: it's never
@@ -33,13 +34,16 @@
         }
         else
         {
-            <p class="ship-connect-ask">
-                Allow <strong class="ship-connect-origin">@request.Origin</strong>@(request.Name.Length > 0 ? $" ({request.Name})" : null)
-                to show SHIP inside it?
-            </p>
+            @* The address is the biggest thing here: a crafted link could name someone else's portal, and the name is the portal's own word. *@
+            <p class="ship-connect-ask">Show SHIP inside this portal?</p>
+            <p class="ship-connect-address"><strong class="ship-connect-origin">@request.Origin</strong></p>
             <p class="ship-auth-muted">
-                People will use SHIP inside that page, where they can't see SHIP's address. Only allow a portal you run yourself.
-                You can unpair it any time in Settings, Docking.
+                @if (request.Name.Length > 0)
+                {
+                    <span>It calls itself "@request.Name". </span>
+                }
+                Check the address above. Only allow a portal you run yourself: people will use SHIP inside it, where they can't
+                see SHIP's address. You can unpair it any time in Settings, Docking.
             </p>
             @if (_current is not null)
             {
@@ -101,7 +105,85 @@
                 {
                     <input type="hidden" name="@DockProtocol.Pairing.Surfaces" value="@string.Join(' ', request.Surfaces)" />
                 }
+                @if (request.Permissions.Count > 0)
+                {
+                    <input type="hidden" name="@DockRoutes.PermissionsParameter" value="@string.Join(' ', request.Permissions)" />
+                }
 
+                <div class="ship-connect-summary">
+                    <p class="ship-connect-cap-label">SHIP will let it:</p>
+                    @* Every line follows its box (ship.js), and starts as the box does, so this lists exactly what Allow grants. *@
+                    <ul>
+                        <li>Show SHIP inside @request.DisplayName</li>
+                        @* data-ship-requires names every box a line needs, the same rule the answer applies; ship.js keeps it in step. *@
+                        @foreach (var token in request.Capabilities)
+                        {
+                            @if (token == DockProtocol.Capabilities.Surfaces)
+                            {
+                                @* Parts of SHIP show only with at least one surface kept, by the answer's rule: any one of these groups. *@
+                                <li data-ship-requires="@Requires($"ship-cap-{token}")" data-ship-requires-any="@SurfaceGroups"
+                                    hidden="@(!AllTicked($"ship-cap-{token}") || !AnySurfaceKept)">@Describe(token, request.DisplayName).Label</li>
+                            }
+                            else
+                            {
+                                <li data-ship-requires="@Requires($"ship-cap-{token}")" hidden="@(!AllTicked($"ship-cap-{token}"))">@Describe(token, request.DisplayName).Label</li>
+                            }
+                            @* The portal's search covers the directory only with the console in its frames (FramedBar.Search). *@
+                            @if (token == DockProtocol.Capabilities.Search && Ancestors.Scope == FrameScope.All)
+                            {
+                                <li data-ship-requires="@Requires("ship-cap-search", "ship-cap-directory", "ship-console")" hidden="@(!AllTicked("ship-cap-search", "ship-cap-directory", "ship-console"))">Search the directory too</li>
+                            }
+                            @if (token == DockProtocol.Capabilities.Surfaces)
+                            {
+                                @foreach (var surface in ShownSurfaces)
+                                {
+                                    var needs = SurfaceNeeds(surface);
+                                    <li data-ship-requires="@Requires(needs)" hidden="@(!AllTicked(needs))">Show @DescribeSurface(surface, request.DisplayName).Where</li>
+                                }
+                            }
+                        }
+                        @* FrameScope=SelfService keeps the console in SHIP's own window whatever is approved, so it's never promised. *@
+                        @if (Ancestors.Scope == FrameScope.All)
+                        {
+                            <li data-ship-requires="ship-console" hidden="@(!ConsoleTicked)">Show the admin console and the helpdesk there, for people who may use them</li>
+                        }
+                        <li data-ship-requires="ship-account" hidden="@(!AccountTicked)">Show sign-in and password pages there</li>
+                        <li data-ship-requires="ship-open-inside" hidden="@(_current?.OpenInside != true)">Always open SHIP inside @request.DisplayName</li>
+                    </ul>
+                    @if (DockingOnlyReason is { } reason)
+                    {
+                        <div class="ship-auth-alert ship-auth-alert-info" role="status">
+                            <b>Docking only.</b> @reason
+                        </div>
+                    }
+                    else if (PairedCaveat is { } caveat)
+                    {
+                        <div class="ship-auth-alert ship-auth-alert-info" role="status">@caveat</div>
+                    }
+                </div>
+
+                @* Its own line before Allow, never hidden in the list: offered only when the broker knows it, shown only with the
+                   console and account pages ticked. A portal already paired keeps what it had; a new one on SHIP's own site over
+                   https starts with it ticked, like the account pages. *@
+                @* Only where the console may show at all (FrameScope=All); without the offered field, a re-approval keeps what's stored. *@
+                @if (_offersFullApp && Ancestors.Scope == FrameScope.All)
+                {
+                    <input type="hidden" name="@DockRoutes.FullAppOfferedField" value="on" />
+                    <label class="ship-connect-cap ship-connect-full" for="ship-full">
+                        <input type="checkbox" id="ship-full" name="@DockRoutes.FullAppField" checked="@(_current is { } paired ? paired.FullApp : AccountPagesStartTicked && DockingOnlyReason is null)" />
+                        <span>
+                            <span class="ship-connect-cap-label">Everything works inside @request.DisplayName</span>
+                            <span class="ship-auth-muted">
+                                SHIP never sends people to its own window: the Settings that decide who may do what, delegation, LAPS
+                                and BitLocker keys, deleting, bulk changes, imports and setup work inside the portal too. SHIP asks for
+                                an authenticator code, or the password, before each of those dangerous changes. Pairing and Microsoft
+                                sign-in still open on their own. Only for a portal you run yourself and trust as much as SHIP.
+                            </span>
+                        </span>
+                    </label>
+                }
+                <details class="ship-connect-more">
+                    <summary>Change what it may do</summary>
                 @if (request.Capabilities.Count > 0)
                 {
                     <fieldset class="ship-connect-caps">
@@ -111,13 +193,13 @@
                             var (label, shares) = Describe(token, request.DisplayName);
                             var id = $"ship-cap-{token}";
                             <label class="ship-connect-cap" for="@id">
-                                <input type="checkbox" id="@id" name="@DockRoutes.ApproveField" value="@token" checked="@(_current is not { } stored || stored.Capabilities.Contains(token))" />
+                                <input type="checkbox" id="@id" name="@DockRoutes.ApproveField" value="@token" checked="@CapabilityTicked(token)" />
                                 <span>
                                     <span class="ship-connect-cap-label">@label</span>
                                     <span class="ship-auth-muted">@shares</span>
                                 </span>
                             </label>
-                            @if (token == DockProtocol.Capabilities.Search)
+                            @if (token == DockProtocol.Capabilities.Search && Ancestors.Scope == FrameScope.All)
                             {
                                 <label class="ship-connect-cap ship-connect-sub" for="ship-cap-directory">
                                     <input type="checkbox" id="ship-cap-directory" name="@DockRoutes.DirectoryField" checked="@(_current?.DirectorySearch == true)" />
@@ -133,13 +215,13 @@
                                 {
                                     <p class="ship-auth-muted ship-connect-sub">It hasn't said where it would show them, so none can be approved now.</p>
                                 }
-                                @foreach (var surface in request.Surfaces)
+                                @foreach (var surface in ShownSurfaces)
                                 {
                                     var (where, what) = DescribeSurface(surface, request.DisplayName);
                                     var surfaceId = $"ship-surface-{surface.Replace('.', '-')}";
                                     <label class="ship-connect-cap ship-connect-sub" for="@surfaceId">
                                         <input type="checkbox" id="@surfaceId" name="@DockRoutes.SurfaceField" value="@surface"
-                                               checked="@(_current is not { } approval || approval.Surfaces.Contains(surface))" />
+                                               checked="@SurfaceTicked(surface)" />
                                         <span>
                                             <span class="ship-connect-cap-label">@where</span>
                                             <span class="ship-auth-muted">@what</span>
@@ -156,7 +238,7 @@
                 }
 
                 <label class="ship-connect-cap" for="ship-console">
-                    <input type="checkbox" id="ship-console" name="@DockRoutes.ConsoleField" checked="@(_current?.AllowConsole ?? true)" />
+                    <input type="checkbox" id="ship-console" name="@DockRoutes.ConsoleField" checked="@ConsoleTicked" />
                     <span>
                         <span class="ship-connect-cap-label">Also allow the admin console in @request.DisplayName</span>
                         <span class="ship-auth-muted">
@@ -171,7 +253,7 @@
                 </label>
 
                 <label class="ship-connect-cap" for="ship-account">
-                    <input type="checkbox" id="ship-account" name="@DockRoutes.AccountField" checked="@(_current is { } now ? now.AccountPages : _accountPagesByDefault)" />
+                    <input type="checkbox" id="ship-account" name="@DockRoutes.AccountField" checked="@AccountTicked" />
                     <span>
                         <span class="ship-connect-cap-label">Also allow account and password pages in @request.DisplayName</span>
                         <span class="ship-auth-muted">
@@ -179,32 +261,16 @@
                             admin console too: password resets for others, new and copied users, family accounts and most Settings.
                             SHIP guards their buttons against hidden clicks and asks for an authenticator code before the most
                             sensitive changes there. Pairing, first-run setup and "Wasn't me" links never show inside a portal@(_offersFullApp ? ", though the last two do where everything works inside it (below)." : ".")
-                            @if (_current is null && !_accountPagesByDefault)
+                            @if (_current is null && !AccountPagesStartTicked)
                             {
-                                <span> It starts off because this portal isn't using https or SHIP can't confirm it's on its own site.</span>
+                                <span>@(_noBroker
+                                    ? " It starts off because SHIP runs without its broker here."
+                                    : " It starts off because this portal isn't using https or isn't on SHIP's own site.")</span>
                             }
                         </span>
                     </span>
                 </label>
 
-                @* Offered only when the broker knows it, and shown only with both of the above ticked. A portal already paired keeps
-                   what it had; a new one on SHIP's own site over https starts with it ticked, like the account pages. *@
-                @if (_offersFullApp)
-                {
-                    <input type="hidden" name="@DockRoutes.FullAppOfferedField" value="on" />
-                    <label class="ship-connect-cap ship-connect-sub ship-connect-full" for="ship-full">
-                        <input type="checkbox" id="ship-full" name="@DockRoutes.FullAppField" checked="@(_current is { } paired ? paired.FullApp : _accountPagesByDefault)" />
-                        <span>
-                            <span class="ship-connect-cap-label">Everything works inside @request.DisplayName</span>
-                            <span class="ship-auth-muted">
-                                SHIP never sends people to its own window: the Settings that decide who may do what, delegation, LAPS
-                                and BitLocker keys, deleting, bulk changes, imports and setup work inside the portal too. SHIP asks for
-                                an authenticator code, or the password, before each of those dangerous changes. Pairing and Microsoft
-                                sign-in still open on their own. Only for a portal you run yourself and trust as much as SHIP.
-                            </span>
-                        </span>
-                    </label>
-                }
                 <label class="ship-connect-cap" for="ship-open-inside">
                     <input type="checkbox" id="ship-open-inside" name="@DockRoutes.OpenInsideField" checked="@(_current?.OpenInside == true)" />
                     <span>
@@ -238,6 +304,8 @@
                            maxlength="@DockTab.MaxLength" pattern="@DockTab.HtmlPattern" spellcheck="false" autocomplete="off" />
                     <p class="ship-connect-tab-error" id="ship-tab-error" role="alert" hidden>@DockTab.Problem</p>
                 </div>
+
+                </details>
 
                 <div class="ship-connect-buttons">
                     <button type="submit" name="@DockRoutes.DecisionField" value="@DockRoutes.Allow">Allow</button>
@@ -295,6 +363,69 @@
     private ListAge _listAge;
     private string? _sharedParent;
     private bool _accountPagesByDefault;
+    private bool _noBroker;
+
+    // A new pairing starts with the account pages (and "Everything works inside") ticked only on SHIP's own site over https,
+    // and with a broker.
+    private bool AccountPagesStartTicked => _accountPagesByDefault && !_noBroker;
+
+    // What each box starts as: a portal already paired keeps what it has; a new one gets what it asked for, except that
+    // docking only leaves the console, the account pages and the surfaces (account pages, or the console's editors) off.
+    // The surfaces offered here: under FrameScope=SelfService the console's editors can't show in a frame, so never those.
+    private IEnumerable<string> ShownSurfaces => (_request?.Surfaces ?? []).Where(surface =>
+        Ancestors.Scope == FrameScope.All || !DockProtocol.SurfaceNames.NeedsConsole(surface));
+
+    private static string SurfaceId(string surface) => $"ship-surface-{surface.Replace('.', '-')}";
+
+    // Every box a surface's line needs: the surfaces capability, its own box, and the console for the console's editors.
+    private static string[] SurfaceNeeds(string surface) => DockProtocol.SurfaceNames.NeedsConsole(surface)
+        ? ["ship-cap-surfaces", SurfaceId(surface), "ship-console"]
+        : ["ship-cap-surfaces", SurfaceId(surface)];
+
+    private static string Requires(params string[] ids) => string.Join(' ', ids);
+
+    // The surfaces the answer would keep as the boxes start, and the same rule for ship.js: groups of box ids, any one wholly
+    // ticked keeps a surface. None offered (none asked for, or only the console's editors under SelfService): never shown.
+    private bool AnySurfaceKept => ShownSurfaces.Any(surface => AllTicked(SurfaceNeeds(surface)));
+
+    private string SurfaceGroups => string.Join(" | ", ShownSurfaces.Select(surface => Requires(SurfaceNeeds(surface))));
+
+    private bool AllTicked(params string[] ids) => ids.All(Ticked);
+
+    // What a box starts as, by its id.
+    private bool Ticked(string id) => id switch
+    {
+        "ship-console" => ConsoleTicked,
+        "ship-account" => AccountTicked,
+        "ship-open-inside" => _current?.OpenInside == true,
+        "ship-cap-directory" => _current?.DirectorySearch == true,
+        _ when id.StartsWith("ship-cap-", StringComparison.Ordinal) => CapabilityTicked(id["ship-cap-".Length..]),
+        _ => (_request?.Surfaces ?? []).FirstOrDefault(surface => SurfaceId(surface) == id) is { } surface && SurfaceTicked(surface),
+    };
+
+    private bool CapabilityTicked(string token) => _current is not { } stored || stored.Capabilities.Contains(token);
+
+    private bool SurfaceTicked(string surface) => _current is { } approval ? approval.Surfaces.Contains(surface) : DockingOnlyReason is null;
+
+    private bool ConsoleTicked => _current?.AllowConsole ?? DockingOnlyReason is null;
+
+    private bool AccountTicked => _current is { } now ? now.AccountPages : AccountPagesStartTicked && DockingOnlyReason is null;
+
+    // A portal already paired that has the console or account pages where they may not work: said as it is, not "docking only".
+    private string? PairedCaveat => _current is not { } paired || !(paired.AllowConsole || paired.AccountPages)
+        ? null
+        : _noBroker
+            ? "SHIP runs without its broker here (direct LDAP mode), so signing in to the portal with SHIP won't work. The admin console and sign-in and password pages this portal already has stay as they are unless you change them."
+            : !_sameSite
+                ? "This portal already has the admin console or the sign-in and password pages, but SHIP can't confirm it's on SHIP's own site, so they may not work there (see above). They stay as they are unless you change them."
+                : null;
+
+    // Why a new pairing starts with docking only (console and account pages unticked), or null when it doesn't.
+    private string? DockingOnlyReason => _current is not null ? null : _noBroker
+        ? "SHIP runs without its broker here (direct LDAP mode). Signing people in to the portal with SHIP and letting it read SHIP's people need the broker, so the admin console and the sign-in and password pages start unticked. You can still choose them under \"Change what it may do\"."
+        : !_sameSite
+            ? "The admin console and the sign-in and password pages start unticked, because they can't work in a portal on another site (see above)."
+            : null;
 
     // A host already paired: what it may do now, which the form starts from (Dock §10.9). Null for a first pairing.
     private DockPairing.Approval? _current;
@@ -316,6 +447,7 @@
         _sharedParent = SharedParent(request.Origin, Navigation.BaseUri, Time);
         _accountPagesByDefault = AccountPagesByDefault(request.Origin, Navigation.BaseUri, Time);
         _listAge = PublicSuffixes.Age(Time);
+        _noBroker = Hub.Status.IsDirectLdap;
         // A gated request is answered at once, before signing in: nothing is shown or saved, and the pairing stays as it was.
         if (Gated is not null)
         {
@@ -330,8 +462,9 @@
             return;
         }
 
-        // The broker answers now (never a cached answer): an admin, signed in recently, from a network allowed for admin work.
-        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(user, CancellationToken.None, alwaysAsks: true, hostTrust: true);
+        // The broker answers now (never a cached answer): an admin, with a new step-up for this change, from a network allowed
+        // for admin work.
+        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(user, CancellationToken.None, alwaysAsks: true, fresh: true, hostTrust: true);
         if (!allowed)
         {
             _signInAgain = errorCode is AdminErrorCodes.ReauthenticationRequired or BrokerErrorCodes.InvalidSession;
@@ -341,6 +474,8 @@
                 BrokerErrorCodes.InvalidSession => "Your session has ended. Sign in again to continue.",
                 AdminErrorCodes.NotAdmin => "Only SHIP admins can connect a home portal. Ask one of them to open this link.",
                 AdminErrorCodes.OutsideAllowedNetworks => ShipText.OutsideAllowedNetworks,
+                AdminClient.BrokerTooOld => "SHIP's broker needs updating before it can connect a home portal: it's older than this portal and can't tell whether you've just signed in. Signing in again won't help. Update the broker, then open this link again.",
+                AdminClient.SignInTimeMissing => "Connecting a home portal needs a fresh sign-in, and SHIP can't tell when you signed in, so signing in again won't help yet. Microsoft isn't sending it: add the auth_time optional claim to SHIP's app registration in Entra, then sign in again.",
                 _ => ShipText.Describe(errorCode),
             };
             return;

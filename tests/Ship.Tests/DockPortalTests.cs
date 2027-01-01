@@ -243,6 +243,29 @@ public class DockPortalTests
         Assert.Equal($"'self' {Host} {Console}", FrameAncestorsOf(selfService));
     }
 
+    [Fact]
+    public async Task FrameScope_SelfService_never_promises_the_console_or_everything_inside_on_the_approval_page()
+    {
+        var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file, factory: new PortalFactory(("Ship:Hosting:FrameScope", "SelfService")));
+        using var browser = await SignInAsync(portal);
+
+        var query = PairingQuery(capabilities: "theme surfaces", surfaces: "account.profile admin.user admin.group");
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
+        using var answer = await AnswerAsync(browser, query, DockRoutes.Allow, "theme", "surfaces", "+console", "surface:account.profile", "surface:admin.user", "surface:admin.group");
+
+        // The console's editors are neither offered nor granted: they can't show in a frame here.
+        Assert.DoesNotContain("ship-surface-admin-user", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("ship-surface-admin-group", page, StringComparison.Ordinal);
+        Assert.Contains("ship-surface-account-profile", page, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.SeeOther, answer.StatusCode);
+        Assert.DoesNotContain("admin.", answer.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.Contains("SHIP will let it:", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-ship-requires=\"ship-console\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"ship-full\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain($"name=\"{DockRoutes.FullAppOfferedField}\"", page, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(false, "https://localhost", true)]
     [InlineData(true, "http://ship.example.com", true)]
@@ -443,6 +466,33 @@ public class DockPortalTests
         return await browser.PostAsync(new Uri(DockRoutes.PairingAnswerPath, UriKind.Relative), content, Ct);
     }
 
+    [Theory]
+    [InlineData(false, "All")]
+    [InlineData(true, "SelfService")]
+    public async Task Directory_search_is_promised_and_kept_only_with_the_console_where_it_can_show(bool console, string scope)
+    {
+        // The portal's search covers the directory only with the console in its frames, so without that it's neither
+        // promised on the page nor stored to start working later.
+        var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file, factory: new PortalFactory(("Ship:Hosting:FrameScope", scope)));
+        using var browser = await SignInAsync(portal);
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(PairingQuery(), UriKind.Relative), Ct));
+        using var answer = await AnswerAsync(browser, PairingQuery(), DockRoutes.Allow, console ? ["search", "+directory", "+console"] : ["search", "+directory"]);
+
+        Assert.Equal(HttpStatusCode.SeeOther, answer.StatusCode);
+        var host = Assert.Single(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray())!;
+        Assert.NotEqual("PagesAndDirectory", (string?)host["Search"]);
+        if (scope == "All")
+        {
+            Assert.Contains("data-ship-requires=\"ship-cap-search ship-cap-directory ship-console\"", page, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.DoesNotContain("ship-cap-directory", page, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public async Task An_admin_approves_a_subset_and_the_host_is_paired_in_policy_framed_and_sent_back_with_its_state()
     {
@@ -459,7 +509,8 @@ public class DockPortalTests
         Assert.StartsWith("/signin?returnUrl=%2Fconnect%2Fdock%3Fdock%3D1", signedOut.Headers.Location?.PathAndQuery, StringComparison.Ordinal);
         Assert.Contains(Host, page, StringComparison.Ordinal);
         Assert.Contains("Include SHIP in its search", page, StringComparison.Ordinal);
-        Assert.Matches("id=\"ship-console\" name=\"console\" checked", page);
+        // The test portal isn't on the host's site, so a new pairing starts with docking only; the admin ticked the console.
+        Assert.DoesNotMatch("id=\"ship-console\" name=\"console\" checked", page);
         Assert.Equal(HttpStatusCode.SeeOther, answer.StatusCode);
         Assert.Equal($"{Host}/admin/tabs/dock-return?state=s7ate_value-123&result=allowed&capabilities=theme%20badge%20search&fullApp=0",
             answer.Headers.Location?.OriginalString);

@@ -194,6 +194,7 @@ internal static partial class DockEndpoints
         [FromForm(Name = DockProtocol.Pairing.State)] string? state,
         [FromForm(Name = DockProtocol.Pairing.Capabilities)] string? capabilities,
         [FromForm(Name = DockProtocol.Pairing.Surfaces)] string? surfaces,
+        [FromForm(Name = DockRoutes.PermissionsParameter)] string? permissions,
         [FromForm(Name = DockRoutes.DecisionField)] string? decision,
         [FromForm(Name = DockRoutes.ConsoleField)] string? console,
         [FromForm(Name = DockRoutes.AccountField)] string? accountField,
@@ -216,7 +217,8 @@ internal static partial class DockEndpoints
             return Results.BadRequest();
         }
 
-        var request = read.WithSurfaces(surfaces);
+        // The permissions the portal offered only shape the page; carried so a trip back to it (sign in again) keeps them.
+        var request = (read with { Permissions = DockPairingRequest.ReadPermissions(permissions) }).WithSurfaces(surfaces);
 
         if (context.User.Identity?.IsAuthenticated != true)
         {
@@ -243,9 +245,11 @@ internal static partial class DockEndpoints
         var tickedSurfaces = context.Request.Form[DockRoutes.SurfaceField].Select(value => value ?? string.Empty).ToHashSet(StringComparer.Ordinal);
         var allowConsole = console == "on";
         IReadOnlyList<string> approvedSurfaces = approved.Contains(DockProtocol.Capabilities.Surfaces)
-            ? [.. request.Surfaces.Where(tickedSurfaces.Contains).Where(surface => allowConsole || !DockProtocol.SurfaceNames.NeedsConsole(surface))]
+            ? [.. request.Surfaces.Where(tickedSurfaces.Contains)
+                .Where(surface => (allowConsole && ancestors.Scope == FrameScope.All) || !DockProtocol.SurfaceNames.NeedsConsole(surface))]
             : [];
-        var directorySearch = directory == "on" && approved.Contains(DockProtocol.Capabilities.Search);
+        // The directory only with the console where it can show (FramedBar.Search), so nothing is stored that the page didn't promise.
+        var directorySearch = directory == "on" && approved.Contains(DockProtocol.Capabilities.Search) && allowConsole && ancestors.Scope == FrameScope.All;
         var accountPages = accountField == "on";
         bool? fullApp = fullAppOffered == "on" ? fullAppField == "on" : null;
         var openInside = openInsideField == "on";
@@ -261,9 +265,9 @@ internal static partial class DockEndpoints
             tab = DockTab.Default;
         }
 
-        // Asked of the broker now, never from a cache: an admin, signed in recently, from an allowed network. The page says
-        // why when it isn't (and offers to sign in again when that's what's missing).
-        var (allowed, errorCode) = await admin.AuthorizeChangeAsync(context.User, context.RequestAborted, alwaysAsks: true, hostTrust: true);
+        // Asked of the broker now, never from a cache: an admin, with a new step-up for this change (Dock 1.6 §12.2), from an
+        // allowed network. The page says why when it isn't (and offers to sign in again when that's what's missing).
+        var (allowed, errorCode) = await admin.AuthorizeChangeAsync(context.User, context.RequestAborted, alwaysAsks: true, fresh: true, hostTrust: true);
         if (!allowed)
         {
             LogRefused(logger, request.Origin, account, errorCode ?? BrokerErrorCodes.BrokerError);
