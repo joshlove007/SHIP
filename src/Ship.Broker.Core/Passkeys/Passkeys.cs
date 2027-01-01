@@ -110,16 +110,34 @@ public sealed partial class Passkeys(
     /// Adds one passkey to the caller's list as it is now (<see cref="IPasskeyStore.AddAsync"/>): the list afterwards, or null
     /// (and the reason logged) when it couldn't be saved. A passkey that can't be added throws <see cref="PasskeyIdTakenException"/>.
     /// </summary>
-    public async Task<IReadOnlyList<Passkey>?> AddAsync(PasskeyCaller caller, Passkey passkey, CancellationToken cancellationToken)
+    /// <param name="requireEmpty">A session without a second factor may only add the account's first (see <see cref="RequireSecondFactorAsync"/>).</param>
+    public async Task<IReadOnlyList<Passkey>?> AddAsync(PasskeyCaller caller, Passkey passkey, bool requireEmpty, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(caller);
         try
         {
-            return await store.AddAsync(caller.User, passkey, MaxPerAccount, cancellationToken);
+            return await store.AddAsync(caller.User, passkey, MaxPerAccount, requireEmpty, cancellationToken);
         }
-        catch (PasskeyIdTakenException)
+        catch (Exception ex) when (ex is PasskeyIdTakenException or PasskeyListNotEmptyException)
         {
             throw;
+        }
+#pragma warning disable CA1031 // Any failure to save is reported to the person and logged.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogStoreFailed(logger, ex, caller.Session.Account.SamAccountName);
+            return null;
+        }
+    }
+
+    /// <summary>Removes one of the caller's passkeys from their list as it is now: the list afterwards, or null (logged) when it couldn't be.</summary>
+    public async Task<IReadOnlyList<Passkey>?> RemoveAsync(PasskeyCaller caller, string credentialId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        try
+        {
+            return await store.RemoveAsync(caller.User, credentialId, cancellationToken);
         }
 #pragma warning disable CA1031 // Any failure to save is reported to the person and logged.
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -189,29 +207,6 @@ public sealed partial class Passkeys(
         finally
         {
             Gate.Release();
-        }
-    }
-
-    /// <summary>False (and the reason logged) when they couldn't be saved.</summary>
-    public async Task<bool> WriteAsync(PasskeyCaller caller, IReadOnlyList<Passkey> passkeys, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(caller);
-        try
-        {
-            await store.WriteAsync(caller.User, passkeys, cancellationToken);
-            return true;
-        }
-        catch (PasskeyIdTakenException)
-        {
-            // Not a store failure: the caller refuses it as a passkey that can't be added.
-            throw;
-        }
-#pragma warning disable CA1031 // Any failure to save is reported to the person and logged.
-        catch (Exception ex) when (ex is not OperationCanceledException)
-#pragma warning restore CA1031
-        {
-            LogStoreFailed(logger, ex, caller.Session.Account.SamAccountName);
-            return false;
         }
     }
 
@@ -299,13 +294,8 @@ public sealed partial class Passkeys(
         await Gate.WaitAsync(cancellationToken);
         try
         {
-            if (await ReadAsync(user, account.SamAccountName, cancellationToken) is not { } stored || !stored.Any(passkey => passkey.Id == used.Id))
-            {
-                return false;
-            }
-
-            await store.WriteAsync(user, [.. stored.Select(passkey => passkey.Id == used.Id ? used : passkey)], cancellationToken);
-            return true;
+            // Applied to the list as it is now: a passkey removed meanwhile (here or by another broker) is never brought back.
+            return await store.RecordUseAsync(user, used, cancellationToken);
         }
 #pragma warning disable CA1031 // The sign-in already checked out; a counter that couldn't be saved is logged.
         catch (Exception ex) when (ex is not OperationCanceledException)

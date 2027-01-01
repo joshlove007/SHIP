@@ -17,10 +17,40 @@ public interface IPasskeyStore
     /// <see cref="PasskeyIdTakenException"/> when anyone (this person included) has its credential ID, or the person already has
     /// <paramref name="maxPerAccount"/>. The person's list afterwards.
     /// </summary>
-    Task<IReadOnlyList<Passkey>> AddAsync(Guid user, Passkey passkey, int maxPerAccount, CancellationToken cancellationToken);
+    /// <param name="requireEmpty">Only if the person has none yet (a first passkey from a password-only sign-in): otherwise
+    /// <see cref="PasskeyListNotEmptyException"/>.</param>
+    Task<IReadOnlyList<Passkey>> AddAsync(Guid user, Passkey passkey, int maxPerAccount, bool requireEmpty, CancellationToken cancellationToken);
+
+    /// <summary>Removes one passkey from the person's list as it is now, in one step. The list afterwards.</summary>
+    Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, string credentialId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Replaces one passkey with what a sign-in learned about it (counter, backup state, last use), in the list as it is now.
+    /// False, changing nothing, when it's gone: it's never brought back.
+    /// </summary>
+    Task<bool> RecordUseAsync(Guid user, Passkey used, CancellationToken cancellationToken);
 
     /// <summary>Whether anyone, this person included, already has a passkey with this credential ID.</summary>
     Task<bool> IsTakenAsync(string credentialId, CancellationToken cancellationToken);
+}
+
+/// <summary>The person already has a passkey, and this one was only to be their first.</summary>
+public sealed class PasskeyListNotEmptyException : Exception
+{
+    public PasskeyListNotEmptyException()
+        : base("The account already has a passkey.")
+    {
+    }
+
+    public PasskeyListNotEmptyException(string message)
+        : base(message)
+    {
+    }
+
+    public PasskeyListNotEmptyException(string message, Exception inner)
+        : base(message, inner)
+    {
+    }
 }
 
 /// <summary>A passkey's credential ID that someone already has. The message never says who.</summary>
@@ -79,12 +109,51 @@ public sealed class InMemoryPasskeyStore : IPasskeyStore
         return Task.CompletedTask;
     }
 
-    public Task<IReadOnlyList<Passkey>> AddAsync(Guid user, Passkey passkey, int maxPerAccount, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, string credentialId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var own = _users.TryGetValue(user, out var passkeys) ? passkeys : [];
+            IReadOnlyList<Passkey> rest = [.. own.Where(passkey => passkey.Id != credentialId)];
+            if (rest.Count == 0)
+            {
+                _users.Remove(user);
+            }
+            else
+            {
+                _users[user] = rest;
+            }
+
+            return Task.FromResult(rest);
+        }
+    }
+
+    public Task<bool> RecordUseAsync(Guid user, Passkey used, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(used);
+        lock (_gate)
+        {
+            if (!_users.TryGetValue(user, out var own) || !own.Any(passkey => passkey.Id == used.Id))
+            {
+                return Task.FromResult(false);
+            }
+
+            _users[user] = [.. own.Select(passkey => passkey.Id == used.Id ? used : passkey)];
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<IReadOnlyList<Passkey>> AddAsync(Guid user, Passkey passkey, int maxPerAccount, bool requireEmpty, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(passkey);
         lock (_gate)
         {
             var own = _users.TryGetValue(user, out var passkeys) ? passkeys : [];
+            if (requireEmpty && own.Count > 0)
+            {
+                throw new PasskeyListNotEmptyException();
+            }
+
             if (own.Count >= maxPerAccount || _users.Values.Any(list => list.Any(existing => existing.Id == passkey.Id)))
             {
                 throw new PasskeyIdTakenException();

@@ -121,11 +121,16 @@ public sealed class PasskeyResetTests
 
         public Task<bool> IsTakenAsync(string credentialId, CancellationToken cancellationToken) => Task.FromResult(false);
 
-        public Task<IReadOnlyList<Passkey>> AddAsync(Guid user, Passkey passkey, int maxPerAccount, CancellationToken cancellationToken)
+        public Task<IReadOnlyList<Passkey>> AddAsync(Guid user, Passkey passkey, int maxPerAccount, bool requireEmpty, CancellationToken cancellationToken)
         {
             _broken = false;
             return Task.FromResult<IReadOnlyList<Passkey>>([passkey]);
         }
+
+        public Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, string credentialId, CancellationToken cancellationToken) =>
+            _broken ? throw new InvalidDataException("The stored passkeys can't be read.") : Task.FromResult<IReadOnlyList<Passkey>>([]);
+
+        public Task<bool> RecordUseAsync(Guid user, Passkey used, CancellationToken cancellationToken) => Task.FromResult(false);
     }
 
     [Fact]

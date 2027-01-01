@@ -168,12 +168,19 @@ public sealed partial class PasskeyCompleteAddOperation(
             IReadOnlyList<Passkey> all;
             try
             {
-                if (await passkeys.AddAsync(caller, added, cancellationToken) is not { } saved)
+                if (await passkeys.AddAsync(caller, added, requireEmpty: !caller.Session.Ticket.HasMfa, cancellationToken) is not { } saved)
                 {
                     return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, Passkeys.UnavailableMessage);
                 }
 
                 all = saved;
+            }
+            catch (PasskeyListNotEmptyException)
+            {
+                // Another window or broker added the account's first meanwhile: this session may not add a second.
+                return passkeys.Refuse(request, Change, account.SamAccountName, "the account has a passkey now and this session didn't prove a second factor",
+                    PasskeyErrorCodes.SecondFactorRequired,
+                    "You can't add another passkey yet: that needs a second step at sign-in. Set up an authenticator app first; then a passkey can stand in for its code.");
             }
             catch (PasskeyIdTakenException)
             {
@@ -243,8 +250,8 @@ public sealed partial class PasskeyRemoveOperation(Passkeys passkeys, SecurityNo
                     "Removing this passkey needs a sign-in with a second step: a code from your authenticator app, a recovery code or a passkey. Sign out, then sign in again with one.");
             }
 
-            IReadOnlyList<Passkey> rest = [.. stored.Where(passkey => passkey.Id != input.Id)];
-            if (!await passkeys.WriteAsync(caller, rest, cancellationToken))
+            // Taken out of the list as it is now, so a passkey added meanwhile (another window or broker) stays.
+            if (await passkeys.RemoveAsync(caller, input.Id, cancellationToken) is not { } rest)
             {
                 return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, Passkeys.UnavailableMessage);
             }

@@ -75,7 +75,7 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
                 var adds = passkeys.Select(passkey => passkey.Id).Where(id => !had.Contains(id)).ToList();
                 if (adds.Count > 0)
                 {
-                    var index = IndexNow();
+                    var index = IndexNow(strict: true);
                     if (adds.Any(id => index.TryGetValue(id, out var owners) && owners.Any(owner => owner != user)))
                     {
                         throw new PasskeyIdTakenException();
@@ -105,7 +105,7 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
         }, cancellationToken);
     }
 
-    public Task<IReadOnlyList<Passkey>> AddAsync(Guid user, Passkey passkey, int maxPerAccount, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<Passkey>> AddAsync(Guid user, Passkey passkey, int maxPerAccount, bool requireEmpty, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(passkey);
         return Task.Run<IReadOnlyList<Passkey>>(() =>
@@ -117,7 +117,12 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
                 using var across = LockAcrossProcesses(cancellationToken);
                 // The account's list as it is now, under both locks: another process may have added to it since it was read.
                 var own = Read(user);
-                if (own.Count >= maxPerAccount || own.Any(existing => existing.Id == passkey.Id) || IndexNow().ContainsKey(passkey.Id))
+                if (requireEmpty && own.Count > 0)
+                {
+                    throw new PasskeyListNotEmptyException();
+                }
+
+                if (own.Count >= maxPerAccount || own.Any(existing => existing.Id == passkey.Id) || IndexNow(strict: true).ContainsKey(passkey.Id))
                 {
                     throw new PasskeyIdTakenException();
                 }
@@ -130,6 +135,51 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
             }
         }, cancellationToken);
     }
+
+    public Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, string credentialId, CancellationToken cancellationToken) =>
+        Change(user, own => [.. own.Where(passkey => passkey.Id != credentialId)], cancellationToken);
+
+    public async Task<bool> RecordUseAsync(Guid user, Passkey used, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(used);
+        var found = false;
+        await Change(user, own =>
+        {
+            found = own.Any(passkey => passkey.Id == used.Id);
+            return found ? [.. own.Select(passkey => passkey.Id == used.Id ? used : passkey)] : null;
+        }, cancellationToken);
+        return found;
+    }
+
+    // One change to a person's list as it is now, under both locks. The change gives the new list, or null for none.
+    private Task<IReadOnlyList<Passkey>> Change(Guid user, Func<IReadOnlyList<Passkey>, IReadOnlyList<Passkey>?> change, CancellationToken cancellationToken) =>
+        Task.Run(() =>
+        {
+            var path = FileFor(user);
+            lock (_folder.Gate)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                using var across = LockAcrossProcesses(cancellationToken);
+                var own = Read(user);
+                if (change(own) is not { } changed || (changed.Count == own.Count && changed.SequenceEqual(own)))
+                {
+                    return own;
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                if (changed.Count > 0)
+                {
+                    save(path, JsonSerializer.SerializeToUtf8Bytes(new Stored(Version, user, changed)));
+                }
+                else
+                {
+                    File.Delete(path);
+                }
+
+                Saved(user, path, changed);
+                return changed;
+            }
+        }, cancellationToken);
 
     public Task<bool> IsTakenAsync(string credentialId, CancellationToken cancellationToken) =>
         Task.Run(() =>
@@ -234,7 +284,11 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
 
     // Under the lock. The index as the files are now: kept when the listing shows nothing changed them since, built again
     // otherwise. Throws, leaving no index, when the folder or a file can't be read for a reason other than its content.
-    private Dictionary<string, HashSet<Guid>> IndexNow()
+    /// <param name="strict">
+    /// For an add: a file whose content can't be read or decrypted fails the check instead of being skipped, since its IDs
+    /// can't be known.
+    /// </param>
+    private Dictionary<string, HashSet<Guid>> IndexNow(bool strict = false)
     {
         Dictionary<string, Seen> listed;
         try
@@ -248,7 +302,7 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
             throw;
         }
 
-        if (_folder.Index is { } kept && _folder.Files is { } known && known.Count == listed.Count &&
+        if (!strict && _folder.Index is { } kept && _folder.Files is { } known && known.Count == listed.Count &&
             listed.All(file => known.TryGetValue(file.Key, out var seen) && seen == file.Value))
         {
             return kept;
@@ -257,6 +311,7 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
         ForgetIndex();
         var index = new Dictionary<string, HashSet<Guid>>(StringComparer.Ordinal);
         var byUser = new Dictionary<Guid, HashSet<string>>();
+        var fingerprints = new Dictionary<string, Seen>(listed, listed.Comparer);
         foreach (var name in listed.Keys)
         {
             if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(name), "D", out var user))
@@ -264,7 +319,24 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
                 continue;
             }
 
-            foreach (var passkey in Usable(user))
+            IReadOnlyList<Passkey> passkeys;
+            try
+            {
+                passkeys = Read(user);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or CryptographicException)
+            {
+                if (strict)
+                {
+                    throw new IOException("A stored passkey file can't be read, so it isn't known which IDs it holds.", ex);
+                }
+
+                // Skipped for a lookup, with no fingerprint kept: every later check reads it again.
+                fingerprints.Remove(name);
+                continue;
+            }
+
+            foreach (var passkey in passkeys)
             {
                 Own(index, byUser, passkey.Id, user);
             }
@@ -272,7 +344,7 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
 
         _folder.Index = index;
         _folder.ByUser = byUser;
-        _folder.Files = listed;
+        _folder.Files = fingerprints;
         return index;
     }
 
