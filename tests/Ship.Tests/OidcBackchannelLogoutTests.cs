@@ -422,6 +422,29 @@ public class OidcBackchannelLogoutTests
     }
 
     [Fact]
+    public async Task An_app_gets_no_code_while_the_list_of_apps_accounts_signed_in_to_cant_be_saved()
+    {
+        var app = new FakeApp();
+        await using var portal = await PortalAsync(app);
+        using var browser = await SignedInAsync(portal);
+        // A folder where the file goes: it can't be written.
+        var path = portal.Factory.Services.GetRequiredService<OidcAccountApps>().Path!;
+        File.Delete(path);
+        Directory.CreateDirectory(path);
+
+        var page = await browser.GetStringAsync(new Uri(AuthorizeRequest("a-verifier-that-is-long-enough-for-pkce-0000"), UriKind.Relative), Ct);
+
+        var back = QueryHelpers.ParseQuery(new Uri(Refresh(page)).Query);
+        Assert.Equal("temporarily_unavailable", back["error"].ToString());
+        Assert.False(back.ContainsKey("code"));
+
+        // Once it can be saved, the sign-in goes through.
+        Directory.Delete(path);
+        await SignInToHomePortAsync(portal, browser);
+        Assert.Contains("homeport", System.IO.File.ReadAllText(path), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_app_that_never_answers_doesnt_hold_up_the_sign_out()
     {
         var app = new FakeApp(answers: false);
@@ -759,6 +782,25 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
         Assert.NotNull(apps.Find(null, "jordan.langley"));
         apps.Forget(sid, sub, apps.Find(sid, null)!.Apps[0]);
         Assert.Null(apps.Find(sid, null));
+    }
+
+    [Fact]
+    public void Remember_says_when_the_list_couldnt_be_saved()
+    {
+        var logger = Microsoft.Extensions.Logging.Abstractions.NullLogger<OidcAccountApps>.Instance;
+        var apps = new OidcAccountApps(File, _time, logger);
+        var sub = Guid.NewGuid().ToString("D");
+        Directory.CreateDirectory(File);
+
+        Assert.False(apps.Remember("S-1-5-21-1-2-3-1100", "jordan.langley", sub, "homeport"));
+        // Still kept while SHIP runs.
+        Assert.NotNull(apps.Find("S-1-5-21-1-2-3-1100", null));
+        // Nothing to keep without a SID.
+        Assert.True(apps.Remember(null, "jordan.langley", sub, "homeport"));
+
+        Directory.Delete(File);
+        Assert.True(apps.Remember("S-1-5-21-1-2-3-1100", "jordan.langley", sub, "homeport"));
+        Assert.Single(new OidcAccountApps(File, _time, logger).Find("S-1-5-21-1-2-3-1100", null)!.Apps);
     }
 
     [Fact]

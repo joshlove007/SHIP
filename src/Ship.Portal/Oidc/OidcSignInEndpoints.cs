@@ -243,7 +243,11 @@ internal static partial class OidcSignInEndpoints
                 return Back("temporarily_unavailable");
         }
 
-        accountApps.Remember(context.User.FindFirstValue(ClaimTypes.PrimarySid), context.User.Identity?.Name, subject, clientId);
+        // Kept for an account-wide end too (reaching the app after the session went idle): saved before the app gets its code.
+        if (!accountApps.Remember(context.User.FindFirstValue(ClaimTypes.PrimarySid), context.User.Identity?.Name, subject, clientId))
+        {
+            return Back("temporarily_unavailable");
+        }
         // Bound to this session: a code whose session ends before the app redeems it is refused (the app may already have
         // been told the session ended).
         var session = SessionActivity.IdOf(context.User.FindFirstValue(ShipClaims.PortalSession)!);
