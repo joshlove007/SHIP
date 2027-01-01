@@ -11,6 +11,8 @@
 @inject IJSRuntime JS
 @inject AppTilesClient AppTiles
 @inject Ship.Portal.Settings.ShipModeStore Modes
+@inject NavigationManager Navigation
+@inject FrameAncestors Ancestors
 
 <ShipPageTitle />
 
@@ -190,12 +192,39 @@
         }
     }
 
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
     protected override async Task OnInitializedAsync()
     {
-        if (View is not null)
+        if (View is null)
         {
-            return;
+            await ReadViewAsync();
         }
+
+        // In a home portal's frame, Home's tiles only repeat the sections in the portal's bar, and the portal is the
+        // launcher, so it opens straight on the page that's most use there.
+        if (Embed?.Framed == true && View is { } view)
+        {
+            Navigation.NavigateTo(FramedStart(view, Ancestors.ConsoleOrigins.Count > 0), replace: true);
+        }
+    }
+
+    /// <summary>
+    /// Where Home goes in a frame: the Overview for an admin and the helpdesk for helpdesk staff (where the frame may show
+    /// the console, as the framed sections decide it), My family for a parent, and My profile for everyone else.
+    /// </summary>
+    /// <param name="consoleInFrames">Whether any paired host may show the console (which host this is may only be known after its welcome).</param>
+    internal static string FramedStart(HomeView view, bool consoleInFrames) => view switch
+    {
+        { IsAdmin: true } when consoleInFrames => "/admin",
+        { IsHelpdesk: true } when consoleInFrames => "/helpdesk",
+        { IsParent: true } => "/family",
+        _ => "/me",
+    };
+
+    private async Task ReadViewAsync()
+    {
 
         var user = (await AuthenticationState).User;
         var firstName = ShipClaims.DisplayNameOf(user)?.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();

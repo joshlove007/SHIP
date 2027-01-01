@@ -4,7 +4,7 @@ using Ship.Portal.Embedding;
 namespace Ship.Portal.Components.Layout;
 
 /// <summary>One of SHIP's sections in a frame's slim row, and in a Dock host's bar (<c>dock:sections</c>).</summary>
-/// <param name="Id">Stable and short, as in the manifest: <c>home</c>, <c>me</c>, <c>people</c>, <c>helpdesk</c>, <c>admin</c>.</param>
+/// <param name="Id">Stable and short, as in the manifest: <c>me</c>, <c>people</c>, <c>helpdesk</c>, <c>admin</c>.</param>
 /// <param name="Svg">MudBlazor's icon, for SHIP's own row only (Dock sections carry no icons).</param>
 /// <param name="Path">A SHIP-local path.</param>
 /// <param name="Console">Part of the admin console or the helpdesk: only for hosts allowed the console.</param>
@@ -27,9 +27,9 @@ internal static class FramedSections
             return [];
         }
 
+        // No Home: in a frame it only goes on to the most useful page (Home.FramedStart), which has its own section.
         var sections = new List<FramedSection>
         {
-            new("home", "Home", Icons.Material.Outlined.Home, "/", false),
             new("me", "My profile", Icons.Material.Outlined.AccountCircle, "/me", false),
         };
         if (peopleEnabled)

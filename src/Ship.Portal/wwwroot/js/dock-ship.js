@@ -92,6 +92,8 @@
 
   // Docked for someone else: the host's person isn't the one signed in here (both known).
   const otherPerson = (page) => subject !== null && page.signedIn && page.person !== null && page.person !== subject;
+  // The host named the very person signed in here, so its own "signed in as" covers SHIP's too.
+  const samePerson = (page) => subject !== null && page.signedIn && page.person === subject;
 
   // Sends what changed (everything right after welcome): the address and title, the sections, the badge.
   const publish = (page, force) => {
@@ -111,7 +113,7 @@
     const again = () => publish(frame.page(), false);
     // Docked for someone else, SHIP shows that account nothing: no sections, no badge, as if signed out.
     const other = otherPerson(page);
-    frame.setOtherPerson(other);
+    frame.setOtherPerson(other, samePerson(page));
     const signedIn = page.signedIn && !other;
 
     const path = transport.checkPath(page.path);

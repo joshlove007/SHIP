@@ -133,7 +133,9 @@ What a host may rely on besides the protocol itself:
   `frame-ancestors` is `'self'`, the origins in `Ship__Hosting__FrameAncestors` and the paired hosts. Those configured
   origins may frame SHIP but get no Dock messages.
 - **Framed layout:** a page asked for as a frame (`Sec-Fetch-Dest: iframe`) by an allowed origin renders without SHIP's
-  top bar. Until a host welcomes it (or without one), SHIP shows a slim row of its own sections.
+  top bar. Until a host welcomes it (or without one), SHIP shows a slim row of its own sections. There's no Home section:
+  framed, Home goes on to the Overview for an admin (the helpdesk for helpdesk staff) when a paired host may show the
+  console, My family for a parent, and My profile for everyone else.
 - **Pages that take a password** (sign-in and its steps, change, forgotten and set password, registration) list in their
   `frame-ancestors` only the paired hosts an admin allowed "Account and password pages" (`AccountPages` in the `Dock`
   section; `'none'` and `X-Frame-Options: DENY` when there are none). A frame asking for one gets the button page
@@ -206,8 +208,11 @@ What a host may rely on besides the protocol itself:
   against the pairings as they are now. Before that, or for any other host, SHIP opens it in its own window. The actions
   only a host where everything works may do (above) wait for its welcome the same way. Pages reached by client-side
   navigation inside a frame show "Open in a new tab" when the frame's CSP didn't cover them.
-- **Docked chrome:** once a host allowed the account and password pages welcomes a page, SHIP drops its own ways out of
-  the dock ("Open in a new tab", its app tiles) and puts Sign out on My profile.
+- **Docked chrome:** once a host that shows SHIP's sections welcomes a page, the slim row goes and a small footer keeps
+  "Signed in as" and Sign out (and the theme, unless the host sets it). It has no "Open in a new tab", since the host
+  offers its own (Dock H11), and no "Signed in as" when the welcome's `subject` is the person signed in to SHIP. Once a
+  host allowed the account and password pages welcomes a page, SHIP also drops "Signed in as" and its app tiles, and puts
+  Sign out on My profile.
 - **Always open inside** (off unless an admin turns it on for one host, `OpenInside`): a browser tab loading one of SHIP's
   everyday pages (Home, My profile, People, My family, helpdesk, admin console) gets a short page with a **Stay here**
   link which, after 3 seconds, goes to the host's origin followed
