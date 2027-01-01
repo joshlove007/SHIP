@@ -1445,14 +1445,31 @@ public class DockScriptTests
             now = 500;
             assert.strictEqual(real.click(realSave), true, 'so it can go through in a short frame');
 
-            // A region the page marks wins.
+            // A region the page marks wins when it fits in the frame.
             now = 0;
             const marked = makeGuard({ guards: [] });
-            const row = build(marked.Element, 900);
+            const row = build(marked.Element, 300);
             row.card.dataset.guardRegion = '';
             marked.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [row.button] : [];
             marked.click(row.button);
             assert.deepStrictEqual(marked.observers[0].targets, [row.card]);
+
+            // In a frame shorter than the card: the button with the card's sign-in name line, so it can still go through.
+            now = 0;
+            const shortFrame = makeGuard({ guards: [] });
+            const tallCard = build(shortFrame.Element, 900);
+            const nameLine = new shortFrame.Element(false);
+            nameLine.textContent = 'alex.smith@example.com';
+            nameLine.parentElement = tallCard.card;
+            nameLine.box = [20, 760, 240, 20];
+            tallCard.card.dataset.guardRegion = '';
+            tallCard.card.querySelector = (selector) => selector === '[data-guard-identity]' ? nameLine : null;
+            shortFrame.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [tallCard.button] : [];
+            shortFrame.click(tallCard.button);
+            assert.strictEqual(JSON.stringify(shortFrame.observers[0].targets.map((target) => target.textContent)), JSON.stringify(['Reset password', 'alex.smith@example.com']));
+            shortFrame.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            now = 500;
+            assert.strictEqual(shortFrame.click(tallCard.button), true, 'not held for good in a short frame');
 
             // A guarded submit button: a disabled one comes first, so Enter in the form submits nothing; never autofocused.
             now = 0;

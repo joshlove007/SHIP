@@ -49,18 +49,32 @@ public class ConfirmItsYouTests
         await ConfirmAsync(session);
         Assert.True((await SaveDockAsync(session)).Success);
 
-        // The same confirm can't then make "Confirm it's you" ask less often, by a save or a reset.
+        // The same confirm can't then make "Confirm it's you" ask less often. (A reset goes through the same check, right
+        // before its write; Admin's defaults can't be saved at all, having no admin group.)
         var weaker = await SaveAsync(session, new() { ["ConfirmTrustSettings"] = "DontAsk" });
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired, weaker.ErrorCode);
-        Admin("\"ConfirmEveryHours\": 1");
-        var section = (await Broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, "Admin"))).PayloadAs<SettingsOverview>()!.Details.Single();
-        var reset = await Broker.SendAsync(_time, SettingsOperations.Reset, new SettingsResetRequest(session, "Admin", section.Version));
-        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, reset.ErrorCode);
 
         // A confirm of its own does it.
         _time.Advance(TimeSpan.FromSeconds(10));
         await ConfirmAsync(session);
         Assert.True((await SaveAsync(session, new() { ["ConfirmTrustSettings"] = "DontAsk" })).Success);
+    }
+
+    [Fact]
+    public async Task A_change_to_the_portals_that_isnt_valid_keeps_its_confirm()
+    {
+        var session = await Broker.SignInAsync(_time);
+        _time.Advance(TimeSpan.FromSeconds(10));
+        await ConfirmAsync(session);
+        var section = (await Broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, "Dock"))).PayloadAs<SettingsOverview>()!.Details.Single();
+
+        var invalid = await Broker.SendAsync(_time, SettingsOperations.Update, new SettingsUpdateRequest(session, "Dock", section.Version,
+            System.Text.Json.JsonSerializer.SerializeToElement(new { Hosts = new[] { new { Origin = "not an address" } } })));
+
+        Assert.True(invalid.Success);
+        Assert.NotEmpty(invalid.PayloadAs<SettingsUpdateResult>()!.Errors);
+        Assert.NotNull((await CapabilitiesAsync(session)).NewStepUpUntil);
+        Assert.True((await SaveDockAsync(session)).Success);
     }
 
     [Fact]

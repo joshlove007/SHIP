@@ -179,6 +179,21 @@ public partial class FrameGuardTests
         Assert.Equal(FramedOperations.Sensitive.Order(StringComparer.Ordinal), broker.Sent.Order(StringComparer.Ordinal));
     }
 
+    [Theory]
+    [InlineData(OidcOperations.PrepareNextKey)]
+    [InlineData(OidcOperations.SwitchKey)]
+    public async Task Rotating_the_sign_in_keys_in_a_frame_needs_the_click_guards_pass(string operation)
+    {
+        var (client, broker) = Client();
+        var guard = new FrameGuard(_time);
+        guard.Start(framed: true);
+
+        var refused = await ActivityAsync(guard, () => SendAsync(client, operation));
+
+        Assert.Equal(FrameGuard.Refused, refused.ErrorCode);
+        Assert.Empty(broker.Sent);
+    }
+
     [Fact]
     public async Task One_click_may_send_several_requests_but_the_next_click_needs_its_own_pass()
     {

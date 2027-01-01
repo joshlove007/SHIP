@@ -307,10 +307,25 @@ public sealed partial class SettingsService : IDisposable
 
     private const string WeakerNeedsStepUp = "Asking less often to confirm it's you needs you to confirm it's you for this change. Confirm it's you to continue.";
 
-    private BrokerResponse NoNewStepUp(BrokerRequest request, AdminSession admin, string section)
+    // A change to which portals may show SHIP, or one that asks less often to confirm, uses up a new step-up of its own. Asked
+    // last, under the write lock, once validation and the conflict checks have passed and right before the write, so a save
+    // refused for anything else keeps it.
+    private BrokerResponse? StepUpRefusal(BrokerRequest request, AdminSession admin, string section, bool weaker, Func<bool> newStepUp)
     {
-        RecordRefusal(admin, section, "no new step-up for a change to the portals SHIP trusts");
-        return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, Dock.DockPolicy.NewStepUpMessage);
+        var trust = Dock.DockPolicy.IsHostTrust(section);
+        if ((!trust && !weaker) || newStepUp())
+        {
+            return null;
+        }
+
+        if (trust)
+        {
+            RecordRefusal(admin, section, "no new step-up for a change to the portals SHIP trusts");
+            return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, Dock.DockPolicy.NewStepUpMessage);
+        }
+
+        RecordRefusal(admin, section, "asking less often to confirm it's you needs a new confirm of its own");
+        return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, WeakerNeedsStepUp);
     }
 
     /// <summary>
@@ -350,11 +365,6 @@ public sealed partial class SettingsService : IDisposable
                     "Someone else changed these settings after you opened them (here or in policy.json). Reload to see their changes, then make yours again.");
             }
 
-            if (Dock.DockPolicy.IsHostTrust(section.Name) && !newStepUp())
-            {
-                return NoNewStepUp(request, admin, section.Name);
-            }
-
             var before = BindOrDefault(section, out _);
             var policy = BindOrDefault(section, out _);
             var errors = new List<SettingFieldError>();
@@ -370,11 +380,9 @@ public sealed partial class SettingsService : IDisposable
                     LogKeptStronger(_logger, admin.Account.SamAccountName);
                 }
             }
-            else if (AsksLessOften(before, policy) && !newStepUp())
-            {
-                RecordRefusal(admin, section.Name, "asking less often to confirm it's you needs a new confirm of its own");
-                return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, WeakerNeedsStepUp);
-            }
+
+            // Used up last, once nothing else can refuse the save (below, right before it's written).
+            var weaker = !input.Imported && AsksLessOften(before, policy);
 
             if (!freshSignIn && NeedsFreshSignIn(section, before, policy, secrets.Count))
             {
@@ -440,6 +448,11 @@ public sealed partial class SettingsService : IDisposable
             if (ChangedMeanwhile(request, admin, section) is { } changedMeanwhile)
             {
                 return changedMeanwhile;
+            }
+
+            if (StepUpRefusal(request, admin, section.Name, weaker, newStepUp) is { } noStepUp)
+            {
+                return noStepUp;
             }
 
             // Secrets first, saved for the new values: if the policy write below then fails, a secret tied to other settings
@@ -530,18 +543,9 @@ public sealed partial class SettingsService : IDisposable
                     "Someone else changed these settings after you opened them (here or in policy.json). Reload to see their changes, then try again.");
             }
 
-            if (Dock.DockPolicy.IsHostTrust(section.Name) && !newStepUp())
-            {
-                return NoNewStepUp(request, admin, section.Name);
-            }
-
             var before = BindOrDefault(section, out _);
             var defaults = Activator.CreateInstance(section.PolicyType)!;
-            if (AsksLessOften(before, defaults) && !newStepUp())
-            {
-                RecordRefusal(admin, section.Name, "the defaults ask less often to confirm it's you, which needs a new confirm of its own");
-                return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, WeakerNeedsStepUp);
-            }
+            var weaker = AsksLessOften(before, defaults);
 
             var errors = SettingValidation.Validate(section.Settings, defaults);
             if (errors.Count == 0)
@@ -561,6 +565,11 @@ public sealed partial class SettingsService : IDisposable
             if (ChangedMeanwhile(request, admin, section) is { } changedMeanwhile)
             {
                 return changedMeanwhile;
+            }
+
+            if (StepUpRefusal(request, admin, section.Name, weaker, newStepUp) is { } noStepUp)
+            {
+                return noStepUp;
             }
 
             if (keys.Count > 0)

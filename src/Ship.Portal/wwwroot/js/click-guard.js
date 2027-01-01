@@ -13,7 +13,8 @@
 // sensitive change only with that pass, one per click (FrameGuard). No guarded button is a form's default button (Enter in a
 // field does nothing: a disabled submit comes first) or autofocused.
 //
-// The region is the nearest element marked data-guard-region, else the nearest element around the button with words of its
+// The region is the nearest element marked data-guard-region when it fits in the frame (else the button plus the element in
+// it marked data-guard-identity, such as a card's sign-in name line), else the nearest element around the button with words of its
 // own (not just other buttons) that fits in the frame; when that's taller than the frame, the button plus the nearest words
 // before it. Where the browser doesn't have v2 (Firefox, Safari), "in view" is only on screen with the tab showing, which a
 // portal could fake by covering the frame, so there the click also waits for the person to confirm it's them, every time: a
@@ -163,7 +164,15 @@
   const regionOf = (button) => {
     const marked = typeof button.closest === 'function' ? button.closest('[data-guard-region]') : null;
     if (marked && marked !== button) {
-      return [marked];
+      if (fits(marked)) {
+        return [marked];
+      }
+
+      // Taller than the frame: the button with the line the region names as saying who or what it acts on.
+      const identity = typeof marked.querySelector === 'function' ? marked.querySelector('[data-guard-identity]') : null;
+      if (identity && fitsWith(identity, button)) {
+        return [button, identity];
+      }
     }
 
     let node = button.parentElement;

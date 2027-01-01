@@ -21,7 +21,7 @@ else
        so the person sees what it acts on. The host's card title shows the name, kept here for screen readers only. *@
     <div class="ship-surface-user" data-guard-region>
         <MudText Typo="Typo.subtitle1" HtmlTag="h1" Class="ship-sr-only">@summary.Name</MudText>
-        <MudText Typo="Typo.body2" Class="mud-text-secondary">@(group.IsSecurity ? "Security" : "Distribution") group · @AdminObjectUi.Scope(group.Scope)</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary" data-guard-identity>@(group.IsSecurity ? "Security" : "Distribution") group · @AdminObjectUi.Scope(group.Scope)</MudText>
         <dl class="ship-details mt-2">
             <dt>Description</dt>
             <dd><DetailValue Value="@summary.Description" /></dd>

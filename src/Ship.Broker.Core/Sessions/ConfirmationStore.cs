@@ -167,7 +167,8 @@ public sealed class ProofUse
     {
         lock (_entry)
         {
-            return _entry.Spent || _entry.SteppedUp == proof;
+            // Proofs only move forward: one at or before the latest used up is never new again (tickets A, B, then A).
+            return _entry.Spent || proof <= _entry.SteppedUp;
         }
     }
 
@@ -179,7 +180,7 @@ public sealed class ProofUse
     {
         lock (_entry)
         {
-            if (_entry.Spent || _entry.SteppedUp == proof)
+            if (_entry.Spent || proof <= _entry.SteppedUp)
             {
                 return false;
             }
