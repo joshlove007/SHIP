@@ -18,7 +18,8 @@ else
     var summary = details.Summary;
     var readOnly = details.IsCritical || summary.IsProtected || group.MembersLocked;
     <div class="ship-surface-user">
-        <MudText Typo="Typo.subtitle1" HtmlTag="h1">@summary.Name</MudText>
+        @* The host's card title already shows the name: kept for screen readers as the card's heading, not shown twice. *@
+        <MudText Typo="Typo.subtitle1" HtmlTag="h1" Class="ship-sr-only">@summary.Name</MudText>
         <MudText Typo="Typo.body2" Class="mud-text-secondary">@(group.IsSecurity ? "Security" : "Distribution") group · @AdminObjectUi.Scope(group.Scope)</MudText>
         <dl class="ship-details mt-2">
             <dt>Description</dt>

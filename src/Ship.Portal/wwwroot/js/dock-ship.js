@@ -312,19 +312,105 @@
   // room first (TALL); its own pages keep that minimum and report their height when they change.
   const TALL = 640;
   let lastHeight = null;
+  // The most asked for while a dialog is open, so it never shrinks back into clipping it.
+  let dialogFloor = 0;
   let tall = root.dataset.shipSurfaceSignin === '1';
   let pendingTall = null;
   const heightOf = (element) => (element && typeof element.getBoundingClientRect === 'function' ? element.getBoundingClientRect().height : 0);
+  // How much of a dialog is out of view inside its own scrolling parts (its content, or the dialog itself).
+  const overflowOf = (dialog) => {
+    let hidden = 0;
+    const parts = [dialog].concat(typeof dialog.querySelectorAll === 'function' ? Array.prototype.slice.call(dialog.querySelectorAll('.mud-dialog-content')) : []);
+    parts.forEach((part) => {
+      if (part && typeof part.scrollHeight === 'number' && typeof part.clientHeight === 'number') {
+        hidden = Math.max(hidden, part.scrollHeight - part.clientHeight);
+      }
+    });
+    return Math.max(0, hidden);
+  };
+  // Once a dialog has its room (nothing of it hidden), the field it asks for is put in view and gets the cursor, unless a
+  // control in it has it already. Checked on each resize and layout change, so it runs on the one that clears the clipping,
+  // however long the host takes; a host that never gives the room still gets it after REVEAL_ANYWAY.
+  const REVEAL_ANYWAY = 1000;
+  const shown = typeof WeakSet === 'function' ? new WeakSet() : null;
+  const waiting = typeof WeakSet === 'function' ? new WeakSet() : null;
+  const reveal = (dialog) => {
+    if (shown.has(dialog)) {
+      return;
+    }
+
+    // Only the dialog on top, and one still on the page: one under another ("Confirm it's you" over Reset password) waits,
+    // not marked, so it's revealed once it's on top again.
+    const open = typeof document.querySelectorAll === 'function' ? document.querySelectorAll('.mud-dialog') : [];
+    if (dialog.isConnected === false || open.length === 0 || open[open.length - 1] !== dialog) {
+      waiting.delete(dialog);
+      return;
+    }
+
+    shown.add(dialog);
+    const field = typeof dialog.querySelector === 'function'
+      ? dialog.querySelector('input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])')
+      : null;
+    if (!field) {
+      return;
+    }
+
+    // The dialog itself holding focus (MudBlazor's focus trap) doesn't count; a control in it does, and then the person is
+    // already somewhere in the dialog: neither the cursor nor the view moves.
+    const active = document.activeElement;
+    const inControl = active && typeof active.matches === 'function' && active.matches('input, textarea, select, button, [contenteditable="true"]') &&
+      typeof dialog.contains === 'function' && dialog.contains(active);
+    if (inControl) {
+      return;
+    }
+
+    if (typeof field.focus === 'function') {
+      field.focus({ preventScroll: true });
+    }
+
+    if (typeof field.scrollIntoView === 'function') {
+      field.scrollIntoView({ block: 'nearest' });
+    }
+  };
+  const revealDialogs = () => {
+    if (!shown || typeof document.querySelectorAll !== 'function') {
+      return;
+    }
+
+    Array.prototype.forEach.call(document.querySelectorAll('.mud-dialog'), (dialog) => {
+      if (shown.has(dialog)) {
+        return;
+      }
+
+      if (overflowOf(dialog) === 0) {
+        reveal(dialog);
+      } else if (!waiting.has(dialog)) {
+        waiting.add(dialog);
+        setTimeout(() => reveal(dialog), REVEAL_ANYWAY);
+      }
+    });
+  };
   const contentHeight = () => {
     let height = heightOf(document.querySelector('[data-ship-surface-content]'));
     const all = (selector) => (typeof document.querySelectorAll === 'function' ? document.querySelectorAll(selector) : []);
     // A dialog fits with a margin; one that already fills the frame (narrow frames make them full-screen) keeps the frame as
     // it is, so its own height never feeds back into a bigger one.
     const viewport = typeof window.innerHeight === 'number' ? window.innerHeight : 0;
-    Array.prototype.forEach.call(all('.mud-dialog'), (dialog) => {
+    // A dialog held in by the frame scrolls inside itself, so what it's missing is added (SH-29): that part shrinks as the
+    // frame grows, so this settles at the dialog's full height.
+    // The host's frame and the dialog's own margins may take more than the 32 px allowed for, so while part of a dialog is
+    // still hidden the ask is at least the frame's real height now plus that part (never the last ask, which the host may
+    // not have applied yet: measuring the same layout twice asks the same); once nothing is hidden it doesn't shrink back
+    // while a dialog stays open.
+    const dialogs = all('.mud-dialog');
+    Array.prototype.forEach.call(dialogs, (dialog) => {
       const own = heightOf(dialog);
-      height = Math.max(height, own >= viewport - 1 ? viewport : own + 32);
+      const hidden = overflowOf(dialog);
+      const fits = own >= viewport - 1 ? viewport : own + 32;
+      height = Math.max(height, hidden > 0 ? Math.max(fits, viewport) + hidden : fits);
     });
+    dialogFloor = dialogs.length > 0 ? Math.max(dialogFloor, height) : 0;
+    height = Math.max(height, dialogFloor);
     // A menu fits down to its bottom edge, wherever it opens.
     Array.prototype.forEach.call(all('.mud-popover-open'), (popover) => {
       if (popover && typeof popover.getBoundingClientRect === 'function') {
@@ -377,11 +463,13 @@
     keepHeight();
     const height = contentHeight();
     if (height === lastHeight) {
+      revealDialogs();
       return true;
     }
 
     if (send(T.resize, { height }, resize)) {
       lastHeight = height;
+      revealDialogs();
       if (tall && height >= TALL && pendingTall) {
         const anchor = pendingTall;
         pendingTall = null;
