@@ -35,7 +35,7 @@ public class AdminOverviewTests
     [InlineData(8001, "Settings changed by jordan.langley in OidcClients: Clients = 1 item.", "jordan.langley changed the Apps (sign in with SHIP) settings.")]
     [InlineData(8021, "jordan.langley paired https://home.example.com (HomePort) as a Dock host: capabilities theme, sections, surfaces account.profile.", "jordan.langley paired HomePort as a home portal.")]
     [InlineData(8402, "jordan.langley switched the OpenID Connect signing key to 3q2-7wEAAAAaEjRWeJq83vA0Nu8-3q2-7wEAAAAa. The replaced key x stays published.", "jordan.langley switched to the next signing key for apps.")]
-    [InlineData(8407, "jordan.langley couldn't change the OpenID Connect signing key (switch): the next key isn't ready yet.", "jordan.langley couldn't change the OpenID Connect signing key.")]
+    [InlineData(8407, "jordan.langley couldn't change the OpenID Connect signing key (switch): the next key isn't ready yet.", null)]
     [InlineData(8410, "josh registered the app homeport (HomePort: family) to sign in with SHIP: redirect URIs https://home.example.com/cb (main), who may sign in: Family, scopes openid, second factor required: False.", "josh registered the app HomePort: family.")]
     [InlineData(8451, "josh turned the read-only directory feed on for the app homeport (HomePort: family). It reads the people and groups its sign-in shows it.", "josh turned the directory feed on for HomePort: family.")]
     [InlineData(8021, "josh paired https://home.example.com (Home (beta)) as a Dock host: capabilities theme, surfaces none.", "josh paired Home (beta) as a home portal.")]
@@ -138,6 +138,41 @@ public class AdminOverviewTests
         {
             Assert.Equal(OverviewReader.NoSecondFactor.Figure, value.Figure);
         }
+    }
+
+    [Fact]
+    public async Task Refusals_never_fill_recent_changes()
+    {
+        const string Session = "portal-session-overview-refused-1";
+        var log = new FakeAuditLog(TimeProvider.System);
+        var start = DateTimeOffset.UtcNow.AddMinutes(-30);
+        log.Add(8001, AuditLogLevel.Information, "Category: Ship.Broker.Core.Settings.SettingsService\nEventId: 8001\nActor: jordan.langley\n\n" +
+            "Settings changed by jordan.langley in Dock: Hosts = [https://home.example.com].", start);
+        // Seven refused changes after it, each as the log has it (a warning).
+        for (var i = 0; i < 7; i++)
+        {
+            log.Add(8407, AuditLogLevel.Warning, "Category: Ship.Broker.Core.Oidc.OidcKeyRotation\nEventId: 8407\nActor: jordan.langley\n\n" +
+                "jordan.langley couldn't change the OpenID Connect signing key (switch): the next key isn't ready yet.", start.AddMinutes(1 + i));
+            log.Add(7002, AuditLogLevel.Warning, "Category: Ship.Broker.Core.Admin.AdminActions\nEventId: 7002\nActor: jordan.langley\n\n" +
+                "Admin jordan.langley: unlock for ann.example refused: not allowed.", start.AddMinutes(1 + i).AddSeconds(30));
+        }
+
+        // A change logged as a warning still counts.
+        log.Add(7401, AuditLogLevel.Warning, "Category: Ship.Broker.Core.Admin.AdminActions\nEventId: 7401\nActor: jordan.langley\n\n" +
+            "Admin jordan.langley made ann.example easier to attack: password never expires.", start.AddMinutes(10));
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy, brokerServices: log.Register);
+        var ct = TestContext.Current.CancellationToken;
+        var jordan = (await portal.Factory.Services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, Session, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ShipClaims.Ticket, jordan.Ticket), new Claim(ShipClaims.PortalSession, Session), new Claim(ClaimTypes.PrimarySid, FakeDirectory.Jordan.Sid)], "test"));
+        using var scope = portal.Factory.Services.CreateScope();
+
+        var value = await scope.ServiceProvider.GetRequiredService<OverviewReader>().RecentAsync(principal, false);
+
+        Assert.Null(value.Error);
+        Assert.Collection(value.Lines!,
+            line => Assert.EndsWith("Admin jordan.langley made ann.example easier to attack.", line.Text, StringComparison.Ordinal),
+            line => Assert.EndsWith("jordan.langley changed the Docking settings.", line.Text, StringComparison.Ordinal));
     }
 
     [Fact]
