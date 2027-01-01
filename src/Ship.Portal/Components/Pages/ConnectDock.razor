@@ -114,28 +114,30 @@
                     @* Every line follows its box (ship.js), and starts as the box does, so this lists exactly what Allow grants. *@
                     <ul>
                         <li>Show SHIP inside @request.DisplayName</li>
+                        @* data-ship-requires names every box a line needs, the same rule the answer applies; ship.js keeps it in step. *@
                         @foreach (var token in request.Capabilities)
                         {
-                            <li data-ship-for="ship-cap-@token" hidden="@(!CapabilityTicked(token))">@Describe(token, request.DisplayName).Label</li>
+                            <li data-ship-requires="@Requires($"ship-cap-{token}")" hidden="@(!AllTicked($"ship-cap-{token}"))">@Describe(token, request.DisplayName).Label</li>
                             @if (token == DockProtocol.Capabilities.Search)
                             {
-                                <li data-ship-for="ship-cap-directory" hidden="@(_current?.DirectorySearch != true)">Search the directory too</li>
+                                <li data-ship-requires="@Requires("ship-cap-search", "ship-cap-directory")" hidden="@(!AllTicked("ship-cap-search", "ship-cap-directory"))">Search the directory too</li>
                             }
                             @if (token == DockProtocol.Capabilities.Surfaces)
                             {
-                                @foreach (var surface in request.Surfaces)
+                                @foreach (var surface in ShownSurfaces)
                                 {
-                                    <li data-ship-for="ship-surface-@surface.Replace('.', '-')" hidden="@(!SurfaceTicked(surface))">Show @DescribeSurface(surface, request.DisplayName).Where</li>
+                                    var needs = SurfaceNeeds(surface);
+                                    <li data-ship-requires="@Requires(needs)" hidden="@(!AllTicked(needs))">Show @DescribeSurface(surface, request.DisplayName).Where</li>
                                 }
                             }
                         }
                         @* FrameScope=SelfService keeps the console in SHIP's own window whatever is approved, so it's never promised. *@
                         @if (Ancestors.Scope == FrameScope.All)
                         {
-                            <li data-ship-for="ship-console" hidden="@(!ConsoleTicked)">Show the admin console and the helpdesk there, for people who may use them</li>
+                            <li data-ship-requires="ship-console" hidden="@(!ConsoleTicked)">Show the admin console and the helpdesk there, for people who may use them</li>
                         }
-                        <li data-ship-for="ship-account" hidden="@(!AccountTicked)">Show sign-in and password pages there</li>
-                        <li data-ship-for="ship-open-inside" hidden="@(_current?.OpenInside != true)">Always open SHIP inside @request.DisplayName</li>
+                        <li data-ship-requires="ship-account" hidden="@(!AccountTicked)">Show sign-in and password pages there</li>
+                        <li data-ship-requires="ship-open-inside" hidden="@(_current?.OpenInside != true)">Always open SHIP inside @request.DisplayName</li>
                     </ul>
                     @if (DockingOnlyReason is { } reason)
                     {
@@ -202,7 +204,7 @@
                                 {
                                     <p class="ship-auth-muted ship-connect-sub">It hasn't said where it would show them, so none can be approved now.</p>
                                 }
-                                @foreach (var surface in request.Surfaces)
+                                @foreach (var surface in ShownSurfaces)
                                 {
                                     var (where, what) = DescribeSurface(surface, request.DisplayName);
                                     var surfaceId = $"ship-surface-{surface.Replace('.', '-')}";
@@ -347,6 +349,32 @@
 
     // What each box starts as: a portal already paired keeps what it has; a new one gets what it asked for, except that
     // docking only leaves the console, the account pages and the surfaces (account pages, or the console's editors) off.
+    // The surfaces offered here: under FrameScope=SelfService the console's editors can't show in a frame, so never those.
+    private IEnumerable<string> ShownSurfaces => (_request?.Surfaces ?? []).Where(surface =>
+        Ancestors.Scope == FrameScope.All || !DockProtocol.SurfaceNames.NeedsConsole(surface));
+
+    private static string SurfaceId(string surface) => $"ship-surface-{surface.Replace('.', '-')}";
+
+    // Every box a surface's line needs: the surfaces capability, its own box, and the console for the console's editors.
+    private static string[] SurfaceNeeds(string surface) => DockProtocol.SurfaceNames.NeedsConsole(surface)
+        ? ["ship-cap-surfaces", SurfaceId(surface), "ship-console"]
+        : ["ship-cap-surfaces", SurfaceId(surface)];
+
+    private static string Requires(params string[] ids) => string.Join(' ', ids);
+
+    private bool AllTicked(params string[] ids) => ids.All(Ticked);
+
+    // What a box starts as, by its id.
+    private bool Ticked(string id) => id switch
+    {
+        "ship-console" => ConsoleTicked,
+        "ship-account" => AccountTicked,
+        "ship-open-inside" => _current?.OpenInside == true,
+        "ship-cap-directory" => _current?.DirectorySearch == true,
+        _ when id.StartsWith("ship-cap-", StringComparison.Ordinal) => CapabilityTicked(id["ship-cap-".Length..]),
+        _ => (_request?.Surfaces ?? []).FirstOrDefault(surface => SurfaceId(surface) == id) is { } surface && SurfaceTicked(surface),
+    };
+
     private bool CapabilityTicked(string token) => _current is not { } stored || stored.Capabilities.Contains(token);
 
     private bool SurfaceTicked(string surface) => _current is { } approval ? approval.Surfaces.Contains(surface) : DockingOnlyReason is null;

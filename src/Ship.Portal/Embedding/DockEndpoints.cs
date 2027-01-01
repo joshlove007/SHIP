@@ -230,7 +230,8 @@ internal static partial class DockEndpoints
         var tickedSurfaces = context.Request.Form[DockRoutes.SurfaceField].Select(value => value ?? string.Empty).ToHashSet(StringComparer.Ordinal);
         var allowConsole = console == "on";
         IReadOnlyList<string> approvedSurfaces = approved.Contains(DockProtocol.Capabilities.Surfaces)
-            ? [.. request.Surfaces.Where(tickedSurfaces.Contains).Where(surface => allowConsole || !DockProtocol.SurfaceNames.NeedsConsole(surface))]
+            ? [.. request.Surfaces.Where(tickedSurfaces.Contains)
+                .Where(surface => (allowConsole && ancestors.Scope == FrameScope.All) || !DockProtocol.SurfaceNames.NeedsConsole(surface))]
             : [];
         var directorySearch = directory == "on" && approved.Contains(DockProtocol.Capabilities.Search);
         var accountPages = accountField == "on";

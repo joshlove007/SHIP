@@ -243,10 +243,18 @@ public class DockPortalTests
         await using var portal = await PortalWithBroker.StartAsync(policyFile: file, factory: new PortalFactory(("Ship:Hosting:FrameScope", "SelfService")));
         using var browser = await SignInAsync(portal);
 
-        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(PairingQuery(), UriKind.Relative), Ct));
+        var query = PairingQuery(capabilities: "theme surfaces", surfaces: "account.profile admin.user admin.group");
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
+        using var answer = await AnswerAsync(browser, query, DockRoutes.Allow, "theme", "surfaces", "+console", "surface:account.profile", "surface:admin.user", "surface:admin.group");
 
+        // The console's editors are neither offered nor granted: they can't show in a frame here.
+        Assert.DoesNotContain("ship-surface-admin-user", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("ship-surface-admin-group", page, StringComparison.Ordinal);
+        Assert.Contains("ship-surface-account-profile", page, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.SeeOther, answer.StatusCode);
+        Assert.DoesNotContain("admin.", answer.Headers.Location?.OriginalString, StringComparison.Ordinal);
         Assert.Contains("SHIP will let it:", page, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-ship-for=\"ship-console\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-ship-requires=\"ship-console\"", page, StringComparison.Ordinal);
         Assert.DoesNotContain("id=\"ship-full\"", page, StringComparison.Ordinal);
         Assert.DoesNotContain($"name=\"{DockRoutes.FullAppOfferedField}\"", page, StringComparison.Ordinal);
     }

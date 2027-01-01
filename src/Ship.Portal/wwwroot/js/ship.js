@@ -802,14 +802,16 @@ window.addEventListener('click', (event) => {
   }
 }, true);
 
-// The pairing page's "SHIP will let it" lines: each follows its box, so the list stays what Allow grants.
+// The pairing page's "SHIP will let it" lines: each shows only while every box it needs (data-ship-requires, the server's
+// rule) is ticked, so the list stays what Allow grants.
 document.addEventListener('change', (event) => {
   const box = event.target;
-  if (box && box.type === 'checkbox' && box.id && box.closest && box.closest('.ship-connect-form')) {
-    document.querySelectorAll('.ship-connect-summary [data-ship-for]').forEach((line) => {
-      if (line.getAttribute('data-ship-for') === box.id) {
-        line.hidden = !box.checked;
-      }
+  if (box && box.type === 'checkbox' && box.closest && box.closest('.ship-connect-form')) {
+    document.querySelectorAll('.ship-connect-summary [data-ship-requires]').forEach((line) => {
+      line.hidden = !line.getAttribute('data-ship-requires').split(' ').every((id) => {
+        const needed = document.getElementById(id);
+        return !!needed && needed.checked;
+      });
     });
   }
 });

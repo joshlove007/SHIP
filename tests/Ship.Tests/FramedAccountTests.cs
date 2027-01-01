@@ -518,16 +518,20 @@ public class FramedAccountTests
         foreach (var surface in new[] { "account-profile", "account-security", "admin-user" })
         {
             Assert.DoesNotMatch($"id=\"ship-surface-{surface}\"[^>]*checked", page);
-            Assert.Matches($"<li data-ship-for=\"ship-surface-{surface}\" hidden", page);
+            Assert.Matches($"<li data-ship-requires=\"ship-cap-surfaces ship-surface-{surface}[^\"]*\" hidden", page);
         }
 
         // Requested capabilities start ticked and are listed, navigate isn't (not asked for); the console and account lines
         // start hidden, like their boxes.
-        Assert.Matches("<li data-ship-for=\"ship-cap-theme\">", page);
-        Assert.Matches("<li data-ship-for=\"ship-cap-search\">", page);
+        Assert.Matches("<li data-ship-requires=\"ship-cap-theme\">", page);
+        Assert.Matches("<li data-ship-requires=\"ship-cap-search\">", page);
         Assert.DoesNotContain("ship-cap-navigate", page, StringComparison.Ordinal);
-        Assert.Matches("<li data-ship-for=\"ship-console\" hidden", page);
-        Assert.Matches("<li data-ship-for=\"ship-account\" hidden", page);
+        Assert.Matches("<li data-ship-requires=\"ship-console\" hidden", page);
+        Assert.Matches("<li data-ship-requires=\"ship-account\" hidden", page);
+        // Each line names every box it needs, as the answer does: a console editor needs the console, directory search needs search.
+        Assert.Contains("data-ship-requires=\"ship-cap-surfaces ship-surface-admin-user ship-console\"", page, StringComparison.Ordinal);
+        Assert.Contains("data-ship-requires=\"ship-cap-surfaces ship-surface-account-profile\"", page, StringComparison.Ordinal);
+        Assert.Contains("data-ship-requires=\"ship-cap-search ship-cap-directory\"", page, StringComparison.Ordinal);
         // The portal's permissions ride along in the form, so a trip back to the page keeps them.
         Assert.Contains("name=\"permissions\" value=\"clipboard-write\"", page, StringComparison.Ordinal);
     }

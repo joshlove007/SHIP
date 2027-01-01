@@ -325,7 +325,7 @@ public class DockFullAppTests
         Assert.DoesNotContain("Docking only.", page, StringComparison.Ordinal);
         Assert.Contains("This portal already has the admin console or the sign-in and password pages", page, StringComparison.Ordinal);
         Assert.Matches("id=\"ship-console\" name=\"console\" checked", page);
-        Assert.Matches("<li data-ship-for=\"ship-console\">", page);
+        Assert.Matches("<li data-ship-requires=\"ship-console\">", page);
     }
 
     [Theory]
