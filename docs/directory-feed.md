@@ -117,14 +117,16 @@ first match wins:
    gives a person). Each choice is audited like any admin change (events 7001 and 7002, with the admin and the account), needs a
    fresh sign-in for a protected account, and is kept in `person-kinds.json` in the broker's data folder. The switch shows only
    when the broker has a feed (not in direct LDAP mode); a damaged file is refused with a clear message and left as it is. It can't make a rule 1
-   or 2 account a person.
+   or 2 account a person, except the built-in Administrator (RID 500), which "This is a person" may override. If both
+   choices are somehow recorded, "This is a person" wins.
 4. `service`: Entra Connect's connector account (`MSOL_` or `AAD_` and 12 hexadecimal digits, or the description Entra Connect
    writes), an account with a `servicePrincipalName`, or a no-reply name (`noreply`, `no-reply`, `donotreply`, `do-not-reply`,
    `postmaster`, `mailer-daemon`) as the account name or the part of its mail address before the `@`.
 5. Otherwise a person. An account with no first or last name is deliberately not a rule: real people often have only a display
    name.
 
-A kind change (a new rule match, an admin's choice) goes out as an ordinary upsert in `changes`, like any other field.
+A kind change (a new rule match, an admin's choice, the mail account changing, an upgrade with new rules) goes out only as
+ordinary upserts of the users whose kind changed. It never ends cursors or asks for a resync.
 
 What an app must do with it (the contract's MUSTs): kind **never** changes access, sign-in, sync or the group filter; an account
 with any access level, or any Admin or Co-Admin, is never hidden, only labelled; where non-persons are hidden, the list says how

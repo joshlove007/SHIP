@@ -524,6 +524,50 @@ public class DirectoryFeedTests
         Assert.Equal([(Ann, (string?)null)], back.Page!.Items.Select(item => (item.Id, item.Kind)));
     }
 
+    [Fact]
+    public async Task A_kind_or_rules_change_never_asks_for_a_resync_and_sends_only_the_users_whose_kind_changed()
+    {
+        var mail = new MutableMail();
+        var kinds = new PersonKinds(new InMemoryPersonKindStore(), mail);
+        var feed = new DirectoryFeed(_source, _time, NullLogger<DirectoryFeed>.Instance, kinds);
+        _source.Users = [User(Ann, "ann"), User(Bob, "bob"), User(Cy, "cy")];
+        var everyone = new DirectoryFeedScope("homeport", true, [], []);
+        var snapshot = await feed.SnapshotAsync(everyone, null, 100, TestContext.Current.CancellationToken);
+
+        // An admin's switch.
+        kinds.SetChoice(Ann, false);
+        feed.Expire();
+        var switched = await feed.ChangesAsync(everyone, snapshot.Page!.Cursor, 100, TestContext.Current.CancellationToken);
+
+        // The rules change: the mail account moves from nobody to bob, then to cy.
+        mail.Value = new Ship.Broker.Core.Mail.MailPolicy { Username = "bob" };
+        feed.Expire();
+        var toBob = await feed.ChangesAsync(everyone, switched.Page!.Cursor, 100, TestContext.Current.CancellationToken);
+        mail.Value = new Ship.Broker.Core.Mail.MailPolicy { Username = "EXAMPLE\\cy" };
+        feed.Expire();
+        var toCy = await feed.ChangesAsync(everyone, toBob.Page!.Cursor, 100, TestContext.Current.CancellationToken);
+
+        // The first cursor still works too: nothing was reset.
+        var fromStart = await feed.ChangesAsync(everyone, snapshot.Page.Cursor, 100, TestContext.Current.CancellationToken);
+
+        Assert.All(new[] { switched, toBob, toCy, fromStart }, outcome => Assert.Null(outcome.ErrorCode));
+        Assert.Equal([(Ann, DirectoryFeedKinds.Service)], switched.Page.Items.Select(item => (item.Id, item.Kind)));
+        Assert.Equal([(Bob, DirectoryFeedKinds.Service)], toBob.Page!.Items.Select(item => (item.Id, item.Kind)));
+        Assert.Equal([(Bob, (string?)null), (Cy, DirectoryFeedKinds.Service)], toCy.Page!.Items.Select(item => (item.Id, item.Kind)).Order());
+        Assert.All(fromStart.Page!.Items, item => Assert.False(item.Deleted));
+    }
+
+    private sealed class MutableMail : IOptionsMonitor<Ship.Broker.Core.Mail.MailPolicy>
+    {
+        public Ship.Broker.Core.Mail.MailPolicy Value { get; set; } = new();
+
+        public Ship.Broker.Core.Mail.MailPolicy CurrentValue => Value;
+
+        public Ship.Broker.Core.Mail.MailPolicy Get(string? name) => Value;
+
+        public IDisposable? OnChange(Action<Ship.Broker.Core.Mail.MailPolicy, string?> listener) => null;
+    }
+
     private sealed class FakeSource : IDirectoryFeedSource
     {
         public IReadOnlyList<FeedSourceUser> Users { get; set; } = [];

@@ -64,6 +64,30 @@ public class PersonKindTests
     }
 
     [Fact]
+    public void This_is_a_person_overrides_the_system_rule_for_the_built_in_administrator_only()
+    {
+        Assert.Null(PersonKinds.Classify(User("administrator", "500", critical: true), true, null));
+        Assert.Null(PersonKinds.Classify(User("renamed-admin", "500"), true, null));
+        Assert.Equal(DirectoryFeedKinds.System, PersonKinds.Classify(User("administrator", "500", critical: true), null, null));
+        Assert.Equal(DirectoryFeedKinds.System, PersonKinds.Classify(User("guest", "501", critical: true), true, null));
+        Assert.Equal(DirectoryFeedKinds.System, PersonKinds.Classify(User("defaultaccount", "503", critical: true), true, null));
+        Assert.Equal(DirectoryFeedKinds.System, PersonKinds.Classify(User("krbtgt_7"), true, null));
+        // Never over the mail account, the Administrator included.
+        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("administrator", "500", critical: true), true, "administrator"));
+    }
+
+    [Fact]
+    public void When_both_switches_are_recorded_this_is_a_person_wins()
+    {
+        var ann = Guid.NewGuid();
+        var store = new InMemoryPersonKindStore();
+        store.Write($$"""{ "version": "1", "people": ["{{ann}}"], "notPeople": ["{{ann}}"] }""");
+
+        Assert.True(new PersonKinds(store).Choice(ann));
+        Assert.Null(new PersonKinds(store).Rules()(User("ann") with { Id = ann, ServicePrincipal = true }));
+    }
+
+    [Fact]
     public void An_admins_choice_overrides_the_guesses_but_never_a_system_account_or_the_mail_account()
     {
         Assert.Null(PersonKinds.Classify(User("sql", spn: true), true, null));

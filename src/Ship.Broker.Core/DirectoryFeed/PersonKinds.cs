@@ -48,7 +48,7 @@ public sealed class InMemoryPersonKindStore : IPersonKindStore
 /// access. First match wins:
 /// <list type="number">
 /// <item>system: <c>isCriticalSystemObject</c>, a <c>krbtgt_</c> name, or one of the well-known RIDs 500 to 504 (for directories
-/// that don't set the attribute). An admin's "This is a person" never overrides this.</item>
+/// that don't set the attribute). An admin's "This is a person" overrides this for the built-in Administrator (RID 500) only.</item>
 /// <item>service: the account SHIP signs in to SMTP with (the broker's <c>Mail:Username</c>): a name@domain login matches the
 /// account's mail or UPN, DOMAIN\name or a bare name its sAMAccountName. The From address is not a rule.</item>
 /// <item>an admin's choice: "This is a person" or "Not a person" (service).</item>
@@ -177,7 +177,10 @@ public sealed partial class PersonKinds(IPersonKindStore store, IOptionsMonitor<
     {
         ArgumentNullException.ThrowIfNull(user);
         var sam = user.SamAccountName;
-        if (user.CriticalSystemObject || sam.StartsWith("krbtgt_", StringComparison.OrdinalIgnoreCase) || IsWellKnownRid(user.Sid))
+        // The built-in Administrator (RID 500) is often a real person's account in a small domain, so "This is a person" may
+        // override rule 1 for it, and only for it.
+        var administratorPerson = choice == true && Rid(user.Sid) == "500";
+        if (!administratorPerson && (user.CriticalSystemObject || sam.StartsWith("krbtgt_", StringComparison.OrdinalIgnoreCase) || IsWellKnownRid(user.Sid)))
         {
             return DirectoryFeedKinds.System;
         }
@@ -229,6 +232,8 @@ public sealed partial class PersonKinds(IPersonKindStore store, IOptionsMonitor<
     }
 
     // The domain's SID with RID 500 to 504: Administrator, Guest, krbtgt, DefaultAccount, WDAGUtilityAccount.
+    private static string? Rid(string sid) => sid.Split('-') is ["S", "1", "5", "21", _, _, _, var rid] ? rid : null;
+
     private static bool IsWellKnownRid(string sid) => sid.Split('-') is ["S", "1", "5", "21", _, _, _, "500" or "501" or "502" or "503" or "504"];
 
     private static string? LocalPart(string? mail) => mail?.IndexOf('@', StringComparison.Ordinal) is > 0 and var at ? mail[..at] : null;
@@ -273,6 +278,7 @@ public sealed partial class PersonKinds(IPersonKindStore store, IOptionsMonitor<
             choices[id] = false;
         }
 
+        // Both recorded (a hand-edited file): "This is a person" wins.
         foreach (var id in file.People ?? [])
         {
             choices[id] = true;
