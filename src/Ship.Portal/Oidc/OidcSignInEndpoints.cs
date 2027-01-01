@@ -240,7 +240,10 @@ internal static partial class OidcSignInEndpoints
         }
 
         accountApps.Remember(context.User.FindFirstValue(ClaimTypes.PrimarySid), context.User.Identity?.Name, subject, clientId);
-        var code = grants.IssueCode(expires => new OidcCodeGrant(clientId, redirectUri, challenge, token.IdToken, subject, scopes, expires, token.UserInfoProof));
+        // Bound to this session: a code whose session ends before the app redeems it is refused (the app may already have
+        // been told the session ended).
+        var session = SessionActivity.IdOf(context.User.FindFirstValue(ShipClaims.PortalSession)!);
+        var code = grants.IssueCode(expires => new OidcCodeGrant(clientId, redirectUri, challenge, token.IdToken, subject, scopes, expires, token.UserInfoProof, session));
         if (code is null)
         {
             return Back("temporarily_unavailable");
@@ -251,7 +254,8 @@ internal static partial class OidcSignInEndpoints
     }
 
     public static async Task<IResult> TokenAsync(
-        HttpContext context, OidcIssuer issuer, BrokerClient broker, OidcGrants grants, OidcKeyCache cache, OidcFeedTokenLimiter feedLimiter, ILogger<OidcKeyCache> logger)
+        HttpContext context, OidcIssuer issuer, BrokerClient broker, OidcGrants grants, OidcKeyCache cache, OidcFeedTokenLimiter feedLimiter, ILogger<OidcKeyCache> logger,
+        SessionActivity sessions)
     {
         NoStore(context);
         context.Response.Headers.Pragma = "no-cache";
@@ -315,7 +319,8 @@ internal static partial class OidcSignInEndpoints
         }
 
         if (grants.TakeCode(code) is not { } grant || grant.ClientId != client.ClientId || grant.RedirectUri != redirectUri || !Verifier().IsMatch(verifier) ||
-            !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)))), Encoding.ASCII.GetBytes(grant.CodeChallenge)))
+            !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)))), Encoding.ASCII.GetBytes(grant.CodeChallenge)) ||
+            grant.Session is not { } session || !sessions.IsActiveRecord(session))
         {
             return Error("invalid_grant");
         }

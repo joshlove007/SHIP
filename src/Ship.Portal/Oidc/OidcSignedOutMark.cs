@@ -29,8 +29,8 @@ internal static class OidcSignedOutMark
 
     public static void Clear(HttpContext context)
     {
-        context.Items.Remove(SetItem);
-        if (context.Request.Cookies.ContainsKey(Cookie))
+        // Also when this request set it (a session cookie refused earlier in it): the later deletion wins.
+        if (context.Items.Remove(SetItem) | context.Request.Cookies.ContainsKey(Cookie))
         {
             context.Response.Cookies.Delete(Cookie, Options(context));
         }

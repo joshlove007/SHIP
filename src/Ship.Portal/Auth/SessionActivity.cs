@@ -135,7 +135,7 @@ internal sealed partial class SessionActivity
     public event Action<IReadOnlyList<SessionRecord>>? SessionsEnded;
 
     /// <summary>The most apps one session's record keeps for back-channel logout.</summary>
-    public const int MaxOidcClients = 20;
+    public const int MaxOidcClients = Ship.Broker.Core.Oidc.OidcClientsPolicy.MaxClients;
 
     /// <summary>
     /// Raised after every session of an account was ended at once (a password change or reset, an admin, "Wasn't me"), with
@@ -171,7 +171,7 @@ internal sealed partial class SessionActivity
                 return true;
             }
 
-            // Past the cap, the oldest app is no longer told: the newest sign-in matters most.
+            // As many as there can be apps, so none is forgotten; the cap only bounds a broken list.
             var clients = (session.OidcClients ?? []).TakeLast(MaxOidcClients - 1).Append(clientId).ToList();
             _sessions[id] = session with { OidcClients = clients };
             // Written now: an app that isn't told when the session ends stays signed in.
@@ -212,6 +212,15 @@ internal sealed partial class SessionActivity
     }
 
     /// <summary>True while the session was used within <see cref="IdleTimeout"/>, hasn't expired and hasn't been ended.</summary>
+    /// <summary>Whether the session with this record id (<see cref="IdOf"/>) is known and live.</summary>
+    public bool IsActiveRecord(string id)
+    {
+        lock (_gate)
+        {
+            return _sessions.TryGetValue(id, out var session) && IsLive(session, _timeProvider.GetUtcNow());
+        }
+    }
+
     public bool IsActive(string? portalSessionId)
     {
         if (string.IsNullOrEmpty(portalSessionId))

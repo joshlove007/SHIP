@@ -19,8 +19,9 @@ internal sealed partial class OidcAccountApps
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(30);
 
     private const int MaxAccounts = 5000;
-    private const int MaxFileBytes = 4 * 1024 * 1024;
+    internal const int DefaultMaxFileBytes = 4 * 1024 * 1024;
 
+    private readonly int _maxFileBytes;
     private readonly string? _path;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
@@ -30,8 +31,9 @@ internal sealed partial class OidcAccountApps
     /// <summary>One account: its SID and username as SHIP has them, its <c>sub</c>, and the apps.</summary>
     internal sealed record Entry(string Sid, string Account, string Subject, IReadOnlyList<string> Clients, DateTimeOffset LastSignIn);
 
-    public OidcAccountApps(string? path, TimeProvider time, ILogger<OidcAccountApps> logger)
+    public OidcAccountApps(string? path, TimeProvider time, ILogger<OidcAccountApps> logger, int maxFileBytes = DefaultMaxFileBytes)
     {
+        _maxFileBytes = maxFileBytes;
         _path = path;
         _time = time;
         _logger = logger;
@@ -42,7 +44,7 @@ internal sealed partial class OidcAccountApps
 
         try
         {
-            if (new FileInfo(path).Length <= MaxFileBytes && JsonSerializer.Deserialize<List<Entry>>(File.ReadAllBytes(path)) is { } entries)
+            if (new FileInfo(path).Length <= _maxFileBytes && JsonSerializer.Deserialize<List<Entry>>(File.ReadAllBytes(path)) is { } entries)
             {
                 foreach (var entry in entries.Where(entry => entry is { Sid.Length: > 0, Subject.Length: > 0, Clients: not null }))
                 {
@@ -75,24 +77,49 @@ internal sealed partial class OidcAccountApps
         }
     }
 
-    /// <summary>Takes (and forgets) what an account signed in to, by SID, or by username when the SID isn't known.</summary>
-    public Entry? Take(string? sid, string? account)
+    /// <summary>
+    /// What an account signed in to, by SID, or by username when the SID isn't known. Kept until each app has had its answer
+    /// (<see cref="Forget"/>), so an app that couldn't be reached is tried again at the next account-wide end.
+    /// </summary>
+    public Entry? Find(string? sid, string? account)
     {
         lock (_gate)
         {
             Prune(_time.GetUtcNow());
-            var entry = !string.IsNullOrEmpty(sid) && _accounts.TryGetValue(sid, out var bySid) ? bySid
+            return !string.IsNullOrEmpty(sid) && _accounts.TryGetValue(sid, out var bySid) ? bySid
                 : string.IsNullOrEmpty(sid) && !string.IsNullOrEmpty(account)
                     ? _accounts.Values.FirstOrDefault(known => string.Equals(known.Account, account, StringComparison.OrdinalIgnoreCase))
                     : null;
-            if (entry is null)
+        }
+    }
+
+    /// <summary>The app <paramref name="clientId"/> was told to end the account's sessions (or has nothing to tell): forgotten.</summary>
+    public void Forget(string sid, string subject, string clientId)
+    {
+        lock (_gate)
+        {
+            // A sign-in since then (a new subject, or the app again) is newer than what was sent.
+            if (!_accounts.TryGetValue(sid, out var entry) || entry.Subject != subject)
             {
-                return null;
+                return;
             }
 
-            _accounts.Remove(entry.Sid);
+            var left = entry.Clients.Where(client => client != clientId).ToList();
+            if (left.Count == entry.Clients.Count)
+            {
+                return;
+            }
+
+            if (left.Count == 0)
+            {
+                _accounts.Remove(sid);
+            }
+            else
+            {
+                _accounts[sid] = entry with { Clients = left };
+            }
+
             Save();
-            return entry;
         }
     }
 
@@ -118,7 +145,19 @@ internal sealed partial class OidcAccountApps
 
         try
         {
-            StagedFile.Write(_path, JsonSerializer.SerializeToUtf8Bytes(_accounts.Values.ToList()), PrivateFile.Create, PrivateFile.Secure);
+            // Never bigger than the file is read back: past the limit the accounts that signed in to an app longest ago go.
+            var content = JsonSerializer.SerializeToUtf8Bytes(_accounts.Values.ToList());
+            while (content.Length > _maxFileBytes && _accounts.Count > 0)
+            {
+                foreach (var oldest in _accounts.Values.OrderBy(entry => entry.LastSignIn).Take(Math.Max(1, _accounts.Count / 10)).Select(entry => entry.Sid).ToList())
+                {
+                    _accounts.Remove(oldest);
+                }
+
+                content = JsonSerializer.SerializeToUtf8Bytes(_accounts.Values.ToList());
+            }
+
+            StagedFile.Write(_path, content, PrivateFile.Create, PrivateFile.Secure);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -419,6 +419,32 @@ public class OidcBackchannelLogoutTests
     }
 
     [Fact]
+    public async Task A_code_whose_session_ended_before_the_app_redeemed_it_is_refused()
+    {
+        var app = new FakeApp();
+        await using var portal = await PortalAsync(app);
+        using var browser = await SignedInAsync(portal);
+        var verifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        var page = await browser.GetStringAsync(new Uri(AuthorizeRequest(verifier), UriKind.Relative), Ct);
+        var code = QueryHelpers.ParseQuery(new Uri(Refresh(page)).Query)["code"].ToString();
+
+        (await SignOutAsync(browser)).Dispose();
+        using var client = portal.Factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(OidcEndpoints.TokenPath, UriKind.Relative))
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["grant_type"] = "authorization_code", ["code"] = code, ["redirect_uri"] = Callback, ["code_verifier"] = verifier,
+            }),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"homeport:{Secret}")));
+        using var response = await client.SendAsync(request, Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("invalid_grant", JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!["error"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task A_session_that_ends_while_its_app_sign_in_is_under_way_gives_the_app_nothing()
     {
         var app = new FakeApp();
@@ -568,5 +594,77 @@ public class OidcBackchannelLogoutTests
 
         Assert.Equal(HttpStatusCode.Redirect, authorize.StatusCode);
         Assert.StartsWith(OidcContinue.PagePath, authorize.Headers.Location?.OriginalString, StringComparison.Ordinal);
+    }
+}
+
+/// <summary>The pieces of back-channel sign-out that need no portal.</summary>
+public class OidcBackchannelLogoutPartsTests : IDisposable
+{
+    private readonly string _folder = Directory.CreateTempSubdirectory("ship-oidc-apps-").FullName;
+    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 31, 12, 0, 0, TimeSpan.Zero));
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    private string File => Path.Combine(_folder, OidcAccountApps.FileName);
+
+    [Fact]
+    public void HomePorts_address_comes_from_the_callbacks_path_on_its_own_host()
+    {
+        static OidcClient Client(string callback) => new() { ClientId = "homeport", HomePortal = true, RedirectUris = [callback] };
+
+        Assert.Equal("https://home.example.test", OidcHomePort.BaseOf(Client("https://home.example.test" + OidcHomePort.CallbackPath)));
+        Assert.Equal("https://home.example.test:8443/portal", OidcHomePort.BaseOf(Client("https://home.example.test:8443/portal" + OidcHomePort.CallbackPath)));
+        // The host "api" with the path /v2/oidc/ship/callback: not a HomePort callback, and never a sign-out page on another host.
+        Assert.Null(OidcHomePort.BaseOf(Client("https://api/v2/oidc/ship/callback")));
+        Assert.False(OidcHomePort.AllowsPostLogout(Client("https://api/v2/oidc/ship/callback"), "https://signed-out"));
+        Assert.Null(OidcHomePort.BaseOf(Client("https://home.example.test" + OidcHomePort.CallbackPath + "?x=1")));
+        Assert.Null(OidcHomePort.BaseOf(Client("https://user@home.example.test" + OidcHomePort.CallbackPath)));
+    }
+
+    [Fact]
+    public void The_account_list_is_never_written_bigger_than_it_is_read_back()
+    {
+        var apps = new OidcAccountApps(File, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OidcAccountApps>.Instance, maxFileBytes: 4096);
+        for (var i = 0; i < 200; i++)
+        {
+            _time.Advance(TimeSpan.FromSeconds(1));
+            apps.Remember($"S-1-5-21-1-2-3-{1000 + i}", $"user{i}", Guid.NewGuid().ToString("D"), new string('a', 60));
+        }
+
+        Assert.True(new FileInfo(File).Length <= 4096);
+        var reloaded = new OidcAccountApps(File, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OidcAccountApps>.Instance, maxFileBytes: 4096);
+        // The newest survive.
+        Assert.NotNull(reloaded.Find("S-1-5-21-1-2-3-1199", null));
+    }
+
+    [Fact]
+    public void An_account_is_kept_until_each_app_has_answered()
+    {
+        var apps = new OidcAccountApps(File, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OidcAccountApps>.Instance);
+        const string sid = "S-1-5-21-1-2-3-1100";
+        var sub = Guid.NewGuid().ToString("D");
+        apps.Remember(sid, "jordan.langley", sub, "homeport");
+        apps.Remember(sid, "jordan.langley", sub, "grafana");
+
+        Assert.Equal(["homeport", "grafana"], apps.Find(sid, null)!.Clients);
+        apps.Forget(sid, sub, "homeport");
+        Assert.Equal(["grafana"], apps.Find(sid, null)!.Clients);
+        // Found by username when an older broker sent no SID.
+        Assert.NotNull(apps.Find(null, "jordan.langley"));
+        apps.Forget(sid, sub, "grafana");
+        Assert.Null(apps.Find(sid, null));
+    }
+
+    [Fact]
+    public void Clearing_the_signed_out_mark_also_undoes_one_set_earlier_in_the_same_request()
+    {
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+
+        OidcSignedOutMark.Set(context);
+        OidcSignedOutMark.Clear(context);
+
+        Assert.False(OidcSignedOutMark.IsSet(context));
+        var cookie = Assert.Single(context.Response.Headers.SetCookie, value => value!.StartsWith(OidcSignedOutMark.Cookie + "=", StringComparison.Ordinal));
+        Assert.Contains("expires=Thu, 01 Jan 1970", cookie, StringComparison.OrdinalIgnoreCase);
     }
 }

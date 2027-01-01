@@ -31,7 +31,9 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
 
     private readonly System.Threading.Channels.Channel<Job> _queue = System.Threading.Channels.Channel.CreateBounded<Job>(new System.Threading.Channels.BoundedChannelOptions(MaxQueued)
     {
-        FullMode = System.Threading.Channels.BoundedChannelFullMode.DropWrite,
+        // Wait, not DropWrite: TryWrite then says false when it's full, so a job that isn't queued is logged (DropWrite drops it
+        // and still says true).
+        FullMode = System.Threading.Channels.BoundedChannelFullMode.Wait,
         SingleReader = true,
     });
 
@@ -64,14 +66,14 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
     /// </summary>
     internal void EnqueueAccount(string? sid, string? account, bool keptOne)
     {
-        if (keptOne || _accountApps.Take(sid, account) is not { } entry)
+        if (keptOne || _accountApps.Find(sid, account) is not { } entry)
         {
             return;
         }
 
         foreach (var client in entry.Clients)
         {
-            if (!_queue.Writer.TryWrite(new Job(client, null, entry.Account, entry.Subject)))
+            if (!_queue.Writer.TryWrite(new Job(client, null, entry.Account, entry.Subject, AccountSid: entry.Sid)))
             {
                 LogDropped(_logger, client, entry.Account);
             }
@@ -82,7 +84,10 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
     /// <param name="ClientId">The app; null for the one ticked Home portal.</param>
     /// <param name="FramedBy">For the home portal: the host whose frame the person signed out in.</param>
     /// <param name="SessionApps">For the home portal: the apps the framed session signed in to.</param>
-    internal sealed record Job(string? ClientId, string? Sid, string Account, string? Subject = null, string? FramedBy = null, IReadOnlyList<string>? SessionApps = null);
+    /// <param name="AccountSid">For an account-wide end: the account in <see cref="OidcAccountApps"/>, forgotten for this app once it answers.</param>
+    internal sealed record Job(
+        string? ClientId, string? Sid, string Account, string? Subject = null, string? FramedBy = null, IReadOnlyList<string>? SessionApps = null,
+        string? AccountSid = null);
 
     public static void AddTo(IServiceCollection services)
     {
@@ -130,7 +135,10 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
             {
                 try
                 {
-                    await SendAsync(job, stoppingToken);
+                    if (await SendAsync(job, stoppingToken) && job is { AccountSid: { } accountSid, ClientId: { } client, Subject: { } subject })
+                    {
+                        _accountApps.Forget(accountSid, subject, client);
+                    }
                 }
                 finally
                 {
@@ -140,10 +148,12 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
         }
     }
 
-    /// <summary>Signs and sends one job, with its retries. Never throws.</summary>
-    internal async Task<HttpStatusCode?> SendAsync(Job job, CancellationToken cancellationToken)
+    /// <summary>
+    /// Signs and sends one job, with its retries. True once the app had its final answer (told, or it refused the token, or
+    /// there's nothing to send it); false when it couldn't be reached. Never throws.
+    /// </summary>
+    internal async Task<bool> SendAsync(Job job, CancellationToken cancellationToken)
     {
-        HttpStatusCode? last = null;
         try
         {
             for (var attempt = 0; attempt <= RetryDelays.Count; attempt++)
@@ -160,7 +170,7 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
                     // Final: nothing to send. Unavailable is only direct LDAP mode, which never changes while running.
                     if (signed.ErrorCode is OidcErrorCodes.NoBackchannel or OidcErrorCodes.UnknownClient or OidcErrorCodes.NotConfigured or OidcErrorCodes.Unavailable or BrokerErrorCodes.InvalidRequest)
                     {
-                        return null;
+                        return true;
                     }
 
                     LogNotSigned(_logger, job.ClientId ?? "home portal", job.Account, signed.ErrorCode ?? "no answer");
@@ -176,7 +186,6 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
                         Content = new FormUrlEncodedContent([new("logout_token", token.LogoutToken)]),
                     };
                     using var response = await _http.CreateClient(HttpClientName).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptLimit.Token);
-                    last = response.StatusCode;
                     if (response.StatusCode is HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500)
                     {
                         LogTryFailed(_logger, job.ClientId ?? "home portal", job.Account, response.StatusCode is HttpStatusCode.TooManyRequests ? "it's busy (429)" : "it had a server error (5xx)");
@@ -192,11 +201,10 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
                         LogRefused(_logger, job.ClientId ?? "home portal", job.Account, (int)response.StatusCode);
                     }
 
-                    return last;
+                    return true;
                 }
                 catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
                 {
-                    last = null;
                     LogTryFailed(_logger, job.ClientId ?? "home portal", job.Account, ex is OperationCanceledException ? "it didn't answer in time" : ex.Message);
                 }
             }
@@ -214,7 +222,7 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
             LogFailed(_logger, ex, job.ClientId ?? "home portal", job.Account);
         }
 
-        return last;
+        return false;
     }
 
     [LoggerMessage(EventId = 8442, Level = LogLevel.Information, Message = "Told the app {Client} that {Account} signed out of SHIP (back-channel logout).")]

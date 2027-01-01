@@ -22,10 +22,13 @@ public static class OidcHomePort
             return null;
         }
 
+        // The path itself must end with the callback, so the base keeps the callback's own scheme, host and port.
         var bases = client.RedirectUris
-            .Where(uri => uri.EndsWith(CallbackPath, StringComparison.Ordinal) &&
-                Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.Scheme == Uri.UriSchemeHttps && parsed.Query.Length == 0)
-            .Select(uri => uri[..^CallbackPath.Length])
+            .Select(uri => Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.Scheme == Uri.UriSchemeHttps && parsed.UserInfo.Length == 0 &&
+                parsed.Query.Length == 0 && parsed.Fragment.Length == 0 && parsed.AbsolutePath.EndsWith(CallbackPath, StringComparison.Ordinal)
+                    ? parsed.GetLeftPart(UriPartial.Authority) + parsed.AbsolutePath[..^CallbackPath.Length]
+                    : null)
+            .OfType<string>()
             .Distinct(StringComparer.Ordinal)
             .ToList();
         // Two different HomePorts on one app would make it a guess which one to tell.

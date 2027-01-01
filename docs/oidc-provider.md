@@ -214,7 +214,8 @@ Sessions that only went idle or expired send nothing: the app keeps its own sess
 session of an account is ended at once (a password change or reset, an admin's **Sign out all sessions**, "Wasn't me"),
 each app the account signed in to in the last 30 days also gets a token with only `sub`, which ends all of the person's
 sessions there, even where SHIP's own session has long gone idle. The portal keeps that list in `oidc-apps.json` in its
-data folder. A password change that keeps the session it was made from doesn't send these.
+data folder, and an app stays on it until it has answered, so one that couldn't be reached is tried again at the next
+account-wide end. A password change that keeps the session it was made from doesn't send these.
 
 **HomePort, with nothing to copy.** For the app ticked **Home portal** whose redirect URI is HomePort's SHIP callback
 (`https://home.example.com[/base]/api/v2/oidc/ship/callback`), SHIP works out HomePort's back-channel address
