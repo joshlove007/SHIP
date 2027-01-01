@@ -221,22 +221,30 @@ public class PairingConfirmTests
     {
         var now = new DateTimeOffset(2027, 1, 1, 12, 0, 0, TimeSpan.Zero);
         var oldBroker = new Ship.Channel.AdminCapabilities(true, true, Later, false, StrictRecentSignInUntil: Later) { ByGroup = true, TrustRecentSignInUntil = Later };
-        var noSignInTime = oldBroker with { MicrosoftSignInTimeMissing = true };
-        var stepUps = oldBroker with { NewStepUpOffered = true };
+        var current = oldBroker with { NewStepUpOffered = true, ProofOffered = true };
 
-        static (bool, string?) Decide(Ship.Channel.AdminCapabilities value, DateTimeOffset now) =>
+        static (bool, string?) Pair(Ship.Channel.AdminCapabilities value, DateTimeOffset now) =>
             Ship.Portal.Broker.AdminClient.Decide(value, alwaysAsks: true, fresh: true, hostTrust: true, now);
+        static (bool, string?) NoStepUps(Ship.Channel.AdminCapabilities value, DateTimeOffset now) =>
+            Ship.Portal.Broker.AdminClient.Decide(value, alwaysAsks: true, fresh: true, hostTrust: false, now);
+        var signIn = (false, (string?)Ship.Channel.AdminErrorCodes.ReauthenticationRequired);
 
-        // Signing in again can't help either of these, so each gets its own words instead of the sign-in loop.
-        Assert.Equal((false, Ship.Portal.Broker.AdminClient.BrokerTooOld), Decide(oldBroker, now));
-        Assert.Equal((false, Ship.Portal.Broker.AdminClient.SignInTimeMissing), Decide(noSignInTime, now));
-        Assert.Equal((false, Ship.Portal.Broker.AdminClient.SignInTimeMissing), Decide(stepUps with { MicrosoftSignInTimeMissing = true }, now));
-        // A broker with new step-ups goes by them (Dock 1.6), with or without ProofUntil: they're stricter.
-        Assert.Equal((false, Ship.Channel.AdminErrorCodes.ReauthenticationRequired), Decide(stepUps, now));
-        Assert.Equal((true, (string?)null), Decide(stepUps with { NewStepUpUntil = Soon }, now));
-        Assert.Equal((false, Ship.Channel.AdminErrorCodes.ReauthenticationRequired), Decide(stepUps with { NewStepUpUntil = now }, now));
-        // A current broker without step-ups asked for (not host trust) still goes by the sign-in itself.
-        Assert.Equal((true, (string?)null), Ship.Portal.Broker.AdminClient.Decide(oldBroker with { ProofUntil = Soon }, true, true, false, now));
-        Assert.Equal((false, Ship.Channel.AdminErrorCodes.ReauthenticationRequired), Ship.Portal.Broker.AdminClient.Decide(oldBroker with { ProofUntil = Past }, true, true, false, now));
+        // Signing in again can't help with a broker too old to say, so it's named instead of the sign-in loop.
+        Assert.Equal((false, Ship.Portal.Broker.AdminClient.BrokerTooOld), Pair(oldBroker, now));
+        Assert.Equal((false, Ship.Portal.Broker.AdminClient.BrokerTooOld), Pair(oldBroker with { MicrosoftSignInTimeMissing = true }, now));
+        // Nor with this session's own Microsoft sign-in missing its time.
+        Assert.Equal((false, Ship.Portal.Broker.AdminClient.SignInTimeMissing), Pair(current with { MicrosoftSignInTimeMissing = true }, now));
+        // The broker-wide flag alone is someone's Microsoft token: an admin whose own sign-in time is known signs in again.
+        Assert.Equal(signIn, Pair(current with { MicrosoftSignInTimeMissing = true, ProofUntil = Past }, now));
+        Assert.Equal(signIn, NoStepUps(oldBroker with { ProofOffered = true }, now));
+        // A Dock 1.6 broker goes by its new step-ups, even without ProofUntil (they're stricter), and never blames Microsoft.
+        var stepUps = oldBroker with { NewStepUpOffered = true };
+        Assert.Equal(signIn, Pair(stepUps, now));
+        Assert.Equal(signIn, Pair(stepUps with { MicrosoftSignInTimeMissing = true }, now));
+        Assert.Equal((true, (string?)null), Pair(stepUps with { NewStepUpUntil = Soon }, now));
+        Assert.Equal(signIn, Pair(stepUps with { NewStepUpUntil = now }, now));
+        // Otherwise the sign-in itself.
+        Assert.Equal((true, (string?)null), NoStepUps(current with { ProofUntil = Soon }, now));
+        Assert.Equal(signIn, NoStepUps(current with { ProofUntil = Past }, now));
     }
 }

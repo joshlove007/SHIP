@@ -194,6 +194,12 @@ public sealed record AdminCapabilities(
     /// sign-in time isn't known; then those steps ask for a sign-in.
     /// </summary>
     public DateTimeOffset? ProofUntil { get; init; }
+
+    /// <summary>
+    /// Whether the broker sends <see cref="ProofUntil"/>, so a null one means this session's sign-in time isn't known rather
+    /// than a broker too old to say.
+    /// </summary>
+    public bool ProofOffered { get; init; }
 }
 
 /// <summary>Payload of <see cref="AdminOperations.SearchUsers"/>. Pages are zero-based; at most <see cref="MaxPageSize"/> results each.</summary>

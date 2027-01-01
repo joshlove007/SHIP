@@ -51,6 +51,7 @@ public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects obje
             TrustRecentSignInUntil = isAdmin ? gate.RecentSignInUntil(session!.Ticket, ConfirmGroup.TrustSettings) : null,
             PasswordResetSignInUntil = isAdmin ? gate.RecentSignInUntil(session!.Ticket, ConfirmGroup.PasswordResets) : null,
             ProofUntil = isAdmin ? session!.Ticket.SignedInAt + gate.Policy.ProtectedActionMaxSignInAge : null,
+            ProofOffered = true,
             NewStepUpUntil = isAdmin ? gate.NewStepUpUntil(session!.Ticket) : null,
             NewStepUpOffered = true,
         });

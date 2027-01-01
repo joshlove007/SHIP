@@ -89,18 +89,22 @@ internal sealed class AdminClient(
         if (hostTrust && value.NewStepUpOffered)
         {
             return value.NewStepUpUntil is { } step && step > now ? (true, null)
-                : (false, fresh && value.MicrosoftSignInTimeMissing ? SignInTimeMissing : AdminErrorCodes.ReauthenticationRequired);
+                : (false, fresh && NoSignInTime(value) ? SignInTimeMissing : AdminErrorCodes.ReauthenticationRequired);
         }
 
         // Approving a portal needs the sign-in itself to be fresh; a broker that can't say so is refused, with why, since
         // signing in again wouldn't help.
         if (fresh && value.ProofUntil is null)
         {
-            return (false, value.MicrosoftSignInTimeMissing ? SignInTimeMissing : BrokerTooOld);
+            return (false, !value.ProofOffered ? BrokerTooOld : NoSignInTime(value) ? SignInTimeMissing : AdminErrorCodes.ReauthenticationRequired);
         }
 
         return RecentUntil(value, alwaysAsks, fresh) is { } until && until > now ? (true, null) : (false, AdminErrorCodes.ReauthenticationRequired);
     }
+
+    // This session's own sign-in time isn't known (its ProofUntil is null) and Microsoft is leaving it out. The broker-wide
+    // flag alone says only that some recent Microsoft token had no auth_time, maybe someone else's.
+    private static bool NoSignInTime(AdminCapabilities value) => value.MicrosoftSignInTimeMissing && value.ProofOffered && value.ProofUntil is null;
 
     /// <summary>The broker is older than the portal and can't tell a fresh sign-in apart: signing in again won't help.</summary>
     public const string BrokerTooOld = "portal.broker_too_old";
