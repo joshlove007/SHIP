@@ -270,7 +270,10 @@
       return;
     }
 
-    frame.setHost(origin, granted.has(C.sections));
+    // welcome.host.tab (Dock §9.1): passed on as it came, at most 256 characters; the server normalizes and checks it, and only
+    // ever joins it onto this host's origin.
+    const tab = data.host && typeof data.host.tab === 'string' && data.host.tab.length <= 256 ? data.host.tab : null;
+    frame.setHost(origin, granted.has(C.sections), tab);
     publish(frame.page(), true);
     sendChanged();
   };

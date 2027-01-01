@@ -13,7 +13,7 @@ namespace Ship.Portal.Embedding;
 /// broker checks an admin with a recent sign-in, refuses a change made from an older copy (then this reads again and
 /// retries), and records it (event 8001). The portal never keeps a list of its own.
 /// </summary>
-internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, TimeProvider time)
+internal sealed partial class DockPairing(SettingsClient settings, DockHosts hosts, TimeProvider time, ILogger<DockPairing> logger)
 {
     public const string Section = "Dock";
     private const string HostsKey = "Hosts";
@@ -196,6 +196,40 @@ internal sealed class DockPairing(SettingsClient settings, DockHosts hosts, Time
         }, cancellationToken);
         return outcome.Saved ? outcome with { Removed = removed, RemovedAccountPages = removed && accountPages } : outcome;
     }
+
+    /// <summary>
+    /// SHIP's tab for a paired host follows the tab its welcome gave (Dock §9.1), only while the admin left the default. The
+    /// tab must already be normalized and valid. Says whether it was saved now.
+    /// </summary>
+    public async Task<bool> AdoptWelcomeTabAsync(ClaimsPrincipal user, string origin, string tab, CancellationToken cancellationToken)
+    {
+        if (!DockTab.IsValid(tab) || tab == DockTab.Default)
+        {
+            return false;
+        }
+
+        var adopted = false;
+        var outcome = await ChangeAsync(user, list =>
+        {
+            adopted = list.FirstOrDefault(host => IsOrigin(host, origin)) is { } host && TabOf(host) == DockTab.Default;
+            if (adopted)
+            {
+                list.First(host => IsOrigin(host, origin))["Tab"] = tab;
+            }
+
+            return adopted;
+        }, cancellationToken);
+        if (outcome.Saved && adopted)
+        {
+            LogWelcomeTabAdopted(logger, user.Identity?.Name ?? "someone", origin, tab);
+        }
+
+        return outcome.Saved && adopted;
+    }
+
+    [LoggerMessage(EventId = 8029, Level = LogLevel.Information,
+        Message = "SHIP's tab in {Origin} now follows the tab the portal gave: {Tab} (saved while {Admin} used SHIP there; it was the default).")]
+    private static partial void LogWelcomeTabAdopted(ILogger logger, string admin, string origin, string tab);
 
     private async Task<Outcome> ChangeAsync(ClaimsPrincipal user, Func<List<JsonObject>, bool> change, CancellationToken cancellationToken)
     {

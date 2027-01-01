@@ -1,6 +1,7 @@
 @attribute [Route(DockRoutes.PairingPath)]
 @attribute [ExcludeFromInteractiveRouting]
 @using Ship.Core.Dock
+@inject Ship.Portal.Embedding.HostTabs HostTabs
 @inject AdminClient Admin
 @inject FrameAncestors Ancestors
 @inject NavigationManager Navigation
@@ -206,8 +207,12 @@
                     <label class="ship-connect-cap-label" for="ship-tab">SHIP's tab in @request.DisplayName</label>
                     <span class="ship-auth-muted" id="ship-tab-hint">
                         The tab's path on @request.DisplayName, like /tab/SHIP. If your address bar shows /#SHIP, that's the same tab.
+                        @if (_current is null && HostTabs.Find(request.Origin) is { } sent)
+                        {
+                            <span> Filled in from what @request.Origin said last time SHIP was open there: @(request.Origin + sent)</span>
+                        }
                     </span>
-                    <input type="text" id="ship-tab" name="@DockRoutes.TabField" value="@(_current?.Tab ?? DockTab.Default)" aria-describedby="ship-tab-hint"
+                    <input type="text" id="ship-tab" name="@DockRoutes.TabField" value="@(_current?.Tab ?? HostTabs.Find(request.Origin) ?? DockTab.Default)" aria-describedby="ship-tab-hint"
                            maxlength="@DockTab.MaxLength" pattern="@DockTab.HtmlPattern" spellcheck="false" autocomplete="off" />
                     <p class="ship-connect-tab-error" id="ship-tab-error" role="alert" hidden>@DockTab.Problem</p>
                 </div>

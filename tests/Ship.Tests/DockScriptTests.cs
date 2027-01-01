@@ -459,6 +459,30 @@ public class DockScriptTests
     }
 
     [Fact]
+    public void The_welcome_tab_is_passed_to_the_live_page_as_it_came_and_an_over_long_one_is_dropped()
+    {
+        RunInNode(Page + """
+            (() => {
+              const told = [];
+              const page = docked();
+              tick(0);
+              page.send(welcome(['theme'], { host: { name: 'HomePort', tab: '/#Ship2' } }));
+              page.window.shipFrame.connect({ invokeMethodAsync: (method, origin, tab) => {
+                if (method === 'HostWelcomed') { told.push([origin, tab]); } return Promise.resolve(); } });
+              assert.deepStrictEqual(told, [['https://homepage.example.com', '/#Ship2']], 'the server normalizes and checks it');
+
+              const told2 = [];
+              const other = docked();
+              tick(0);
+              other.send(welcome(['theme'], { host: { name: 'HomePort', tab: '/' + 'x'.repeat(256) } }));
+              other.window.shipFrame.connect({ invokeMethodAsync: (method, origin, tab) => {
+                if (method === 'HostWelcomed') { told2.push([origin, tab]); } return Promise.resolve(); } });
+              assert.deepStrictEqual(told2, [['https://homepage.example.com', null]]);
+            })();
+            """);
+    }
+
+    [Fact]
     public void Each_search_gets_exactly_one_reply_within_the_timeout_with_navigation_items_only_and_at_most_four_a_second()
     {
         RunInNode(Page + """

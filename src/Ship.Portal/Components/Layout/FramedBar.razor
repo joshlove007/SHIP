@@ -4,6 +4,8 @@
 @implements IAsyncDisposable
 @inject Ship.Portal.Embedding.DockChanges Changes
 @inject AdminClient Admin
+@inject Ship.Portal.Embedding.HostTabs HostTabs
+@inject Ship.Portal.Embedding.DockPairing Pairing
 @inject HelpdeskClient Helpdesk
 @inject PeopleClient People
 @inject BrokerClient Broker
@@ -238,8 +240,33 @@
     /// A paired host welcomed this page (frame.js passes the welcome's <c>event.origin</c>, which the browser sets). Only a
     /// paired host is taken; it names the host in the audit trail and lets pages it may show load here (the CSP still checks).
     /// </summary>
+    /// <remarks>
+    /// The welcome's tab (Dock §9.1) is normalized and checked, then kept for the approval page; while the admin left the
+    /// default, an admin's welcome saves it as SHIP's tab there (audited). It's never used to decide anything.
+    /// </remarks>
     [JSInvokable]
-    public void HostWelcomed(string? hostOrigin) => FrameHost.Welcomed(hostOrigin);
+    public async Task HostWelcomed(string? hostOrigin, string? tab = null)
+    {
+        if (!FrameHost.Welcomed(hostOrigin) || FrameHost.WelcomedOrigin is not { } origin || HostTabs.Remember(origin, tab) is not { } kept ||
+            kept == DockTab.Default || Hosts.Find(origin) is not { Tab: DockTab.Default })
+        {
+            return;
+        }
+
+        var user = (await AuthenticationState).User;
+        if ((await Admin.GetCapabilitiesAsync(user, CancellationToken.None)).Value is { IsAdmin: true })
+        {
+            try
+            {
+                await Pairing.AdoptWelcomeTabAsync(user, origin, kept, CancellationToken.None);
+            }
+#pragma warning disable CA1031 // Only a nicety: SHIP's tab stays the default when it can't be saved now.
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+            }
+        }
+    }
 
     /// <summary>
     /// A guarded button was clicked in a browser that can't say whether it was really in sight (no IntersectionObserver v2):
