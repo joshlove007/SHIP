@@ -781,7 +781,7 @@ public class OidcBackchannelLogoutTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            if (request.RequestUri!.Host == "grafana.example.test")
+            if (request.RequestUri!.Host is "grafana.example.test" || request.RequestUri.Host.EndsWith(".down.test", StringComparison.Ordinal))
             {
                 DownTries.Enqueue(time.GetUtcNow() - Start);
                 await Task.Delay(Timeout.Infinite, cancellationToken);
@@ -833,6 +833,70 @@ public class OidcBackchannelLogoutTests
         }
 
         Assert.Equal(new double[] { 0, 7, 22, 57, 62, 67 }, apps.DownTries.Select(at => at.TotalSeconds));
+        await sender.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task Four_apps_that_are_down_take_turns_so_another_apps_logout_goes_within_one_turn()
+    {
+        var time = new FakeTimeProvider(Start);
+        var apps = new OneAppDown(time);
+        string[] down = ["grafana", "down-2", "down-3", "down-4"];
+        await using var portal = await PortalAsync(new FakeApp(), change: policy =>
+        {
+            policy["OidcClients:Clients:1:BackchannelLogoutUri"] = "https://grafana.example.test/logout/backchannel";
+            for (var i = 2; i <= 4; i++)
+            {
+                policy[$"OidcClients:Clients:{i}:ClientId"] = "down-" + i;
+                policy[$"OidcClients:Clients:{i}:Name"] = "Down " + i;
+                policy[$"OidcClients:Clients:{i}:RedirectUris:0"] = $"https://app{i}.down.test/callback";
+                policy[$"OidcClients:Clients:{i}:AllowedGroups:0"] = "everyone";
+                policy[$"OidcClients:Clients:{i}:ClientSecretHash"] = OidcClientSecrets.Hash(Secret);
+                policy[$"OidcClients:Clients:{i}:BackchannelLogoutUri"] = $"https://app{i}.down.test/logout/backchannel";
+            }
+        });
+        var services = portal.Factory.Services;
+        using var sender = new OidcBackchannelLogout(
+            new SessionActivity(time), services.GetRequiredService<OidcAccountApps>(), services.GetRequiredService<SessionChains>(),
+            services.GetRequiredService<Ship.Portal.Broker.BrokerClient>(), apps, time,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<OidcBackchannelLogout>.Instance);
+        await sender.StartAsync(Ct);
+
+        // Four apps that never answer, with five people's sign-ins each (all 8 senders, and a line behind each), then HomePort's.
+        for (var person = 0; person < 5; person++)
+        {
+            foreach (var client in down)
+            {
+                sender.EnqueueChain(new SessionChains.Chain($"key-{client}-{person}", "S-1-5-21-9-" + person, "person" + person,
+                    [new SessionChains.Member($"record-{client}-{person}", [client])], time.GetUtcNow()));
+            }
+        }
+
+        sender.EnqueueChain(new SessionChains.Chain("key-hp", FakeDirectory.Jordan.Sid, "jordan.langley", [new SessionChains.Member("record-hp", ["homeport"])], time.GetUtcNow()));
+
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (apps.DownTries.Count < 8 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(5, Ct);
+        }
+
+        Assert.Equal(8, apps.DownTries.Count);
+        Assert.Empty(apps.Told);
+
+        // A turn for an app that never answers is every try of one sid: 62 s. HomePort goes when the first of them ends.
+        for (var second = 0; second < 200 && apps.Told.IsEmpty && DateTime.UtcNow < deadline; second++)
+        {
+            var seen = apps.DownTries.Count;
+            time.Advance(TimeSpan.FromSeconds(1));
+            var settle = DateTime.UtcNow.AddMilliseconds(50);
+            while (apps.DownTries.Count == seen && apps.Told.IsEmpty && DateTime.UtcNow < settle)
+            {
+                await Task.Delay(2, Ct);
+            }
+        }
+
+        var told = Assert.Single(apps.Told);
+        Assert.InRange(told.TotalSeconds, 60, 64);
         await sender.StopAsync(Ct);
     }
 

@@ -288,39 +288,39 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
         public Queue<Job> Line { get; } = new();
     }
 
-    // Holding one of the senders and one of the app's shares. When done, the next job in the app's line takes both over.
+    // Holding one of the senders and one of the app's shares, for one turn. Then both are given back, and the app's next job in
+    // its line goes to the back of the queue: apps that are down take turns with every other, never keeping the senders.
     private async Task RunAsync(Job job, CancellationToken stoppingToken)
     {
-        for (Job? next = job; next is { } current; )
+        try
         {
-            try
-            {
-                await SendJobAsync(current, stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                // Stopping.
-            }
+            await SendJobAsync(job, stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Stopping.
+        }
 
-            lock (_waitingGate)
+        Job? next = null;
+        lock (_waitingGate)
+        {
+            var app = App(job.ClientId);
+            app.Sending--;
+            if (app.Line.TryDequeue(out next))
             {
-                var app = App(current.ClientId);
-                if (!stoppingToken.IsCancellationRequested && app.Line.TryDequeue(out next))
-                {
-                    _waitingTokens -= next.Tokens;
-                }
-                else
-                {
-                    next = null;
-                    if (--app.Sending == 0 && app.Line.Count == 0)
-                    {
-                        _apps.Remove(current.ClientId);
-                    }
-                }
+                _waitingTokens -= next.Tokens;
+            }
+            else if (app.Sending == 0)
+            {
+                _apps.Remove(job.ClientId);
             }
         }
 
         _sending.Release();
+        if (next is not null && !stoppingToken.IsCancellationRequested)
+        {
+            Write(next, admitted: true);
+        }
     }
 
     private async Task SendJobAsync(Job job, CancellationToken stoppingToken)
