@@ -224,6 +224,16 @@ internal sealed partial class SessionActivity
         }
     }
 
+    /// <summary>Whether the session <paramref name="recordId"/> (an <see cref="IdOf"/> id) is live.</summary>
+    public bool IsLiveRecord(string recordId)
+    {
+        var now = _timeProvider.GetUtcNow();
+        lock (_gate)
+        {
+            return _sessions.TryGetValue(recordId, out var session) && IsLive(session, now);
+        }
+    }
+
     /// <summary>
     /// Ends the session <paramref name="recordId"/> (an <see cref="IdOf"/> id) because another person signed in in its browser.
     /// With <paramref name="tellApps"/> false the caller tells its apps itself (the whole chain at once).

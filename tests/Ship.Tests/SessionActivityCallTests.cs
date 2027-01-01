@@ -491,4 +491,34 @@ public class SessionActivityCallTests
         Assert.Equal(new[] { a, b, c }.Order(), sent.Where(sid => sid is not null).Order());
         Assert.Empty(Live(portal));
     }
+
+    [Fact]
+    public void Ending_an_earlier_sign_in_while_the_newest_goes_on_keeps_the_chain_and_ending_the_newest_ends_it()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "ship-chains-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            var chains = new SessionChains(path, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionChains>.Instance);
+            var first = chains.Link(null, "record-a", FakeDirectory.Jordan.Sid, FakeDirectory.Jordan.SamAccountName);
+            chains.AddClient("record-a", "homeport");
+            chains.Link(first.BrowserId, "record-b", FakeDirectory.Jordan.Sid, FakeDirectory.Jordan.SamAccountName);
+            chains.AddClient("record-b", "homeport");
+            var sidA = Ship.Channel.OidcSessionIds.ForSessionRecord("record-a");
+
+            // A password change from the newest session ends the earlier one: only it leaves the chain.
+            Assert.Null(chains.TakeChainOf("record-a", id => id == "record-b"));
+            Assert.False(chains.Knows(sidA));
+            Assert.True(chains.Knows(Ship.Channel.OidcSessionIds.ForSessionRecord("record-b")));
+
+            // Signing out of the newest, with an earlier one still open, ends the whole chain.
+            chains.Link(first.BrowserId, "record-c", FakeDirectory.Jordan.Sid, FakeDirectory.Jordan.SamAccountName);
+            var chain = chains.TakeChainOf("record-c", _ => true);
+            Assert.NotNull(chain);
+            Assert.Equal(["record-b", "record-c"], chain.Members.Select(member => member.RecordId));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

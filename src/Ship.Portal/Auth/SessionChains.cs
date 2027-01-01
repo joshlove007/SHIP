@@ -164,12 +164,27 @@ internal sealed partial class SessionChains
     }
 
     /// <summary>The session <paramref name="recordId"/> really ended: its chain is taken out and returned, or null.</summary>
-    public Chain? TakeChainOf(string recordId)
+    public Chain? TakeChainOf(string recordId, Func<string, bool> stillLive)
     {
+        ArgumentNullException.ThrowIfNull(stillLive);
         lock (_gate)
         {
             if (!_byRecord.TryGetValue(recordId, out var key) || !_chains.TryGetValue(key, out var chain))
             {
+                return null;
+            }
+
+            // The chain's newest sign-in goes on (a password change keeps the session it was made from, or an earlier one was
+            // ended on its own): only this one leaves, and its apps are told of it alone. Ending the newest ends them all.
+            if (chain.Members[^1].RecordId != recordId && stillLive(chain.Members[^1].RecordId))
+            {
+                foreach (var member in chain.Members.Where(member => member.RecordId == recordId))
+                {
+                    Unindex(member);
+                }
+
+                _chains[key] = chain with { Members = [.. chain.Members.Where(member => member.RecordId != recordId)] };
+                Save();
                 return null;
             }
 
