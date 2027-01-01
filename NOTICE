@@ -1,0 +1,5 @@
+SHIP is licensed under the Apache License 2.0 (see LICENSE).
+
+This product includes the Public Suffix List (https://publicsuffix.org), unchanged, in
+src/Ship.Core/Dock/public_suffix_list.dat. It is subject to the Mozilla Public License, v. 2.0
+(https://mozilla.org/MPL/2.0/); its source is https://github.com/publicsuffix/list.
