@@ -7,6 +7,7 @@
 @inject Ship.Portal.Embedding.HostTabs HostTabs
 @inject Ship.Portal.Embedding.DockPairing Pairing
 @inject HelpdeskClient Helpdesk
+@inject FamilyClient Family
 @inject PeopleClient People
 @inject BrokerClient Broker
 @inject QuestionsClient Questions
@@ -100,6 +101,7 @@
     private IReadOnlyList<FramedSection> _sections = [];
     private bool _isAdmin;
     private bool _isHelpdesk;
+    private bool _isParent;
     private bool _peopleEnabled;
     private string? _current;
     private FramedBadge? _badge;
@@ -126,7 +128,9 @@
             var admin = Admin.GetCapabilitiesAsync(user, CancellationToken.None);
             var helpdesk = Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None);
             var people = People.GetOptionsAsync(user, CancellationToken.None);
+            var family = Family.GetCapabilitiesAsync(user, CancellationToken.None);
             _isAdmin = (await admin).Value?.IsAdmin == true;
+            _isParent = (await family).Value?.IsParent == true;
             _isHelpdesk = (await helpdesk).Value?.IsHelpdesk == true;
             _peopleEnabled = (await people).Value?.Enabled == true;
             BuildSections();
@@ -144,7 +148,7 @@
     }
 
     private void BuildSections() => _sections = FramedSections.Build(
-        true, _isAdmin, _isHelpdesk, _peopleEnabled, Ancestors.ConsoleOrigins.Count > 0, FrameHost.FullApp);
+        true, _isAdmin, _isHelpdesk, _peopleEnabled, Ancestors.ConsoleOrigins.Count > 0, FrameHost.FullApp, _isParent);
 
     private void OnHostChanged() => _ = InvokeAsync(() =>
     {

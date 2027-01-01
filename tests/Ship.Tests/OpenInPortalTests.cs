@@ -436,6 +436,17 @@ public class OpenInPortalTests
     [InlineData("/tab/My SHIP", false)]
     [InlineData("/\t/evil.example", false)]
     [InlineData("/tab/SHIP\n", false)]
+    [InlineData("/..", false)]
+    [InlineData("/tab/../admin", false)]
+    [InlineData("/tab/./SHIP", false)]
+    [InlineData("/tab/SHIP/.", false)]
+    [InlineData("/tab/%2e%2e/admin", false)]
+    [InlineData("/tab/%2E./admin", false)]
+    [InlineData("/tab/.%2e", false)]
+    [InlineData("/tab/%2e", false)]
+    [InlineData("/tab/...", true)]
+    [InlineData("/tab/.SHIP", true)]
+    [InlineData("/tab/SHIP..v2", true)]
     public void The_tab_is_only_ever_a_path_on_the_portal(string? tab, bool valid)
     {
         Assert.Equal(valid, DockTab.IsValid(tab));
@@ -444,6 +455,23 @@ public class OpenInPortalTests
         var problems = host.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(host));
         Assert.Equal(!valid, problems.Any(problem => problem.MemberNames.Contains(nameof(DockHost.Tab))));
     }
+
+    [Fact]
+    public void The_tab_may_be_256_characters_and_no_more()
+    {
+        Assert.True(DockTab.IsValid("/" + new string('a', 255)));
+        Assert.False(DockTab.IsValid("/" + new string('a', 256)));
+    }
+
+    [Theory]
+    [InlineData("/tab/SHIP", true)]
+    [InlineData("/tab/../admin", false)]
+    [InlineData("/tab/%2E%2e", false)]
+    [InlineData("/tab/./x", false)]
+    [InlineData("/tab/...", true)]
+    [InlineData("/tab//x", false)]
+    public void The_forms_pattern_refuses_what_the_server_refuses(string tab, bool valid) =>
+        Assert.Equal(valid, System.Text.RegularExpressions.Regex.IsMatch(tab, $"^(?:{DockTab.HtmlPattern})$"));
 
     [Fact]
     public void Only_one_portal_can_have_it_on()
