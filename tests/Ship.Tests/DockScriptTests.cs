@@ -1327,6 +1327,23 @@ public class DockScriptTests
     }
 
     [Fact]
+    public void A_surface_passes_the_welcome_tab_on_too()
+    {
+        RunInNode(Page + """
+            const content = { getBoundingClientRect: () => ({ height: 180 }) };
+            const surfaceHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['theme', 'surfaces'] }]);
+            const page = makePage({ pathname: '/dock/surface/account-profile', elements: { '[data-ship-surface-content]': content },
+              dataset: { shipDockHosts: surfaceHosts, shipSurface: 'account.profile', shipConsoleOrigins: '[]', shipApp: '{}' } });
+            tick(0);
+            page.send(welcome(['surfaces', 'theme'], { host: { name: 'HomePort', tab: '/tab/Ship2' } }));
+            const told = [];
+            page.window.shipFrame.connect({ invokeMethodAsync: (method, origin, tab) => {
+              if (method === 'HostWelcomed') { told.push([origin, tab]); } return Promise.resolve(); } });
+            assert.deepStrictEqual(told, [['https://homepage.example.com', '/tab/Ship2']]);
+            """);
+    }
+
+    [Fact]
     public void A_surface_refuses_a_welcome_without_surfaces_and_waits_for_a_rate_limited_tall_resize_before_sign_in()
     {
         RunInNode(Page + """

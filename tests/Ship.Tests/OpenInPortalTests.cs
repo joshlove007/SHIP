@@ -447,6 +447,16 @@ public class OpenInPortalTests
     [InlineData("/tab/...", true)]
     [InlineData("/tab/.SHIP", true)]
     [InlineData("/tab/SHIP..v2", true)]
+    [InlineData("/%2fevil.example", false)]
+    [InlineData("/%2Fevil.example", false)]
+    [InlineData("/tab/a%2fb", false)]
+    [InlineData("/%5cevil.example", false)]
+    [InlineData("/tab/%0a", false)]
+    [InlineData("/tab/%7F", false)]
+    [InlineData("/tab/%00", false)]
+    [InlineData("/tab/\u0001", false)]
+    [InlineData("/tab/<script>", false)]
+    [InlineData("/tab/My%20SHIP", true)]
     public void The_tab_is_only_ever_a_path_on_the_portal(string? tab, bool valid)
     {
         Assert.Equal(valid, DockTab.IsValid(tab));
@@ -470,6 +480,10 @@ public class OpenInPortalTests
     [InlineData("/tab/./x", false)]
     [InlineData("/tab/...", true)]
     [InlineData("/tab//x", false)]
+    [InlineData("/%2fevil.example", false)]
+    [InlineData("/tab/%5C", false)]
+    [InlineData("/tab/%0A", false)]
+    [InlineData("/tab/My%20SHIP", true)]
     public void The_forms_pattern_refuses_what_the_server_refuses(string tab, bool valid) =>
         Assert.Equal(valid, System.Text.RegularExpressions.Regex.IsMatch(tab, $"^(?:{DockTab.HtmlPattern})$"));
 
