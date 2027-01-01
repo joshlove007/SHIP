@@ -40,6 +40,12 @@ public sealed class AuthenticatorPolicy : IValidatableObject, IEveryTimeAge
     public AuthenticatorSignIn SignIn { get; set; } = AuthenticatorSignIn.Optional;
 
     /// <summary>
+    /// Whether signing in offers a second factor at all: apps on, and asked for at sign-in. Passkeys are a second step only
+    /// where sign-in asks for a code (SignInSecondStep), so they're covered by the same test.
+    /// </summary>
+    public bool OffersSecondFactor => Enabled && SignIn != AuthenticatorSignIn.Off;
+
+    /// <summary>
     /// When an authenticator is required: until the end of this day (UTC, written yyyy-MM-dd), people who haven't set one up
     /// still sign in with their password alone and are reminded to set one up. From then on they set it up while signing
     /// in. Default: none, so they set it up at their next sign-in.
