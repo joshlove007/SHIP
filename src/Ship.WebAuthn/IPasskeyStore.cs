@@ -34,6 +34,31 @@ public interface IPasskeyStore
     Task<bool> IsTakenAsync(string credentialId, CancellationToken cancellationToken);
 }
 
+/// <summary>One person's stored passkeys can't be read or decrypted, so no one's new passkey can be checked against them.</summary>
+public sealed class PasskeyFileUnreadableException : IOException
+{
+    public PasskeyFileUnreadableException()
+        : base("A stored passkey file can't be read.")
+    {
+    }
+
+    public PasskeyFileUnreadableException(string message)
+        : base(message)
+    {
+    }
+
+    public PasskeyFileUnreadableException(string message, Exception inner)
+        : base(message, inner)
+    {
+    }
+
+    public PasskeyFileUnreadableException(Guid owner, Exception inner)
+        : base("The stored passkeys of another account can't be read, so it isn't known which IDs they hold.", inner) => Owner = owner;
+
+    /// <summary>The objectGUID of the account whose file it is: resetting its passkeys puts it right.</summary>
+    public Guid Owner { get; }
+}
+
 /// <summary>The person already has a passkey, and this one was only to be their first.</summary>
 public sealed class PasskeyListNotEmptyException : Exception
 {

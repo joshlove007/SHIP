@@ -328,7 +328,7 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
             {
                 if (strict)
                 {
-                    throw new IOException("A stored passkey file can't be read, so it isn't known which IDs it holds.", ex);
+                    throw new PasskeyFileUnreadableException(user, ex);
                 }
 
                 // Skipped for a lookup, with no fingerprint kept: every later check reads it again.

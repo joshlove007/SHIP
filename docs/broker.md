@@ -3936,7 +3936,7 @@ an object's history or activity doesn't name it as a target.
 | 7800 | Information | A user added a passkey: its name, and whether it can be synced to other devices |
 | 7801 | Information | A user removed a passkey, with its name |
 | 7802 | Warning | Adding or removing a passkey was refused, with the reason (turned off, sign in again, the answer didn't check out, too many) |
-| 7803 | Error | A user's passkeys couldn't be read or saved, including the exception |
+| 7803 | Error | A passkey change for a user failed, with why: their own passkeys couldn't be read or saved, or another account's couldn't be read (then see 7811), including the exception |
 | 7804 | Information | An admin removed a user's passkeys, with how many (-1 for a file that couldn't be read). The console's own event (7001) records the action as well |
 | 7805 | Information | The helpdesk removed a user's passkeys, with how many (-1 for a file that couldn't be read). The helpdesk's own event records the action and how the caller was checked |
 | 7806 | Information | A sign-in was finished with a passkey instead of the authenticator code: its name and `amr` key value |
@@ -3944,6 +3944,7 @@ an object's history or activity doesn't name it as a target.
 | 7808 | Warning | A passkey was asked for at sign-in, but the account has none that may be used now |
 | 7809 | Warning | Second steps (codes and passkeys) for an account are paused after too many wrong ones, from a wrong passkey |
 | 7810 | Warning | A sign-in with a passkey worked, but its counter and last use couldn't be saved |
+| 7811 | Error | An account's stored passkeys can't be read or decrypted, so no one can add a passkey until they are: names that account's objectGUID. Resetting its passkeys (Admin console or helpdesk) puts it right |
 | 7900 | Information | A backup was written, with the file, its size, the public key's fingerprint and whether it was scheduled |
 | 7901 | Error | A backup failed, including the exception |
 | 7902 | Warning | An old backup couldn't be deleted |

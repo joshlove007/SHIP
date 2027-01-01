@@ -101,7 +101,7 @@ public sealed partial class Passkeys(
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            LogStoreFailed(logger, ex, account);
+            LogStoreFailed(logger, ex, account, OwnFiles);
             return null;
         }
     }
@@ -122,11 +122,19 @@ public sealed partial class Passkeys(
         {
             throw;
         }
+        catch (PasskeyFileUnreadableException ex)
+        {
+            // Not this person's: name the account whose file it is, so that's the one an admin resets.
+            LogOtherUnreadable(logger, ex, ex.Owner);
+            LogStoreFailed(logger, ex, caller.Session.Account.SamAccountName,
+                $"another account's passkeys (objectGUID {ex.Owner:D}, event 7811) couldn't be read; reset that account's passkeys");
+            return null;
+        }
 #pragma warning disable CA1031 // Any failure to save is reported to the person and logged.
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            LogStoreFailed(logger, ex, caller.Session.Account.SamAccountName);
+            LogStoreFailed(logger, ex, caller.Session.Account.SamAccountName, OwnFiles);
             return null;
         }
     }
@@ -143,7 +151,7 @@ public sealed partial class Passkeys(
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            LogStoreFailed(logger, ex, caller.Session.Account.SamAccountName);
+            LogStoreFailed(logger, ex, caller.Session.Account.SamAccountName, OwnFiles);
             return null;
         }
     }
@@ -159,7 +167,7 @@ public sealed partial class Passkeys(
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            LogStoreFailed(logger, ex, account);
+            LogStoreFailed(logger, ex, account, OwnFiles);
             return null;
         }
     }
@@ -201,7 +209,7 @@ public sealed partial class Passkeys(
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            LogStoreFailed(logger, ex, account);
+            LogStoreFailed(logger, ex, account, OwnFiles);
             return null;
         }
         finally
@@ -236,7 +244,7 @@ public sealed partial class Passkeys(
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            LogStoreFailed(logger, ex, account.SamAccountName);
+            LogStoreFailed(logger, ex, account.SamAccountName, OwnFiles);
             return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, UnavailableMessage);
         }
 
@@ -301,7 +309,7 @@ public sealed partial class Passkeys(
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            LogStoreFailed(logger, ex, account.SamAccountName);
+            LogStoreFailed(logger, ex, account.SamAccountName, OwnFiles);
             return false;
         }
         finally
@@ -327,8 +335,15 @@ public sealed partial class Passkeys(
     [LoggerMessage(EventId = 7802, Level = LogLevel.Warning, Message = "Passkey change ({Change}) refused for {Account}: {Reason}.")]
     private static partial void LogRefused(ILogger logger, string change, string account, string reason);
 
-    [LoggerMessage(EventId = 7803, Level = LogLevel.Error, Message = "The passkeys of {Account} couldn't be read or saved.")]
-    private static partial void LogStoreFailed(ILogger logger, Exception exception, string account);
+    // What 7803 says went wrong when it was the account's own passkeys.
+    private const string OwnFiles = "their passkeys couldn't be read or saved";
+
+    [LoggerMessage(EventId = 7803, Level = LogLevel.Error, Message = "A passkey change for {Account} failed: {Problem}.")]
+    private static partial void LogStoreFailed(ILogger logger, Exception exception, string account, string problem);
+
+    [LoggerMessage(EventId = 7811, Level = LogLevel.Error,
+        Message = "The stored passkeys of the account with objectGUID {Owner} can't be read or decrypted, so no one can add a passkey until they're readable again. Reset that account's passkeys (Admin console or helpdesk) to put it right.")]
+    private static partial void LogOtherUnreadable(ILogger logger, Exception exception, Guid owner);
 }
 
 /// <summary>The signed-in person asking about their passkeys.</summary>

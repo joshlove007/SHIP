@@ -255,7 +255,7 @@ public sealed class PasskeyTests
             File.SetLastWriteTimeUtc(Path.Combine(folder, locked.ToString("D") + ".bin"), DateTime.UtcNow.AddMinutes(1));
 
             // The save checks every file again and fails; with no index left, a lookup has to read them too, and fails the same.
-            await Assert.ThrowsAsync<IOException>(() => reader.WriteAsync(Guid.NewGuid(), [held], CancellationToken.None));
+            await Assert.ThrowsAnyAsync<IOException>(() => reader.WriteAsync(Guid.NewGuid(), [held], CancellationToken.None));
             await Assert.ThrowsAsync<IOException>(() => reader.IsTakenAsync(held.Id, CancellationToken.None));
 
             fail = false;
@@ -393,6 +393,7 @@ public sealed class PasskeyTests
     {
         var parent = TempFolder();
         var unreadable = Path.Combine(parent, "passkeys");
+        SkipWhenRoot();
         try
         {
             Directory.CreateDirectory(parent);
@@ -415,7 +416,7 @@ public sealed class PasskeyTests
         {
             if (!OperatingSystem.IsWindows() && Directory.Exists(unreadable))
             {
-                File.SetUnixFileMode(unreadable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                Reopen(unreadable);
             }
 
             DeleteFolder(parent);
@@ -606,8 +607,10 @@ public sealed class PasskeyTests
     [Fact]
     public async Task A_listing_that_fails_leaves_no_index_so_the_next_lookup_tries_again()
     {
+        SkipWhenRoot();
         var parent = TempFolder();
         var folder = Path.Combine(parent, "passkeys");
+        var blocked = false;
         try
         {
             // The data folder the passkey folder (and its lock file) sits in.
@@ -617,7 +620,6 @@ public sealed class PasskeyTests
             await store.WriteAsync(ann, [Stored([9, 2])], CancellationToken.None);
             Assert.True(await store.IsTakenAsync(Stored([9, 2]).Id, CancellationToken.None));
             var moved = parent + "-moved";
-            var blocked = OperatingSystem.IsWindows() ? null : folder;
             if (OperatingSystem.IsWindows())
             {
                 // The folder goes and a file takes its place: listing it fails.
@@ -627,6 +629,7 @@ public sealed class PasskeyTests
             else
             {
                 File.SetUnixFileMode(folder, UnixFileMode.None);
+                blocked = true;
             }
 
             await Assert.ThrowsAnyAsync<Exception>(() => store.WriteAsync(Guid.NewGuid(), [Stored([9, 3])], CancellationToken.None));
@@ -639,7 +642,8 @@ public sealed class PasskeyTests
             }
             else
             {
-                File.SetUnixFileMode(blocked!, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                Reopen(folder);
+                blocked = false;
             }
 
             // Meanwhile someone's file arrived that an index kept from before would never have.
@@ -657,6 +661,11 @@ public sealed class PasskeyTests
         }
         finally
         {
+            if (blocked && !OperatingSystem.IsWindows())
+            {
+                Reopen(folder);
+            }
+
             DeleteFolder(parent);
         }
     }
@@ -832,7 +841,8 @@ public sealed class PasskeyTests
 
             // A lookup skips it; an add can't know its IDs, so it fails rather than guess.
             Assert.False(await store.IsTakenAsync(held.Id, CancellationToken.None));
-            await Assert.ThrowsAsync<IOException>(() => store.AddAsync(bob, held, Max, requireEmpty: false, CancellationToken.None));
+            var unreadable = await Assert.ThrowsAsync<PasskeyFileUnreadableException>(() => store.AddAsync(bob, held, Max, requireEmpty: false, CancellationToken.None));
+            Assert.Equal(ann, unreadable.Owner);
 
             // Once it can be read, the very next check sees it: nothing was kept from the failed read.
             broken = false;
@@ -877,6 +887,25 @@ public sealed class PasskeyTests
         Assert.Empty(await _store.ReadAsync(JordanId, CancellationToken.None));
         Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Id.Id == 7802);
         Assert.Contains(_logs.GetSnapshot(), record => record.Level == Microsoft.Extensions.Logging.LogLevel.Error);
+    }
+
+    [Fact]
+    public async Task An_add_that_fails_on_another_accounts_file_names_that_account_not_the_one_adding()
+    {
+        var owner = Guid.NewGuid();
+        _store.UnreadableOwner = owner;
+        var session = await Broker.SignInAsync(_time);
+
+        var response = await CompleteAsync(session, SoftwareAuthenticator.Register(await BeginAsync(session), Origin));
+
+        Assert.Equal(PasskeyErrorCodes.Unavailable, response.ErrorCode);
+        var named = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 7811);
+        Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Error, named.Level);
+        Assert.Contains(owner.ToString("D"), named.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(JordanId.ToString("D"), named.Message, StringComparison.Ordinal);
+        var failed = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 7803);
+        Assert.Contains("another account", failed.Message, StringComparison.Ordinal);
+        Assert.Contains(owner.ToString("D"), failed.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1092,18 +1121,30 @@ public sealed class PasskeyTests
         Assert.DoesNotContain(typeof(Passkey).Assembly.GetReferencedAssemblies(), name => name.Name!.StartsWith("Ship.", StringComparison.Ordinal));
 
     // The in-memory store, whose lookups can be made to fail as a locked file would.
+    // Root may list any folder, so a folder closed with chmod proves nothing there.
+    private static void SkipWhenRoot() =>
+        Assert.SkipWhen(!OperatingSystem.IsWindows() && Environment.UserName == "root", "Root can read a folder whatever its mode.");
+
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    private static void Reopen(string folder) =>
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
     private sealed class LookupStore : IPasskeyStore
     {
         private readonly InMemoryPasskeyStore _inner = new();
 
         public bool FailLookups { get; set; }
 
+        // Another account whose stored passkeys can't be read, so every add fails on it.
+        public Guid? UnreadableOwner { get; set; }
+
         public Task<IReadOnlyList<Passkey>> ReadAsync(Guid user, CancellationToken cancellationToken) => _inner.ReadAsync(user, cancellationToken);
 
         public Task WriteAsync(Guid user, IReadOnlyList<Passkey> passkeys, CancellationToken cancellationToken) => _inner.WriteAsync(user, passkeys, cancellationToken);
 
         public Task<IReadOnlyList<Passkey>> AddAsync(Guid user, Passkey passkey, int maxPerAccount, bool requireEmpty, CancellationToken cancellationToken) =>
-            _inner.AddAsync(user, passkey, maxPerAccount, requireEmpty, cancellationToken);
+            UnreadableOwner is { } owner ? throw new PasskeyFileUnreadableException(owner, new System.Security.Cryptography.CryptographicException("Can't decrypt."))
+            : _inner.AddAsync(user, passkey, maxPerAccount, requireEmpty, cancellationToken);
 
         public Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, string credentialId, CancellationToken cancellationToken) =>
             _inner.RemoveAsync(user, credentialId, cancellationToken);
