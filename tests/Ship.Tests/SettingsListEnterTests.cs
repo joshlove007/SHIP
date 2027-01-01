@@ -7,12 +7,15 @@ namespace Ship.Tests;
 public class SettingsListEnterTests
 {
     [Theory]
-    [InlineData("Made Up Group", 0, true)]
-    [InlineData("Staf", 3, false)]
-    [InlineData("", 0, false)]
-    [InlineData("", 4, false)]
-    public void Enter_adds_the_typed_name_only_when_no_suggestion_is_on_show(string typed, int shown, bool adds) =>
-        Assert.Equal(adds, DirectoryPicker.EntersTyped(typed, shown));
+    [InlineData("Made Up Group", 0, false, true)]
+    [InlineData("Made Up Group", 0, true, true)]
+    [InlineData("Staf", 3, true, false)]
+    // "Staf", the suggestions come, Escape closes them, then Enter: the typed name is added.
+    [InlineData("Staf", 3, false, true)]
+    [InlineData("", 0, false, false)]
+    [InlineData("", 4, true, false)]
+    public void Enter_adds_the_typed_name_only_when_no_suggestion_is_on_show(string typed, int shown, bool open, bool adds) =>
+        Assert.Equal(adds, DirectoryPicker.EntersTyped(typed, shown, open));
 
     [Fact]
     public async Task A_search_that_fails_after_one_that_found_something_leaves_nothing_on_show()
@@ -30,7 +33,7 @@ public class SettingsListEnterTests
         Assert.Empty(second.Found);
         Assert.Equal("The directory can't be searched.", second.Failed);
         // So Enter adds what was typed.
-        Assert.True(DirectoryPicker.EntersTyped("Staff X", second.Found.Count));
+        Assert.True(DirectoryPicker.EntersTyped("Staff X", second.Found.Count, open: true));
     }
 
     [Fact]

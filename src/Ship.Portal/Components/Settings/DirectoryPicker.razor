@@ -2,7 +2,7 @@
 
 <div @onkeydown="OnKeyDown">
     <MudAutocomplete T="string" Value="@Value" ValueChanged="OnValueChanged" Label="@Label" Variant="Variant.Outlined"
-                     SearchFunc="SearchAsync" CoerceValue="@(!ClearAfterPick)" TextChanged="OnTextChanged" CoerceText="false" DebounceInterval="300" MaxItems="null"
+                     SearchFunc="SearchAsync" CoerceValue="@(!ClearAfterPick)" TextChanged="OnTextChanged" OpenChanged="OnOpenChanged" CoerceText="false" DebounceInterval="300" MaxItems="null"
                      ShowProgressIndicator="true" Clearable="@(!ClearAfterPick)" MinCharacters="@(ClearAfterPick ? 1 : 0)" Disabled="State.Disabled" ResetValueOnEmptyText="true"
                      Error="Error is not null" ErrorText="@Error" Placeholder="@Placeholder" AdornmentIcon="@Icon" Adornment="Adornment.Start">
         <ItemTemplate Context="value">
@@ -61,6 +61,11 @@
     // What's typed now, and how many suggestions are on show for it (none until a search for typed text came back).
     private string _typed = string.Empty;
     private int _shown;
+
+    // Whether the suggestions menu is open: Escape or a click elsewhere closes it and leaves the count behind.
+    private bool _open;
+
+    private void OnOpenChanged(bool open) => _open = open;
 
     private readonly Dictionary<string, SettingsDirectoryEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
     private string? _failed;
@@ -131,12 +136,15 @@
         }
 
         State.SuppressSubmitBriefly();
-        if (ClearAfterPick && EntersTyped(_typed, _shown))
+        if (ClearAfterPick && EntersTyped(_typed, _shown, _open))
         {
             await EnterTyped.InvokeAsync(_typed);
         }
     }
 
-    /// <summary>Whether Enter adds what was typed: something was typed and no suggestion is on show, which Enter would pick instead.</summary>
-    internal static bool EntersTyped(string typed, int shown) => typed.Length > 0 && shown == 0;
+    /// <summary>
+    /// Whether Enter adds what was typed: something was typed and no suggestion is on show (the menu is closed, or it has
+    /// none), which Enter would pick instead.
+    /// </summary>
+    internal static bool EntersTyped(string typed, int shown, bool open) => typed.Length > 0 && !(open && shown > 0);
 }
