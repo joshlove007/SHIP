@@ -222,7 +222,8 @@ public class OidcBackchannelLogoutTests
         var clock = new WatchedClock(time);
         var services = portal.Factory.Services;
         var sender = new OidcBackchannelLogout(
-            new SessionActivity(time), services.GetRequiredService<OidcAccountApps>(), services.GetRequiredService<Ship.Portal.Broker.BrokerClient>(),
+            new SessionActivity(time), services.GetRequiredService<OidcAccountApps>(), services.GetRequiredService<Ship.Portal.Auth.SessionChains>(),
+            services.GetRequiredService<Ship.Portal.Broker.BrokerClient>(),
             app, clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OidcBackchannelLogout>.Instance);
         var sending = sender.SendAsync(new OidcBackchannelLogout.Job("homeport", OidcSessionIds.ForSessionRecord("a-session-record"), "jordan.langley"), Ct);
 
@@ -316,9 +317,10 @@ public class OidcBackchannelLogoutTests
         Assert.Single(app.Tries);
     }
 
-    private static async Task<PortalWithBroker> PortalAsync(FakeApp app, bool docked = false)
+    private static async Task<PortalWithBroker> PortalAsync(FakeApp app, bool docked = false, Action<Dictionary<string, string?>>? change = null)
     {
         var policy = Policy();
+        change?.Invoke(policy);
         if (docked)
         {
             policy["Dock:Hosts:0:Origin"] = HomePortOrigin;
@@ -767,9 +769,175 @@ public class OidcBackchannelLogoutTests
         Assert.Equal(expected, query["error"].ToString());
         Assert.False(query.ContainsKey("code"));
     }
+
+    // Answers HomePort at once, and never answers Grafana (it's down).
+    private sealed class OneAppDown(FakeTimeProvider time) : HttpMessageHandler, IHttpClientFactory
+    {
+        public ConcurrentQueue<TimeSpan> DownTries { get; } = new();
+
+        public ConcurrentQueue<TimeSpan> Told { get; } = new();
+
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.Host is "grafana.example.test" || request.RequestUri.Host.EndsWith(".down.test", StringComparison.Ordinal))
+            {
+                DownTries.Enqueue(time.GetUtcNow() - Start);
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            Told.Enqueue(time.GetUtcNow() - Start);
+            return new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request };
+        }
+    }
+
+    [Fact]
+    public async Task An_app_thats_down_gets_one_try_per_sid_after_the_first_and_holds_up_no_other_apps_logout()
+    {
+        var time = new FakeTimeProvider(Start);
+        var apps = new OneAppDown(time);
+        await using var portal = await PortalAsync(new FakeApp(),
+            change: policy => policy["OidcClients:Clients:1:BackchannelLogoutUri"] = "https://grafana.example.test/logout/backchannel");
+        var services = portal.Factory.Services;
+        using var sender = new OidcBackchannelLogout(
+            new SessionActivity(time), services.GetRequiredService<OidcAccountApps>(), services.GetRequiredService<SessionChains>(),
+            services.GetRequiredService<Ship.Portal.Broker.BrokerClient>(), apps, time,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<OidcBackchannelLogout>.Instance);
+        await sender.StartAsync(Ct);
+
+        // One chain: three sign-ins Grafana got, queued first, and 25 HomePort got (more than one turn's worth).
+        sender.EnqueueChain(new SessionChains.Chain("key", FakeDirectory.Jordan.Sid, "jordan.langley",
+            [new("record-1", ["grafana"]), new("record-2", ["grafana"]), new("record-3", ["grafana"]),
+             .. Enumerable.Range(0, 25).Select(i => new SessionChains.Member("homeport-" + i, ["homeport"]))], time.GetUtcNow()));
+
+        // HomePort is told of all of them without the clock moving at all: Grafana holds one sender, not every one.
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (apps.Told.Count < 25 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(5, Ct);
+        }
+
+        Assert.Equal(Enumerable.Repeat(TimeSpan.Zero, 25), apps.Told);
+
+        // Grafana: the first sid gets every try (at 0, 7, 22 and 57 s), each after it only one, 5 s apart.
+        for (var second = 0; second < 90 && DateTime.UtcNow < deadline; second++)
+        {
+            var seen = apps.DownTries.Count;
+            time.Advance(TimeSpan.FromSeconds(1));
+            var settle = DateTime.UtcNow.AddMilliseconds(50);
+            while (apps.DownTries.Count == seen && DateTime.UtcNow < settle)
+            {
+                await Task.Delay(2, Ct);
+            }
+        }
+
+        Assert.Equal(new double[] { 0, 7, 22, 57, 62, 67 }, apps.DownTries.Select(at => at.TotalSeconds));
+        await sender.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task Four_apps_that_are_down_take_turns_so_another_apps_logout_goes_within_one_turn()
+    {
+        var time = new FakeTimeProvider(Start);
+        var apps = new OneAppDown(time);
+        string[] down = ["grafana", "down-2", "down-3", "down-4"];
+        await using var portal = await PortalAsync(new FakeApp(), change: policy =>
+        {
+            policy["OidcClients:Clients:1:BackchannelLogoutUri"] = "https://grafana.example.test/logout/backchannel";
+            for (var i = 2; i <= 4; i++)
+            {
+                policy[$"OidcClients:Clients:{i}:ClientId"] = "down-" + i;
+                policy[$"OidcClients:Clients:{i}:Name"] = "Down " + i;
+                policy[$"OidcClients:Clients:{i}:RedirectUris:0"] = $"https://app{i}.down.test/callback";
+                policy[$"OidcClients:Clients:{i}:AllowedGroups:0"] = "everyone";
+                policy[$"OidcClients:Clients:{i}:ClientSecretHash"] = OidcClientSecrets.Hash(Secret);
+                policy[$"OidcClients:Clients:{i}:BackchannelLogoutUri"] = $"https://app{i}.down.test/logout/backchannel";
+            }
+        });
+        var services = portal.Factory.Services;
+        using var sender = new OidcBackchannelLogout(
+            new SessionActivity(time), services.GetRequiredService<OidcAccountApps>(), services.GetRequiredService<SessionChains>(),
+            services.GetRequiredService<Ship.Portal.Broker.BrokerClient>(), apps, time,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<OidcBackchannelLogout>.Instance);
+        await sender.StartAsync(Ct);
+
+        // Four apps that never answer, with five people's sign-ins each (all 8 senders, and a line behind each), then HomePort's.
+        for (var person = 0; person < 5; person++)
+        {
+            foreach (var client in down)
+            {
+                sender.EnqueueChain(new SessionChains.Chain($"key-{client}-{person}", "S-1-5-21-9-" + person, "person" + person,
+                    [new SessionChains.Member($"record-{client}-{person}", [client])], time.GetUtcNow()));
+            }
+        }
+
+        sender.EnqueueChain(new SessionChains.Chain("key-hp", FakeDirectory.Jordan.Sid, "jordan.langley", [new SessionChains.Member("record-hp", ["homeport"])], time.GetUtcNow()));
+
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (apps.DownTries.Count < 8 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(5, Ct);
+        }
+
+        Assert.Equal(8, apps.DownTries.Count);
+        Assert.Empty(apps.Told);
+
+        // A turn for an app that never answers is every try of one sid: 62 s. HomePort goes when the first of them ends.
+        for (var second = 0; second < 200 && apps.Told.IsEmpty && DateTime.UtcNow < deadline; second++)
+        {
+            var seen = apps.DownTries.Count;
+            time.Advance(TimeSpan.FromSeconds(1));
+            var settle = DateTime.UtcNow.AddMilliseconds(50);
+            while (apps.DownTries.Count == seen && apps.Told.IsEmpty && DateTime.UtcNow < settle)
+            {
+                await Task.Delay(2, Ct);
+            }
+        }
+
+        var told = Assert.Single(apps.Told);
+        Assert.InRange(told.TotalSeconds, 60, 64);
+        await sender.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task Jobs_for_an_app_using_its_two_senders_wait_in_its_line_counted_and_holding_none()
+    {
+        var time = new FakeTimeProvider(Start);
+        var apps = new OneAppDown(time);
+        await using var portal = await PortalAsync(new FakeApp(),
+            change: policy => policy["OidcClients:Clients:1:BackchannelLogoutUri"] = "https://grafana.example.test/logout/backchannel");
+        var services = portal.Factory.Services;
+        using var sender = new OidcBackchannelLogout(
+            new SessionActivity(time), services.GetRequiredService<OidcAccountApps>(), services.GetRequiredService<SessionChains>(),
+            services.GetRequiredService<Ship.Portal.Broker.BrokerClient>(), apps, time,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<OidcBackchannelLogout>.Instance);
+        await sender.StartAsync(Ct);
+
+        // Ten people's sign-ins Grafana got (ten jobs), then one HomePort got.
+        for (var i = 0; i < 10; i++)
+        {
+            sender.EnqueueChain(new SessionChains.Chain("key-" + i, "S-1-5-21-9-" + i, "person" + i, [new SessionChains.Member("record-" + i, ["grafana"])], time.GetUtcNow()));
+        }
+
+        sender.EnqueueChain(new SessionChains.Chain("key-hp", FakeDirectory.Jordan.Sid, "jordan.langley", [new SessionChains.Member("record-hp", ["homeport"])], time.GetUtcNow()));
+
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while ((apps.Told.IsEmpty || apps.DownTries.Count < 2 || sender.Pending != 8) && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(5, Ct);
+        }
+
+        // Two of Grafana's being sent, eight in its line and counted, and HomePort told anyway: the line holds no sender.
+        Assert.Equal(2, apps.DownTries.Count);
+        Assert.Equal(8, sender.Pending);
+        Assert.Single(apps.Told);
+        await Task.Delay(100, Ct);
+        Assert.Equal(2, apps.DownTries.Count);
+        await sender.StopAsync(Ct);
+    }
 }
 
-/// <summary>The pieces of back-channel sign-out that need no portal.</summary>
 public class OidcBackchannelLogoutPartsTests : IDisposable
 {
     private readonly string _folder = Directory.CreateTempSubdirectory("ship-oidc-apps-").FullName;
@@ -903,7 +1071,7 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
     {
         var activity = new SessionActivity(_time);
         var told = new List<SessionRecord>();
-        activity.SessionsEnded += told.AddRange;
+        activity.SessionsEnded += (records, _) => told.AddRange(records);
         // One that ran out (a page left open past its 8 hours), and one the broker refused while it was live here.
         activity.Start("ran-out", Details(_time.GetUtcNow().AddHours(8)));
         Assert.Equal(SessionActivity.OidcClientRecord.Recorded, activity.AddOidcClient("ran-out", "homeport"));
@@ -924,7 +1092,7 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
     {
         var activity = new SessionActivity(_time);
         var told = new List<SessionRecord>();
-        activity.SessionsEnded += told.AddRange;
+        activity.SessionsEnded += (records, _) => told.AddRange(records);
         activity.Start("signed-out", Details(_time.GetUtcNow().AddHours(8)));
         Assert.Equal(SessionActivity.OidcClientRecord.Recorded, activity.AddOidcClient("signed-out", "homeport"));
         activity.Start("account", Details(_time.GetUtcNow().AddHours(8)));
@@ -1033,5 +1201,120 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
         Assert.False(OidcSignedOutMark.IsSet(context));
         var cookie = Assert.Single(context.Response.Headers.SetCookie, value => value!.StartsWith(OidcSignedOutMark.Cookie + "=", StringComparison.Ordinal));
         Assert.Contains("expires=Thu, 01 Jan 1970", cookie, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // A sender that isn't running: what it queues stays there to be looked at.
+    private OidcBackchannelLogout Idle(SessionChains chains) => new(
+        new SessionActivity(_time), new OidcAccountApps(null, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OidcAccountApps>.Instance), chains,
+        null!, null!, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OidcBackchannelLogout>.Instance);
+
+    [Fact]
+    public void A_chain_of_more_sign_ins_than_the_queue_holds_is_one_job_per_app_with_every_sid()
+    {
+        var chains = new SessionChains(null, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionChains>.Instance);
+        var browser = chains.Link(null, "member-0", "S-1-5-21-9-1", "jordan.langley").BrowserId;
+        for (var i = 0; i < 1500; i++)
+        {
+            chains.Link(browser, "member-" + i, "S-1-5-21-9-1", "jordan.langley");
+            chains.AddClient("member-" + i, "homeport");
+        }
+
+        chains.AddClient("member-7", "wiki");
+        var sender = Idle(chains);
+        sender.EnqueueChain(chains.TakeChainOf("member-1499", _ => false, out _)!);
+
+        Assert.Equal(2, sender.Pending);
+        var jobs = new List<OidcBackchannelLogout.Job>();
+        while (sender.TryTake(out var job))
+        {
+            jobs.Add(job);
+        }
+
+        var homeport = jobs.Single(job => job.ClientId == "homeport");
+        Assert.Equal(1500, homeport.Sids!.Count);
+        Assert.Equal(Enumerable.Range(0, 1500).Select(i => OidcSessionIds.ForSessionRecord("member-" + i)), homeport.Sids);
+        Assert.Equal(OidcSessionIds.ForSessionRecord("member-7"), jobs.Single(job => job.ClientId == "wiki").Sid);
+    }
+
+    [Fact]
+    public void What_the_full_queue_has_no_room_for_waits_and_goes_in_as_room_comes()
+    {
+        var chains = new SessionChains(null, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionChains>.Instance);
+        var sender = Idle(chains);
+        for (var i = 0; i < 1500; i++)
+        {
+            sender.EnqueueChain(new SessionChains.Chain("key-" + i, "S-1-5-21-9-" + i, "person" + i, [new SessionChains.Member("record-" + i, ["homeport"])], _time.GetUtcNow()));
+        }
+
+        Assert.Equal(1500, sender.Pending);
+        var told = new List<string>();
+        while (sender.TryTake(out var job))
+        {
+            told.Add(job.Account);
+        }
+
+        // None lost, in the order they came.
+        Assert.Equal(Enumerable.Range(0, 1500).Select(i => "person" + i), told);
+        Assert.Equal(0, sender.Pending);
+    }
+
+    [Fact]
+    public void A_full_size_chain_in_every_app_there_can_be_waits_whole_behind_a_full_queue()
+    {
+        var sender = Idle(new SessionChains(null, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionChains>.Instance));
+        for (var i = 0; i < 1000; i++)
+        {
+            sender.EnqueueChain(new SessionChains.Chain("key-" + i, "S-1-5-21-9-" + i, "person" + i, [new SessionChains.Member("record-" + i, ["homeport"])], _time.GetUtcNow()));
+        }
+
+        // Every member given to every app: 100,000 tokens, all waiting.
+        string[] apps = [.. Enumerable.Range(0, SessionActivity.MaxOidcClients).Select(app => "app-" + app)];
+        sender.EnqueueChain(new SessionChains.Chain("full", FakeDirectory.Jordan.Sid, "jordan.langley",
+            [.. Enumerable.Range(0, SessionChains.MaxMembers).Select(m => new SessionChains.Member("member-" + m, apps))], _time.GetUtcNow()));
+
+        var tokens = 0;
+        while (sender.TryTake(out var job))
+        {
+            tokens += job.Tokens;
+        }
+
+        Assert.Equal(1000 + (SessionChains.MaxMembers * SessionActivity.MaxOidcClients), tokens);
+    }
+
+    [Fact]
+    public void An_account_wide_end_tells_each_app_of_each_linked_sid_even_with_no_session_left()
+    {
+        var chains = new SessionChains(null, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionChains>.Instance);
+        var browser = chains.Link(null, "record-a", FakeDirectory.Jordan.Sid, "jordan.langley").BrowserId;
+        chains.AddClient("record-a", "homeport");
+        chains.Link(browser, "record-b", FakeDirectory.Jordan.Sid, "jordan.langley");
+        chains.AddClient("record-b", "homeport");
+        chains.AddClient("record-b", "wiki");
+        var sender = Idle(chains);
+
+        // No session record is left, and the account list knows no apps: the chain still tells each app of each sid.
+        sender.EnqueueAccount(FakeDirectory.Jordan.Sid, "jordan.langley", keptOne: false);
+
+        var jobs = new List<OidcBackchannelLogout.Job>();
+        while (sender.TryTake(out var job))
+        {
+            jobs.Add(job);
+        }
+
+        Assert.Equal(
+            [OidcSessionIds.ForSessionRecord("record-a"), OidcSessionIds.ForSessionRecord("record-b")],
+            jobs.Single(job => job.ClientId == "homeport").Sids);
+        Assert.Equal(OidcSessionIds.ForSessionRecord("record-b"), jobs.Single(job => job.ClientId == "wiki").Sid);
+        Assert.False(chains.Knows(OidcSessionIds.ForSessionRecord("record-a")));
+    }
+
+    [Fact]
+    public void A_members_sid_is_worked_out_once_and_isnt_saved()
+    {
+        var member = new SessionChains.Member("record-a", ["homeport"]);
+        Assert.Same(member.Sid, member.Sid);
+        Assert.Equal(OidcSessionIds.ForSessionRecord("record-a"), (member with { Clients = [] }).Sid);
+        Assert.DoesNotContain("Sid", System.Text.Json.JsonSerializer.Serialize(member), StringComparison.Ordinal);
+        Assert.Equal(member.Sid, System.Text.Json.JsonSerializer.Deserialize<SessionChains.Member>(System.Text.Json.JsonSerializer.Serialize(member))!.Sid);
     }
 }

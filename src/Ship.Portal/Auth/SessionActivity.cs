@@ -45,6 +45,11 @@ internal sealed partial class SessionActivity
     private readonly ILogger _logger;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, SessionRecord> _sessions = new(StringComparer.Ordinal);
+
+    // The sid (OidcSessionIds.ForSessionRecord) of each session that signed in to an app, so session activity (C30) finds one
+    // without hashing them all. An entry whose session is gone is dropped when next looked up, and all of them are re-made when
+    // there are far more than sessions.
+    private readonly Dictionary<string, string> _bySid = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> _endedAt = new(StringComparer.Ordinal);
     private readonly HashSet<string> _signedOut = new(StringComparer.Ordinal);
 
@@ -98,6 +103,10 @@ internal sealed partial class SessionActivity
                 if (session is { Id.Length: > 0 } && IsLive(session, now))
                 {
                     _sessions[session.Id] = session;
+                    if (session.OidcClients is { Count: > 0 })
+                    {
+                        _bySid[Ship.Channel.OidcSessionIds.ForSessionRecord(session.Id)] = session.Id;
+                    }
                 }
             }
 
@@ -134,9 +143,15 @@ internal sealed partial class SessionActivity
     /// <summary>
     /// Raised after sessions were ended by someone (signed out, signed out elsewhere, by an admin, after a password change or
     /// reset, "Wasn't me"), with their records as they were, so the apps they signed in to can be told (back-channel logout).
-    /// Not for sessions that only went idle or expired, or that a newer one pushed out. Handlers run on the caller's thread.
+    /// Not for sessions that only went idle or expired, or that a newer one pushed out. When every session of an account but
+    /// the one it was done from was ended (a password change), that one is named as kept, and this is raised even if no other
+    /// session was open, so the earlier sign-ins linked to them (<see cref="SessionChains"/>) are ended too. Handlers run on the
+    /// caller's thread.
     /// </summary>
-    public event Action<IReadOnlyList<SessionRecord>>? SessionsEnded;
+    public event Action<IReadOnlyList<SessionRecord>, KeptSession?>? SessionsEnded;
+
+    /// <summary>The session an account-wide end kept (an <see cref="IdOf"/> id), and whose account it is.</summary>
+    public sealed record KeptSession(string RecordId, string? AccountSid, string? Account);
 
     /// <summary>The most apps one session's record keeps for back-channel logout.</summary>
     public const int MaxOidcClients = Ship.Broker.Core.Oidc.OidcClientsPolicy.MaxClients;
@@ -195,6 +210,7 @@ internal sealed partial class SessionActivity
                 // As many as there can be apps, so none is forgotten; the cap only bounds a broken list.
                 var clients = (session.OidcClients ?? []).TakeLast(MaxOidcClients - 1).Append(clientId).ToList();
                 _sessions[id] = session with { OidcClients = clients };
+                IndexSid(id);
             }
 
             // Written now: an app that isn't told when the session ends stays signed in. Kept in memory when the save fails, so
@@ -208,6 +224,91 @@ internal sealed partial class SessionActivity
             return OidcClientRecord.NotSaved;
         }
     }
+
+    /// <summary>
+    /// Session activity (suite contract C30): the live session <paramref name="recordId"/> (an <see cref="IdOf"/> id) was used at
+    /// <paramref name="at"/>, which the caller has already kept within the last few minutes. Moves only its idle timer, to the
+    /// later of its last use and <paramref name="at"/>: never its sign-in time, never its absolute end, and never a session that
+    /// has ended. Says whether it was live.
+    /// </summary>
+    public bool MoveIdle(string recordId, DateTimeOffset at)
+    {
+        var now = _timeProvider.GetUtcNow();
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(recordId, out var session) || !IsLive(session, now))
+            {
+                return false;
+            }
+
+            if (at > session.LastSeen)
+            {
+                _sessions[recordId] = session with { LastSeen = at > now ? now : at };
+                _unsaved = true;
+                if (now - _lastSave >= SaveActivityEvery)
+                {
+                    Save(now, removed: false);
+                }
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// The live session whose <c>sid</c> is <paramref name="sid"/> and that gave it to the app <paramref name="clientId"/>, as an
+    /// <see cref="IdOf"/> id, or null. For sessions that signed in before sign-ins were linked (<see cref="SessionChains"/>).
+    /// </summary>
+    public string? LiveRecordFor(string sid, string clientId)
+    {
+        var now = _timeProvider.GetUtcNow();
+        lock (_gate)
+        {
+            if (!_bySid.TryGetValue(sid, out var id))
+            {
+                return null;
+            }
+
+            if (!_sessions.TryGetValue(id, out var session))
+            {
+                _bySid.Remove(sid);
+                return null;
+            }
+
+            return IsLive(session, now) && session.OidcClients?.Contains(clientId, StringComparer.Ordinal) == true ? id : null;
+        }
+    }
+
+    // Under the lock.
+    private void IndexSid(string id)
+    {
+        if (_bySid.Count > 2 * MaxSessions)
+        {
+            _bySid.Clear();
+            foreach (var session in _sessions.Values.Where(session => session.OidcClients is { Count: > 0 }))
+            {
+                _bySid[Ship.Channel.OidcSessionIds.ForSessionRecord(session.Id)] = session.Id;
+            }
+        }
+
+        _bySid[Ship.Channel.OidcSessionIds.ForSessionRecord(id)] = id;
+    }
+
+    /// <summary>Whether the session <paramref name="recordId"/> (an <see cref="IdOf"/> id) is live.</summary>
+    public bool IsLiveRecord(string recordId)
+    {
+        var now = _timeProvider.GetUtcNow();
+        lock (_gate)
+        {
+            return _sessions.TryGetValue(recordId, out var session) && IsLive(session, now);
+        }
+    }
+
+    /// <summary>
+    /// Ends the session <paramref name="recordId"/> (an <see cref="IdOf"/> id) because another person signed in in its browser.
+    /// With <paramref name="tellApps"/> false the caller tells its apps itself (the whole chain at once).
+    /// </summary>
+    public bool EndRecord(string recordId, bool tellApps) => Remove(recordId, tellApps);
 
     /// <summary>How a session is named in memory, in the file and on pages: a hash of its id, which can't be turned back into one.</summary>
     public static string IdOf(string portalSessionId) =>
@@ -427,7 +528,9 @@ internal sealed partial class SessionActivity
             }
         }
 
-        return Remove(id, tellApps: true);
+        // Signed out of it on purpose: its apps are told even if it had gone idle (an earlier sign-in of a chain usually has),
+        // so it leaves its chain and its sid no longer moves the newest session.
+        return Remove(id, tellApps: true, evenIfIdle: true);
     }
 
     /// <summary>
@@ -463,12 +566,20 @@ internal sealed partial class SessionActivity
         }
 
         Notify(ended);
-        NotifyEnded(records);
+        if (keep is not null)
+        {
+            SessionsEnded?.Invoke(records, new KeptSession(keep, sid, account));
+        }
+        else
+        {
+            NotifyEnded(records);
+        }
+
         AccountEnded?.Invoke(sid, account, keep is not null);
         return ended.Count;
     }
 
-    private bool Remove(string id, bool tellApps)
+    private bool Remove(string id, bool tellApps, bool evenIfIdle = false)
     {
         SessionRecord? record;
         bool live;
@@ -479,8 +590,9 @@ internal sealed partial class SessionActivity
                 return false;
             }
 
-            // A session that had already gone idle or expired ended on its own: its apps aren't told now either.
-            live = IsLive(record, _timeProvider.GetUtcNow());
+            // A session that had already gone idle or expired ended on its own: its apps aren't told now either, unless it's
+            // ended on purpose (evenIfIdle).
+            live = IsLive(record, _timeProvider.GetUtcNow()) || evenIfIdle;
             RememberSignedOut(id);
             Save(_timeProvider.GetUtcNow(), removed: true);
         }
@@ -497,7 +609,7 @@ internal sealed partial class SessionActivity
     {
         if (records.Count > 0)
         {
-            SessionsEnded?.Invoke(records);
+            SessionsEnded?.Invoke(records, null);
         }
     }
 

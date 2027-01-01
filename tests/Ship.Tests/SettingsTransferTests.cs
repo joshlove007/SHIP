@@ -67,26 +67,29 @@ public class SettingsTransferTests
         Assert.Equal(3, preview.Notes.Count);
     }
 
-    private static object App(string id, string? hash, bool feed = false) => new { ClientId = id, ClientSecretHash = hash, DirectoryFeed = feed };
+    private static object App(string id, string? hash, bool feed = false, bool alive = false) =>
+        new { ClientId = id, ClientSecretHash = hash, DirectoryFeed = feed, SessionActivity = alive };
 
     [Fact]
     public void Client_secrets_stay_where_they_are_and_an_app_without_one_is_flagged()
     {
         var hash = new string('a', 64);
-        var there = Overview(Section("OidcClients", Field("Clients", new[] { App("kept", hash), App("feed", hash, feed: true) }, SettingKind.GroupList)));
+        var there = Overview(Section("OidcClients", Field("Clients", new[] { App("kept", hash), App("feed", hash, feed: true), App("alive", hash, alive: true) }, SettingKind.GroupList)));
         var file = SettingsTransfer.Export(there, DateTimeOffset.UnixEpoch);
         Assert.DoesNotContain(hash, Encoding.UTF8.GetString(file), StringComparison.Ordinal);
 
         // Back where it came from: nothing to do.
         Assert.Empty(SettingsTransfer.Compare(file, there).Preview!.Changes);
 
-        // A new SHIP: the apps come over without secrets, the feed off, and each is named.
+        // A new SHIP: the apps come over without secrets, the feed and keeping sign-ins alive off, and each is named.
         var (preview, _) = SettingsTransfer.Compare(file, Overview(Section("OidcClients", Field("Clients", Array.Empty<object>(), SettingKind.GroupList))));
         var apps = Assert.Single(preview!.Changes).Value!.AsArray();
         Assert.All(apps, app => Assert.Null(app!["ClientSecretHash"]));
         Assert.All(apps, app => Assert.False(app!["DirectoryFeed"]!.GetValue<bool>()));
+        Assert.All(apps, app => Assert.False(app!["SessionActivity"]!.GetValue<bool>()));
         Assert.DoesNotContain("HadSecret", preview.Changes[0].Value!.ToJsonString(), StringComparison.Ordinal);
-        Assert.Equal(2, preview.Notes.Count(note => note.Contains("new secret needed", StringComparison.Ordinal)));
+        Assert.Equal(3, preview.Notes.Count(note => note.Contains("new secret needed", StringComparison.Ordinal)));
+        Assert.Contains(preview.Notes, note => note.StartsWith("alive:", StringComparison.Ordinal) && note.Contains("Keep SHIP sign-ins alive", StringComparison.Ordinal));
 
         // A hash written into the file by hand is dropped, not offered.
         var (planted, _) = SettingsTransfer.Compare(

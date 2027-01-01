@@ -26,6 +26,7 @@ internal sealed record OidcAccessGrant(
 {
     public const string UserInfoAudience = "userinfo";
     public const string FeedAudience = "directory-feed";
+    public const string SessionActivityAudience = "session-activity";
 
     /// <summary>The only scope of the client credentials grant.</summary>
     public const string FeedScope = "ship.directory.read";

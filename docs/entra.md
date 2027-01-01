@@ -239,6 +239,21 @@ signs in to SHIP too, in a tab of SHIP's own. In a portal that isn't allowed the
 While the setting is on, a framed sign-in page or surface adds `frame-src 'self' https://login.microsoftonline.com` to
 its Content-Security-Policy, and the last page of the hidden frame may be framed by the same hosts as SHIP.
 
+**A card the portal opens.** When the portal loads a surface (a card) in its frame and nobody is signed in, the card's own
+frame goes to Microsoft and straight back to the card, signed in: no signed-out page first and no second load, with the
+card's `#fragment` kept (also when the browser held back the flow's cookie and SHIP asks once more). The hidden frame
+can't tell whether that works, since it's held to SHIP's CSP and not the portal's `frame-src`, so a browser simply tries:
+- each trip notes when it started (`ship.entra-direct-tried`, kept up to 30 days), and its own callback clears that;
+- a card load that still finds a note older than 20 seconds, however much later, knows the trip never came back (a frame
+  stopped by the portal's CSP, or an error page Microsoft won't let be framed): the cards use the hidden frame for 30 days
+  (`ship.entra-direct-off`), so such a portal costs a browser one blank card load a month;
+- a trip that came back without a sign-in (not signed in to Microsoft, a second step) goes back to the card as it was
+  (`?auto=off`), and the cards use the hidden frame for 10 minutes (`ship.entra-direct-wait`);
+- an answer without a flow of this browser's changes nothing, since any site can send one.
+
+Only the portal's own load (`Sec-Fetch-Site: same-site`) goes; SHIP's own loads in the frame ask the old way (the hidden
+frame above). The three cookies are `__Host-` cookies over https.
+
 ## Recent sign-ins and admin actions
 
 The admin console asks for a fresh sign-in before password resets and changes to protected accounts. When an admin signs in

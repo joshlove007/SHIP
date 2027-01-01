@@ -178,31 +178,43 @@ internal static partial class EntraSignInEndpoints
     {
         var state = context.Request.Query["state"].ToString();
         var silent = state.StartsWith(SilentStatePrefix, StringComparison.Ordinal);
-        var cookieName = silent ? SilentCookieFor(context) : FlowCookie;
+        var directSurface = DirectSurfaceOf(state);
+        var direct = directSurface is not null;
+        var cookieName = direct ? DirectFlowCookie(directSurface!) : silent ? SilentCookieFor(context) : FlowCookie;
         var flow = ReadFlow(context, protection, cookieName);
         if (flow is null || !FixedTimeEquals(state, flow.State))
         {
             // Changes nothing: another page pointing a frame or an image here mustn't end a sign-in under way (Dock §12.3).
+            if (direct && !await SilentIsOnAsync(context))
+            {
+                return DirectBack(context, NotByItself(DockRoutes.SurfacePath(directSurface!)));
+            }
+
             return silent && await SilentIsOnAsync(context)
-                ? await SilentWithoutFlowAsync(context)
+                ? await SilentWithoutFlowAsync(context, directSurface)
                 : Results.LocalRedirect(ShipAuthentication.SignInPage(EntraPortalErrors.Expired, flow?.ReturnUrl ?? "/"));
         }
 
         // Only Microsoft's answer to this flow uses it up, whatever comes of it.
         context.Response.Cookies.Delete(cookieName, FlowCookieOptions(context));
+        // The card's trip came back (only its own flow says so: an answer without it could come from any site).
+        if (direct)
+        {
+            DirectCameBack(context);
+        }
         if (flow.Fallback is { } stored)
         {
             var fallback = stored.Length > 0 ? stored : flow.ReturnUrl;
             // Signed in by a click (in another tab) since this attempt started: that account stays, and this only goes on.
             if (context.User.Identity?.IsAuthenticated == true)
             {
-                return await QuietlyAsync(context, Results.LocalRedirect(flow.ReturnUrl), fallback);
+                return await QuietlyAsync(context, Results.LocalRedirect(flow.ReturnUrl), fallback, direct);
             }
 
             // A clicked sign-in waiting for its code keeps its cookie, so the code form stays good.
             if (SecondFactorSignIn.ReadPending(context) is { Silent: false })
             {
-                return await QuietlyAsync(context, Results.Empty, fallback);
+                return await QuietlyAsync(context, Results.Empty, fallback, direct);
             }
 
             context.Items[SilentSignInMark.SilentItem] = true;
@@ -215,7 +227,7 @@ internal static partial class EntraSignInEndpoints
             var result = SilentSignInMark.IsSignedOut(context)
                 ? Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.InvalidSession, flow.ReturnUrl))
                 : await FinishFlowAsync(context, flow, entra, tokens, limiter, options.Value, logger);
-            return await QuietlyAsync(context, result, fallback);
+            return await QuietlyAsync(context, result, fallback, direct);
         }
 
         return await FinishFlowAsync(context, flow, entra, tokens, limiter, options.Value, logger);

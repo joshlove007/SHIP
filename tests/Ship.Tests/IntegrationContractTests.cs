@@ -89,7 +89,8 @@ public partial class IntegrationContractTests : IDisposable
         Assert.Equal(["RS256"], Strings("id_token_signing_alg_values_supported"));
         Assert.Equal(["S256"], Strings("code_challenge_methods_supported"));
         Assert.Equal(["client_secret_basic", "client_secret_post"], Strings("token_endpoint_auth_methods_supported"));
-        Assert.Equal(["openid", "profile", "email", "groups"], Strings("scopes_supported"));
+        Assert.Equal(["openid", "profile", "email", "groups", "ship.session.activity"], Strings("scopes_supported"));
+        Assert.EndsWith(Ship.Portal.Oidc.SessionActivityEndpoints.Path, document["ship_session_activity_endpoint"]!.GetValue<string>(), StringComparison.Ordinal);
         Assert.Equal(["mfa", "pwd"], Strings("acr_values_supported"));
         Assert.Subset(Strings("claims_supported").ToHashSet(), new HashSet<string> { "sub", "auth_time", "acr", "amr", "groups", "_ship_groups_truncated", "email_verified", "ship_roles" });
         Assert.True(document["backchannel_logout_supported"]!.GetValue<bool>());

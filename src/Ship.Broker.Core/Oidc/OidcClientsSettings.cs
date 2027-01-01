@@ -110,12 +110,22 @@ public sealed partial class OidcClientsAudit(OidcClientSecrets secrets, ILogger<
                     LogFeed(logger, admin, "on", client.ClientId, client.Name);
                 }
 
+                if (client.SessionActivity)
+                {
+                    LogSessionActivity(logger, admin, "on", client.ClientId, client.Name);
+                }
+
                 continue;
             }
 
             if (old.DirectoryFeed != client.DirectoryFeed)
             {
                 LogFeed(logger, admin, client.DirectoryFeed ? "on" : "off", client.ClientId, client.Name);
+            }
+
+            if (old.SessionActivity != client.SessionActivity)
+            {
+                LogSessionActivity(logger, admin, client.SessionActivity ? "on" : "off", client.ClientId, client.Name);
             }
 
             if (Changed(old, client) is { Count: > 0 } changed && logger.IsEnabled(LogLevel.Information))
@@ -183,11 +193,19 @@ public sealed partial class OidcClientsAudit(OidcClientSecrets secrets, ILogger<
             changed.Add(nameof(OidcClient.DirectoryFeed));
         }
 
+        if (old.SessionActivity != now.SessionActivity)
+        {
+            changed.Add(nameof(OidcClient.SessionActivity));
+        }
+
         return changed;
     }
 
     [LoggerMessage(EventId = 8451, Level = LogLevel.Warning, Message = "{Admin} turned the read-only directory feed {State} for the app {Client} ({Name}). It reads the people and groups its sign-in shows it, with its own client secret; off ends access at its next token and its next read.")]
     private static partial void LogFeed(ILogger logger, string admin, string state, string client, string name);
+
+    [LoggerMessage(EventId = 8460, Level = LogLevel.Warning, Message = "{Admin} turned \"Keep SHIP sign-ins alive\" {State} for the app {Client} ({Name}). With it on, the app's server may move the idle timer of sessions SHIP gave that app (never past their end, never a confirm); off stops it at the app's next call.")]
+    private static partial void LogSessionActivity(ILogger logger, string admin, string state, string client, string name);
 
     [LoggerMessage(EventId = 8410, Level = LogLevel.Information, Message = "{Admin} registered the app {Client} ({Name}) to sign in with SHIP: redirect URIs {RedirectUris}, who may sign in: {Groups}, scopes {Scopes}, second factor required: {RequireMfa}.")]
     private static partial void LogAdded(ILogger logger, string admin, string client, string name, string redirectUris, string groups, string scopes, bool requireMfa);

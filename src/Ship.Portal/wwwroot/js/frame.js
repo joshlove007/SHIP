@@ -905,6 +905,18 @@
     }
   }
 
+  // A card that signed itself in on its way here (to Microsoft and back in its own frame): the other frames hear of it, and
+  // the mark leaves the address.
+  const params = new URLSearchParams(location.search);
+  if (root.dataset.shipSurface && params.get('auto') === 'done') {
+    params.delete('auto');
+    const rest = params.toString();
+    history.replaceState(history.state, '', `${location.pathname}${rest ? `?${rest}` : ''}${location.hash}`);
+    if (isSignedIn()) {
+      announceSignedIn();
+    }
+  }
+
   // Not while this frame loads the page again for its host.
   if (!checkFrame() && root.dataset.shipSilent) {
     signInSilently();

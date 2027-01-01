@@ -36,6 +36,7 @@ internal static class OidcServices
         services.AddSingleton<IBrokerOperation, OidcClientAuthenticateOperation>();
         services.AddSingleton<Ship.Broker.Core.DirectoryFeed.DirectoryFeedProofs>();
         services.AddSingleton<IBrokerOperation, OidcFeedAuthorizeOperation>();
+        services.AddSingleton<IBrokerOperation, OidcSessionActivityCheckOperation>();
         services.AddSingleton<IBrokerOperation>(provider => KeyChange(provider, OidcOperations.PrepareNextKey));
         services.AddSingleton<IBrokerOperation>(provider => KeyChange(provider, OidcOperations.SwitchKey));
         return services;

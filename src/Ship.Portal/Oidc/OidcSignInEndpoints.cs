@@ -247,11 +247,18 @@ internal static partial class OidcSignInEndpoints
                 return Back("temporarily_unavailable");
         }
 
+        // The linked sign-ins too (C30 §2): a chain that couldn't be saved wouldn't tell the app after a restart.
+        if (!context.RequestServices.GetRequiredService<SessionChains>().AddClient(SessionActivity.IdOf(context.User.FindFirstValue(ShipClaims.PortalSession)!), clientId))
+        {
+            return Back("temporarily_unavailable");
+        }
+
         // Kept for an account-wide end too (reaching the app after the session went idle): saved before the app gets its code.
         if (!accountApps.Remember(context.User.FindFirstValue(ClaimTypes.PrimarySid), context.User.Identity?.Name, subject, clientId))
         {
             return Back("temporarily_unavailable");
         }
+
         // Bound to this session: a code whose session ends before the app redeems it is refused (the app may already have
         // been told the session ended).
         var session = SessionActivity.IdOf(context.User.FindFirstValue(ShipClaims.PortalSession)!);
@@ -381,13 +388,16 @@ internal static partial class OidcSignInEndpoints
             return Error("temporarily_unavailable", StatusCodes.Status429TooManyRequests);
         }
 
+        // One scope per token: the directory feed's, or session activity's (C30).
+        var activity = One("scope") == OidcGrantScopes.SessionActivity;
         var authorized = await broker.CallAsync<OidcFeedAuthorizeResult>(OidcOperations.AuthorizeFeed,
-            new OidcFeedAuthorizeRequest(client.ClientId, client.Secret), context.RequestAborted);
+            new OidcFeedAuthorizeRequest(client.ClientId, client.Secret, activity ? OidcGrantScopes.SessionActivity : null), context.RequestAborted);
         if (authorized.Value is not { } proof)
         {
             // Only an answer about the client, its secret or its feed counts as a failed try. An app whose feed was turned off
             // loses its proven secret too, or one retrying in a loop would never be limited.
-            if (authorized.ErrorCode is OidcErrorCodes.InvalidClient or BrokerErrorCodes.InvalidRequest or OidcErrorCodes.FeedNotAllowed)
+            if (authorized.ErrorCode is OidcErrorCodes.InvalidClient or BrokerErrorCodes.InvalidRequest or OidcErrorCodes.FeedNotAllowed or
+                OidcErrorCodes.SessionActivityNotAllowed)
             {
                 limiter.Refused(attempt);
             }
@@ -399,20 +409,22 @@ internal static partial class OidcSignInEndpoints
             return authorized.ErrorCode switch
             {
                 OidcErrorCodes.InvalidClient or BrokerErrorCodes.InvalidRequest => InvalidClient(context, basic is not null),
-                OidcErrorCodes.FeedNotAllowed => Error("unauthorized_client"),
+                OidcErrorCodes.FeedNotAllowed or OidcErrorCodes.SessionActivityNotAllowed => Error("unauthorized_client"),
                 OidcErrorCodes.NotConfigured or OidcErrorCodes.Unavailable => Results.NotFound(),
                 _ => Error("temporarily_unavailable", StatusCodes.Status503ServiceUnavailable),
             };
         }
 
         limiter.Succeeded(attempt);
-        if (One("scope") != OidcAccessGrant.FeedScope)
+        if (!activity && One("scope") != OidcAccessGrant.FeedScope)
         {
             return Error("invalid_scope");
         }
 
-        string[] scopes = [OidcAccessGrant.FeedScope];
-        if (grants.IssueAccessToken(expires => new OidcAccessGrant(proof.ClientId, string.Empty, scopes, expires, proof.Proof, OidcAccessGrant.FeedAudience)) is not { } accessToken)
+        var scope = activity ? OidcGrantScopes.SessionActivity : OidcAccessGrant.FeedScope;
+        string[] scopes = [scope];
+        var audience = activity ? OidcAccessGrant.SessionActivityAudience : OidcAccessGrant.FeedAudience;
+        if (grants.IssueAccessToken(expires => new OidcAccessGrant(proof.ClientId, string.Empty, scopes, expires, proof.Proof, audience)) is not { } accessToken)
         {
             return Error("temporarily_unavailable", StatusCodes.Status503ServiceUnavailable);
         }
@@ -422,7 +434,7 @@ internal static partial class OidcSignInEndpoints
             ["access_token"] = accessToken,
             ["token_type"] = "Bearer",
             ["expires_in"] = (long)OidcGrants.AccessTokenLifetime.TotalSeconds,
-            ["scope"] = OidcAccessGrant.FeedScope,
+            ["scope"] = scope,
         });
     }
 
@@ -518,6 +530,33 @@ internal static partial class OidcSignInEndpoints
                 <meta name="color-scheme" content="light dark" />
                 <meta name="referrer" content="no-referrer" />
                 <meta http-equiv="refresh" content="0;url={{encoded}}" />
+                <title>{{title}}</title>
+            </head>
+            <body>
+                <p>{{message}} If nothing happens, <a href="{{encoded}}">continue</a>.</p>
+            </body>
+            </html>
+            """, "text/html; charset=utf-8");
+    }
+
+    /// <summary>
+    /// <see cref="OnwardPage"/> that keeps the address's #fragment (wwwroot/js/onward.js), with the refresh only without script,
+    /// so the two never race. For a local <paramref name="url"/> only.
+    /// </summary>
+    internal static IResult OnwardKeepingFragment(HttpContext context, string url, string title, string message)
+    {
+        var encoded = System.Text.Encodings.Web.HtmlEncoder.Default.Encode(url);
+        var script = System.Text.Encodings.Web.HtmlEncoder.Default.Encode(Hosting.PortalAssets.Url(context, "js/onward.js"));
+        return Results.Content($$"""
+            <!DOCTYPE html>
+            <html lang="en" data-ship-onward="{{encoded}}">
+            <head>
+                <meta charset="utf-8" />
+                <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+                <meta name="color-scheme" content="light dark" />
+                <meta name="referrer" content="no-referrer" />
+                <noscript><meta http-equiv="refresh" content="0;url={{encoded}}" /></noscript>
+                <script src="{{script}}"></script>
                 <title>{{title}}</title>
             </head>
             <body>

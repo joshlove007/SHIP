@@ -77,6 +77,7 @@ public class DockScriptTests
           const observers = [];
           const context = {
             window, document, location, navigator: { platform: 'Win32', userAgent: 'test' }, URL, URLSearchParams, JSON, Date: { now: () => now },
+            history: { state: null, replaced: [], replaceState(state, title, url) { this.replaced.push(url); } },
             setTimeout: (run, ms) => { const timer = { at: now + (ms || 0), run }; timers.push(timer); return timer; },
             clearTimeout: (timer) => { timers = timers.filter((other) => other !== timer); },
             BroadcastChannel, MutationObserver, TextEncoder, Element: class {}, Promise, Map, Set, WeakSet, Number, Array, Object, Math, String, decodeURIComponent,
@@ -220,6 +221,52 @@ public class DockScriptTests
             assert.strictEqual(asking.location.replaced, undefined, 'one that asks again stays');
             assert.strictEqual(asking.location.reloaded, 0);
             assert.strictEqual(code.location.reloaded, 0);
+            """);
+    }
+
+    [Fact]
+    public void The_ask_again_page_goes_on_with_the_cards_fragment_and_only_within_SHIP()
+    {
+        RunInNode("""
+            const fs = require('fs');
+            const vm = require('vm');
+            const assert = require('assert');
+            const run = (onward, hash) => {
+              const location = { hash, replaced: null, replace(url) { this.replaced = url; } };
+              vm.runInNewContext(fs.readFileSync(`${process.argv[2]}/onward.js`, 'utf8'),
+                { location, document: { documentElement: { dataset: onward === null ? {} : { shipOnward: onward } } } });
+              return location.replaced;
+            };
+            assert.strictEqual(run('/auth/entra/callback?state=s&again=1', '#authenticator'), '/auth/entra/callback?state=s&again=1#authenticator');
+            assert.strictEqual(run('/auth/entra/callback?again=1', ''), '/auth/entra/callback?again=1');
+            assert.strictEqual(run('//evil.example/x', '#a'), null);
+            assert.strictEqual(run('https://evil.example/x', '#a'), null);
+            assert.strictEqual(run('/\\evil.example', '#a'), null);
+            assert.strictEqual(run(null, '#a'), null);
+            """);
+    }
+
+    [Fact]
+    public void A_card_that_signed_itself_in_on_the_way_tells_the_other_frames_and_drops_the_mark()
+    {
+        RunInNode(Page + """
+            const heard = [];
+            new BroadcastChannel('ship-dock-auth').onmessage = (event) => heard.push(event.data.ship);
+            const card = (extra = {}) => makePage(Object.assign({ pathname: '/dock/surface/account-security', hash: '#authenticator',
+              dataset: { shipSurface: 'account.security', shipDockHosts: hosts, shipApp: '{}' } }, extra));
+
+            const done = card({ search: '?auto=done&x=1' });
+            assert.deepStrictEqual(done.context.history.replaced, ['/dock/surface/account-security?x=1#authenticator']);
+            assert.deepStrictEqual(heard, ['silent-done']);
+
+            const alone = card({ search: '?auto=done' });
+            assert.deepStrictEqual(alone.context.history.replaced, ['/dock/surface/account-security#authenticator']);
+            assert.strictEqual(heard.length, 2);
+
+            // Not signed in after all (a browser that kept the cookie out), or not a card: nothing to tell.
+            card({ search: '?auto=done', bar: { shipSignedIn: 'false' } });
+            makePage({ pathname: '/me', search: '?auto=done', dataset: { shipDockHosts: hosts, shipApp: '{}' } });
+            assert.strictEqual(heard.length, 2);
             """);
     }
 

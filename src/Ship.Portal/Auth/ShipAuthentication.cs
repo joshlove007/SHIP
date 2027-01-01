@@ -125,6 +125,8 @@ internal static class ShipAuthentication
             new SessionStore(Path.Combine(dataPath, SessionStore.FileName)),
             services.GetRequiredService<ILogger<SessionActivity>>()));
         builder.Services.AddSingleton<SessionRevocations>();
+        builder.Services.AddSingleton(services => new SessionChains(
+            Path.Combine(dataPath, SessionChains.FileName), services.GetRequiredService<TimeProvider>(), services.GetRequiredService<ILogger<SessionChains>>()));
         builder.Services.AddSingleton(services => new Oidc.OidcAccountApps(
             Path.Combine(dataPath, Oidc.OidcAccountApps.FileName), services.GetRequiredService<TimeProvider>(), services.GetRequiredService<ILogger<Oidc.OidcAccountApps>>()));
         builder.Services.AddScoped<SignInRedirect>();
@@ -171,6 +173,14 @@ internal static class ShipAuthentication
                 };
                 options.Events.OnValidatePrincipal = context =>
                 {
+                    // Bearer only (C30): a cookie that comes along is ignored, so the answer sets none and no session is touched
+                    // but those named in the call.
+                    if (string.Equals(context.Request.Path.Value?.TrimEnd('/'), Oidc.SessionActivityEndpoints.Path, StringComparison.OrdinalIgnoreCase))
+                    {
+                        context.RejectPrincipal();
+                        return Task.CompletedTask;
+                    }
+
                     var services = context.HttpContext.RequestServices;
                     var activity = services.GetRequiredService<SessionActivity>();
                     if (context.Principal is not { } user || !ShipSession.IsActive(user, activity, services.GetRequiredService<TimeProvider>()))
@@ -216,6 +226,9 @@ internal static class ShipAuthentication
             // which is for ending a whole account): an app it never signed in to, the home portal framing it included, isn't told.
             var portalSession = context.User.FindFirstValue(ShipClaims.PortalSession);
             activity.End(portalSession, form?[SignInRedirect.FormField]);
+            // The browser's linked sign-ins go too, also when its session had already run out (nothing above took them):
+            // signing in again mustn't bring their sids back to life. Only this browser has its chain's id.
+            EndBrowserChain(context);
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             // A Dock surface signs out back to itself, where it offers its own sign-in (in its frame or SHIP's window).
             return Results.LocalRedirect(Embedding.DockRoutes.SurfaceOf(form?[SurfaceReturnField].ToString()) is { } surface
@@ -343,6 +356,59 @@ internal static class ShipAuthentication
         return await SecondFactorSignIn.FinishAsync(context, signIn, portalSessionId, target, SignInMethods.Password, provedAt);
     }
 
+    /// <summary>
+    /// C30 §2: links this sign-in to the browser's earlier ones by the same person, so their <c>sid</c>s aren't signed out of the
+    /// apps that got them; another person's earlier sign-ins in this browser end, and their apps are told.
+    /// </summary>
+    private static void LinkSignIn(HttpContext context, string portalSessionId, string accountSid, string account)
+    {
+        var services = context.RequestServices;
+        var linked = services.GetRequiredService<SessionChains>().Link(
+            context.Request.Cookies[SessionChains.CookieName], SessionActivity.IdOf(portalSessionId), accountSid, account);
+        if (linked.Ended is { } other)
+        {
+            var activity = services.GetRequiredService<SessionActivity>();
+            foreach (var member in other.Members)
+            {
+                activity.EndRecord(member.RecordId, tellApps: false);
+            }
+
+            services.GetRequiredService<Oidc.OidcBackchannelLogout>().EnqueueChain(other);
+        }
+
+        context.Response.Cookies.Append(SessionChains.CookieName, linked.BrowserId, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = context.Request.IsHttps,
+            SameSite = SameSiteMode.Lax,
+            IsEssential = true,
+            Path = "/",
+            MaxAge = SessionChains.Lifetime,
+        });
+    }
+
+    private static void EndBrowserChain(HttpContext context)
+    {
+        if (!context.Request.Cookies.TryGetValue(SessionChains.CookieName, out var browserId))
+        {
+            return;
+        }
+
+        var services = context.RequestServices;
+        if (services.GetRequiredService<SessionChains>().TakeBrowser(browserId) is { } chain)
+        {
+            var activity = services.GetRequiredService<SessionActivity>();
+            foreach (var member in chain.Members)
+            {
+                activity.EndRecord(member.RecordId, tellApps: false);
+            }
+
+            services.GetRequiredService<Oidc.OidcBackchannelLogout>().EnqueueChain(chain);
+        }
+
+        context.Response.Cookies.Delete(SessionChains.CookieName, new CookieOptions { Secure = context.Request.IsHttps, Path = "/", SameSite = SameSiteMode.Lax });
+    }
+
     /// <summary>Tells the sign-in page to run the bot check before the next try (it can't know the username in advance).</summary>
     internal const string CheckFlag = "&check=1";
 
@@ -373,6 +439,7 @@ internal static class ShipAuthentication
             return false;
         }
 
+        LinkSignIn(context, portalSessionId, signIn.Account.Sid, signIn.Account.SamAccountName);
         var identity = new ClaimsIdentity(
             [
                 new Claim(ClaimTypes.Name, signIn.Account.SamAccountName),

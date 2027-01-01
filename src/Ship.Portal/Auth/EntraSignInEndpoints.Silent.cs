@@ -36,10 +36,52 @@ internal static partial class EntraSignInEndpoints
     // On a sign-in address: it was tried, show the page.
     private const string NotAgainParameter = "auto";
 
+    // On a card SHIP just signed in on its way there.
+    private const string DirectDone = "done";
+
     // On the callback: it already asked for itself again.
     private const string AskedAgainParameter = "again";
 
     private const string FramePolicy = "frame-src 'self' https://login.microsoftonline.com; ";
+
+    // A framed card that goes to Microsoft and back itself: "silent.direct.<surface>.<random>", so the callback knows the
+    // card even when the flow's cookie didn't come back.
+    private const string DirectStatePrefix = SilentStatePrefix + "direct.";
+
+    /// <summary>
+    /// Set, with when, just before a card goes to Microsoft itself; its callback clears it. Still there on a later card load, it
+    /// means the card never came back (a frame the portal's CSP or Microsoft's error page stopped), so that counts as a failure.
+    /// </summary>
+    internal const string DirectTriedCookie = "ship.entra-direct-tried";
+
+    /// <summary>Each card's own flow cookie, so cards loading at once don't overwrite each other's.</summary>
+    internal static readonly IReadOnlyList<string> DirectFlowCookies = [.. Ship.Core.Dock.DockProtocol.SurfaceNames.All.Select(DirectFlowCookie)];
+
+    /// <summary>
+    /// Set for 30 days when a card's trip never came back (the portal's CSP <c>frame-src</c> or a page Microsoft won't let be
+    /// framed stopped it): the cards use the hidden frame. Without it a card may go, so a browser loses at most one card load
+    /// in 30 days to a frame that can't reach Microsoft.
+    /// </summary>
+    internal const string DirectOffCookie = "ship.entra-direct-off";
+
+    /// <summary>
+    /// Set for 10 minutes when a card's trip came back without a sign-in (not signed in to Microsoft, a second step): the
+    /// cards use the hidden frame meanwhile, so they don't each make the trip for nothing.
+    /// </summary>
+    internal const string DirectWaitCookie = "ship.entra-direct-wait";
+
+    // Until the callback clears it: the next card load, however much later, finds out that a trip never came back. (A short
+    // one ran out before the next card when nobody opened one for a while, so the failure went unseen.)
+    private static readonly TimeSpan DirectStartedLifetime = TimeSpan.FromDays(30);
+
+    // A trip this recent may still be on its way (another card loading at the same time): that card asks the old way, but
+    // it isn't counted as a failure yet.
+    private static readonly TimeSpan DirectStillUnderWay = TimeSpan.FromSeconds(20);
+
+    // As long as the frame's way to Microsoft is likely to stay the same (the portal's CSP, the app registration).
+    private static readonly TimeSpan DirectOffLifetime = TimeSpan.FromDays(30);
+
+    private static readonly TimeSpan DirectWaitLifetime = TimeSpan.FromMinutes(10);
 
     /// <summary>
     /// The same address, marked so loading it doesn't sign anyone in by itself (before any #fragment, which the browser
@@ -65,24 +107,25 @@ internal static partial class EntraSignInEndpoints
                         return;
                     }
                 }
-                else
+                else if (await OfferInFrameAsync(context))
                 {
-                    await OfferInFrameAsync(context);
+                    return;
                 }
             }
 
             await next(context);
         });
 
-    // In a frame the page shows as usual; this only says a hidden frame may try, and lets that frame reach Microsoft.
-    private static async Task OfferInFrameAsync(HttpContext context)
+    // In a frame the page shows as usual; this only says a hidden frame may try, and lets that frame reach Microsoft. A card
+    // (a surface) goes to Microsoft and back itself instead, so it shows once, signed in (true: the answer is written).
+    private static async Task<bool> OfferInFrameAsync(HttpContext context)
     {
         var request = context.Request;
         // A portal on another site keeps SHIP's cookies out of the frame, so it couldn't work there.
         if (!DockEndpoints.IsFramed(request, context.RequestServices.GetRequiredService<FrameAncestors>()) ||
             request.Headers["Sec-Fetch-Site"] == "cross-site")
         {
-            return;
+            return false;
         }
 
         var path = request.Path.Value ?? "/";
@@ -94,13 +137,20 @@ internal static partial class EntraSignInEndpoints
             : SilentTarget(page);
         if (target is null || !await SilentIsOnAsync(context))
         {
-            return;
+            return false;
+        }
+
+        if (DockRoutes.SurfaceOf(path) is { } card && await BeginDirectAsync(context, card, target) is { } authorize)
+        {
+            context.Response.Redirect(authorize);
+            return true;
         }
 
         context.Items[SilentOfferItem] = $"{SilentStartPath}?returnUrl={Uri.EscapeDataString(target)}";
         var headers = context.Response.Headers;
         headers.ContentSecurityPolicy = headers.ContentSecurityPolicy.ToString()
             .Replace("default-src 'self'; ", "default-src 'self'; " + FramePolicy, StringComparison.Ordinal);
+        return false;
     }
 
     // Where a silent sign-in from this sign-in address leads, or null when the address mustn't sign anyone in by itself: it
@@ -170,6 +220,107 @@ internal static partial class EntraSignInEndpoints
             : Results.NoContent();
     }
 
+    // A card's own trip to Microsoft: only as the frame's load by its portal (never a script's fetch, nor the end of one of
+    // SHIP's own form posts, whose redirects CSP form-action keeps to SHIP), once a minute, and not after one that signed
+    // nobody in. Null when it mustn't go.
+    private static async Task<string?> BeginDirectAsync(HttpContext context, string surface, string target)
+    {
+        var request = context.Request;
+        if (request.Headers["Sec-Fetch-Mode"] != "navigate" || request.Headers["Sec-Fetch-Site"] != "same-site" || !FramePaths.IsNested(request))
+        {
+            return null;
+        }
+
+        var time = context.RequestServices.GetRequiredService<TimeProvider>();
+        if (request.Cookies[DirectTriedCookie] is { } tried)
+        {
+            // An earlier trip never came back: the frame can't get there and back. The hidden frame, for 30 days.
+            var started = long.TryParse(tried, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seconds)
+                ? DateTimeOffset.FromUnixTimeSeconds(Math.Min(seconds, DateTimeOffset.MaxValue.ToUnixTimeSeconds() - 1))
+                : DateTimeOffset.MinValue;
+            if (time.GetUtcNow() - started >= DirectStillUnderWay)
+            {
+                DirectOff(context);
+            }
+
+            return null;
+        }
+
+        if (request.Cookies.ContainsKey(DirectOffCookie) || request.Cookies.ContainsKey(DirectWaitCookie))
+        {
+            return null;
+        }
+
+        var services = context.RequestServices;
+        var settings = await services.GetRequiredService<EntraSignInClient>().GetSettingsAsync(context.RequestAborted);
+        if (settings.Value is not { Enabled: true, Silent: true, TenantId: { } tenantId, ClientId: { } clientId })
+        {
+            return null;
+        }
+
+        var flow = new Flow(DirectStatePrefix + surface.Replace('.', '-') + "." + Random(), Random(), ShipAuthentication.NewPortalSessionId(), target, false,
+            NotByItself(target));
+        DirectTried(context, DirectStartedLifetime);
+        context.Response.Headers.CacheControl = "no-store";
+        return AuthorizeUrl(context, services.GetRequiredService<IDataProtectionProvider>(), services.GetRequiredService<IOptions<EntraSignInOptions>>().Value,
+            tenantId, clientId, flow, DirectFlowCookie(surface), new() { ["prompt"] = "none" });
+    }
+
+    private static string DirectFlowCookie(string surface) => "ship.entra-direct." + surface.Replace('.', '-');
+
+    // The card a direct attempt's state names, or null (also for any other state).
+    private static string? DirectSurfaceOf(string state)
+    {
+        if (!state.StartsWith(DirectStatePrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var rest = state.AsSpan(DirectStatePrefix.Length);
+        var dot = rest.IndexOf('.');
+        return dot > 0 ? DockRoutes.SurfaceOf(DockRoutes.SurfacePrefix + rest[..dot].ToString()) : null;
+    }
+
+    private static void DirectTried(HttpContext context, TimeSpan lifetime) =>
+        context.Response.Cookies.Append(DirectTriedCookie,
+            context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture),
+            DirectCookieOptions(context, lifetime));
+
+    /// <summary>A card's trip came back, whatever it brought: the attempt is over.</summary>
+    private static void DirectCameBack(HttpContext context) =>
+        context.Response.Cookies.Delete(DirectTriedCookie, DirectCookieOptions(context, null));
+
+    private static CookieOptions DirectCookieOptions(HttpContext context, TimeSpan? lifetime) => new()
+    {
+        Path = "/",
+        HttpOnly = true,
+        Secure = context.Request.IsHttps,
+        SameSite = SameSiteMode.Lax,
+        IsEssential = true,
+        MaxAge = lifetime,
+    };
+
+    // A card's trip failed: the cards use the hidden frame for 30 days, or until a card's own trip comes back signed in.
+    private static void DirectOff(HttpContext context)
+    {
+        context.Response.Cookies.Append(DirectOffCookie, "1", DirectCookieOptions(context, DirectOffLifetime));
+        context.Response.Cookies.Delete(DirectTriedCookie, DirectCookieOptions(context, null));
+    }
+
+    // A card's trip came back without a sign-in: back to the card as it is, which asks with the hidden frame for a while.
+    private static IResult DirectFailed(HttpContext context, string fallback)
+    {
+        context.Response.Cookies.Append(DirectWaitCookie, "1", DirectCookieOptions(context, DirectWaitLifetime));
+        return DirectBack(context, fallback);
+    }
+
+    // Back to the card as it is, changing nothing: also for an answer with no flow of this browser's, which any site can send.
+    private static IResult DirectBack(HttpContext context, string fallback)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.LocalRedirect(fallback);
+    }
+
     // The Microsoft address for an attempt, with its flow remembered; null when the setting is off.
     private static async Task<string?> BeginSilentAsync(
         HttpContext context, string returnUrl, string fallback, bool mark = true, bool onward = false, CancellationToken? cancellationToken = null)
@@ -202,9 +353,14 @@ internal static partial class EntraSignInEndpoints
 
     // A silent answer without its flow (cookie expired, blocked or overwritten). In a frame, some browsers hold Lax cookies
     // back right after Microsoft's cross-site redirect, so ask once more from SHIP itself before giving up.
-    private static async Task<IResult> SilentWithoutFlowAsync(HttpContext context)
+    private static async Task<IResult> SilentWithoutFlowAsync(HttpContext context, string? directSurface)
     {
         var request = context.Request;
+        if (directSurface is not null && request.Query.ContainsKey(AskedAgainParameter))
+        {
+            return DirectBack(context, NotByItself(DockRoutes.SurfacePath(directSurface)));
+        }
+
         if (!FramePaths.IsNested(request))
         {
             return Results.LocalRedirect($"{ShipAuthentication.SignInPath}?{NotAgainParameter}=off");
@@ -216,17 +372,36 @@ internal static partial class EntraSignInEndpoints
         }
 
         await AllowFramingAsync(context);
-        return OidcSignInEndpoints.OnwardPage(
-            request.PathBase + CallbackPath + request.QueryString.Value + $"&{AskedAgainParameter}=1", "Signing in", "Continuing your sign-in.");
+        var again = request.PathBase + CallbackPath + request.QueryString.Value + $"&{AskedAgainParameter}=1";
+        // A card keeps its #fragment (its section) on the way back, which a refresh would drop.
+        return directSurface is not null
+            ? OidcSignInEndpoints.OnwardKeepingFragment(context, again, "Signing in", "Continuing your sign-in.")
+            : OidcSignInEndpoints.OnwardPage(again, "Signing in", "Continuing your sign-in.");
     }
 
     // Turns what a clicked sign-in would answer into what a silent one does: on success or a second step the same place,
     // anything else the usual page.
-    private static async Task<IResult> QuietlyAsync(HttpContext context, IResult result, string fallback)
+    private static async Task<IResult> QuietlyAsync(HttpContext context, IResult result, string fallback, bool direct = false)
     {
         var next = (result as RedirectHttpResult)?.Url is { } url && !url.StartsWith(ShipAuthentication.SignInPath + "?error=", StringComparison.Ordinal)
             ? url
             : null;
+        var page = next?.Split('?', '#')[0];
+        if (direct)
+        {
+            // A card goes back to itself signed in, saying so for SHIP's other frames (frame.js), or as it was. A second step
+            // isn't for a card's own frame: that's the card's Sign in button.
+            if (page is null || DockRoutes.SurfaceOf(page) is null)
+            {
+                return DirectFailed(context, fallback);
+            }
+
+            // It works: a mark another card set meanwhile (this trip looked lost after 20 seconds) or an earlier pause goes.
+            context.Response.Cookies.Delete(DirectOffCookie, DirectCookieOptions(context, null));
+            context.Response.Cookies.Delete(DirectWaitCookie, DirectCookieOptions(context, null));
+            return Results.LocalRedirect(QueryHelpers.AddQueryString(next!, NotAgainParameter, DirectDone));
+        }
+
         return FramePaths.IsNested(context.Request) ? await InFrameAsync(context, next) : Results.LocalRedirect(next ?? fallback);
     }
 
