@@ -332,11 +332,44 @@
 
     return Math.min(dock.limits.resizeHeight, Math.max(0, Math.ceil(height)));
   };
+  // The height the card's content needs without its reserved minimum (SH-16), kept once the real view is up (a marked view,
+  // nothing loading, no dialog), for the next first paint. A number per surface, nothing about anyone.
+  let keptHeight = null;
+  const keepHeight = () => {
+    const main = document.querySelector('[data-ship-surface-content]');
+    if (!main || !document.querySelector('[data-ship-surface-ready]') || document.querySelector('.mud-dialog, .mud-skeleton, [aria-busy="true"]') ||
+        root.dataset.shipOtherPerson !== undefined || typeof main.getBoundingClientRect !== 'function' || typeof getComputedStyle !== 'function') {
+      return;
+    }
+
+    const top = main.getBoundingClientRect().top;
+    let bottom = top;
+    Array.prototype.forEach.call(main.children, (child) => {
+      const box = child.getBoundingClientRect();
+      if (box.height > 0) {
+        bottom = Math.max(bottom, box.bottom + (Number.parseFloat(getComputedStyle(child).marginBottom) || 0));
+      }
+    });
+    const needed = Math.ceil(bottom - top + (Number.parseFloat(getComputedStyle(main).paddingBottom) || 0));
+    const limits = dock.surfaceHeight;
+    if (needed < limits.min || needed > limits.max || needed === keptHeight) {
+      return;
+    }
+
+    keptHeight = needed;
+    try {
+      window.localStorage.setItem(limits.key + surface, String(needed));
+    } catch {
+      // No storage in this frame: the stylesheet's first guess is used next time.
+    }
+  };
+
   const resize = () => {
     if (!surface || !host || !granted.has(C.surfaces)) {
       return false;
     }
 
+    keepHeight();
     const height = contentHeight();
     if (height === lastHeight) {
       return true;

@@ -5466,6 +5466,27 @@ html[data-ship-surface-signin] .ship-main-container {
 
 .ship-surface {
   padding: 2px;
+  box-sizing: border-box;
+  /* The card's height from the first paint (SH-16): the height it settled at last time in this browser (dock-hint.js), or
+     these first guesses. It never gets shorter than this while it's open, so nothing below it in the host's page moves up
+     under the pointer, and it only grows when the content is taller. */
+  min-height: var(--ship-surface-reserve, 0px);
+}
+
+html[data-ship-surface="admin.user"] {
+  --ship-surface-reserve: 260px;
+}
+
+html[data-ship-surface="admin.group"] {
+  --ship-surface-reserve: 220px;
+}
+
+html[data-ship-surface="account.profile"] {
+  --ship-surface-reserve: 560px;
+}
+
+html[data-ship-surface="account.security"] {
+  --ship-surface-reserve: 420px;
 }
 
 .ship-surface .ship-card,

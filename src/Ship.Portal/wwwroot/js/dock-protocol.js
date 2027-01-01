@@ -48,6 +48,8 @@ window.shipDockProtocol = Object.freeze({
     'dock:context': 'surfaces',
     'dock:changed': 'changes',
   }),
+  // SHIP's own, not the protocol's: where a surface keeps the height it settled at (dock-hint.js, dock-ship.js).
+  surfaceHeight: Object.freeze({ key: 'ship-surface-height:', min: 40, max: 2000 }),
   themes: Object.freeze(['light', 'dark']),
   tones: Object.freeze(['info', 'warning', 'danger']),
   shortcutSearch: 'search',
