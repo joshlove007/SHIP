@@ -5,6 +5,7 @@ using Ship.Portal.Broker;
 using Ship.Portal.Components.Common;
 using Ship.Portal.Favorites;
 using Ship.Portal.History;
+using Ship.Portal.Profile;
 using Ship.Portal.Settings;
 
 namespace Ship.Portal.Components.Admin;
@@ -15,7 +16,8 @@ namespace Ship.Portal.Components.Admin;
 /// nothing again until it runs out or the admin asks.
 /// </summary>
 internal sealed class OverviewReader(
-    QueriesClient queries, ReportsClient reports, HygieneClient hygiene, HistoryClient history, FamilyClient family, OverviewCache cache, ShipModeStore modes)
+    QueriesClient queries, ReportsClient reports, HygieneClient hygiene, HistoryClient history, FamilyClient family, AuthenticatorClient authenticators,
+    OverviewCache cache, ShipModeStore modes)
 {
     public const int ExpiryDays = 14;
     private const int ChangesShown = 6;
@@ -40,6 +42,15 @@ internal sealed class OverviewReader(
     public Task<OverviewValue> NoAuthenticatorAsync(ClaimsPrincipal user, bool fresh) =>
         CachedAsync(user, "authenticator", fresh, OverviewCache.Lifetime, async () =>
         {
+            // With no second factor at sign-in (apps off, or on but never asked for; passkeys only stand in for the code),
+            // counting who hasn't set one up warns about every person for something none of them can do: one warning for
+            // the admin instead.
+            var offered = await authenticators.GetMineAsync(user, CancellationToken.None);
+            if (offered.Value is { } status && !(status.Enabled && status.AskedAtSignIn))
+            {
+                return NoSecondFactor;
+            }
+
             var result = await reports.EnrollmentAsync(user, null, CancellationToken.None);
             if (result.Value is not { } report)
             {
@@ -48,13 +59,17 @@ internal sealed class OverviewReader(
 
             if (report.NotInUse.Contains("Authenticator app"))
             {
-                return new OverviewValue(string.Empty, "Authenticator apps are turned off here.");
+                return NoSecondFactor;
             }
 
             var missing = report.Total.Users - report.Total.Authenticator;
             var note = missing == 0 ? "Everyone has one." : $"Of {Figure(report.Total.Users, false)} who can sign in. The enrollment report has the totals.";
             return new OverviewValue(Figure(missing, report.Truncated), report.Truncated ? $"{note} Only the first ones were counted." : note);
         });
+
+    /// <summary>What the authenticator tile says when SHIP asks for no second factor at sign-in.</summary>
+    internal static readonly OverviewValue NoSecondFactor = new("Off",
+        "SHIP doesn't offer a second factor at sign-in, so a password alone signs anyone in. Turn on authenticator apps in Settings to offer one.");
 
     public Task<OverviewValue> StaleAsync(ClaimsPrincipal user, bool fresh) =>
         CachedAsync(user, "stale", fresh, OverviewCache.Lifetime, async () =>
@@ -100,8 +115,9 @@ internal sealed class OverviewReader(
                 return Failed(result.ErrorCode, result.ErrorMessage);
             }
 
-            var changes = page.Events.Where(IsChange).Take(ChangesShown)
-                .Select(entry => new OverviewLine($"{ShipText.DateTime(entry.Time)}: {ActivityText.Plain(entry.Message)}"))
+            var changes = page.Events.Where(IsChange).Select(entry => (entry, Headline: OverviewChanges.Headline(entry)))
+                .Where(change => change.Headline is not null).Take(ChangesShown)
+                .Select(change => new OverviewLine($"{ShipText.DateTime(change.entry.Time)}: {change.Headline}"))
                 .ToList();
             return new OverviewValue(string.Empty, changes.Count == 0 ? "No recent changes. Activity has everything." : "The latest changes made in SHIP.", changes);
         });

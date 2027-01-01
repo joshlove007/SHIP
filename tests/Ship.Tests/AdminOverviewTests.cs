@@ -26,6 +26,47 @@ public class AdminOverviewTests
     public void Only_changes_are_listed_not_reads_or_sign_ins(string feature, int eventId, bool listed) =>
         Assert.Equal(listed, OverviewReader.IsChange(new AdminActivityEvent(1, DateTimeOffset.UnixEpoch, eventId, feature, AdminActivityOutcome.Succeeded, null, "jordan.langley", null, [], "x")));
 
+    [Theory]
+    [InlineData(8420, "Signed an ID token for ann.example to the app homeport, with the key 3q2-7wEAAAAaEjRWeJq83vA0Nu8-3q2-7wEAAAAa.", null)]
+    [InlineData(8455, "The app homeport read the directory feed (users): 12 items.", null)]
+    [InlineData(8001, "Settings changed by jordan.langley in Dock: Hosts = [https://home.example.com].", "jordan.langley changed the Docking settings.")]
+    [InlineData(8001, "Settings changed by jordan.langley in OidcClients: Clients = 1 item.", "jordan.langley changed the Apps (sign in with SHIP) settings.")]
+    [InlineData(8021, "jordan.langley paired https://home.example.com (HomePort) as a Dock host: capabilities theme, sections, surfaces account.profile.", "jordan.langley paired HomePort as a home portal.")]
+    [InlineData(8402, "jordan.langley switched the OpenID Connect signing key to 3q2-7wEAAAAaEjRWeJq83vA0Nu8-3q2-7wEAAAAa. The replaced key x stays published.", "jordan.langley switched to the next signing key for apps.")]
+    [InlineData(8411, "jordan.langley changed the app homeport: redirect URIs. Who may sign in now: Family, second factor required: False.", "jordan.langley changed the app homeport.")]
+    [InlineData(7301, "Admin jordan.langley was shown the BitLocker recovery password of WS-ANN, key ID 1a2b3c4d-5e6f-4a1b-9c2d-3e4f5a6b7c8d (recovery object x).", "Admin jordan.langley was shown the BitLocker recovery password of WS-ANN.")]
+    [InlineData(7010, "Admin jordan.langley unlocked ann.example.", "Admin jordan.langley unlocked ann.example.")]
+    public void Recent_changes_read_as_news_without_key_ids_or_details(int eventId, string message, string? expected) =>
+        Assert.Equal(expected, OverviewChanges.Headline(new AdminActivityEvent(1, DateTimeOffset.UnixEpoch, eventId, AdminActivityFeatures.Of(eventId)?.Key,
+            AdminActivityOutcome.Succeeded, null, "jordan.langley", null, [], message)));
+
+    [Fact]
+    public void A_long_change_is_cut_at_a_word()
+    {
+        var headline = OverviewChanges.Headline(new AdminActivityEvent(1, DateTimeOffset.UnixEpoch, 7010, "admin", AdminActivityOutcome.Succeeded, null,
+            "jordan.langley", null, [], "Admin jordan.langley " + string.Concat(Enumerable.Repeat("changed something rather long ", 10))))!;
+
+        Assert.True(headline.Length <= OverviewChanges.MaxLength, headline);
+        Assert.EndsWith("…", headline, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_a_second_factor_at_sign_in_the_overview_says_so_once_instead_of_counting_people()
+    {
+        const string Session = "portal-session-overview-2fa-0123";
+        await using var portal = await PortalWithBroker.StartAsync(policy: new Dictionary<string, string?>(AdminPolicy) { ["Authenticator:Enabled"] = "false" });
+        var ct = TestContext.Current.CancellationToken;
+        var jordan = (await portal.Factory.Services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, Session, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ShipClaims.Ticket, jordan.Ticket), new Claim(ShipClaims.PortalSession, Session), new Claim(ClaimTypes.PrimarySid, FakeDirectory.Jordan.Sid)], "test"));
+        using var scope = portal.Factory.Services.CreateScope();
+
+        var value = await scope.ServiceProvider.GetRequiredService<OverviewReader>().NoAuthenticatorAsync(principal, false);
+
+        Assert.Equal(OverviewReader.NoSecondFactor.Figure, value.Figure);
+        Assert.Contains("doesn't offer a second factor", value.Note, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Scheduled_work_has_no_actor_and_is_not_listed() =>
         Assert.False(OverviewReader.IsChange(new AdminActivityEvent(1, DateTimeOffset.UnixEpoch, 7643, "hygiene", AdminActivityOutcome.Succeeded, null, null, null, [], "x")));
