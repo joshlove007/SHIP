@@ -130,7 +130,10 @@ ordinary upserts of the users whose kind changed. It never ends cursors or asks 
 
 What an app must do with it (the contract's MUSTs): kind **never** changes access, sign-in, sync or the group filter; an account
 with any access level, or any Admin or Co-Admin, is never hidden, only labelled; where non-persons are hidden, the list says how
-many with a one-click Show; and a kind change on an account with access is shown to the app's admins.
+many with a one-click Show; a kind change on an account with access is shown to the app's admins; an app never starts a full
+resync because an account's kind changed, and applies the change as the upsert it is; and any list that previews or confirms
+a change of access (who becomes Admin, who joins when following starts, who loses access) shows every account it affects,
+whatever its kind, with no hidden count and no Show button standing in for them.
 
 ### Groups
 
