@@ -51,7 +51,7 @@ public sealed class ProfilePolicy : IEveryTimeAge
     /// Changing or removing the recovery email or mobile number needs a sign-in at most this old, so an old session can't
     /// change where the owner is reached. Default: 15 minutes.
     /// </summary>
-    [Display(Name = "Recent sign-in needed to change recovery details", Description = "Changing or removing the recovery email or mobile number needs a sign-in at most this old.", Order = 16)]
+    [Display(Name = "Recent sign-in needed to change recovery details", Description = "Changing or removing the recovery email or mobile number needs a confirm at most this old. Only matters while its group is set to Every time, and only below 5 minutes: a confirm then counts for one action, or for 5 minutes if unused, whichever is shorter.", Order = 16)]
     [Range(typeof(TimeSpan), "00:01:00", "1.00:00:00")]
     public TimeSpan SaveMaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
 

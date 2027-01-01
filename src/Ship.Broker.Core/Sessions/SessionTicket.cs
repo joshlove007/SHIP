@@ -37,6 +37,33 @@ public sealed record SessionTicket(
     /// </summary>
     public Admin.AdminPolicy? Confirm { get; init; }
 
+    /// <summary>When this session last confirmed in SHIP's dialog (<see cref="ConfirmationStore"/>); null when it hasn't.</summary>
+    public DateTimeOffset? ConfirmedAt { get; init; }
+
+    /// <summary>What "Every time" actions have used of the session's proofs (<see cref="SessionResolver"/> sets it too).</summary>
+    public ProofUse? Use { get; init; }
+
+    /// <summary>
+    /// How long a sign-in without a second factor counts for a group that follows the setting, and how long an unused confirm
+    /// or sign-in waits for its one action under "Every time".
+    /// </summary>
+    public static readonly TimeSpan JustSignedIn = TimeSpan.FromMinutes(5);
+
+    // The newest proof of who they are: the sign-in, or a confirm in the dialog since.
+    private DateTimeOffset? ProvedAt => ConfirmedAt is { } confirmed && !(SignedInAt > confirmed) ? confirmed : SignedInAt;
+
+    // Follow the setting: the window starts at a confirm, or at a sign-in with a second factor. A sign-in without one only
+    // counts for a few minutes, so signing in again always gets someone through.
+    private DateTimeOffset? FollowUntil(TimeSpan hours)
+    {
+        // Someone from Microsoft can't confirm here, only by signing in there again, so that sign-in counts.
+        var started = HasMfa || Method == EntraSignIn.Method ? ProvedAt : ConfirmedAt;
+        var window = started + hours;
+        var fresh = SignedInAt + JustSignedIn;
+        var until = window is null || fresh > window ? fresh : window;
+        return until > ExpiresAt ? ExpiresAt : until;
+    }
+
     /// <summary>Whether a second factor was proven for this session.</summary>
     public bool HasMfa => Amr.Contains(Ship.Channel.AuthenticationMethodReferences.MultiFactor);
 
@@ -58,20 +85,43 @@ public sealed record SessionTicket(
     {
         ConfirmChoice.DontAsk => ExpiresAt,
         ConfirmChoice.Follow when !Confirm!.ConfirmItsYou => ExpiresAt,
-        ConfirmChoice.Follow => SignedInAt + TimeSpan.FromHours(Confirm!.ConfirmEveryHours) is { } until
-            ? until < ExpiresAt ? until : ExpiresAt
-            : null,
-        _ => SignedInAt + maxAge,
+        ConfirmChoice.Follow => FollowUntil(TimeSpan.FromHours(Confirm!.ConfirmEveryHours)),
+        _ => EveryTimeUntil(maxAge),
     };
 
+    // Every time: a proof is good for one action (ProofUse), and until then only for a few minutes.
+    private DateTimeOffset? EveryTimeUntil(TimeSpan maxAge)
+    {
+        if (ProvedAt is not { } proof)
+        {
+            return null;
+        }
+
+        var until = Use?.Until(proof) ?? proof + (maxAge < JustSignedIn ? maxAge : JustSignedIn);
+        return until > ExpiresAt ? ExpiresAt : until;
+    }
+
     /// <summary>Whether it's confirmed at <paramref name="now"/> (see <see cref="RecentSignInUntil"/>).</summary>
-    public bool IsRecentSignIn(ConfirmGroup group, TimeSpan maxAge, DateTimeOffset now) => RecentSignInUntil(group, maxAge) is { } until && now <= until;
+    public bool IsRecentSignIn(ConfirmGroup group, TimeSpan maxAge, DateTimeOffset now)
+    {
+        if (RecentSignInUntil(group, maxAge) is not { } until || now > until)
+        {
+            return false;
+        }
+
+        if ((Confirm?.ChoiceFor(group) ?? ConfirmChoice.EveryTime) == ConfirmChoice.EveryTime && !ConfirmFlow.Reading && ProvedAt is { } proof)
+        {
+            Use?.Use(proof);
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// Whether the user really proved who they are within <paramref name="maxAge"/>, whatever the choices say: for making them
     /// weaker, and for choosing the admin group.
     /// </summary>
-    public bool ProvedWithin(TimeSpan maxAge, DateTimeOffset now) => SignedInAt + maxAge is { } until && now <= until;
+    public bool ProvedWithin(TimeSpan maxAge, DateTimeOffset now) => ProvedAt + maxAge is { } until && now <= until;
 }
 
 /// <summary>A second factor a sign-in proved, for the ticket.</summary>

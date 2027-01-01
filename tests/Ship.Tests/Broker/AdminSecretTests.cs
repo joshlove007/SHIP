@@ -29,6 +29,14 @@ public class AdminSecretTests
 
     private Task<SessionRequest> SignInAsync() => Broker.SignInAsync(_time);
 
+    // Showing a secret asks every time by default, so each reveal after the first needs a confirm of its own.
+    // A proof is known by its time, and the fake clock doesn't move by itself.
+    private async Task ConfirmAsync(SessionRequest session)
+    {
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Assert.True((await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Password: FakeDirectory.Password, Record: true))).Success);
+    }
+
     private static AdminObjectRequest On(SessionRequest session, Guid computer) => new(session, computer.ToString("D"));
 
     private async Task<T> OkAsync<T>(string operation, object payload)
@@ -57,7 +65,7 @@ public class AdminSecretTests
         Assert.Equal(Now.AddDays(28), status.WindowsLapsExpires);
         Assert.Equal(AdminRevealState.Allowed, status.Reveal);
         Assert.True(status.CanExpire);
-        Assert.Equal(Now.AddMinutes(15), status.RecentSignInUntil);
+        Assert.Equal(Now.AddMinutes(5), status.RecentSignInUntil);
         Assert.False(SecretsRequested());
         Assert.Equal(AdminErrorCodes.WrongKind, (await SendAsync(AdminSecretOperations.Laps, On(session, FakeDirectory.StaffGroupId))).ErrorCode);
     }
@@ -86,6 +94,7 @@ public class AdminSecretTests
 
         var shown = await OkAsync<AdminLapsPassword>(AdminSecretOperations.RevealLaps, On(session, Workstation));
         _directory.LapsDecryptionAllowed = false;
+        await ConfirmAsync(session);
         var refused = await SendAsync(AdminSecretOperations.RevealLaps, On(session, Workstation));
 
         Assert.Equal(AdminLapsSource.WindowsLapsEncrypted, shown.Source);
@@ -138,6 +147,29 @@ public class AdminSecretTests
         Assert.Equal(AdminSecretErrorCodes.NotStored, response.ErrorCode);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7303);
         Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Id.Id == 7300);
+    }
+
+    [Fact]
+    public async Task Under_every_time_each_reveal_asks_even_right_after_the_last_one()
+    {
+        _directory.SetWindowsLaps(Workstation, "Administrator", LapsPassword, Now, Now.AddDays(30));
+        var key = _directory.AddBitLockerKey(Workstation, Guid.NewGuid(), Now, RecoveryPassword);
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromMinutes(6));
+        var bitLocker = new AdminBitLockerKeyRequest(session, Workstation.ToString("D"), key.ToString("D"));
+
+        foreach (var (operation, payload) in new (string, object)[] { (AdminSecretOperations.RevealLaps, On(session, Workstation)), (AdminSecretOperations.RevealBitLocker, bitLocker) })
+        {
+            await ConfirmAsync(session);
+            Assert.True((await SendAsync(operation, payload)).Success);
+            // The status reads in between use nothing up, and the next reveal, a second later, asks again.
+            Assert.True((await SendAsync(AdminSecretOperations.Laps, On(session, Workstation))).Success);
+            Assert.True((await SendAsync(AdminSecretOperations.BitLockerKeys, On(session, Workstation))).Success);
+            _time.Advance(TimeSpan.FromSeconds(1));
+            Assert.Equal(AdminErrorCodes.ReauthenticationRequired, (await SendAsync(AdminSecretOperations.RevealLaps, On(session, Workstation))).ErrorCode);
+            Assert.Equal(AdminErrorCodes.ReauthenticationRequired, (await SendAsync(AdminSecretOperations.RevealBitLocker, bitLocker)).ErrorCode);
+            _time.Advance(TimeSpan.FromSeconds(1));
+        }
     }
 
     [Fact]
@@ -281,8 +313,10 @@ public class AdminSecretTests
         var session = await SignInAsync();
 
         var elsewhere = await SendAsync(AdminSecretOperations.RevealBitLocker, new AdminBitLockerKeyRequest(session, Workstation.ToString("D"), onDc.ToString("D")));
+        await ConfirmAsync(session);
         var notAKey = await SendAsync(AdminSecretOperations.RevealBitLocker, new AdminBitLockerKeyRequest(session, Workstation.ToString("D"), FakeDirectory.StaffGroupId.ToString("D")));
         Assert.False(SecretsRequested());
+        await ConfirmAsync(session);
         var shown = await OkAsync<AdminBitLockerPassword>(AdminSecretOperations.RevealBitLocker, new AdminBitLockerKeyRequest(session, Workstation.ToString("D"), key.ToString("D")));
 
         Assert.Equal(AdminErrorCodes.NotFound, elsewhere.ErrorCode);

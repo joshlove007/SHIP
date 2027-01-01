@@ -45,6 +45,8 @@ public sealed class PasskeyBeginAddOperation(Passkeys passkeys, PendingPasskeys 
             return BrokerRequests.InvalidRequest(request);
         }
 
+        // Adding a passkey is one flow: the browser's step (a phone's QR code, a security key) can take minutes.
+        Sessions.ConfirmFlow.Join(Passkeys.AddFlow);
         var (caller, refusal) = await passkeys.EnterAsync(request, input, Change, cancellationToken);
         if (caller is null)
         {
@@ -94,7 +96,13 @@ public sealed partial class PasskeyCompleteAddOperation(
             return BrokerRequests.InvalidRequest(request);
         }
 
-        var (caller, refusal) = await passkeys.EnterAsync(request, input.Session, Change, cancellationToken);
+        Sessions.ConfirmFlow.Join(Passkeys.AddFlow);
+        // A challenge that expired or was used is refused as such, before any confirm is asked for, and isn't taken yet:
+        // a confirm and the same answer sent again still works.
+        var (caller, refusal) = await passkeys.EnterAsync(request, input.Session, Change, cancellationToken,
+            (account, user) => pending.Has(input.Session.PortalSessionId, user)
+                ? null
+                : passkeys.Refuse(request, Change, account, "no setup was waiting (expired or already used)", PasskeyErrorCodes.NotAccepted, StartAgain));
         if (caller is null)
         {
             return refusal!;
@@ -147,6 +155,8 @@ public sealed partial class PasskeyCompleteAddOperation(
 
             LogAdded(logger, account.SamAccountName, name, added.BackupEligible);
             notices.ByOwner(SecurityEvent.PasskeyAdded, account, request);
+            // Done: the next passkey is another action, and asks again under Every time.
+            ticket.Use?.Finish();
             return BrokerResponse.Ok(request.Id, Passkeys.Status(caller, all));
         }
         finally

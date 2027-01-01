@@ -40,6 +40,9 @@ public sealed partial class ProfileContactCodeOperation(
         }
 
         var account = session.Account;
+        // One confirm covers sending the code and entering it.
+        Sessions.ConfirmFlow.Join($"contact:{input.Attribute}:{input.Value}");
+
         if (ProfileRecovery.RefuseStale(request, session, policy.CurrentValue, timeProvider, logger) is { } stale)
         {
             return stale;

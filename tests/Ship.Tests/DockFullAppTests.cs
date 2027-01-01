@@ -218,7 +218,7 @@ public class DockFullAppTests
         // Without an authenticator app the password is asked for: a dangerous change never goes ahead unasked in a frame.
         var (password, asked) = await AskAsync(dialogs => stepUp.ConfirmDangerousAsync(user, framed, dialogs));
         Assert.False(password.IsCompleted);
-        Assert.Contains("enter your current password", asked, StringComparison.Ordinal);
+        Assert.Contains("Enter your password.", asked, StringComparison.Ordinal);
 
         // The host loses it while the page is open: the change doesn't go ahead.
         file.Edit(Policy.Replace("\"AccountPages\": true, \"FullApp\": true }", "\"AccountPages\": true }", StringComparison.Ordinal));

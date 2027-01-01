@@ -12,6 +12,7 @@
 @inject PasswordAttemptLimiter Limiter
 @inject FrameHost FrameHost
 @inject FramedStepUp StepUp
+@inject InlineConfirm Inline
 @inject FramedAuditor FramedAudit
 
 <ShipPageTitle Text="@(Card?.Summary.DisplayName ?? "Helpdesk")" />
@@ -894,9 +895,15 @@ else
 
     private async Task<bool> EnsureRecentSignInAsync()
     {
-        if (Capabilities?.RecentSignInUntil is { } until && until > Time.GetUtcNow())
+        if ((Capabilities?.RecentSignInUntil is { } until && until > Time.GetUtcNow()) || Inline.JustConfirmed)
         {
             return true;
+        }
+
+        var inline = await Inline.AskAsync((await AuthenticationState).User, Dialogs, Embed);
+        if (inline != InlineConfirmResult.Unavailable)
+        {
+            return inline == InlineConfirmResult.Confirmed;
         }
 
         if (await Dialogs.ShowMessageBoxAsync(

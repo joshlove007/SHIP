@@ -220,7 +220,7 @@ public class AdminTests
     {
         var session = await SignInAsync();
         var capabilities = (await SendAsync(AdminOperations.Capabilities, session)).PayloadAs<AdminCapabilities>()!;
-        Assert.Equal(_time.GetUtcNow().AddMinutes(15), capabilities.RecentSignInUntil);
+        Assert.Equal(_time.GetUtcNow().AddMinutes(5), capabilities.RecentSignInUntil);
 
         _time.Advance(TimeSpan.FromMinutes(16));
 

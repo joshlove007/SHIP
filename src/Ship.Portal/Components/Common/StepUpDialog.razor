@@ -1,9 +1,9 @@
 @using System.Security.Claims
 @inject FramedStepUp StepUp
 
-@* Inside a home portal's frame, before a sensitive change: a current code from the person's authenticator app, or (for a
-   guarded button in a browser that can't say whether it was in sight, and before a dangerous change, when they have no
-   authenticator app) their current password (FramedStepUp). The broker checks it; nothing is saved. *@
+@* "Confirm it's you" before a sensitive change, on the page (InlineConfirm) or for the Dock's frame guard (FramedStepUp): a
+   current code from the person's authenticator app, or their current password when they have none. The broker checks it and
+   records it for the session. *@
 
 <MudDialog>
     <DialogContent>
@@ -11,14 +11,12 @@
         <Ship.Portal.Components.Layout.FramedIdentityCue />
         <form id="ship-stepup-form" @onsubmit="ConfirmAsync">
             <MudText Class="mb-4">
-                @(Proof == StepUpProof.Code
-                    ? "For your security, enter the current code from your authenticator app to make this change here."
-                    : "For your security, enter your current password to make this change here.")
+                @(Proof == StepUpProof.Code ? "Enter the code from your authenticator app. A recovery code works too." : "Enter your password.")
             </MudText>
             @if (Proof == StepUpProof.Code)
             {
-                <MudTextField @bind-Value="_value" Label="Code from your authenticator app" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
-                              AutoFocus="true" MaxLength="10" InputMode="InputMode.numeric" Error="_error is not null" ErrorText="@_error"
+                <MudTextField @bind-Value="_value" Label="Code from your app, or a recovery code" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
+                              AutoFocus="true" MaxLength="64" Error="_error is not null" ErrorText="@_error"
                               UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
             }
             else
@@ -47,6 +45,10 @@
     [Parameter]
     public StepUpProof Proof { get; set; }
 
+    /// <summary>SHIP's own confirm on its own page, which counts for "Confirm it's you"; a framed step-up doesn't.</summary>
+    [Parameter]
+    public bool Record { get; set; }
+
     private string? _value;
     private string? _error;
     private bool _busy;
@@ -68,7 +70,7 @@
         _error = null;
         try
         {
-            var result = await StepUp.VerifyAsync(User, Proof, Proof == StepUpProof.Code ? _value.Trim() : _value, CancellationToken.None);
+            var result = await StepUp.VerifyAsync(User, Proof, Proof == StepUpProof.Code ? _value.Trim() : _value, CancellationToken.None, Record);
             _value = null;
             if (result.Value is not null)
             {

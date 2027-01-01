@@ -28,6 +28,8 @@ public sealed partial class AuthenticatorConfirmSetupOperation(
             return BrokerRequests.InvalidRequest(request);
         }
 
+        Sessions.ConfirmFlow.Join("authenticator-setup");
+
         var (session, refusal) = await gate.EnterAsync(request, input.Session, "confirm set-up", cancellationToken);
         if (session is null)
         {
@@ -82,6 +84,7 @@ public sealed partial class AuthenticatorConfirmSetupOperation(
         throttle.Reset(AuthenticatorUse.Recovery, account.Sid);
         LogSetUp(logger, account.SamAccountName, authenticators.Policy.Storage, record.Format);
         notices.ByOwner(SecurityEvent.AuthenticatorAdded, account, request);
+        session.Ticket.Use?.Finish();
         return BrokerResponse.Ok(request.Id, new AuthenticatorSaved(await gate.StatusAsync(session, cancellationToken), codes));
     }
 

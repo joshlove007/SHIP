@@ -19,6 +19,9 @@ public sealed class AuthenticatorBeginSetupOperation(AuthenticatorGate gate, Aut
             return BrokerRequests.InvalidRequest(request);
         }
 
+        // One confirm covers showing the QR code and checking the first code.
+        Sessions.ConfirmFlow.Join("authenticator-setup");
+
         var (session, refusal) = await gate.EnterAsync(request, input, "set up", cancellationToken);
         if (session is null)
         {
