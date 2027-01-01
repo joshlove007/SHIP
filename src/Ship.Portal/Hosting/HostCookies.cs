@@ -34,7 +34,7 @@ internal static class HostCookies
         Auth.EntraSignInEndpoints.SilentFrameFlowCookie,
         .. Auth.EntraSignInEndpoints.DirectFlowCookies,
         Auth.EntraSignInEndpoints.DirectTriedCookie,
-        Auth.EntraSignInEndpoints.DirectWorksCookie,
+        Auth.EntraSignInEndpoints.DirectWaitCookie,
         Auth.EntraSignInEndpoints.DirectOffCookie,
         Antiforgery,
         Embedding.FrameAncestors.HostHintCookie,

@@ -180,10 +180,6 @@ internal static partial class EntraSignInEndpoints
         var silent = state.StartsWith(SilentStatePrefix, StringComparison.Ordinal);
         var directSurface = DirectSurfaceOf(state);
         var direct = directSurface is not null;
-        if (direct)
-        {
-            DirectCameBack(context);
-        }
         var cookieName = direct ? DirectFlowCookie(directSurface!) : silent ? SilentCookieFor(context) : FlowCookie;
         var flow = ReadFlow(context, protection, cookieName);
         if (flow is null || !FixedTimeEquals(state, flow.State))
@@ -191,7 +187,7 @@ internal static partial class EntraSignInEndpoints
             // Changes nothing: another page pointing a frame or an image here mustn't end a sign-in under way (Dock §12.3).
             if (direct && !await SilentIsOnAsync(context))
             {
-                return DirectFailed(context, NotByItself(DockRoutes.SurfacePath(directSurface!)));
+                return DirectBack(context, NotByItself(DockRoutes.SurfacePath(directSurface!)));
             }
 
             return silent && await SilentIsOnAsync(context)
@@ -201,6 +197,11 @@ internal static partial class EntraSignInEndpoints
 
         // Only Microsoft's answer to this flow uses it up, whatever comes of it.
         context.Response.Cookies.Delete(cookieName, FlowCookieOptions(context));
+        // The card's trip came back (only its own flow says so: an answer without it could come from any site).
+        if (direct)
+        {
+            DirectCameBack(context);
+        }
         if (flow.Fallback is { } stored)
         {
             var fallback = stored.Length > 0 ? stored : flow.ReturnUrl;

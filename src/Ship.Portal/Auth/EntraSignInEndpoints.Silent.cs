@@ -58,17 +58,17 @@ internal static partial class EntraSignInEndpoints
     internal static readonly IReadOnlyList<string> DirectFlowCookies = [.. Ship.Core.Dock.DockProtocol.SurfaceNames.All.Select(DirectFlowCookie)];
 
     /// <summary>
-    /// Set when a card's own trip to Microsoft came back signed in, in this browser. Only that proves the card's frame can get
-    /// there and back: the hidden frame is held to SHIP's own CSP, not the portal's <c>frame-src</c>, so it never sets this.
-    /// </summary>
-    internal const string DirectWorksCookie = "ship.entra-direct-ok";
-
-    /// <summary>
-    /// Set for 30 days when a card's trip failed (it signed nobody in, or never came back): the cards use the hidden frame. Only
-    /// a later card's own sign-in clears it, never the hidden frame's. With neither this nor <see cref="DirectWorksCookie"/>, a
-    /// browser may try once, so at most one card load in 30 days is lost to a frame that can't reach Microsoft.
+    /// Set for 30 days when a card's trip never came back (the portal's CSP <c>frame-src</c> or a page Microsoft won't let be
+    /// framed stopped it): the cards use the hidden frame. Without it a card may go, so a browser loses at most one card load
+    /// in 30 days to a frame that can't reach Microsoft.
     /// </summary>
     internal const string DirectOffCookie = "ship.entra-direct-off";
+
+    /// <summary>
+    /// Set for 10 minutes when a card's trip came back without a sign-in (not signed in to Microsoft, a second step): the
+    /// cards use the hidden frame meanwhile, so they don't each make the trip for nothing.
+    /// </summary>
+    internal const string DirectWaitCookie = "ship.entra-direct-wait";
 
     // Until the callback clears it: the next card load, however much later, finds out that a trip never came back. (A short
     // one ran out before the next card when nobody opened one for a while, so the failure went unseen.)
@@ -79,9 +79,9 @@ internal static partial class EntraSignInEndpoints
     private static readonly TimeSpan DirectStillUnderWay = TimeSpan.FromSeconds(20);
 
     // As long as the frame's way to Microsoft is likely to stay the same (the portal's CSP, the app registration).
-    private static readonly TimeSpan DirectWorksLifetime = TimeSpan.FromDays(30);
-
     private static readonly TimeSpan DirectOffLifetime = TimeSpan.FromDays(30);
+
+    private static readonly TimeSpan DirectWaitLifetime = TimeSpan.FromMinutes(10);
 
     /// <summary>
     /// The same address, marked so loading it doesn't sign anyone in by itself (before any #fragment, which the browser
@@ -246,8 +246,7 @@ internal static partial class EntraSignInEndpoints
             return null;
         }
 
-        // Tried and failed (no mark and no "off" means it may try once).
-        if (request.Cookies.ContainsKey(DirectOffCookie))
+        if (request.Cookies.ContainsKey(DirectOffCookie) || request.Cookies.ContainsKey(DirectWaitCookie))
         {
             return null;
         }
@@ -262,8 +261,6 @@ internal static partial class EntraSignInEndpoints
         var flow = new Flow(DirectStatePrefix + surface.Replace('.', '-') + "." + Random(), Random(), ShipAuthentication.NewPortalSessionId(), target, false,
             NotByItself(target));
         DirectTried(context, DirectStartedLifetime);
-        // Proved again only by this trip's own callback: a trip that never comes back leaves no mark that it works.
-        context.Response.Cookies.Delete(DirectWorksCookie, DirectCookieOptions(context, null));
         context.Response.Headers.CacheControl = "no-store";
         return AuthorizeUrl(context, services.GetRequiredService<IDataProtectionProvider>(), services.GetRequiredService<IOptions<EntraSignInOptions>>().Value,
             tenantId, clientId, flow, DirectFlowCookie(surface), new() { ["prompt"] = "none" });
@@ -307,14 +304,19 @@ internal static partial class EntraSignInEndpoints
     private static void DirectOff(HttpContext context)
     {
         context.Response.Cookies.Append(DirectOffCookie, "1", DirectCookieOptions(context, DirectOffLifetime));
-        context.Response.Cookies.Delete(DirectWorksCookie, DirectCookieOptions(context, null));
         context.Response.Cookies.Delete(DirectTriedCookie, DirectCookieOptions(context, null));
     }
 
-    // A card's trip that signed nobody in: back to the card as it is, which then asks with the hidden frame.
+    // A card's trip came back without a sign-in: back to the card as it is, which asks with the hidden frame for a while.
     private static IResult DirectFailed(HttpContext context, string fallback)
     {
-        DirectOff(context);
+        context.Response.Cookies.Append(DirectWaitCookie, "1", DirectCookieOptions(context, DirectWaitLifetime));
+        return DirectBack(context, fallback);
+    }
+
+    // Back to the card as it is, changing nothing: also for an answer with no flow of this browser's, which any site can send.
+    private static IResult DirectBack(HttpContext context, string fallback)
+    {
         context.Response.Headers.CacheControl = "no-store";
         return Results.LocalRedirect(fallback);
     }
@@ -356,7 +358,7 @@ internal static partial class EntraSignInEndpoints
         var request = context.Request;
         if (directSurface is not null && request.Query.ContainsKey(AskedAgainParameter))
         {
-            return DirectFailed(context, NotByItself(DockRoutes.SurfacePath(directSurface)));
+            return DirectBack(context, NotByItself(DockRoutes.SurfacePath(directSurface)));
         }
 
         if (!FramePaths.IsNested(request))
@@ -394,9 +396,6 @@ internal static partial class EntraSignInEndpoints
                 return DirectFailed(context, fallback);
             }
 
-            // The card's own frame got to Microsoft and back: cards may keep doing so.
-            context.Response.Cookies.Append(DirectWorksCookie, "1", DirectCookieOptions(context, DirectWorksLifetime));
-            context.Response.Cookies.Delete(DirectOffCookie, DirectCookieOptions(context, null));
             return Results.LocalRedirect(QueryHelpers.AddQueryString(next!, NotAgainParameter, DirectDone));
         }
 
