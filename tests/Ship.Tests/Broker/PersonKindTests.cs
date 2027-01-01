@@ -87,6 +87,21 @@ public class PersonKindTests
         Assert.Null(new PersonKinds(store).Rules()(User("ann") with { Id = ann, ServicePrincipal = true }));
     }
 
+    [Theory]
+    [InlineData("servicePrincipalName", 1, true)]
+    [InlineData("servicePrincipalName", 0, false)]
+    [InlineData("servicePrincipalName;range=0-1499", 1500, true)]
+    [InlineData("serviceprincipalname;Range=0-*", 3, true)]
+    [InlineData("servicePrincipalNameX", 1, false)]
+    [InlineData("description", 1, false)]
+    public void An_spn_counts_however_the_directory_returns_it(string name, int count, bool present)
+    {
+        // A ranged answer comes with the plain name empty beside it.
+        (string, int)[] returned = name.Contains(';', StringComparison.Ordinal) ? [("servicePrincipalName", 0), (name, count)] : [(name, count)];
+
+        Assert.Equal(present, LdapAttributes.HasValues(returned, "servicePrincipalName"));
+    }
+
     [Fact]
     public void An_admins_choice_overrides_the_guesses_but_never_a_system_account_or_the_mail_account()
     {
