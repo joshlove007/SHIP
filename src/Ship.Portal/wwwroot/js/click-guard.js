@@ -633,7 +633,15 @@
       clearNote();
     }
   }, true);
-  window.addEventListener('resize', clearNote);
+  // The frame grew or shrank (the host acting on dock:resize, say): what must be in view is measured again now, not at the
+  // next click, so a card that fits at last is ready half a second after it's seen, with no click held for the change.
+  window.addEventListener('resize', () => {
+    clearNote();
+    prune();
+    for (const element of watched) {
+      targetsOf(element);
+    }
+  });
   // A password manager's menu, say, or another window may have been in the way: look again when the person comes back.
   window.addEventListener('focus', () => {
     for (const element of document.querySelectorAll('[data-guard]')) {

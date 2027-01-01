@@ -1495,6 +1495,30 @@ public class DockScriptTests
             now = 6500;
             assert.strictEqual(tiny.click(crampedCard.button), true, 'fits now, and seen long enough');
 
+            // A card with wrapped buttons starts cramped in a 180 px frame; the host grows the frame to 400 px. The resize
+            // measures it again at once, so the first click half a second after the card is seen goes through.
+            now = 0;
+            const growing = makeGuard({ guards: [], height: 180 });
+            const grownCard = build(growing.Element, 300);
+            const upn = new growing.Element(false);
+            upn.textContent = 'alex.smith@example.com';
+            upn.parentElement = grownCard.card;
+            upn.box = [20, 20, 240, 20];
+            grownCard.card.dataset.guardRegion = '';
+            grownCard.card.querySelector = (selector) => selector === '[data-guard-identity]' ? upn : null;
+            growing.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [grownCard.button] : [];
+            growing.mutate();
+            assert.ok(!growing.observers[0].targets.includes(grownCard.card), 'too tall at 180 px');
+            growing.window.innerHeight = 400;
+            now = 1000;
+            for (const { handler } of growing.listeners.resize) {
+              handler();
+            }
+            assert.ok(growing.observers[0].targets.includes(grownCard.card), 'measured again on resize');
+            growing.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            now = 1500;
+            assert.strictEqual(growing.click(grownCard.button), true, 'the first click after half a second');
+
             // A row of only actions (buttons and a link, as MudButton with Href renders) explains nothing: the card around it.
             now = 0;
             const actionsOnly = makeGuard({ guards: [] });
