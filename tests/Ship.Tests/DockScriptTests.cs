@@ -79,7 +79,7 @@ public class DockScriptTests
             window, document, location, navigator: { platform: 'Win32', userAgent: 'test' }, URL, URLSearchParams, JSON, Date: { now: () => now },
             setTimeout: (run, ms) => { const timer = { at: now + (ms || 0), run }; timers.push(timer); return timer; },
             clearTimeout: (timer) => { timers = timers.filter((other) => other !== timer); },
-            BroadcastChannel, MutationObserver, TextEncoder, Element: class {}, Promise, Map, Set, Number, Array, Object, Math, String, decodeURIComponent,
+            BroadcastChannel, MutationObserver, TextEncoder, Element: class {}, Promise, Map, Set, WeakSet, Number, Array, Object, Math, String, decodeURIComponent,
           };
           context.window.location = location;
           vm.createContext(context);
@@ -1323,6 +1323,162 @@ public class DockScriptTests
             tick(1000);
             groupPage.send({ dock: 1, type: 'dock:context', surface: 'admin.group', subject: { kind: 'group', id: '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11' } });
             assert.deepStrictEqual(groups, [null, '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11']);
+            """);
+    }
+
+    [Fact]
+    public void A_dialog_in_a_short_card_asks_for_its_full_height_and_puts_the_cursor_in_its_field()
+    {
+        RunInNode(Page + """
+            const content = { getBoundingClientRect: () => ({ height: 180 }) };
+            const surfaceHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['surfaces'] }]);
+            const page = makePage({ pathname: '/dock/surface/admin-user', elements: { '[data-ship-surface-content]': content },
+              dataset: { shipDockHosts: surfaceHosts, shipSurface: 'admin.user', shipConsoleOrigins: '[]', shipApp: '{}' } });
+            page.window.innerHeight = 236;
+            tick(0);
+            page.send(welcome(['surfaces']));
+            tick(10);
+
+            // "Confirm it's you" in a 236 px card (SH-29): held to 200 px, with 350 px of it scrolled out of view.
+            let frame = 236;
+            const focused = [];
+            const scrolled = [];
+            const field = { focus: (options) => focused.push(options), scrollIntoView: (options) => scrolled.push(options) };
+            const body = { scrollHeight: 550, get clientHeight() { return Math.min(550, frame - 36 - 40); } };
+            const dialog = {
+              getBoundingClientRect: () => ({ height: Math.min(590, frame - 36) }),
+              scrollHeight: 0, clientHeight: 0,
+              querySelectorAll: (selector) => selector === '.mud-dialog-content' ? [body] : [],
+              querySelector: () => field,
+              contains: () => false,
+            };
+            page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [dialog] : [];
+            page.changed();
+            tick(100);
+            const asked = ofType(page, 'dock:resize').at(-1).data.height;
+            assert.strictEqual(asked, 236 + 390, 'the frame as it is now and what is out of view');
+
+            // The page changes again before the host applies that: the same layout asks the same, never more each time.
+            const sentBefore = ofType(page, 'dock:resize').length;
+            for (let change = 0; change < 4; change += 1) {
+              page.changed();
+              tick(150);
+            }
+            const later = ofType(page, 'dock:resize').slice(sentBefore).map((m) => m.data.height);
+            assert.ok(later.every((h) => h === asked), `no growth while the frame stays 236 px: ${later}`);
+            assert.strictEqual(ofType(page, 'dock:resize').at(-1).data.height, asked);
+
+            // The host gives the room each time; the frame and margins take more than allowed for, so a little is still
+            // hidden at first, and the ask grows past it until nothing is, then stays.
+            for (let round = 0; round < 5; round += 1) {
+              frame = ofType(page, 'dock:resize').at(-1).data.height;
+              page.window.innerHeight = frame;
+              page.changed();
+              tick(100);
+            }
+            const settled = ofType(page, 'dock:resize').at(-1).data.height;
+            assert.strictEqual(body.scrollHeight - body.clientHeight, 0, 'nothing of it is hidden');
+            assert.strictEqual(frame, settled, 'it settles');
+            assert.ok(settled <= 590 + 40, 'no more than it needs');
+            tick(300);
+            assert.strictEqual(focused.length, 1, 'the cursor goes to its field once');
+            assert.strictEqual(JSON.stringify(focused[0]), JSON.stringify({ preventScroll: true }));
+            assert.strictEqual(scrolled.length, 1);
+
+            // A second dialog opened while the person is already in one of its controls (the "With the reset" checkbox):
+            // neither the cursor nor the view moves to its first field.
+            const moved = [];
+            const checkbox = { matches: (selector) => selector.includes('input') };
+            const second = Object.assign({}, dialog, {
+              querySelector: () => ({ focus: () => moved.push('focus'), scrollIntoView: () => moved.push('scroll') }),
+              contains: (element) => element === checkbox,
+            });
+            page.document.activeElement = checkbox;
+            page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [dialog, second] : [];
+            page.changed();
+            tick(500);
+            assert.strictEqual(moved.length, 0, 'someone already in a control stays where they are');
+            // Not in a control: a new dialog gets both.
+            const third = Object.assign({}, second, { contains: () => false });
+            page.document.activeElement = null;
+            page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [dialog, second, third] : [];
+            page.changed();
+            tick(500);
+            assert.strictEqual(moved.join(','), 'focus,scroll');
+
+            // All dialogs closed: the card goes back to its content's height.
+            page.document.querySelectorAll = () => [];
+            page.changed();
+            tick(500);
+            assert.strictEqual(ofType(page, 'dock:resize').at(-1).data.height, 180, 'no floor left once the dialogs close');
+            """);
+    }
+
+    [Fact]
+    public void A_dialog_gets_the_cursor_once_the_host_gives_it_room_however_late_or_after_a_second_without()
+    {
+        RunInNode(Page + """
+            const content = { getBoundingClientRect: () => ({ height: 180 }) };
+            const surfaceHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['surfaces'] }]);
+            const open = (frameOf) => {
+              const page = makePage({ pathname: '/dock/surface/admin-user', elements: { '[data-ship-surface-content]': content },
+                dataset: { shipDockHosts: surfaceHosts, shipSurface: 'admin.user', shipConsoleOrigins: '[]', shipApp: '{}' } });
+              page.window.innerHeight = 236;
+              tick(0);
+              page.send(welcome(['surfaces']));
+              tick(10);
+              const moved = [];
+              const body = { scrollHeight: 550, get clientHeight() { return Math.min(550, frameOf() - 76); } };
+              const dialog = {
+                getBoundingClientRect: () => ({ height: Math.min(590, frameOf() - 36) }),
+                scrollHeight: 0, clientHeight: 0,
+                querySelectorAll: (selector) => selector === '.mud-dialog-content' ? [body] : [],
+                querySelector: () => ({ focus: () => moved.push('focus'), scrollIntoView: () => moved.push('scroll') }),
+                contains: () => false,
+              };
+              page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [dialog] : [];
+              page.changed();
+              tick(100);
+              return { page, moved };
+            };
+
+            // A slow host: still clipped after 600 ms, so nothing moves yet; the resize that clears it brings the cursor.
+            let frame = 236;
+            const slow = open(() => frame);
+            tick(500);
+            assert.strictEqual(slow.moved.length, 0, 'not while the field may be cut off');
+            frame = 640;
+            slow.page.window.innerHeight = frame;
+            slow.page.changed();
+            tick(100);
+            assert.strictEqual(slow.moved.join(','), 'focus,scroll', 'once nothing is hidden');
+            tick(2000);
+            assert.strictEqual(slow.moved.length, 2, 'and only once');
+
+            // A host that never resizes: the cursor still goes to the field after a second.
+            const stuck = open(() => 236);
+            tick(500);
+            assert.strictEqual(stuck.moved.length, 0);
+            tick(600);
+            assert.strictEqual(stuck.moved.join(','), 'focus,scroll');
+
+            // A clipped Reset password waiting on that second, then "Confirm it's you" opens over it and its code field
+            // has the cursor: the one underneath takes nothing when its time comes, and gets it once it's on top again.
+            const covered = open(() => 236);
+            const lower = covered.page.document.querySelectorAll('.mud-dialog')[0];
+            const code = { matches: () => true };
+            const upper = { getBoundingClientRect: () => ({ height: 200 }), scrollHeight: 0, clientHeight: 0, querySelectorAll: () => [],
+              querySelector: () => ({ focus: () => covered.moved.push('upper'), scrollIntoView: () => {} }), contains: (element) => element === code };
+            covered.page.document.activeElement = code;
+            covered.page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [lower, upper] : [];
+            covered.page.changed();
+            tick(1500);
+            assert.strictEqual(covered.moved.length, 0, 'nothing pulled out from under the code field');
+            covered.page.document.activeElement = null;
+            covered.page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [lower] : [];
+            covered.page.changed();
+            tick(1500);
+            assert.strictEqual(covered.moved.join(','), 'focus,scroll', 'on top again, it gets them');
             """);
     }
 
