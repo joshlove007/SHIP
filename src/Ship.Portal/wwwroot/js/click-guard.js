@@ -81,7 +81,15 @@
 
   // Words of an element's own: its text without the text of the buttons in it (other buttons' labels say nothing about this one).
   const textOf = (element) => (typeof element.textContent === 'string' ? element.textContent : '').replace(/\s+/g, ' ').trim();
+  // A control (Cancel, a link, a field) is something to do, not words that explain: it never counts as them itself.
+  const CONTROLS = ['BUTTON', 'A', 'INPUT', 'SELECT', 'TEXTAREA'];
+  const isControl = (element) => CONTROLS.includes(String(element.tagName || '').toUpperCase()) ||
+    (typeof element.getAttribute === 'function' && element.getAttribute('role') === 'button');
   const ownWords = (element) => {
+    if (isControl(element)) {
+      return false;
+    }
+
     let length = textOf(element).length;
     const buttons = typeof element.querySelectorAll === 'function' ? element.querySelectorAll('button, [role="button"]') : [];
     for (const button of buttons) {
@@ -434,6 +442,15 @@
   };
   const spared = (element) => (element.dataset && (element.dataset.guard === 'stepup' || element.dataset.guardProof !== undefined)) || signedOut();
 
+  // A form that proves who's there itself, posted as plain HTML to its own endpoint (/signin/setup, /secure-account): those
+  // pages have no circuit to tell, and the endpoint checks what the form carries (the code typed, the emailed token, the
+  // antiforgery token), so the guard's own checks are all it needs here.
+  const postsItself = (element) => {
+    const form = element.form;
+    return !!element.dataset && element.dataset.guardProof !== undefined && !!form && typeof form.getAttribute === 'function' &&
+      String(form.getAttribute('method') || '').toLowerCase() === 'post' && !!form.getAttribute('action');
+  };
+
   // Tells the server this click passed, before Blazor sees it. False when there's no live page to tell yet.
   const pass = (visible, isSpared) => {
     const frame = window.shipFrame;
@@ -466,6 +483,11 @@
       reveal(target);
       showNote(target, NOTE_TEXT);
       recheck(target);
+      return;
+    }
+
+    if (postsItself(target)) {
+      clearNote();
       return;
     }
 

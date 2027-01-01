@@ -45,7 +45,8 @@ internal sealed class AdminClient(
     /// <summary>
     /// Asks the broker now, bypassing the cache, for decisions the portal makes itself (portal settings, unpairing): only a
     /// current admin who signed in recently passes. With <paramref name="alwaysAsks"/>, for changes to who SHIP trusts (the
-    /// directory connection, the paired broker, portals), the "who SHIP trusts" group of "Confirm it's you" decides.
+    /// directory connection, the paired broker, portals), the "who SHIP trusts" group of "Confirm it's you" decides. From a
+    /// click in a frame it also takes that click's guard pass, refusing with <see cref="Embedding.FrameGuard.Refused"/> without one.
     /// </summary>
     public async Task<(bool Allowed, string? ErrorCode)> AuthorizeChangeAsync(ClaimsPrincipal user, CancellationToken cancellationToken, bool alwaysAsks = false)
     {
@@ -53,6 +54,13 @@ internal sealed class AdminClient(
         if (user.Identity?.IsAuthenticated != true || string.IsNullOrEmpty(key))
         {
             return (false, BrokerErrorCodes.InvalidSession);
+        }
+
+        // A change the portal makes itself never reaches the broker as a change, so BrokerClient can't ask for the click
+        // guard's pass: from a click in a frame, it's asked for here (Dock 1.6 §12.2). Reading capabilities needs none.
+        if (Embedding.FrameGuard.Of is { Framed: true } guard && !await guard.TakeAsync())
+        {
+            return (false, Embedding.FrameGuard.Refused);
         }
 
         // Straight to the broker, never through the cache: forgetting first isn't enough, since a request running meanwhile

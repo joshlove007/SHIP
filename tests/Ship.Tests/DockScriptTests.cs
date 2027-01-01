@@ -1255,6 +1255,18 @@ public class DockScriptTests
               now = 500;
               assert.strictEqual(dead.click(), false, 'no live page to take the pass: the click waits');
               assert.strictEqual(dead.note().textContent, 'Try again in a moment');
+              // A proof form posted as plain HTML to its own endpoint (/signin/setup, /secure-account) has no circuit to
+              // tell; its endpoint checks the code or token it carries. A form Blazor handles still needs the live page.
+              const blazorForm = { getAttribute: (name) => (name === 'method' ? null : null) };
+              dead.proof.form = blazorForm;
+              assert.strictEqual(dead.click(dead.proof), false, 'a Blazor form: waits for the live page');
+              dead.proof.form = { getAttribute: (name) => ({ method: 'post', action: '/signin/setup' })[name] || null };
+              now = 1000;
+              assert.strictEqual(dead.click(dead.proof), true, 'a plain post form with its own proof goes through');
+              assert.deepStrictEqual(dead.passes, [], 'and nothing is sent to a circuit');
+              dead.button.form = dead.proof.form;
+              now = 1500;
+              assert.strictEqual(dead.click(), false, 'a button without its own proof in such a form still waits');
               console.log('passed');
             })().catch((error) => { console.error(error); process.exit(1); });
             """, reportsItself: true);
@@ -1337,6 +1349,36 @@ public class DockScriptTests
             assert.strictEqual(tall.click(big.button), false, 'and only just uncovered');
             now = 1000;
             assert.strictEqual(tall.click(big.button), true);
+
+            // Security questions in a short frame (SecurityQuestionsCard qPage): Save's nearest sibling is Cancel, which
+            // explains nothing. The words are the last answer's help above the buttons, never the Cancel button.
+            now = 0;
+            const qPage = makeGuard({ guards: [], height: 460 });
+            const E = qPage.Element;
+            const questionsForm = new E(false);
+            const qHelp = new E(false);
+            const qActions = new E(false);
+            const qCancel = new E(false);
+            const qSave = new E(true, { guard: 'questions' });
+            qCancel.tagName = 'BUTTON';
+            qSave.tagName = 'BUTTON';
+            qHelp.textContent = 'At least 4 characters';
+            qCancel.textContent = 'Cancel';
+            qSave.textContent = 'Save questions';
+            qActions.textContent = 'Cancel Save questions';
+            qActions.buttons = [qCancel, qSave];
+            questionsForm.textContent = 'Choose 3 questions At least 4 characters Cancel Save questions';
+            questionsForm.buttons = [qCancel, qSave];
+            questionsForm.box = [0, 0, 600, 660];
+            [qCancel, qSave].forEach((button) => { button.parentElement = qActions; });
+            qSave.previousElementSibling = qCancel;
+            qActions.parentElement = questionsForm;
+            qHelp.parentElement = questionsForm;
+            qActions.previousElementSibling = qHelp;
+            qSave.box = [400, 620, 140, 36];
+            qPage.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [qSave] : [];
+            qPage.click(qSave);
+            assert.deepStrictEqual(qPage.observers[0].targets, [qSave, qHelp], 'Save and the help above it, not Cancel');
 
             // A region the page marks wins.
             now = 0;

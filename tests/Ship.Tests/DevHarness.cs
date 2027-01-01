@@ -202,6 +202,7 @@ public class DevHarness
             if (Environment.GetEnvironmentVariable("SHIP_DEV_DOCK_FULLAPP") == "1")
             {
                 policy["Dock:Hosts:0:FullApp"] = "true";
+                policy["Dock:Hosts:0:SecurityPhrase"] = "blue harbor lantern";
             }
         }
 
@@ -246,6 +247,13 @@ public class DevHarness
                 _ = provider.GetRequiredService<Ship.Broker.Core.Notifications.NotificationWorker>().RunAsync(TestContext.Current.CancellationToken);
                 cleanup = provider.GetRequiredService<Ship.Broker.Core.Hygiene.CleanupRuns>();
                 _ = provider.GetRequiredService<Ship.Broker.Core.Family.FamilyWorker>().RunAsync(TestContext.Current.CancellationToken);
+                // SHIP_DEV_SECURE_LINK=1: a "Wasn't me" link for Jordan in the mail file, to click through /secure-account.
+                if (Environment.GetEnvironmentVariable("SHIP_DEV_SECURE_LINK") == "1")
+                {
+                    var token = provider.GetRequiredService<Ship.Broker.Core.SecureAccount.SecureAccountLinks>().CreateToken(FakeDirectory.Jordan, TimeSpan.FromDays(1));
+                    File.AppendAllText(Path.Combine(Path.GetTempPath(), "ship-dev-mail.txt"),
+                        $"--- {DateTime.Now:T} Wasn't me link for jordan.langley\nhttp://127.0.0.1:{port}/secure-account?t={Uri.EscapeDataString(token)}\n");
+                }
             });
         // Groups, computers and OUs come with the fake directory; one big group shows ranged membership and paging.
         portal.Directory.AddBigGroup(2500);
