@@ -19,13 +19,13 @@ public static class PublicSuffixes
     /// </summary>
     public static readonly DateOnly PinnedCommitDate = new(2026, 12, 23);
 
-    /// <summary>From this age a list is old enough that admins are told to update SHIP (Dock §13.1).</summary>
+    /// <summary>From this age on (this day included) admins are told to update SHIP (Dock §13.1).</summary>
     public const int WarnAfterDays = 180;
 
     /// <summary>Past this age a list counts as not known: nothing is the same site by it and nothing starts ticked (Dock §13.1).</summary>
     public const int OutdatedAfterDays = 365;
 
-    /// <summary>What admins are told once the list is past <see cref="WarnAfterDays"/>.</summary>
+    /// <summary>What admins are told once the list is <see cref="WarnAfterDays"/> days old.</summary>
     public const string AgeWarning = "SHIP's public suffix list is over 6 months old; update SHIP.";
 
     private static readonly Lazy<Rules> Loaded = new(() =>
@@ -133,7 +133,7 @@ public static class PublicSuffixes
         {
             ArgumentNullException.ThrowIfNull(time);
             var days = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime).DayNumber - Date.DayNumber;
-            return days > OutdatedAfterDays ? ListAge.Outdated : days > WarnAfterDays ? ListAge.Old : ListAge.Current;
+            return days > OutdatedAfterDays ? ListAge.Outdated : days >= WarnAfterDays ? ListAge.Old : ListAge.Current;
         }
 
         /// <summary>The list's algorithm: the longest matching rule wins, an exception beats it, and "*" is the default.</summary>
@@ -174,7 +174,7 @@ public static class PublicSuffixes
 /// <summary>How old SHIP's public suffix list is (Dock §13.1).</summary>
 public enum ListAge
 {
-    /// <summary>Up to <see cref="PublicSuffixes.WarnAfterDays"/> days.</summary>
+    /// <summary>Less than <see cref="PublicSuffixes.WarnAfterDays"/> days old.</summary>
     Current,
 
     /// <summary>Still used, but admins are told to update SHIP.</summary>

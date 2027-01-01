@@ -124,7 +124,7 @@ public class PublicSuffixesTests
     [Theory]
     [InlineData(0, ListAge.Current)]
     [InlineData(179, ListAge.Current)]
-    [InlineData(180, ListAge.Current)]
+    [InlineData(180, ListAge.Old)]
     [InlineData(181, ListAge.Old)]
     [InlineData(364, ListAge.Old)]
     [InlineData(365, ListAge.Old)]
