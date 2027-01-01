@@ -21,6 +21,20 @@ public class DockedChromeTests
         Assert.Equal(expected, Home.FramedStart(new Home.HomeView("Ann", admin, IsHelpdesk: helpdesk, IsParent: parent), consoleInFrames));
 
     [Fact]
+    public void Home_sends_admins_to_the_console_only_when_this_frames_host_may_show_it()
+    {
+        const string a = "https://a.example.com", b = "https://b.example.com";
+
+        // Portal A is paired without the console and B with it: which one frames this Home isn't known yet, so it's no.
+        Assert.False(Home.ConsoleHere(new EmbedStart(true), [a, b], [b]));
+        Assert.Equal("/me", Home.FramedStart(new Home.HomeView("Ann", true, IsHelpdesk: true), Home.ConsoleHere(new EmbedStart(true), [a, b], [b])));
+        // Known for this request (the frame said it's in B), or every framing origin allows it.
+        Assert.True(Home.ConsoleHere(new EmbedStart(true, ConsoleAllowed: true), [a, b], [b]));
+        Assert.True(Home.ConsoleHere(new EmbedStart(true), [a, b], [b, "HTTPS://A.EXAMPLE.COM"]));
+        Assert.False(Home.ConsoleHere(new EmbedStart(true), [], []));
+    }
+
+    [Fact]
     public void Framed_sections_have_no_home_that_would_only_go_somewhere_else()
     {
         var sections = FramedSections.Build(true, true, true, true, true, settingsHere: true);

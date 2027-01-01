@@ -206,22 +206,31 @@
         // launcher, so it opens straight on the page that's most use there.
         if (Embed?.Framed == true && View is { } view)
         {
-            Navigation.NavigateTo(FramedStart(view, Ancestors.ConsoleOrigins.Count > 0), replace: true);
+            Navigation.NavigateTo(FramedStart(view, ConsoleHere(Embed, Ancestors.Origins, Ancestors.ConsoleOrigins)), replace: true);
         }
     }
 
     /// <summary>
     /// Where Home goes in a frame: the Overview for an admin and the helpdesk for helpdesk staff (where the frame may show
-    /// the console, as the framed sections decide it), My family for a parent, and My profile for everyone else.
+    /// this frame's host may show the console), My family for a parent, and My profile for everyone else.
     /// </summary>
-    /// <param name="consoleInFrames">Whether any paired host may show the console (which host this is may only be known after its welcome).</param>
-    internal static string FramedStart(HomeView view, bool consoleInFrames) => view switch
+    /// <param name="consoleHere">Whether the host showing this frame may show the console (<see cref="ConsoleHere"/>).</param>
+    internal static string FramedStart(HomeView view, bool consoleHere) => view switch
     {
-        { IsAdmin: true } when consoleInFrames => "/admin",
-        { IsHelpdesk: true } when consoleInFrames => "/helpdesk",
+        { IsAdmin: true } when consoleHere => "/admin",
+        { IsHelpdesk: true } when consoleHere => "/helpdesk",
         { IsParent: true } => "/family",
         _ => "/me",
     };
+
+    /// <summary>
+    /// Whether the host showing this frame may show the console: known for this request, or true of every origin that may
+    /// frame SHIP. Which host it is may only be known after its welcome, so with one host allowed and another not, it's no:
+    /// sending someone to a page their portal can't show would only leave them "Open in SHIP's own window".
+    /// </summary>
+    internal static bool ConsoleHere(EmbedStart? embed, IReadOnlyList<string> framingOrigins, IReadOnlyList<string> consoleOrigins) =>
+        embed?.ConsoleAllowed == true ||
+        (framingOrigins.Count > 0 && framingOrigins.All(origin => consoleOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase)));
 
     private async Task ReadViewAsync()
     {

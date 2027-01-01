@@ -134,7 +134,7 @@ What a host may rely on besides the protocol itself:
   origins may frame SHIP but get no Dock messages.
 - **Framed layout:** a page asked for as a frame (`Sec-Fetch-Dest: iframe`) by an allowed origin renders without SHIP's
   top bar. Until a host welcomes it (or without one), SHIP shows a slim row of its own sections. There's no Home section:
-  framed, Home goes on to the Overview for an admin (the helpdesk for helpdesk staff) when a paired host may show the
+  framed, Home goes on to the Overview for an admin (the helpdesk for helpdesk staff) when the host showing it may show the
   console, My family for a parent, and My profile for everyone else.
 - **Pages that take a password** (sign-in and its steps, change, forgotten and set password, registration) list in their
   `frame-ancestors` only the paired hosts an admin allowed "Account and password pages" (`AccountPages` in the `Dock`
