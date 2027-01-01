@@ -1,0 +1,292 @@
+using System.Reflection;
+using System.Text.RegularExpressions;
+using Ship.Portal.Embedding;
+
+namespace Ship.Tests;
+
+/// <summary>
+/// Dock 1.6 A26: every control that can make a framed sensitive submit is guarded. The test reads the portal's source: a
+/// method is sensitive when it sends a sensitive broker operation (<see cref="FramedOperations"/>) or authorizes a change
+/// the portal makes itself (AdminClient.AuthorizeChangeAsync), or calls a method that does; a control whose click or form
+/// submit reaches one must carry <c>data-guard</c>.
+/// </summary>
+public partial class GuardedControlsTests
+{
+    private static string Root()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(root!.FullName, "Ship.slnx")))
+        {
+            root = root.Parent;
+        }
+
+        return Path.Combine(root.FullName, "src", "Ship.Portal");
+    }
+
+    private static IEnumerable<string> Sources(string root, string pattern) =>
+        Directory.EnumerateFiles(root, pattern, SearchOption.AllDirectories)
+            .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal) &&
+                           !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal));
+
+    // "AdminOperations.ResetPassword" for each sensitive operation constant.
+    private static HashSet<string> SensitiveConstants() =>
+    [
+        .. typeof(Ship.Channel.BrokerOperations).Assembly.GetTypes()
+            .Where(type => type.IsAbstract && type.IsSealed && type.Name.EndsWith("Operations", StringComparison.Ordinal))
+            .SelectMany(type => type.GetFields(BindingFlags.Public | BindingFlags.Static)
+                .Where(field => field.IsLiteral && field.FieldType == typeof(string))
+                .Where(field => FramedOperations.IsSensitive((string)field.GetRawConstantValue()!))
+                .Select(field => $"{type.Name}.{field.Name}")),
+    ];
+
+    // Each method of a file with its body: its parameters and its block or expression, matched by brackets.
+    private static IEnumerable<(string Name, string Body)> Methods(string text)
+    {
+        foreach (Match match in Declaration().Matches(text))
+        {
+            var open = match.Index + match.Length - 1;
+            var close = Matching(text, open, '(', ')');
+            var next = close + 1;
+            while (next < text.Length && char.IsWhiteSpace(text[next]))
+            {
+                next++;
+            }
+
+            int end;
+            if (next < text.Length && text[next] == '{')
+            {
+                end = Matching(text, next, '{', '}');
+            }
+            else if (next + 1 < text.Length && text[next] == '=' && text[next + 1] == '>')
+            {
+                end = text.IndexOf(';', next);
+                for (var depth = 0; next < text.Length; next++)
+                {
+                    depth += text[next] is '(' or '{' or '[' ? 1 : text[next] is ')' or '}' or ']' ? -1 : 0;
+                    if (depth == 0 && text[next] == ';')
+                    {
+                        end = next;
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                continue;
+            }
+
+            yield return (match.Groups["name"].Value, text[match.Index..Math.Max(end, open)]);
+        }
+    }
+
+    private static int Matching(string text, int open, char opening, char closing)
+    {
+        var depth = 0;
+        for (var index = open; index < text.Length; index++)
+        {
+            var c = text[index];
+            if (c == '\'' && index + 2 < text.Length)
+            {
+                // A char literal: '"', '{', '\''.
+                index += text[index + 1] == '\\' ? 3 : 2;
+                continue;
+            }
+
+            if (c == '"')
+            {
+                // Skip a string (a verbatim or interpolated one may hold brackets).
+                for (index++; index < text.Length && text[index] != '"'; index++)
+                {
+                    if (text[index] == '\\')
+                    {
+                        index++;
+                    }
+                }
+
+                continue;
+            }
+
+            if (c == opening)
+            {
+                depth++;
+            }
+            else if (c == closing && --depth == 0)
+            {
+                return index;
+            }
+        }
+
+        return text.Length - 1;
+    }
+
+    // The type a file holds: UserDetail for UserDetail.razor and UserDetail.razor.cs, AdminClient for AdminClient.cs,
+    // FakeThing for FakeThing.Part.cs.
+    private static string TypeOf(string file) => Path.GetFileName(file).Split('.')[0];
+
+    // What each name in a file refers to: injected services, constructor parameters and fields, by their type's name.
+    private static Dictionary<string, string> Receivers(string text)
+    {
+        var receivers = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (Match match in Receiver().Matches(text))
+        {
+            var type = match.Groups["type"].Value.Split('.')[^1];
+            receivers.TryAdd(match.Groups["name"].Value, type);
+        }
+
+        return receivers;
+    }
+
+    private sealed record Method(string Type, string Name, string Body, Dictionary<string, string> Receivers);
+
+    private static List<Method> AllMethods(string root) =>
+    [
+        .. Sources(root, "*.cs").Concat(Sources(root, "*.razor"))
+            .Where(file => !file.EndsWith("FramedOperations.cs", StringComparison.Ordinal) && !file.EndsWith("BrokerClient.cs", StringComparison.Ordinal))
+            .SelectMany(file =>
+            {
+                var text = File.ReadAllText(file);
+                var receivers = Receivers(text);
+                return Methods(text).Select(method => new Method(TypeOf(file), method.Name, method.Body, receivers));
+            }),
+    ];
+
+    /// <summary>
+    /// The sensitive methods, as (type, name): ones that send a sensitive operation or authorize a portal-local change, and
+    /// ones that call those, a bare call meaning the same type's method and <c>Admin.ResetPasswordAsync(</c> the method of
+    /// whatever type <c>Admin</c> is injected or passed in as.
+    /// </summary>
+    internal static HashSet<(string Type, string Name)> SensitiveMethods(string root)
+    {
+        var constants = SensitiveConstants();
+        var methods = AllMethods(root);
+        var sensitive = new HashSet<(string, string)> { ("AdminClient", "AuthorizeChangeAsync") };
+        foreach (var method in methods)
+        {
+            if (Constant().Matches(method.Body).Any(match => constants.Contains(match.Value)))
+            {
+                sensitive.Add((method.Type, method.Name));
+            }
+        }
+
+        for (var grown = true; grown;)
+        {
+            grown = false;
+            foreach (var method in methods.Where(method => !sensitive.Contains((method.Type, method.Name))))
+            {
+                if (Reaches(method.Body, method.Type, method.Receivers, sensitive))
+                {
+                    grown |= sensitive.Add((method.Type, method.Name));
+                }
+            }
+        }
+
+        return sensitive;
+    }
+
+    private static bool Reaches(string code, string owner, Dictionary<string, string> receivers, HashSet<(string, string)> sensitive) =>
+        Calls().Matches(code).Any(call =>
+        {
+            var name = call.Groups["name"].Value;
+            if (!call.Groups["receiver"].Success)
+            {
+                return sensitive.Contains((owner, name));
+            }
+
+            return receivers.TryGetValue(call.Groups["receiver"].Value, out var type) && sensitive.Contains((type, name));
+        });
+
+    // Handlers the scan can't tell apart from a change, with why they aren't one.
+    private static readonly HashSet<(string File, string Handler)> Exempt =
+    [
+        // Reloading Settings builds the action panels: it hands them RunBrokerActionAsync to call from their own guarded
+        // buttons (SettingsPanelView), and calls nothing itself.
+        ("SettingsPage.razor", "ReloadAsync"),
+        ("SettingsPage.razor", "Discard"),
+    ];
+
+    [Fact]
+    public void Every_control_that_can_make_a_sensitive_change_is_guarded()
+    {
+        var root = Root();
+        var sensitive = SensitiveMethods(root);
+        var offenders = new List<string>();
+        foreach (var file in Sources(Path.Combine(root, "Components"), "*.razor"))
+        {
+            var text = File.ReadAllText(file);
+            var code = File.Exists(file + ".cs") ? File.ReadAllText(file + ".cs") : string.Empty;
+            var receivers = Receivers(text + code);
+            foreach (Match tag in Tag().Matches(text))
+            {
+                var handlers = Handler().Matches(tag.Value).Select(match => match.Groups["value"].Value).ToList();
+                if (handlers.Count == 0 || !handlers.Any(handler => Reaches(MethodGroup().IsMatch(handler) ? handler + "(" : handler, TypeOf(file), receivers, sensitive)))
+                {
+                    continue;
+                }
+
+                // A form's submit: its submit button carries the guard, inside it or outside with form="its id".
+                var formId = FormId().Match(tag.Value);
+                var guarded = tag.Value.Contains("data-guard", StringComparison.Ordinal) ||
+                              (FormTag().IsMatch(tag.Value) && (FormBody(text, tag.Index).Contains("data-guard", StringComparison.Ordinal) ||
+                                  (formId.Success && Tag().Matches(text).Any(other => other.Value.Contains("data-guard", StringComparison.Ordinal) &&
+                                      other.Value.Contains($"form=\"{formId.Groups["id"].Value}\"", StringComparison.Ordinal)))));
+                if (!guarded && !Exempt.Contains((Path.GetFileName(file), handlers[0].Trim())))
+                {
+                    var line = text.AsSpan(0, tag.Index).Count('\n') + 1;
+                    offenders.Add($"{Path.GetFileName(file)}:{line}: {Regex.Replace(tag.Value, @"\s+", " ")}");
+                }
+            }
+        }
+
+        Assert.True(offenders.Count == 0, $"Unguarded controls that make a sensitive change:\n{string.Join('\n', offenders)}");
+    }
+
+    [Fact]
+    public void The_scan_finds_the_sensitive_methods_it_should()
+    {
+        var names = SensitiveMethods(Root()).Select(method => method.Name).ToHashSet(StringComparer.Ordinal);
+        // A broker change, a portal-local change, and one reached only through another method.
+        foreach (var name in new[] { "SetPersonKindAsync", "FetchSiteIconAsync", "AuthorizeAsync" })
+        {
+            Assert.True(names.Contains(name), name);
+        }
+
+        Assert.DoesNotContain("GetCapabilitiesAsync", names);
+    }
+
+    private static string FormBody(string text, int start)
+    {
+        var end = text.IndexOf("</form>", start, StringComparison.OrdinalIgnoreCase);
+        var endEdit = text.IndexOf("</EditForm>", start, StringComparison.Ordinal);
+        var stop = new[] { end, endEdit }.Where(index => index > 0).DefaultIfEmpty(text.Length).Min();
+        return text[start..stop];
+    }
+
+    [GeneratedRegex(@"(?:private|public|internal|protected)[^;{}()=]*?\b(?:Task(?:<[^{};=]*?>)?|void|ValueTask(?:<[^{};=]*?>)?|bool)\s+(?<name>[A-Z]\w*)\s*(?:<[\w\s,]+>)?\s*\(", RegexOptions.Singleline)]
+    private static partial Regex Declaration();
+
+    [GeneratedRegex(@"\b[A-Z]\w*Operations\.[A-Z]\w*\b")]
+    private static partial Regex Constant();
+
+    [GeneratedRegex(@"(?:\b(?<receiver>[A-Za-z_]\w*)\s*\??\.\s*(?<name>[A-Z]\w*)|(?<![\w"".])(?<name>[A-Z]\w*))\s*(?:<[^()<>]*>)?\s*\(")]
+    private static partial Regex Calls();
+
+    // "@inject AdminClient Admin", "[Inject] private AdminClient Admin { get; set; }", "(AdminClient admin, ...", "private readonly AdminClient _admin;".
+    [GeneratedRegex(@"(?:@inject\s+(?<type>[\w.]+)\s+(?<name>\w+))|(?:\b(?<type>[A-Z][\w.]*)\??\s+(?<name>[A-Za-z_]\w*)\s*(?=[,);=]|\{\s*get))")]
+    private static partial Regex Receiver();
+
+    [GeneratedRegex(@"^\s*[A-Z]\w*\s*$")]
+    private static partial Regex MethodGroup();
+
+    // Components and elements that take a click or a submit.
+    [GeneratedRegex(@"<(?:button|form|EditForm|Mud\w*Button|MudMenuItem|MudChip|MudListItem|MudFab|MudSwitch|MudCheckBox)\b[^<>]*>", RegexOptions.Singleline)]
+    private static partial Regex Tag();
+
+    [GeneratedRegex(@"(?:@onclick|OnClick|@onsubmit|OnSubmit|OnValidSubmit|ValueChanged|CheckedChanged)\s*=\s*""(?<value>[^""]*)""", RegexOptions.Singleline)]
+    private static partial Regex Handler();
+
+    [GeneratedRegex(@"\bid=""(?<id>[^""@]+)""")]
+    private static partial Regex FormId();
+
+    [GeneratedRegex(@"^<(?:form|EditForm)\b")]
+    private static partial Regex FormTag();
+}

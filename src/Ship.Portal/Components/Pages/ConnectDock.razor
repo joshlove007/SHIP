@@ -331,13 +331,13 @@
         }
 
         // The broker answers now (never a cached answer): an admin, signed in recently, from a network allowed for admin work.
-        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(user, CancellationToken.None, alwaysAsks: true);
+        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(user, CancellationToken.None, alwaysAsks: true, hostTrust: true);
         if (!allowed)
         {
             _signInAgain = errorCode is AdminErrorCodes.ReauthenticationRequired or BrokerErrorCodes.InvalidSession;
             _refusal = errorCode switch
             {
-                AdminErrorCodes.ReauthenticationRequired => "For your security, connecting a home portal needs a recent sign-in. Sign in again to continue.",
+                AdminErrorCodes.ReauthenticationRequired => "For your security, connecting a home portal needs a fresh sign-in each time. Sign in again to continue.",
                 BrokerErrorCodes.InvalidSession => "Your session has ended. Sign in again to continue.",
                 AdminErrorCodes.NotAdmin => "Only SHIP admins can connect a home portal. Ask one of them to open this link.",
                 AdminErrorCodes.OutsideAllowedNetworks => ShipText.OutsideAllowedNetworks,

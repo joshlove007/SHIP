@@ -176,6 +176,15 @@ public sealed record AdminCapabilities(
     /// <summary>Until when the session may change who SHIP trusts without confirming (the portal's own changes, such as unpairing).</summary>
     public DateTimeOffset? TrustRecentSignInUntil { get; init; }
 
+    /// <summary>
+    /// Until when the session has a new step-up for one change to which portals may show SHIP (Dock 1.6 §12.2): asked for
+    /// each such change whatever the choices say. Null when there's none (see <see cref="NewStepUpOffered"/>).
+    /// </summary>
+    public DateTimeOffset? NewStepUpUntil { get; init; }
+
+    /// <summary>The broker asks a new step-up for each change to which portals may show SHIP; false from one that predates it.</summary>
+    public bool NewStepUpOffered { get; init; }
+
     /// <summary>Until when the session may set passwords without confirming.</summary>
     public DateTimeOffset? PasswordResetSignInUntil { get; init; }
 }

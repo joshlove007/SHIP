@@ -28,7 +28,7 @@
             @(_busy == Busy.Uploading ? "Uploading…" : "Upload an image")
         </MudButton>
         <input type="file" accept="image/png,image/svg+xml,image/x-icon,image/jpeg,image/webp" class="ship-sr-only" tabindex="-1" aria-hidden="true" @ref="_input" @onchange="UploadAsync" disabled="@Locked" />
-        <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="FetchAsync" Disabled="@Locked" StartIcon="@Icons.Material.Outlined.Public">
+        <MudButton data-guard="settings" Variant="Variant.Outlined" Color="Color.Primary" OnClick="FetchAsync" Disabled="@Locked" StartIcon="@Icons.Material.Outlined.Public">
             @(_busy == Busy.Fetching ? "Fetching…" : "Use the site's icon")
         </MudButton>
         @if (!string.IsNullOrEmpty(Current))

@@ -95,13 +95,9 @@ public partial class FrameGuardTests
         // A dangerous change asks for everything again, not just framing.
         Assert.Equal((FrameGuard.HostLost, 1), await RunAsync(_ => Task.CompletedTask, grant => grant != FramedGrant.Everything, FramedGrant.Everything));
 
-        // A dialog left open past the pass's lifetime: not sent, unless its own guarded Confirm gave a new pass.
-        Assert.Equal((FrameGuard.HostLost, 1), await RunAsync(_ =>
-        {
-            _time.Advance(FrameGuard.Lifetime + TimeSpan.FromSeconds(1));
-            return Task.CompletedTask;
-        }, _ => true));
-        Assert.Equal(((string?)null, 2), await RunAsync(guard =>
+        // A dialog left open past the click's pass: not sent. The dialog's own Confirm is another click, and its pass
+        // was that click's, not this one's.
+        Assert.Equal((FrameGuard.HostLost, 1), await RunAsync(guard =>
         {
             _time.Advance(FrameGuard.Lifetime + TimeSpan.FromSeconds(1));
             guard.Passed(visible: true, spared: true);
@@ -223,14 +219,31 @@ public partial class FrameGuardTests
     }
 
     [Fact]
-    public async Task A_pass_waits_two_minutes_at_most_and_one_on_its_way_is_waited_for()
+    public async Task A_pass_is_for_the_click_just_made_only_lasts_through_that_click_and_one_on_its_way_is_waited_for()
     {
         var guard = new FrameGuard(_time);
         guard.Start(framed: true);
 
+        // Nothing took it in time: it was for a click that changed nothing.
         guard.Passed(visible: true, spared: false);
-        _time.Advance(FrameGuard.Lifetime + TimeSpan.FromSeconds(1));
+        _time.Advance(FrameGuard.Claim + TimeSpan.FromMilliseconds(1));
         Assert.False(await ActivityAsync(guard, guard.TakeAsync));
+
+        // A navigation drops it, and a later change can't take it.
+        guard.Passed(visible: true, spared: false);
+        guard.Drop();
+        Assert.False(await ActivityAsync(guard, guard.TakeAsync));
+
+        // Once taken it's that click's, through a confirmation it awaits, for its lifetime from the click.
+        guard.Passed(visible: true, spared: false);
+        Assert.True(await ActivityAsync(guard, async () =>
+        {
+            var first = await guard.TakeAsync();
+            _time.Advance(FrameGuard.Lifetime - TimeSpan.FromSeconds(1));
+            var later = await guard.TakeAsync();
+            _time.Advance(TimeSpan.FromSeconds(2));
+            return first && later && !await guard.TakeAsync();
+        }));
 
         // The report may arrive just after the click it's for.
         var waiting = EnterAsync(guard, guard.TakeAsync);

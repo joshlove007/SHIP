@@ -50,6 +50,8 @@ public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects obje
             PersonKindsOffered = isAdmin && feedSource is not null and not DirectoryFeed.NoDirectoryFeedSource,
             TrustRecentSignInUntil = isAdmin ? gate.RecentSignInUntil(session!.Ticket, ConfirmGroup.TrustSettings) : null,
             PasswordResetSignInUntil = isAdmin ? gate.RecentSignInUntil(session!.Ticket, ConfirmGroup.PasswordResets) : null,
+            NewStepUpUntil = isAdmin ? gate.NewStepUpUntil(session!.Ticket) : null,
+            NewStepUpOffered = true,
         });
     }
 }

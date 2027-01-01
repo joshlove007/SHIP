@@ -122,6 +122,38 @@ public sealed record SessionTicket(
     /// weaker, and for choosing the admin group.
     /// </summary>
     public bool ProvedWithin(TimeSpan maxAge, DateTimeOffset now) => ProvedAt + maxAge is { } until && now <= until;
+
+    /// <summary>
+    /// Until when this session has a new step-up, whatever the choices say: a proof from the last few minutes
+    /// (<see cref="JustSignedIn"/> at most) that nothing has used yet. For the changes Dock 1.6 §12.2 always asks for: which
+    /// portals may show SHIP, and what they may do there. Null when there's none.
+    /// </summary>
+    public DateTimeOffset? NewStepUpUntil(TimeSpan maxAge)
+    {
+        // Without a record of what the proof was used for, it can't be told new: none.
+        if (ProvedAt is not { } proof || Use is null || Use.Used(proof))
+        {
+            return null;
+        }
+
+        var until = proof + (maxAge < JustSignedIn ? maxAge : JustSignedIn);
+        return until > ExpiresAt ? ExpiresAt : until;
+    }
+
+    /// <summary>
+    /// A new step-up (<see cref="NewStepUpUntil"/>) now, used by this change, so the next such change asks again. Call it
+    /// before any other check of the request, which then still counts the proof it used (<see cref="ProofUse"/>).
+    /// </summary>
+    public bool TakeNewStepUp(TimeSpan maxAge, DateTimeOffset now)
+    {
+        if (NewStepUpUntil(maxAge) is not { } until || now > until || ProvedAt is not { } proof)
+        {
+            return false;
+        }
+
+        Use!.Use(proof);
+        return true;
+    }
 }
 
 /// <summary>A second factor a sign-in proved, for the ticket.</summary>

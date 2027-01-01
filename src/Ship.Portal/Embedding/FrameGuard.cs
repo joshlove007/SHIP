@@ -6,8 +6,10 @@ namespace Ship.Portal.Embedding;
 /// The server's half of the Dock click guard (Dock 1.6 §12.2, A26). The guard itself can only run in the page
 /// (click-guard.js), so when it lets a click through it tells this circuit (<see cref="Passed"/>, through the live page's own
 /// .NET bridge, never the host). In a frame, <see cref="Broker.BrokerClient"/> sends a sensitive operation
-/// (<see cref="FramedOperations"/>) only with such a pass: each is used up by the one click it came with (the requests that
-/// make up that one action share it), and a missing or old one means the change isn't sent. Whether the page is framed
+/// (<see cref="FramedOperations"/>) only with such a pass, bound to the one submit it was reported for (§12.2): the page
+/// reports it synchronously just before that click's own event, the first change after it takes it within
+/// <see cref="Claim"/>, and from then on it's that inbound activity's alone (the requests that make up that one action, and a
+/// confirmation it awaits, share it). One nothing takes in time, or across a navigation, is dropped. Whether the page is framed
 /// comes from how it was requested (Sec-Fetch-Dest, <see cref="Components.Layout.EmbedStart"/>), never from the browser later.
 /// </summary>
 /// <param name="time">The clock.</param>
@@ -15,7 +17,8 @@ namespace Ship.Portal.Embedding;
 /// Whether the host still has a grant, with the pairings read again (<see cref="FrameHost.StillAsync"/>); null where there's
 /// no host to ask (tests of the pass alone).
 /// </param>
-internal sealed class FrameGuard(TimeProvider time, Func<FramedGrant, Task<bool>>? still = null) : CircuitHandler
+internal sealed class FrameGuard(
+    TimeProvider time, Func<FramedGrant, Task<bool>>? still = null, Microsoft.AspNetCore.Components.NavigationManager? navigation = null) : CircuitHandler
 {
     /// <summary>The error a page gets when a framed change came without the guard's pass.</summary>
     public const string Refused = "frame_guard_refused";
@@ -28,13 +31,16 @@ internal sealed class FrameGuard(TimeProvider time, Func<FramedGrant, Task<bool>
     public const string HostLostMessage = "Nothing was changed: this portal can't do this any more. Open SHIP in its own window to do this.";
 
     /// <summary>
-    /// How long a pass waits for the change it was given for. Long enough for a confirmation the click opens and the person
-    /// reads (a message box has no guarded button of its own); a guarded button in that dialog gives a fresh pass anyway.
+    /// How long a click's pass lasts once its change took it: long enough for a confirmation the click opens and awaits (a
+    /// message box, "Confirm it's you"), counted from the click.
     /// </summary>
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
 
     /// <summary>How long a change waits for the pass, in case the page's report is still on its way.</summary>
     public static readonly TimeSpan Wait = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>How soon after the page's report the click's change has to take the pass: it's for that click only.</summary>
+    public static readonly TimeSpan Claim = TimeSpan.FromSeconds(2);
 
     /// <summary>How long a step-up the guard asked for (a browser that can't prove the frame visible) counts for its pass.</summary>
     public static readonly TimeSpan SteppedUpFor = TimeSpan.FromSeconds(30);
@@ -52,7 +58,28 @@ internal sealed class FrameGuard(TimeProvider time, Func<FramedGrant, Task<bool>
     public static FrameGuard? Of => Circuit.Value;
 
     /// <summary>Set once, by the root component, from how the page was requested.</summary>
-    public void Start(bool framed) => _framed ??= framed;
+    public void Start(bool framed)
+    {
+        if (_framed is not null)
+        {
+            return;
+        }
+
+        _framed = framed;
+        if (framed && navigation is not null)
+        {
+            // Said by the circuit's root component, so its navigation is set up by now. A pass nothing took was for a click
+            // on the page being left.
+            try
+            {
+                navigation.LocationChanged += (_, _) => Drop();
+            }
+            catch (InvalidOperationException)
+            {
+                // Not a page's circuit (a test's scope): no navigation to watch.
+            }
+        }
+    }
 
     /// <summary>
     /// Framed, or not known yet. A circuit's root component says which before any click can arrive; until it has, a
@@ -114,12 +141,12 @@ internal sealed class FrameGuard(TimeProvider time, Func<FramedGrant, Task<bool>
 
         if (activity.HasPass)
         {
-            return true;
+            return time.GetUtcNow() - activity.PassAt <= Lifetime;
         }
 
-        if (TryTake())
+        if (TryTake() is { } taken)
         {
-            return Bind(activity);
+            return Bind(activity, taken);
         }
 
         Task arrived;
@@ -138,13 +165,22 @@ internal sealed class FrameGuard(TimeProvider time, Func<FramedGrant, Task<bool>
             // No pass came: refused below.
         }
 
-        return TryTake() && Bind(activity);
+        return TryTake() is { } late && Bind(activity, late);
     }
 
-    private bool Bind(Activity activity)
+    private static bool Bind(Activity activity, DateTimeOffset at)
     {
-        activity.PassAt = time.GetUtcNow();
+        activity.PassAt = at;
         return activity.HasPass = true;
+    }
+
+    /// <summary>A navigation: a pass nothing has taken was for a click on the page being left, so it goes.</summary>
+    public void Drop()
+    {
+        lock (_gate)
+        {
+            _pass = null;
+        }
     }
 
     /// <summary>
@@ -163,7 +199,7 @@ internal sealed class FrameGuard(TimeProvider time, Func<FramedGrant, Task<bool>
     /// <summary>
     /// Right before a change is sent again after "Confirm it's you" (the broker refused it for want of one, and the person
     /// confirmed in a dialog that may have stayed open a while): the click still has a pass no older than <see cref="Lifetime"/>
-    /// (the dialog's own guarded Confirm renews it), and the host still has what the change needs.
+    /// (counted from the click), and the host still has what the change needs.
     /// </summary>
     public async Task<bool> StillAllowedAsync()
     {
@@ -172,11 +208,7 @@ internal sealed class FrameGuard(TimeProvider time, Func<FramedGrant, Task<bool>
             return false;
         }
 
-        if (TryTake())
-        {
-            Bind(activity);
-        }
-
+        // Only this click's own pass: a later click's (the dialog's own Confirm) was that click's, not this one's.
         if (!activity.HasPass || time.GetUtcNow() - activity.PassAt > Lifetime)
         {
             return false;
@@ -185,17 +217,17 @@ internal sealed class FrameGuard(TimeProvider time, Func<FramedGrant, Task<bool>
         return still is null || await still(activity.Grant);
     }
 
-    private bool TryTake()
+    private DateTimeOffset? TryTake()
     {
         lock (_gate)
         {
-            if (_pass is { } at && time.GetUtcNow() - at <= Lifetime)
+            if (_pass is not { } at)
             {
-                _pass = null;
-                return true;
+                return null;
             }
 
-            return false;
+            _pass = null;
+            return time.GetUtcNow() - at <= Claim ? at : null;
         }
     }
 

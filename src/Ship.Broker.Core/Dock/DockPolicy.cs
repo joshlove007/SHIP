@@ -194,6 +194,12 @@ public sealed class DockPolicy : IValidatableObject
 {
     public const string SectionName = "Dock";
 
+    /// <summary>Whether a settings section holds which portals may show SHIP and what they may do there.</summary>
+    public static bool IsHostTrust(string? section) => string.Equals(section, SectionName, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>What an admin is told when a change to the portals SHIP trusts has no new step-up of its own.</summary>
+    public const string NewStepUpMessage = "Changing which portals may show SHIP needs you to confirm it's you, every time. Confirm it's you to continue.";
+
     public const int MaxHosts = 20;
 
     /// <summary>The paired portals. Default: none.</summary>

@@ -163,6 +163,24 @@ public sealed partial class AdminGate(
     public bool HasStrictRecentSignIn(AdminSession admin, ConfirmGroup group = ConfirmGroup.ProtectedAccounts) => HasRecentSignIn(admin, group);
 
     /// <summary>
+    /// Whether this change has a new step-up of its own, whatever "Confirm it's you" says: a proof from the last few minutes
+    /// that nothing has used, used up now. Dock 1.6 §12.2 asks it for every change to which portals may show SHIP or what
+    /// they may do there, framed or at the top level, even with "Who SHIP trusts" set to Don't ask.
+    /// </summary>
+    public bool TakeNewStepUp(AdminSession admin)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        return admin.Ticket.TakeNewStepUp(Policy.ProtectedActionMaxSignInAge, timeProvider.GetUtcNow());
+    }
+
+    /// <summary>Until when the admin has a new step-up (<see cref="TakeNewStepUp"/>) for a portal-trust change, or null.</summary>
+    public DateTimeOffset? NewStepUpUntil(SessionTicket ticket)
+    {
+        ArgumentNullException.ThrowIfNull(ticket);
+        return ticket.NewStepUpUntil(Policy.ProtectedActionMaxSignInAge) is { } until && until > timeProvider.GetUtcNow() ? until : null;
+    }
+
+    /// <summary>
     /// Whether the admin really proved who they are just now, whatever the choices say: only for making them weaker.
     /// </summary>
     public bool HasProofNow(AdminSession admin)

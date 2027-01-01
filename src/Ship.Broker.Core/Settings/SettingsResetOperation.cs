@@ -1,4 +1,5 @@
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Dock;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -21,6 +22,12 @@ public sealed class SettingsResetOperation(AdminGate gate, SettingsService setti
         if (admin is null)
         {
             return refusal!;
+        }
+
+        if (DockPolicy.IsHostTrust(input.Section) && !gate.TakeNewStepUp(admin))
+        {
+            settings.RecordRefusal(admin, input.Section, "no new step-up for a change to the portals SHIP trusts");
+            return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, DockPolicy.NewStepUpMessage);
         }
 
         var group = ConfirmGroups.ForSection(input.Section);

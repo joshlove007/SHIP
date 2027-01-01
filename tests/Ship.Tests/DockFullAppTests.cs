@@ -362,6 +362,7 @@ public class DockFullAppTests
 
         var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
         using var answer = await DockPortalTests.AnswerAsync(browser, query, DockRoutes.Allow, ticked);
+        await DockPortalTests.StepUpAgainAsync(browser);
         var again = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
 
         Assert.Contains("Everything works inside", page, StringComparison.Ordinal);

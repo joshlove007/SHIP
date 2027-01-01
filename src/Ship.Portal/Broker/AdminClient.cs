@@ -47,8 +47,10 @@ internal sealed class AdminClient(
     /// current admin who signed in recently passes. With <paramref name="alwaysAsks"/>, for changes to who SHIP trusts (the
     /// directory connection, the paired broker, portals), the "who SHIP trusts" group of "Confirm it's you" decides. From a
     /// click in a frame it also takes that click's guard pass, refusing with <see cref="Embedding.FrameGuard.Refused"/> without one.
+    /// With <paramref name="hostTrust"/>, for changes to which portals may show SHIP, only a new step-up passes (Dock 1.6 §12.2),
+    /// whatever the choices say.
     /// </summary>
-    public async Task<(bool Allowed, string? ErrorCode)> AuthorizeChangeAsync(ClaimsPrincipal user, CancellationToken cancellationToken, bool alwaysAsks = false)
+    public async Task<(bool Allowed, string? ErrorCode)> AuthorizeChangeAsync(ClaimsPrincipal user, CancellationToken cancellationToken, bool alwaysAsks = false, bool hostTrust = false)
     {
         var key = user.FindFirstValue(ShipClaims.PortalSession);
         if (user.Identity?.IsAuthenticated != true || string.IsNullOrEmpty(key))
@@ -71,6 +73,10 @@ internal sealed class AdminClient(
             null => (false, result.ErrorCode),
             { OutsideAllowedNetworks: true } => (false, AdminErrorCodes.OutsideAllowedNetworks),
             { IsAdmin: false } => (false, AdminErrorCodes.NotAdmin),
+            // Which portals may show SHIP: a new step-up for each change, whatever the choices say (Dock 1.6 §12.2). The
+            // broker checks it again, and uses it up, when the change is saved. An older broker doesn't, so its own rules hold.
+            { NewStepUpOffered: true } value when hostTrust => value.NewStepUpUntil is { } fresh && fresh > timeProvider.GetUtcNow()
+                ? (true, null) : (false, AdminErrorCodes.ReauthenticationRequired),
             { } value when (!alwaysAsks ? value.RecentSignInUntil
                            : value.ByGroup ? value.TrustRecentSignInUntil
                            : value.FreshSignInNotAsked ? value.StrictRecentSignInUntil : value.RecentSignInUntil) is { } until &&

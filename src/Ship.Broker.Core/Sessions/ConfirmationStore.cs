@@ -158,6 +158,15 @@ public sealed class ProofUse
         }
     }
 
+    /// <summary>Whether <paramref name="proof"/> has been used by anything yet.</summary>
+    public bool Used(DateTimeOffset proof)
+    {
+        lock (_entry)
+        {
+            return _entry.Spent || _entry.UsedProof == proof;
+        }
+    }
+
     public void Use(DateTimeOffset proof)
     {
         lock (_entry)

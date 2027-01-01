@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Dock;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -23,6 +24,14 @@ public sealed class SettingsUpdateOperation(AdminGate gate, SettingsService sett
         if (admin is null)
         {
             return refusal!;
+        }
+
+        // Which portals may show SHIP, and what they may do there: a new step-up for each change (Dock 1.6 §12.2). Taken first,
+        // so the checks below still count the proof it used.
+        if (DockPolicy.IsHostTrust(input.Section) && !gate.TakeNewStepUp(admin))
+        {
+            settings.RecordRefusal(admin, input.Section, "no new step-up for a change to the portals SHIP trusts");
+            return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, DockPolicy.NewStepUpMessage);
         }
 
         // Sections in the sensitive groups are checked by the save itself, which lets a change that only asks more often through.

@@ -529,6 +529,7 @@ public class OpenInPortalTests
         var afterBad = file.Read();
         // Typed as the portal's old hash link: kept as the tab's path.
         using var good = await DockPortalTests.AnswerAsync(browser, query, DockRoutes.Allow, "+openInside", "tab=/#AD");
+        await DockPortalTests.StepUpAgainAsync(browser);
         var again = await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct);
 
         Assert.Contains("Always open SHIP inside HomePort", page, StringComparison.Ordinal);

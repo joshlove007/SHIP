@@ -1,4 +1,5 @@
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Dock;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -22,6 +23,13 @@ public sealed class SettingsActionOperation(AdminGate gate, SettingsService sett
         if (admin is null)
         {
             return refusal!;
+        }
+
+        // A Dock action changes what portals may do (a new security phrase, the full app): a new step-up each time (§12.2).
+        if (DockPolicy.IsHostTrust(input.Section) && !gate.TakeNewStepUp(admin))
+        {
+            settings.RecordRefusal(admin, input.Section, $"{input.Action}: no new step-up for a change to the portals SHIP trusts");
+            return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, DockPolicy.NewStepUpMessage);
         }
 
         // Actions use the stored settings and secrets (a test email signs in with the SMTP password), so they need the same
