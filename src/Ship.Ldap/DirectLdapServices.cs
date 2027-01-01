@@ -100,6 +100,33 @@ public static class DirectLdapServices
         return services.AddSingleton<IAuthenticatorStore>(provider => new LdapAuthenticatorFiles(folder, provider.GetRequiredService<LdapDirectory>()));
     }
 
+    /// <summary>Keeps passkeys in files in <paramref name="folder"/>, each encrypted with <paramref name="protect"/>.</summary>
+    public static IServiceCollection AddDirectLdapPasskeyFiles(this IServiceCollection services, string folder, Func<byte[], byte[]> protect, Func<byte[], byte[]> unprotect)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+        ArgumentNullException.ThrowIfNull(protect);
+        ArgumentNullException.ThrowIfNull(unprotect);
+        services.AddSingleton<Ship.Broker.Core.Passkeys.IPasskeyAdminScope>(provider => new LdapPasskeyScope(provider.GetRequiredService<LdapDirectory>()));
+        return services.AddSingleton<Ship.WebAuthn.IPasskeyStore>(new Ship.WebAuthn.FilePasskeyStore(
+            folder,
+            path =>
+            {
+                try
+                {
+                    return unprotect(File.ReadAllBytes(path));
+                }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    return null;
+                }
+            },
+            (path, bytes) =>
+            {
+                PrivateFile.CreateFolder(folder);
+                PrivateFile.Replace(path, protect(bytes));
+            }));
+    }
+
     /// <summary>
     /// Keeps security answers in files in <paramref name="folder"/> when <c>SecurityQuestions:Storage</c> is
     /// <c>BrokerFiles</c>, each encrypted with <paramref name="protect"/> (the host's data protection).

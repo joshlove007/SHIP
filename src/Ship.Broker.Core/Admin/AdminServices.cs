@@ -25,11 +25,13 @@ internal static class AdminServices
         services.AddSingleton<IBrokerOperation, AdminResetPasswordOperation>();
         services.AddSingleton<IBrokerOperation, AdminUnlockOperation>();
         services.AddSingleton<IBrokerOperation, AdminSetEnabledOperation>();
+        services.AddSingleton<IBrokerOperation, AdminSetPersonKindOperation>();
 
         // Offboard and Lock down call these operations themselves.
         services.AddSingleton<AdminSetEnabledOperation>();
         services.AddSingleton<AdminResetPasswordOperation>();
         services.AddSingleton<AdminResetAuthenticatorOperation>();
+        services.AddSingleton<Passkeys.AdminRemovePasskeysOperation>();
         services.AddSingleton<AdminClearQuestionsOperation>();
         services.AddSingleton<AdminMembershipChangeOperation>();
         services.AddSingleton<AdminLifecycle.AdminMoveOperation>();
@@ -55,6 +57,7 @@ internal static class AdminServices
         services.AddSingleton<IBrokerOperation, AdminAttributesOperation>();
         services.AddSingleton<IBrokerOperation, AdminAttributeChangeOperation>();
         services.AddSingleton<IBrokerOperation, AdminResetAuthenticatorOperation>();
+        services.AddSingleton<IBrokerOperation>(provider => provider.GetRequiredService<Passkeys.AdminRemovePasskeysOperation>());
         services.AddSingleton<IBrokerOperation, AdminSignOutSessionsOperation>();
         services.AddSingleton<AdminSecretGate>();
         services.AddSingleton<AdminLapsExpiry>();

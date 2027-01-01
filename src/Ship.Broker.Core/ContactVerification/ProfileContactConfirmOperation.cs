@@ -42,6 +42,9 @@ public sealed partial class ProfileContactConfirmOperation(
         }
 
         var account = session.Account;
+        // The same flow that sent the code.
+        Sessions.ConfirmFlow.Join($"contact:{input.Attribute}:{input.Value}");
+
         if (ProfileRecovery.RefuseStale(request, session, policy.CurrentValue, timeProvider, logger) is { } stale)
         {
             return stale;
@@ -75,6 +78,11 @@ public sealed partial class ProfileContactConfirmOperation(
         }
 
         notices.ContactChanged(account, request, written.Written);
+
+        if (outcome == ProfileWriteOutcome.Written)
+        {
+            session.Ticket.Use?.Finish();
+        }
 
         return ProfileResponses.From(request, outcome, changes);
     }

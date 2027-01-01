@@ -233,10 +233,14 @@ internal static partial class OidcSignInEndpoints
         }
 
         // Recorded before the app gets anything, so it's told when this session ends (back-channel logout). A session that
-        // ended meanwhile (signed out in another tab, by an admin) gives the app nothing: nothing would tell it.
-        if (!sessions.AddOidcClient(context.User.FindFirstValue(ShipClaims.PortalSession), clientId))
+        // ended meanwhile (signed out in another tab, by an admin), or a list that couldn't be saved, gives the app nothing:
+        // nothing would tell it.
+        switch (sessions.AddOidcClient(context.User.FindFirstValue(ShipClaims.PortalSession), clientId))
         {
-            return Back("login_required");
+            case SessionActivity.OidcClientRecord.SessionEnded:
+                return Back("login_required");
+            case SessionActivity.OidcClientRecord.NotSaved:
+                return Back("temporarily_unavailable");
         }
 
         context.RequestServices.GetRequiredService<SessionChains>().AddClient(SessionActivity.IdOf(context.User.FindFirstValue(ShipClaims.PortalSession)!), clientId);

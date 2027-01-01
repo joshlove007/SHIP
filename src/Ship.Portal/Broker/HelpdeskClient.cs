@@ -96,7 +96,7 @@ internal sealed class HelpdeskClient(
     public Task<BrokerResult<HelpdeskPasswordRules>> GetPasswordRulesAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<HelpdeskPasswordRules>(HelpdeskOperations.PasswordRules, Request(user, id), cancellationToken);
 
-    /// <summary>Unlock, clear security questions or reset the authenticator app.</summary>
+    /// <summary>Unlock, clear security questions, reset the authenticator app or remove passkeys.</summary>
     public async Task<BrokerResult<HelpdeskUserCard>> RunAsync(ClaimsPrincipal user, Guid id, HelpdeskAction action, CancellationToken cancellationToken)
     {
         var result = await broker.CallAsync<HelpdeskUserCard>(action switch
@@ -104,6 +104,7 @@ internal sealed class HelpdeskClient(
             HelpdeskAction.Unlock => HelpdeskOperations.Unlock,
             HelpdeskAction.ClearQuestions => HelpdeskOperations.ClearQuestions,
             HelpdeskAction.ResetAuthenticator => HelpdeskOperations.ResetAuthenticator,
+            HelpdeskAction.RemovePasskeys => HelpdeskOperations.RemovePasskeys,
             _ => throw new ArgumentOutOfRangeException(nameof(action)),
         }, Request(user, id), cancellationToken);
         if (result.Value is not null)

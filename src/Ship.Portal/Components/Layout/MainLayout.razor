@@ -24,6 +24,7 @@
 }
 <MudPopoverProvider />
 <MudDialogProvider />
+<ConfirmHost />
 <MudSnackbarProvider />
 <SessionWatch />
 <RecoverySetupGuard />
@@ -75,7 +76,6 @@
                     <InstallButton Class="ship-appbar-wide" />
                     <form method="post" action="/auth/signout" class="ship-inline-form ship-appbar-wide">
                         <AntiforgeryToken />
-                        <SignOutFrameHostField />
                         <input type="hidden" name="@SignInRedirect.FormField" value="@Redirect.PageId" />
                         <MudTooltip Text="Sign out" Placement="Placement.Bottom">
                             <MudIconButton ButtonType="ButtonType.Submit" Icon="@Icons.Material.Outlined.Logout" Color="Color.Inherit" aria-label="Sign out" />

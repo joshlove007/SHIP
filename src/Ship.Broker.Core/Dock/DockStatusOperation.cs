@@ -66,7 +66,8 @@ public sealed partial class DockStatusOperation(
         var statuses = new DockAccountStatus[users.Count];
         await Parallel.ForEachAsync(Enumerable.Range(0, users.Count), new ParallelOptions { MaxDegreeOfParallelism = Parallelism, CancellationToken = cancellationToken },
             async (index, token) => statuses[index] = await StatusAsync(users[index], token));
-        return BrokerResponse.Ok(request.Id, new DockStatusResult(statuses));
+        // A policy fact, the same for every account: unknown when the Authenticator settings can't be used.
+        return BrokerResponse.Ok(request.Id, new DockStatusResult(statuses) { MfaAvailable = authenticators.PolicyOrNull?.OffersSecondFactor });
     }
 
     // The accounts among the ids that the person may manage: all they can read for an admin; for the helpdesk, those it may act on.

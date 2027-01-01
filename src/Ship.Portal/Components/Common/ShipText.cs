@@ -34,6 +34,7 @@ internal static class ShipText
         BrokerErrorCodes.Busy => Busy,
         BrokerErrorCodes.Throttled => TooManyAttempts,
         AdminErrorCodes.OutsideAllowedNetworks => OutsideAllowedNetworks,
+        Embedding.ConfirmOnRefusal.Cancelled => Embedding.ConfirmOnRefusal.CancelledMessage,
         _ => string.IsNullOrWhiteSpace(fallback) ? SomethingWentWrong : fallback,
     };
 

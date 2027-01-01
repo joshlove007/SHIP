@@ -35,10 +35,22 @@ public static class AdminOperations
     public const string ResetAuthenticator = "admin.users.resetAuthenticator";
 
     /// <summary>
+    /// <see cref="AdminUserRequest"/> → <see cref="AdminUserDetails"/>: removes every passkey of the user, for example after a
+    /// lost phone or security key. Always needs a recent sign-in.
+    /// </summary>
+    public const string RemovePasskeys = "admin.users.removePasskeys";
+
+    /// <summary>
     /// <see cref="AdminUserRequest"/> → <see cref="AdminUserDetails"/>: checks the admin may act on the user and records it; the
     /// portal then signs out every SHIP session of the account the answer names (its SID).
     /// </summary>
     public const string SignOutSessions = "admin.users.signOutSessions";
+
+    /// <summary>
+    /// <see cref="AdminPersonKindRequest"/> → <see cref="AdminUserDetails"/>: what the directory feed tells apps the account is,
+    /// overriding SHIP's own rules (C24 1.1 kind). Audited; it never changes the account itself or anyone's access.
+    /// </summary>
+    public const string SetPersonKind = "admin.users.setPersonKind";
 }
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to the admin console. Generic ones (invalid session, invalid request) come from <see cref="BrokerErrorCodes"/>.</summary>
@@ -85,6 +97,9 @@ public static class AdminErrorCodes
 
     /// <summary>The change was saved, but SHIP couldn't read the object back afterwards. The page should reload rather than retry.</summary>
     public const string SavedButUnreadable = "admin_saved_unreadable";
+
+    /// <summary>Something SHIP keeps in the broker's data folder for this change can't be read, so nothing was changed.</summary>
+    public const string StateUnreadable = "admin_state_unreadable";
 
     /// <summary>"Must change at next sign-in" can't apply because the account's password is set never to expire.</summary>
     public const string MustChangeNotPossible = "admin_must_change_not_possible";
@@ -149,6 +164,12 @@ public sealed record AdminCapabilities(
     bool FamilyParentIsManager = true,
     bool RegistrationApprovalOn = false)
 {
+    /// <summary>
+    /// The broker offers <see cref="AdminOperations.SetPersonKind"/> and has a directory feed to send it in. False from a broker
+    /// that predates it, and in direct LDAP mode.
+    /// </summary>
+    public bool PersonKindsOffered { get; init; }
+
     /// <summary>The broker knows the "Confirm it's you" groups, so the two times below are its answer (null: never).</summary>
     public bool ByGroup { get; init; }
 
@@ -191,6 +212,9 @@ public sealed record AdminUserRequest(SessionRequest Session, string Target);
 
 public sealed record AdminSetEnabledRequest(SessionRequest Session, string Target, bool Enabled);
 
+/// <summary>Payload of <see cref="AdminOperations.SetPersonKind"/>: <c>true</c> "This is a person", <c>false</c> "Not a person", null SHIP's own rules.</summary>
+public sealed record AdminPersonKindRequest(SessionRequest Session, string Target, bool? Person);
+
 /// <summary>Payload of <see cref="AdminOperations.ResetPassword"/>.</summary>
 /// <param name="AcceptProblems">
 /// After a <see cref="PasswordQualityErrorCodes.Warning"/>: the <see cref="PasswordProblem.Code"/>s the admin was shown and
@@ -212,6 +236,7 @@ public sealed record AdminGroupMembership(string Name, string DistinguishedName)
 /// <param name="IsCritical">An account SHIP never changes (krbtgt).</param>
 /// <param name="SecurityQuestionsSet">Whether the user has security answers stored; null when security questions are off.</param>
 /// <param name="AuthenticatorSet">Whether the user has an authenticator app set up; null when authenticator apps are off.</param>
+/// <param name="PasskeyCount">How many passkeys the user has (with passkeys on or off), -1 when they can't be read; null when not read.</param>
 public sealed record AdminUserDetails(
     AdminUserSummary Summary,
     string DistinguishedName,
@@ -235,4 +260,6 @@ public sealed record AdminUserDetails(
     DateTimeOffset? Created,
     bool IsCritical,
     bool? SecurityQuestionsSet = null,
-    bool? AuthenticatorSet = null);
+    bool? AuthenticatorSet = null,
+    int? PasskeyCount = null,
+    bool? PersonOverride = null);

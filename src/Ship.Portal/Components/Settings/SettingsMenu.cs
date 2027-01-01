@@ -44,6 +44,7 @@ public static class SettingsMenu
 
         ["EntraSignIn"] = (SignIn, Icons.Material.Outlined.Login, "entra azure microsoft sso single sign-on oidc openid app registration"),
         ["Authenticator"] = (SignIn, Icons.Material.Outlined.PhonelinkLock, "mfa 2fa two-factor second factor totp otp authenticator app"),
+        ["Passkeys"] = (SignIn, Icons.Material.Outlined.Fingerprint, "passkey webauthn fido2 security key biometric phone"),
         ["PasswordRules"] = (SignIn, Icons.Material.Outlined.Rule, "password rules strength breach pwned banned words length complexity"),
         ["Recovery"] = (SignIn, Icons.Material.Outlined.LockReset, "forgot forgotten reset recovery profiles verify"),
         ["SecurityQuestions"] = (SignIn, Icons.Material.Outlined.Quiz, "security questions answers"),
@@ -84,6 +85,7 @@ public static class SettingsMenu
         ["AuditForwarding"] = (Maintenance, Icons.Material.Outlined.Forward, "audit forwarding syslog siem events log"),
         ["ImportExport"] = (Maintenance, Icons.Material.Outlined.ImportExport, "import export csv ldif objects"),
         ["Backup"] = (Maintenance, Icons.Material.Outlined.Save, "backup back up restore encrypted keys schedule disaster recovery"),
+        ["BrokerUpdates"] = (Maintenance, Icons.Material.Outlined.SystemUpdateAlt, "broker update upgrade new version release github signed"),
         [Transfer] = (Maintenance, Icons.Material.Outlined.SwapHoriz, "export import backup copy restore settings file json diff compare migrate"),
         [Import] = (Maintenance, Icons.Material.Outlined.UploadFile, "pwm import migrate migration configuration"),
     };

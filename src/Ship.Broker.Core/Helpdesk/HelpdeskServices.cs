@@ -37,6 +37,7 @@ internal static class HelpdeskServices
         services.AddSingleton<IBrokerOperation, HelpdeskUnlockOperation>();
         services.AddSingleton<IBrokerOperation, HelpdeskClearQuestionsOperation>();
         services.AddSingleton<IBrokerOperation, HelpdeskResetAuthenticatorOperation>();
+        services.AddSingleton<IBrokerOperation, Passkeys.HelpdeskRemovePasskeysOperation>();
         services.AddSingleton<IBrokerOperation, HelpdeskPasswordRulesOperation>();
         services.AddSingleton<IBrokerOperation, HelpdeskLinkCheckOperation>();
         services.AddSingleton<IBrokerOperation, HelpdeskLinkResetOperation>();

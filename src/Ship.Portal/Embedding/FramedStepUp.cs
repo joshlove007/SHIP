@@ -178,12 +178,13 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
         ShipClaims.SignInFactsOf(user).MfaAt is { } mfaAt && mfaAt <= now && now - mfaAt < Window;
 
     /// <summary>Asks the broker whether the code or password is right for the person signed in.</summary>
-    public Task<BrokerResult<AuthenticatorStepUpResult>> VerifyAsync(ClaimsPrincipal user, StepUpProof proof, string value, CancellationToken cancellationToken) =>
+    public Task<BrokerResult<AuthenticatorStepUpResult>> VerifyAsync(
+        ClaimsPrincipal user, StepUpProof proof, string value, CancellationToken cancellationToken, bool record = false) =>
         broker.CallAsync<AuthenticatorStepUpResult>(
             AuthenticatorOperations.StepUp,
             proof == StepUpProof.Code
-                ? new AuthenticatorStepUpRequest(ShipClaims.ToSessionRequest(user), Code: value)
-                : new AuthenticatorStepUpRequest(ShipClaims.ToSessionRequest(user), Password: value),
+                ? new AuthenticatorStepUpRequest(ShipClaims.ToSessionRequest(user), Code: value, Record: record)
+                : new AuthenticatorStepUpRequest(ShipClaims.ToSessionRequest(user), Password: value, Record: record),
             cancellationToken,
             clientAddress: client.Value);
 

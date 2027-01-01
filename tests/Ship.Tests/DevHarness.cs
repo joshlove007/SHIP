@@ -80,6 +80,9 @@ public class DevHarness
             // Authenticator apps: admins (jordan.langley, dana.admin) set one up while signing in; ann.example may in My profile.
             ["Authenticator:Enabled"] = "true",
             ["Authenticator:SignIn"] = "RequiredForAdmins",
+            // Passkeys: add one in My profile (open the harness as http://localhost, which browsers treat as secure).
+            ["Passkeys:Enabled"] = "true",
+            ["Passkeys:SiteAddress"] = $"http://localhost:{port}",
             // Settings: every section has something to look at; mail "sends" to the file below.
             ["Mail:Host"] = "mail.example.test",
             ["Mail:From"] = "ship@example.test",
@@ -300,6 +303,8 @@ public class DevHarness
         }
 
         await cleanup!.RunAsync(Ship.Channel.AdminCleanupTrigger.Schedule, TestContext.Current.CancellationToken);
+        // Passkeys are kept by objectGUID.
+        portal.Directory.Replace(FakeDirectory.Jordan with { ObjectGuid = Guid.NewGuid() });
         await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
     }
 

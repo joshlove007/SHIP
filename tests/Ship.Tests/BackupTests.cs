@@ -163,6 +163,9 @@ public sealed partial class BackupTests : IDisposable
         // A downloaded release's manifest and signature only ever sit in a staging folder for one update: temporary, and a
         // backup never carries anything downloaded.
         "broker-manifest.json", "broker-manifest.sig",
+        // Where an update is and when the broker last connected: they describe this moment, and a restored old update.json
+        // could set an updater going on a finished update.
+        "update.json", "connected.json",
     ];
 
     // Read from the source, so a state file added later can't be left out of backups without anyone deciding to.
@@ -370,7 +373,7 @@ public sealed partial class BackupTests : IDisposable
     public void A_windows_backup_is_sealed_again_for_the_computer_that_restores_it()
     {
         var first = new WindowsFolder(Path.Combine(_root, "dc1"), 1);
-        string[] sealedNames = ["authenticator-key.bin", "answer-pepper.bin", "mail-password.bin", "push-ntfy-token.bin", "alert-webhook-secret.bin", "authenticators/S-1.bin", "responses/S-1.bin", "push/S-1.bin"];
+        string[] sealedNames = ["authenticator-key.bin", "answer-pepper.bin", "mail-password.bin", "push-ntfy-token.bin", "alert-webhook-secret.bin", "authenticators/S-1.bin", "passkeys/S-1.bin", "responses/S-1.bin", "push/S-1.bin"];
         foreach (var name in sealedNames)
         {
             first.Write(first.PathOf(name)!, first.Seal(name, Encoding.UTF8.GetBytes(name)));

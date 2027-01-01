@@ -100,6 +100,8 @@ builder.AddShipRemoteInstall();
 builder.Services.AddSingleton<Ship.Portal.Discovery.IDomainControllerProbe, Ship.Portal.Discovery.NetworkDomainControllerProbe>();
 builder.Services.AddSingleton<Ship.Portal.Discovery.DomainControllerFinder>();
 
+builder.Services.AddShipPackageAssetCompression();
+
 var app = builder.Build();
 
 // Created now rather than on first use so the setup code is in the log before anyone opens /setup.
@@ -121,6 +123,7 @@ if (!app.Environment.IsDevelopment())
 }
 
 app.UseShipSecurityHeaders();
+app.UseShipPackageAssetCompression();
 // "Always open SHIP inside" the portal: before authorization, so signed-out visitors go to the portal too.
 app.UseShipOpenInPortal(hosting);
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);

@@ -2,8 +2,8 @@
 
 <div @onkeydown="OnKeyDown">
     <MudAutocomplete T="string" Value="@Value" ValueChanged="OnValueChanged" Label="@Label" Variant="Variant.Outlined"
-                     SearchFunc="SearchAsync" CoerceValue="@(!ClearAfterPick)" TextChanged="TextChanged" CoerceText="false" DebounceInterval="300" MaxItems="null"
-                     ShowProgressIndicator="true" Clearable="@(!ClearAfterPick)" Disabled="State.Disabled" ResetValueOnEmptyText="true"
+                     SearchFunc="SearchAsync" CoerceValue="@(!ClearAfterPick)" TextChanged="OnTextChanged" OpenChanged="OnOpenChanged" CoerceText="false" DebounceInterval="300" MaxItems="null"
+                     ShowProgressIndicator="true" Clearable="@(!ClearAfterPick)" MinCharacters="@(ClearAfterPick ? 1 : 0)" Disabled="State.Disabled" ResetValueOnEmptyText="true"
                      Error="Error is not null" ErrorText="@Error" Placeholder="@Placeholder" AdornmentIcon="@Icon" Adornment="Adornment.Start">
         <ItemTemplate Context="value">
             <div class="ship-picker-item">
@@ -43,9 +43,29 @@
     [Parameter]
     public EventCallback<string?> TextChanged { get; set; }
 
-    /// <summary>For adding to a list: only a picked suggestion is a value (typed text is added with the list's Add button).</summary>
+    /// <summary>
+    /// For adding to a list: only a picked suggestion is a value (typed text is added with the list's Add button or Enter).
+    /// Suggestions only come once something is typed, so an Enter pressed before they're back adds what was typed rather
+    /// than the first of a list found for nothing (which is what focusing the box used to show).
+    /// </summary>
     [Parameter]
     public bool ClearAfterPick { get; set; }
+
+    /// <summary>
+    /// With <see cref="ClearAfterPick"/>: Enter with no suggestion on show to pick, with what was typed then. Raised at once,
+    /// so a key pressed right after can't change what's added.
+    /// </summary>
+    [Parameter]
+    public EventCallback<string> EnterTyped { get; set; }
+
+    // What's typed now, and how many suggestions are on show for it (none until a search for typed text came back).
+    private string _typed = string.Empty;
+    private int _shown;
+
+    // Whether the suggestions menu is open: Escape or a click elsewhere closes it and leaves the count behind.
+    private bool _open;
+
+    private void OnOpenChanged(bool open) => _open = open;
 
     private readonly Dictionary<string, SettingsDirectoryEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
     private string? _failed;
@@ -66,34 +86,65 @@
 
     private async Task<IEnumerable<string>> SearchAsync(string? text, CancellationToken cancellationToken)
     {
-        IReadOnlyList<SettingsDirectoryEntry> found;
-        try
-        {
-            found = await State.SearchAsync(Kind, text, cancellationToken);
-            _failed = null;
-        }
-        catch (InvalidOperationException ex)
-        {
-            _failed = ex.Message;
-            return [];
-        }
-
+        var (found, failed) = await SearchOnceAsync(State.SearchAsync, Kind, text, cancellationToken);
+        _failed = failed;
         foreach (var entry in found)
         {
             _entries[entry.Value] = entry;
         }
 
+        // On every path, a failed search too: Enter then adds what was typed rather than waiting on a list that's gone.
+        _shown = found.Count;
         return found.Select(entry => entry.Value);
+    }
+
+    /// <summary>One search: what it found, or nothing and why when the directory couldn't be searched.</summary>
+    internal static async Task<(IReadOnlyList<SettingsDirectoryEntry> Found, string? Failed)> SearchOnceAsync(
+        Func<SettingsDirectoryKind, string?, CancellationToken, Task<IReadOnlyList<SettingsDirectoryEntry>>> search,
+        SettingsDirectoryKind kind, string? text, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await search(kind, text, cancellationToken), null);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ([], ex.Message);
+        }
     }
 
     private Task OnValueChanged(string? value) => ValueChanged.InvokeAsync(value);
 
-    // Enter picks a suggestion here; it shouldn't also save the whole form.
-    private void OnKeyDown(KeyboardEventArgs e)
+    private Task OnTextChanged(string? text)
     {
-        if (e.Key == "Enter")
+        _typed = text?.Trim() ?? string.Empty;
+        if (_typed.Length == 0)
         {
-            State.SuppressSubmitBriefly();
+            _shown = 0;
+        }
+
+        return TextChanged.InvokeAsync(text);
+    }
+
+    // Enter picks a suggestion here; it shouldn't also save the whole form. In a list with nothing on show to pick, it adds
+    // what was typed instead.
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key is not ("Enter" or "NumpadEnter"))
+        {
+            return;
+        }
+
+        State.SuppressSubmitBriefly();
+        if (ClearAfterPick && EntersTyped(_typed, _shown, _open))
+        {
+            await EnterTyped.InvokeAsync(_typed);
         }
     }
+
+    /// <summary>
+    /// Whether Enter adds what was typed: something was typed and no suggestion is on show (the menu is closed, or it has
+    /// none), which Enter would pick instead.
+    /// </summary>
+    internal static bool EntersTyped(string typed, int shown, bool open) => typed.Length > 0 && !(open && shown > 0);
 }

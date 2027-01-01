@@ -7,10 +7,10 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Authenticator;
 
 /// <summary>
-/// <see cref="AuthenticatorOperations.StepUp"/>: checks that the person at a home portal's frame is the one signed in, before a
-/// sensitive change made there. Someone with an authenticator app gives a current code from it (a recovery code is for
-/// getting in, not for this; each code works once, and wrong ones count towards the sign-in pause). Someone without one may
-/// give their current password instead, through the same gate as signing in. Nothing is stored.
+/// <see cref="AuthenticatorOperations.StepUp"/>: "Confirm it's you". Checks that the person at the page is the one signed in,
+/// before a sensitive change, and records it for the session (<see cref="ConfirmationStore"/>). Someone with an authenticator
+/// app gives a current code from it or an unused recovery code (each works once, and wrong ones count towards the sign-in
+/// pause). Someone without one gives their current password, through the same gate as signing in.
 /// </summary>
 public sealed partial class AuthenticatorStepUpOperation(
     SessionResolver sessions,
@@ -18,6 +18,7 @@ public sealed partial class AuthenticatorStepUpOperation(
     AuthenticatorThrottle throttle,
     CredentialGate credentials,
     IAccountDirectory directory,
+    ConfirmationStore confirmations,
     TimeProvider timeProvider,
     ILogger<AuthenticatorStepUpOperation> logger) : IBrokerOperation
 {
@@ -39,9 +40,25 @@ public sealed partial class AuthenticatorStepUpOperation(
             return SessionResolver.InvalidSession(request);
         }
 
-        return input.Password is { } password
+        // Someone who signed in with Microsoft confirms with a code or signs in again there, never with a password here.
+        var microsoft = session.Ticket.Method == EntraSignIn.Method;
+        if (input.Password is not null && microsoft)
+        {
+            LogRefused(logger, session.Account.SamAccountName, "a password was given for a Microsoft sign-in");
+            return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.Unavailable, CantCheckMessage);
+        }
+
+        var response = input.Password is { } password
             ? await CheckPasswordAsync(request, session.Account, password, cancellationToken)
             : await CheckCodeAsync(request, session.Account, input.Code!, cancellationToken);
+        // Recorded here, by the broker: the only thing that makes a confirm count for the changes that follow. Someone from
+        // Microsoft confirms there for that, so their code only answers the frame's own question.
+        if (response.Success && !microsoft && input.Record)
+        {
+            confirmations.Record(session.Account.Sid, input.Session.PortalSessionId);
+        }
+
+        return response;
     }
 
     private async Task<BrokerResponse> CheckCodeAsync(BrokerRequest request, DirectoryAccount account, string code, CancellationToken cancellationToken)
@@ -73,12 +90,18 @@ public sealed partial class AuthenticatorStepUpOperation(
                 return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.InvalidCode, InvalidCodeMessage);
             }
 
-            var check = authenticators.CheckCode(account, record.Secret, code);
-            if (check == AuthenticatorCheck.Code)
+            var check = await authenticators.CheckAsync(account, record, code, allowRecoveryCodes: true, cancellationToken);
+            if (check is AuthenticatorCheck.Code or AuthenticatorCheck.RecoveryCode)
             {
                 throttle.Reset(AuthenticatorUse.SignIn, account.Sid);
-                LogAccepted(logger, account.SamAccountName, "a code from their authenticator app");
+                LogAccepted(logger, account.SamAccountName, check == AuthenticatorCheck.Code ? "a code from their authenticator app" : "a recovery code");
                 return BrokerResponse.Ok(request.Id, new AuthenticatorStepUpResult(timeProvider.GetUtcNow()));
+            }
+
+            if (check == AuthenticatorCheck.NotSaved)
+            {
+                LogRefused(logger, account.SamAccountName, "a recovery code was right but couldn't be marked used");
+                return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.NotSaved, "That recovery code couldn't be used right now. Try a code from your authenticator app.");
             }
 
             if (throttle.RecordFailure(AuthenticatorUse.SignIn, account.Sid, policy))
@@ -129,12 +152,12 @@ public sealed partial class AuthenticatorStepUpOperation(
         return BrokerResponse.Ok(request.Id, new AuthenticatorStepUpResult(timeProvider.GetUtcNow()));
     }
 
-    [LoggerMessage(EventId = 1225, Level = LogLevel.Information, Message = "{Account} confirmed a change made inside a home portal's frame with {Proof}.")]
+    [LoggerMessage(EventId = 1225, Level = LogLevel.Information, Message = "{Account} confirmed it's them with {Proof}.")]
     private static partial void LogAccepted(ILogger logger, string account, string proof);
 
-    [LoggerMessage(EventId = 1226, Level = LogLevel.Warning, Message = "Confirming a change made inside a home portal's frame was refused for {Account}: {Reason}.")]
+    [LoggerMessage(EventId = 1226, Level = LogLevel.Warning, Message = "Confirming it's them was refused for {Account}: {Reason}.")]
     private static partial void LogRefused(ILogger logger, string account, string reason);
 
-    [LoggerMessage(EventId = 1207, Level = LogLevel.Warning, Message = "Authenticator codes for {Account} are refused for {Minutes} minutes after {Count} wrong ones (confirming a change in a frame).")]
+    [LoggerMessage(EventId = 1207, Level = LogLevel.Warning, Message = "Authenticator codes for {Account} are refused for {Minutes} minutes after {Count} wrong ones (confirming it's them).")]
     private static partial void LogPaused(ILogger logger, string account, int count, int minutes);
 }

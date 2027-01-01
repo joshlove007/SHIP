@@ -76,7 +76,7 @@ public sealed class FamilyPolicy : IValidatableObject, IEveryTimeAge
     public bool ParentsCanManage { get; set; }
 
     /// <summary>Setting a kid's password needs a sign-in at most this old. Default: 15 minutes.</summary>
-    [Display(Name = "Recent sign-in for passwords", Description = "A parent setting a kid's password must have signed in at most this long ago (1 minute to 8 hours).", GroupName = "Parents", Order = 50)]
+    [Display(Name = "Recent sign-in for passwords", Description = "A parent setting a kid's password must have confirmed at most this long ago (1 minute to 8 hours). Only matters while its group is set to Every time, and only below 5 minutes: a confirm then counts for one action, or for 5 minutes if unused, whichever is shorter.", GroupName = "Parents", Order = 50)]
     [Range(typeof(TimeSpan), "00:01:00", "08:00:00", ErrorMessage = "Choose between 1 minute and 8 hours.")]
     public TimeSpan MaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
 

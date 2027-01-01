@@ -49,6 +49,11 @@ public sealed class SessionTicketService(ITicketKey key, TimeProvider timeProvid
         {
             amr.Add(AuthenticationMethodReferences.OneTimePassword);
         }
+        else if (secondFactor?.Key is AuthenticationMethodReferences.SoftwareKey or AuthenticationMethodReferences.HardwareKey)
+        {
+            // C10 1.3: the key's kind after the first step and before mfa, as in pwd, swk, mfa.
+            amr.Add(secondFactor.Key);
+        }
 
         if (secondFactor is not null)
         {

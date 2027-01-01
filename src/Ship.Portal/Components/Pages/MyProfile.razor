@@ -9,6 +9,7 @@
 @inject ClientAddress Client
 @inject QuestionsClient Questions
 @inject AuthenticatorClient Authenticators
+@inject PasskeyClient Passkeys
 @inject PushChannelClient PushChannels
 @inject NavigationManager Navigation
 @inject SessionActivity Activity
@@ -17,6 +18,7 @@
 @inject BrandingStore Branding
 @inject SignInRedirect Redirect
 @inject FramedAuditor FramedAudit
+@inject InlineConfirm Inline
 @inject Ship.Portal.Settings.ShipModeStore Modes
 
 <ShipPageTitle Text="My profile" />
@@ -34,6 +36,11 @@ else if (Profile is null)
 }
 else
 {
+    @if (Surface is not null)
+    {
+        @* The real view is up: dock-ship.js keeps the card's height for its next first paint (SH-16). *@
+        <span hidden data-ship-surface-ready></span>
+    }
     @if (Shows(Part.Profile))
     {
     <MudPaper Class="ship-profile-hero pa-6 mb-4" Outlined="true">
@@ -235,6 +242,13 @@ else
             </MudItem>
         }
 
+        @if (PasskeyStatus is { Enabled: true } passkeys)
+        {
+            <MudItem xs="12" md="6">
+                <PasskeyCard Status="passkeys" StatusChanged="status => PasskeyStatus = status" User="_user" ReturnTarget="@DockRoutes.SecurityReturnTarget(Surface, "passkeys")" />
+            </MudItem>
+        }
+
         @if (PushStatus is { Enabled: true } push)
         {
             <MudItem xs="12" md="6">
@@ -304,7 +318,6 @@ else
             <MudItem xs="12" Class="ship-docked-only">
                 <form method="post" action="/auth/signout" class="ship-inline-form">
                     <AntiforgeryToken />
-                    <SignOutFrameHostField />
                     <input type="hidden" name="@SignInRedirect.FormField" value="@Redirect.PageId" />
                     <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Outlined" Color="Color.Default" StartIcon="@Icons.Material.Outlined.Logout">
                         Sign out of @Branding.Current.SiteName
@@ -371,12 +384,15 @@ else
     [PersistentState]
     public AuthenticatorStatus? AuthenticatorStatus { get; set; }
 
+    [PersistentState]
+    public PasskeyStatus? PasskeyStatus { get; set; }
+
     // The user's push channel (never the destination in full); null when the broker can't say.
     [PersistentState]
     public PushChannelStatus? PushStatus { get; set; }
 
     // Half width when it shares its row with an odd card out above.
-    private int GroupsWidth => ((QuestionsStatus?.Enabled == true ? 1 : 0) + (AuthenticatorStatus?.Enabled == true ? 1 : 0) + (PushStatus?.Enabled == true ? 1 : 0)) % 2 == 1 ? 6 : 12;
+    private int GroupsWidth => ((QuestionsStatus?.Enabled == true ? 1 : 0) + (AuthenticatorStatus?.Enabled == true ? 1 : 0) + (PasskeyStatus?.Enabled == true ? 1 : 0) + (PushStatus?.Enabled == true ? 1 : 0)) % 2 == 1 ? 6 : 12;
 
     private string? _error;
     private ClaimsPrincipal _user = new();
@@ -545,12 +561,22 @@ else
             return;
         }
 
-        if (await LoadProfileAsync())
+        // All at once rather than one after another: each is its own broker round trip, checked against this session by the
+        // broker. The rest are shown only with the profile, as before.
+        var options = Profiles.GetOptionsAsync(_user, CancellationToken.None);
+        var questions = Questions.GetMineAsync(_user, CancellationToken.None);
+        var authenticator = Authenticators.GetMineAsync(_user, CancellationToken.None);
+        var passkeys = Passkeys.GetMineAsync(_user, CancellationToken.None);
+        var push = PushChannels.GetMineAsync(_user, CancellationToken.None);
+        var loaded = await LoadProfileAsync();
+        await Task.WhenAll(options, questions, authenticator, passkeys, push);
+        if (loaded)
         {
-            EditOptions = (await Profiles.GetOptionsAsync(_user, CancellationToken.None)).Value;
-            QuestionsStatus = (await Questions.GetMineAsync(_user, CancellationToken.None)).Value;
-            AuthenticatorStatus = (await Authenticators.GetMineAsync(_user, CancellationToken.None)).Value;
-            PushStatus = (await PushChannels.GetMineAsync(_user, CancellationToken.None)).Value;
+            EditOptions = (await options).Value;
+            QuestionsStatus = (await questions).Value;
+            AuthenticatorStatus = (await authenticator).Value;
+            PasskeyStatus = (await passkeys).Value;
+            PushStatus = (await push).Value;
         }
     }
 
@@ -593,6 +619,12 @@ else
         ProfileAttributes.Mobile => "Include the country code, for example +1.",
         _ => null,
     };
+
+    private Task SignInAgainAsync()
+    {
+        Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+        return Task.CompletedTask;
+    }
 
     private string SignInAgainUrl => DockRoutes.ReauthenticationUrl(
         ProfileErrorCodes.ReauthenticationRequired,
@@ -687,7 +719,7 @@ else
 
                     if (result.ErrorCode == ProfileErrorCodes.ReauthenticationRequired)
                     {
-                        Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                        await SignInAgainAsync();
                         return false;
                     }
 
@@ -734,7 +766,7 @@ else
 
                     if (sent.ErrorCode == ProfileErrorCodes.ReauthenticationRequired)
                     {
-                        Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                        await SignInAgainAsync();
                         return false;
                     }
 
@@ -786,7 +818,7 @@ else
 
                 if (result.ErrorCode == ProfileErrorCodes.ReauthenticationRequired)
                 {
-                    Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                    await SignInAgainAsync();
                     return;
                 }
 
@@ -826,7 +858,7 @@ else
 
                 if (sent.ErrorCode == ProfileErrorCodes.ReauthenticationRequired)
                 {
-                    Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                    await SignInAgainAsync();
                     return;
                 }
 

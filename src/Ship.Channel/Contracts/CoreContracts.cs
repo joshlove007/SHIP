@@ -61,7 +61,13 @@ public static class AuthenticationMethodReferences
     /// <summary>A code from the account's authenticator app, or one of its recovery codes.</summary>
     public const string OneTimePassword = "otp";
 
-    /// <summary>A second factor was proven: one of the above, or Entra's own MFA. Always last.</summary>
+    /// <summary>A passkey whose key isn't proved to be bound to hardware: a synced one, or any without verified attestation.</summary>
+    public const string SoftwareKey = "swk";
+
+    /// <summary>A passkey that verified attestation shows is bound to hardware and can't be synced. SHIP doesn't send it yet.</summary>
+    public const string HardwareKey = "hwk";
+
+    /// <summary>A second factor was proven: a code, a passkey on top of the password, or Entra's own MFA. Always last.</summary>
     public const string MultiFactor = "mfa";
 }
 

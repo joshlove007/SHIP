@@ -173,6 +173,13 @@ public class DockPortalTests
             section!.AsObject().Remove("icon");
         }
 
+        // SHIP has no Home section (framed, Home goes on to another page) and adds My family; the example still shows the
+        // older list.
+        var sections = example["sections"]!.AsArray();
+        sections.Remove(sections.Single(section => section!["id"]!.GetValue<string>() == "home"));
+        var me = sections.IndexOf(sections.Single(section => section!["id"]!.GetValue<string>() == "me"));
+        sections.Insert(me + 1, manifest["sections"]!.AsArray().Single(section => section!["id"]!.GetValue<string>() == "family")!.DeepClone());
+
         Assert.Equal("/admin/apps/connect", manifest["manage"]!["apps/connect"]!.GetValue<string>());
 
         example["capabilities"] = new JsonArray([.. example["capabilities"]!.AsArray().Select(c => c!.GetValue<string>()).Where(c => !planned.Contains(c)).Select(c => (JsonNode?)c)]);
@@ -1008,6 +1015,106 @@ public class DockPortalTests
         Assert.False(user["mustChangePassword"]!.GetValue<bool>());
         Assert.Matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$", user["passwordExpiresAt"]!.GetValue<string>());
         Assert.Matches("^\\d{4}-\\d{2}-\\d{2}$", user["lastSignIn"]!.GetValue<string>());
+    }
+
+    // C12 mfaAvailable: true with a second factor at sign-in, false with none, left out when the settings can't be used.
+    [Theory]
+    [InlineData("", false)]
+    [InlineData(""", "Authenticator": { "Enabled": true }""", true)]
+    [InlineData(""", "Authenticator": { "Enabled": true, "SignIn": "RequiredForAdmins", "EnrollmentDeadline": "2099-01-01" }""", true)]
+    [InlineData(""", "Authenticator": { "Enabled": true, "SignIn": "Off" }""", false)]
+    public async Task Status_says_whether_SHIP_offers_a_second_factor_at_all(string authenticator, bool expected)
+    {
+        var (portal, _, browser) = await SignedInWithAuthenticatorAsync(authenticator);
+        await using var running = portal;
+        using var signedIn = browser;
+
+        Assert.Equal(expected, (await StatusAnswerAsync(browser))["mfaAvailable"]?.GetValue<bool>());
+    }
+
+    // A broker from before the field (or one that can't tell) sends none, and the portal then leaves it out: unknown.
+    [Fact]
+    public async Task Status_leaves_mfaAvailable_out_when_the_broker_doesnt_know()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(StatusPolicy(""", "Authenticator": { "Enabled": true }""")),
+            brokerServices: services =>
+            {
+                services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorStore>(new FakeAuthenticatorFiles());
+                services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorKey>(new FixedAuthenticatorKey(7));
+            },
+            wrapBroker: inner => new WithoutMfaAvailable(inner));
+        using var browser = await SignInAsync(portal);
+
+        var answer = await StatusAnswerAsync(browser);
+
+        Assert.False(answer.ContainsKey("mfaAvailable"));
+        Assert.Single(answer["users"]!.AsArray());
+    }
+
+    private sealed class WithoutMfaAvailable(Ship.Channel.IBrokerRequestHandler inner) : Ship.Channel.IBrokerRequestHandler
+    {
+        public async Task<Ship.Channel.BrokerResponse> HandleAsync(Ship.Channel.BrokerRequest request, CancellationToken cancellationToken)
+        {
+            var response = await inner.HandleAsync(request, cancellationToken);
+            return request.Operation == Ship.Channel.DockOperations.Status && response.PayloadAs<Ship.Channel.DockStatusResult>() is { } result
+                ? Ship.Channel.BrokerResponse.Ok(request.Id, new Ship.Channel.DockStatusResult(result.Users))
+                : response;
+        }
+    }
+
+    private static string StatusPolicy(string authenticator) => $$"""
+        { "Admin": { "Group": "SHIP Admins" },
+          "Dock": { "Hosts": [ { "Origin": "{{Host}}", "Capabilities": [ "status" ] } ] }{{authenticator}} }
+        """;
+
+    private static async Task<(PortalWithBroker Portal, InMemoryPolicyFile File, HttpClient Browser)> SignedInWithAuthenticatorAsync(string authenticator)
+    {
+        var file = new InMemoryPolicyFile(StatusPolicy(authenticator));
+        var portal = await PortalWithBroker.StartAsync(policyFile: file, brokerServices: services =>
+        {
+            services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorStore>(new FakeAuthenticatorFiles());
+            services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorKey>(new FixedAuthenticatorKey(7));
+        });
+        return (portal, file, await SignInAsync(portal));
+    }
+
+    private static async Task<JsonObject> StatusAnswerAsync(HttpClient browser)
+    {
+        using var response = await StatusAsync(browser, Host, "ids=self");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var answer = JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!.AsObject();
+        Assert.All(answer.Select(field => field.Key), key => Assert.True(key is "users" or "mfaAvailable", key));
+        return answer;
+    }
+
+    // The Suite's vectors (OwnWaters docs/suite/dock-status-mfa-vectors.json, pinned): SHIP writes the field as each case has it.
+    [Fact]
+    public void Status_writes_mfaAvailable_as_the_suite_vectors_have_it()
+    {
+        var file = JsonNode.Parse(File.ReadAllText(InRepository("tests/Ship.Tests/TestData/OwnWaters/dock-status-mfa-vectors.json")))!;
+        var cases = file["cases"]!.AsArray();
+
+        Assert.Equal("c12-status-mfa-available", file["profile"]!.GetValue<string>());
+        Assert.Equal(3, cases.Count);
+        foreach (var vector in cases)
+        {
+            var expected = vector!["expect"]!["mfaAvailable"]?.GetValue<bool>();
+            var written = DockStatusEndpoints.ToJson(new Ship.Channel.DockStatusResult([]) { MfaAvailable = expected });
+
+            Assert.Equal(vector["status"]!.AsObject().ContainsKey("mfaAvailable"), written.ContainsKey("mfaAvailable"));
+            Assert.Equal(vector["status"]!["mfaAvailable"]?.GetValue<bool>(), written["mfaAvailable"]?.GetValue<bool>());
+        }
+    }
+
+    private static string InRepository(string path)
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(directory!.FullName, "Ship.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return Path.Combine(directory.FullName, path);
     }
 
     [Theory]

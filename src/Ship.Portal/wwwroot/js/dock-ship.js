@@ -92,6 +92,8 @@
 
   // Docked for someone else: the host's person isn't the one signed in here (both known).
   const otherPerson = (page) => subject !== null && page.signedIn && page.person !== null && page.person !== subject;
+  // The host named the very person signed in here, so its own "signed in as" covers SHIP's too.
+  const samePerson = (page) => subject !== null && page.signedIn && page.person === subject;
 
   // Sends what changed (everything right after welcome): the address and title, the sections, the badge.
   const publish = (page, force) => {
@@ -111,7 +113,7 @@
     const again = () => publish(frame.page(), false);
     // Docked for someone else, SHIP shows that account nothing: no sections, no badge, as if signed out.
     const other = otherPerson(page);
-    frame.setOtherPerson(other);
+    frame.setOtherPerson(other, samePerson(page));
     const signedIn = page.signedIn && !other;
 
     const path = transport.checkPath(page.path);
@@ -260,17 +262,20 @@
       frame.applyTheme(data.theme.mode, data.theme.accent);
     }
 
+    // welcome.host.tab (Dock §9.1): passed on as it came, at most 256 characters, from surfaces too; the server checks it,
+    // takes it only for the host it checked and from an admin, and only ever joins it onto this host's origin.
+    const tab = data.host && typeof data.host.tab === 'string' && data.host.tab.length <= 256 ? data.host.tab : null;
     subject = subjectOf(data.subject);
     if (surface) {
       // A surface for someone else shows that account nothing either (A18).
       frame.setOtherPerson(otherPerson(frame.page()));
-      frame.setHost(origin, false);
+      frame.setHost(origin, false, tab);
       resize();
       sendChanged();
       return;
     }
 
-    frame.setHost(origin, granted.has(C.sections));
+    frame.setHost(origin, granted.has(C.sections), tab);
     publish(frame.page(), true);
     sendChanged();
   };
@@ -332,11 +337,44 @@
 
     return Math.min(dock.limits.resizeHeight, Math.max(0, Math.ceil(height)));
   };
+  // The height the card's content needs without its reserved minimum (SH-16), kept once the real view is up (a marked view,
+  // nothing loading, no dialog), for the next first paint. A number per surface, nothing about anyone.
+  let keptHeight = null;
+  const keepHeight = () => {
+    const main = document.querySelector('[data-ship-surface-content]');
+    if (!main || !document.querySelector('[data-ship-surface-ready]') || document.querySelector('.mud-dialog, .mud-skeleton, [aria-busy="true"]') ||
+        root.dataset.shipOtherPerson !== undefined || typeof main.getBoundingClientRect !== 'function' || typeof getComputedStyle !== 'function') {
+      return;
+    }
+
+    const top = main.getBoundingClientRect().top;
+    let bottom = top;
+    Array.prototype.forEach.call(main.children, (child) => {
+      const box = child.getBoundingClientRect();
+      if (box.height > 0) {
+        bottom = Math.max(bottom, box.bottom + (Number.parseFloat(getComputedStyle(child).marginBottom) || 0));
+      }
+    });
+    const needed = Math.ceil(bottom - top + (Number.parseFloat(getComputedStyle(main).paddingBottom) || 0));
+    const limits = dock.surfaceHeight;
+    if (needed < limits.min || needed > limits.max || needed === keptHeight) {
+      return;
+    }
+
+    keptHeight = needed;
+    try {
+      window.localStorage.setItem(limits.key + surface, String(needed));
+    } catch {
+      // No storage in this frame: the stylesheet's first guess is used next time.
+    }
+  };
+
   const resize = () => {
     if (!surface || !host || !granted.has(C.surfaces)) {
       return false;
     }
 
+    keepHeight();
     const height = contentHeight();
     if (height === lastHeight) {
       return true;

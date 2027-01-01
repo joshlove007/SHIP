@@ -276,7 +276,7 @@ public class AuthenticatorTests
     }
 
     [Fact]
-    public async Task A_step_up_in_a_frame_takes_one_current_code_from_the_own_app_and_never_a_recovery_code()
+    public async Task A_step_up_takes_one_current_code_from_the_own_app_or_an_unused_recovery_code()
     {
         var session = await Broker.SignInAsync(_time);
         Assert.Equal(AuthenticatorErrorCodes.Unavailable,
@@ -287,17 +287,19 @@ public class AuthenticatorTests
         var right = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Code: code));
         var again = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Code: code));
         var recovery = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Code: codes[0]));
+        var used = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Code: codes[0]));
         var wrong = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(session, Code: "000000"));
         var stranger = await SendAsync(AuthenticatorOperations.StepUp, new AuthenticatorStepUpRequest(new SessionRequest("not-a-ticket", PortalSession), Code: CodeFor(secret, 1)));
 
         Assert.True(right.Success, right.ErrorMessage);
         Assert.Equal(_time.GetUtcNow(), right.PayloadAs<AuthenticatorStepUpResult>()!.CheckedAt);
         Assert.Equal(AuthenticatorErrorCodes.InvalidCode, again.ErrorCode);
-        Assert.Equal(AuthenticatorErrorCodes.InvalidCode, recovery.ErrorCode);
+        Assert.True(recovery.Success, recovery.ErrorMessage);
+        Assert.Equal(AuthenticatorErrorCodes.InvalidCode, used.ErrorCode);
         Assert.Equal(AuthenticatorErrorCodes.InvalidCode, wrong.ErrorCode);
         Assert.Equal(BrokerErrorCodes.InvalidSession, stranger.ErrorCode);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1225);
-        // None set up yet, then used again, a recovery code, and a wrong one.
+        // None set up yet, then used again, a used recovery code, and a wrong one.
         Assert.Equal(4, _logs.GetSnapshot().Count(record => record.Id.Id == 1226));
         Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(code, StringComparison.Ordinal));
     }

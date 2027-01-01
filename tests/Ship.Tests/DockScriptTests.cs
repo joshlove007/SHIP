@@ -365,12 +365,16 @@ public class DockScriptTests
             };
             const shown = (page) => page.document.documentElement.dataset.shipOtherPerson === undefined && ofType(page, 'dock:sections').pop().data.items.length === 1;
 
-            assert.ok(shown(start({ shipPerson: me }, { kind: 'user', id: me })), 'the same person: the page as usual');
+            const same = start({ shipPerson: me }, { kind: 'user', id: me });
+            assert.ok(shown(same), 'the same person: the page as usual');
+            assert.strictEqual(same.document.documentElement.dataset.shipSamePerson, '1', 'and the footer leaves out its own "Signed in as"');
+            assert.strictEqual(start({ shipPerson: me }).document.documentElement.dataset.shipSamePerson, undefined, 'not without a subject');
             assert.strictEqual(start({ shipPerson: me }, { kind: 'user', id: other, name: 'Ann' }).document.documentElement.dataset.shipOtherPerson, '1',
               'fields SHIP doesn\'t know are ignored (§6)');
 
             const someoneElse = start({ shipPerson: me }, { kind: 'user', id: other });
             assert.strictEqual(someoneElse.document.documentElement.dataset.shipOtherPerson, '1');
+            assert.strictEqual(someoneElse.document.documentElement.dataset.shipSamePerson, undefined);
             assert.deepStrictEqual(ofType(someoneElse, 'dock:sections').pop().data.items, [], 'no sections of this account in the host');
             assert.strictEqual(ofType(someoneElse, 'dock:badge').length, 0, 'nor its badge');
             someoneElse.send({ dock: 1, type: 'dock:search', requestId: 'r1', query: 'ann' });
@@ -480,6 +484,30 @@ public class DockScriptTests
             assert.strictEqual(ofType(page, 'dock:badge').length, 1, 'over the rate');
             tick(1500);
             assert.deepStrictEqual(ofType(page, 'dock:badge').pop().data, { dock: 1, type: 'dock:badge', badge: null }, 'the latest one, cleared');
+            """);
+    }
+
+    [Fact]
+    public void The_welcome_tab_is_passed_to_the_live_page_as_it_came_and_an_over_long_one_is_dropped()
+    {
+        RunInNode(Page + """
+            (() => {
+              const told = [];
+              const page = docked();
+              tick(0);
+              page.send(welcome(['theme'], { host: { name: 'HomePort', tab: '/#Ship2' } }));
+              page.window.shipFrame.connect({ invokeMethodAsync: (method, origin, tab) => {
+                if (method === 'HostWelcomed') { told.push([origin, tab]); } return Promise.resolve(); } });
+              assert.deepStrictEqual(told, [['https://homepage.example.com', '/#Ship2']], 'the server normalizes and checks it');
+
+              const told2 = [];
+              const other = docked();
+              tick(0);
+              other.send(welcome(['theme'], { host: { name: 'HomePort', tab: '/' + 'x'.repeat(256) } }));
+              other.window.shipFrame.connect({ invokeMethodAsync: (method, origin, tab) => {
+                if (method === 'HostWelcomed') { told2.push([origin, tab]); } return Promise.resolve(); } });
+              assert.deepStrictEqual(told2, [['https://homepage.example.com', null]]);
+            })();
             """);
     }
 
@@ -1320,6 +1348,23 @@ public class DockScriptTests
             tick(1000);
             groupPage.send({ dock: 1, type: 'dock:context', surface: 'admin.group', subject: { kind: 'group', id: '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11' } });
             assert.deepStrictEqual(groups, [null, '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11']);
+            """);
+    }
+
+    [Fact]
+    public void A_surface_passes_the_welcome_tab_on_too()
+    {
+        RunInNode(Page + """
+            const content = { getBoundingClientRect: () => ({ height: 180 }) };
+            const surfaceHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['theme', 'surfaces'] }]);
+            const page = makePage({ pathname: '/dock/surface/account-profile', elements: { '[data-ship-surface-content]': content },
+              dataset: { shipDockHosts: surfaceHosts, shipSurface: 'account.profile', shipConsoleOrigins: '[]', shipApp: '{}' } });
+            tick(0);
+            page.send(welcome(['surfaces', 'theme'], { host: { name: 'HomePort', tab: '/tab/Ship2' } }));
+            const told = [];
+            page.window.shipFrame.connect({ invokeMethodAsync: (method, origin, tab) => {
+              if (method === 'HostWelcomed') { told.push([origin, tab]); } return Promise.resolve(); } });
+            assert.deepStrictEqual(told, [['https://homepage.example.com', '/tab/Ship2']]);
             """);
     }
 

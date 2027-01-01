@@ -11,6 +11,9 @@
 @inject IJSRuntime JS
 @inject AppTilesClient AppTiles
 @inject Ship.Portal.Settings.ShipModeStore Modes
+@inject NavigationManager Navigation
+@inject FrameAncestors Ancestors
+@inject FrameHost FrameHost
 
 <ShipPageTitle />
 
@@ -190,12 +193,52 @@
         }
     }
 
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
     protected override async Task OnInitializedAsync()
     {
-        if (View is not null)
+        if (View is null)
         {
-            return;
+            await ReadViewAsync();
         }
+
+        // In a home portal's frame, Home's tiles only repeat the sections in the portal's bar, and the portal is the
+        // launcher, so it opens straight on the page that's most use there.
+        if (Embed?.Framed == true && View is { } view)
+        {
+            Navigation.NavigateTo(FramedStart(view, ConsoleHere(Embed, FrameHost.Origin, Ancestors.Origins, Ancestors.ConsoleOrigins)), replace: true);
+        }
+    }
+
+    /// <summary>
+    /// Where Home goes in a frame: the Overview for an admin and the helpdesk for helpdesk staff (where the frame may show
+    /// this frame's host may show the console), My family for a parent, and My profile for everyone else.
+    /// </summary>
+    /// <param name="consoleHere">Whether the host showing this frame may show the console (<see cref="ConsoleHere"/>).</param>
+    internal static string FramedStart(HomeView view, bool consoleHere) => view switch
+    {
+        { IsAdmin: true } when consoleHere => "/admin",
+        { IsHelpdesk: true } when consoleHere => "/helpdesk",
+        { IsParent: true } => "/family",
+        _ => "/me",
+    };
+
+    /// <summary>
+    /// Whether the host showing this frame may show the console. When the host is known (the CSP named it, or a paired host's
+    /// welcome on this live page, both checked on the server), whether it's allowed the console now. Otherwise: known for
+    /// this request, or true of every origin that may frame SHIP, so with one host allowed and another not, it's no, as
+    /// sending someone to a page their portal can't show would only leave them "Open in SHIP's own window".
+    /// </summary>
+    /// <param name="knownHost"><see cref="FrameHost.Origin"/>.</param>
+    internal static bool ConsoleHere(EmbedStart? embed, string? knownHost, IReadOnlyList<string> framingOrigins, IReadOnlyList<string> consoleOrigins) =>
+        knownHost is not null
+            ? consoleOrigins.Contains(knownHost, StringComparer.Ordinal)
+            : embed?.ConsoleAllowed == true ||
+              (framingOrigins.Count > 0 && framingOrigins.All(origin => consoleOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase)));
+
+    private async Task ReadViewAsync()
+    {
 
         var user = (await AuthenticationState).User;
         var firstName = ShipClaims.DisplayNameOf(user)?.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();

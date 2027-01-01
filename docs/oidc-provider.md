@@ -99,7 +99,8 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
   carries it** (suite sign-in profile 1.2, §2.8): a session that doesn't know when the person signed in (a Microsoft sign-in
   without the optional `auth_time` claim) gets `login_required` rather than a token with an invented time.
 - **`amr` and `acr`**: `mfa` is in `amr` (and `acr` is `mfa`) whenever a second factor SHIP relies on happened: a code from
-  an authenticator app gives `pwd`, `otp`, `mfa`; a Microsoft sign-in whose own second factor shows in Entra's `amr` gives
+  an authenticator app gives `pwd`, `otp`, `mfa`; a passkey used instead of that code gives `pwd`, `swk`, `mfa` (suite sign-in
+  profile 1.3; never `hwk`, since SHIP asks for no attestation, and never `user` or `pin`); a Microsoft sign-in whose own second factor shows in Entra's `amr` gives
   `pwd`, `mfa`, but only with `TrustEntraMfa` on (the default). With it off and no SHIP code asked for, the token says `pwd`.
   Never `mfa` when none was proved.
 - **`prompt=login` and `max_age=0`** need a genuinely new sign-in: the first step and the finished sign-in are both after the
@@ -225,13 +226,10 @@ account-wide end. A password change that keeps the session it was made from does
 setups get both as soon as SHIP is upgraded. An address an admin entered in **Back-channel logout URI** or
 **Sign-out redirect URIs** always wins, and nothing is written to the settings.
 
-Signing out inside HomePort's own frame signs the person out of HomePort too:
-- when the frame's SHIP session is the one HomePort signed in with, its `sid` token ends just that HomePort session;
-- when it isn't (a browser may keep a frame's cookies apart), HomePort gets a token with only `sub` and ends all of that
-  person's sessions from SHIP.
-The frame's host is the one origin the page's CSP named (so the browser showed it only there), carried in the sign-out form,
-protected, and the broker signs only when it's the home portal's own origin. Signing out in another paired host's frame, or
-in a frame whose page named no single host, never does this.
+One sign-out (Sign out, also inside a HomePort card; **Sign out** on one session in **Where you're signed in**; an app's
+own sign-out) only ever sends `sid` tokens, for the session that ended. A token with only `sub` ends the person's sessions
+on every device, so it's kept for ending a whole account, as above. When the session that ended never signed in to an app,
+that app isn't told, even when the sign-out was in its frame: HomePort staying signed in beats signing every device out.
 
 Events: 8429 on the broker for each token signed (the app, the address, one session or a person); on the portal 8430 and
 8431 when `oidc-apps.json` can't be read or saved, 8442 sent,

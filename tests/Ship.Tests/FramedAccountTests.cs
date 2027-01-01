@@ -123,7 +123,7 @@ public class FramedAccountTests
         Assert.All(sections, key => Assert.True(
             FramePaths.TrustSettings.Contains(key, StringComparer.OrdinalIgnoreCase) ^ FramePaths.FramableSettings.Contains(key, StringComparer.OrdinalIgnoreCase), key));
         // The panels that change trust, by name, so one can't slip off the list unnoticed.
-        Assert.Equal(["Dock", "Admin", "EntraSignIn", "OidcClients", "Authenticator", "AuditForwarding", "AdminAlerts", "general", "Notifications", "broker", "DirectLdap", "import", "transfer", "Backup"], FramePaths.TrustSettings);
+        Assert.Equal(["Dock", "Admin", "EntraSignIn", "OidcClients", "Authenticator", "Passkeys", "AuditForwarding", "AdminAlerts", "general", "Notifications", "broker", "DirectLdap", "import", "transfer", "Backup", "BrokerUpdates"], FramePaths.TrustSettings);
     }
 
     [Theory]
@@ -394,34 +394,37 @@ public class FramedAccountTests
     }
 
     [Theory]
-    [InlineData("https://home.example.com", "ship.example.com", false)]
-    [InlineData("https://homepage.example.com", "ship.example.com", false)]
+    [InlineData("https://home.example.com", "ship.example.com", true)]
+    [InlineData("https://homepage.example.com", "ship.example.com", true)]
     [InlineData("https://home.other.example", "ship.example.com", false)]
     [InlineData("http://192.168.1.10:3000", "ship.example.com", false)]
     [InlineData("https://192.168.1.10", "192.168.1.10", false)]
     [InlineData("http://home.example.com", "ship.example.com", false)]
     [InlineData("https://home.example.com", "localhost", false)]
     [InlineData("https://unrelated.co.uk", "ship.example.co.uk", false)]
-    [InlineData("https://home.example.co.uk", "ship.example.co.uk", false)]
+    [InlineData("https://home.example.co.uk", "ship.example.co.uk", true)]
     [InlineData("https://someone.duckdns.org", "ship.duckdns.org", false)]
-    [InlineData("https://home.jordan.duckdns.org", "ship.jordan.duckdns.org", false)]
-    [InlineData("https://evil.westus.cloudapp.azure.com", "ship.eastus.cloudapp.azure.com", false)]
+    [InlineData("https://home.jordan.duckdns.org", "ship.jordan.duckdns.org", true)]
+    [InlineData("https://evil.westus.cloudapp.azure.com", "ship.eastus.cloudapp.azure.com", true)]
+    [InlineData("https://evil.azurewebsites.net", "ship.azurewebsites.net", false)]
     [InlineData("https://a.eu.ngrok.io", "b.eu.ngrok.io", false)]
     [InlineData("https://x.myqnapcloud.com", "ship.myqnapcloud.com", false)]
     [InlineData("https://unrelated.appspot.com", "ship.appspot.com", false)]
-    [InlineData("https://home.lab.example.com", "ship.lab.example.com", false)]
-    [InlineData("https://example.com", "ship.example.com", false)]
+    [InlineData("https://home.lab.example.com", "ship.lab.example.com", true)]
+    [InlineData("https://example.com", "ship.example.com", true)]
     [InlineData("https://alice.gitlab.io", "bob.gitlab.io", false)]
     [InlineData("https://alice.uk.com", "bob.uk.com", false)]
-    [InlineData("https://home.alice.gitlab.io", "ship.alice.gitlab.io", false)]
+    [InlineData("https://home.alice.gitlab.io", "ship.alice.gitlab.io", true)]
+    [InlineData("https://alice.synology.me", "bob.synology.me", false)]
+    [InlineData("https://home.example.com.", "ship.example.com", false)]
     [InlineData("https://ship.example.com", "ship.example.com", true)]
     [InlineData("https://SHIP.example.com:444", "ship.example.com", true)]
     [InlineData("https://ship.example.com.", "ship.example.com", false)]
     [InlineData("https://ship.example.com", "ship.example.com.", false)]
-    [InlineData("https://ship.example.com.", "ship.example.com.", true)]
+    [InlineData("https://ship.example.com.", "ship.example.com.", false)]
     [InlineData("https://ship.example.com.", "https://ship.example.com/", false)]
     [InlineData("https://ship.example.com", "https://ship.example.com./", false)]
-    [InlineData("https://ship.example.com.", "https://ship.example.com./", true)]
+    [InlineData("https://ship.example.com.", "https://ship.example.com./", false)]
     [InlineData("https://xn--bcher-kva.example", "bücher.example", true)]
     [InlineData("https://ship.example.com", "https://ship.example.com:8443/", true)]
     [InlineData("https://ship.example.com", "http://ship.example.com/", false)]
@@ -430,32 +433,54 @@ public class FramedAccountTests
     [InlineData("https://[::1]", "[::1]", false)]
     [InlineData("not a uri", "ship.example.com", false)]
     [InlineData("https://ship.example.com", "", false)]
-    public void Account_pages_start_ticked_only_for_the_same_https_dns_host_when_the_site_is_known(string host, string app, bool ticked) =>
-        Assert.Equal(ticked, ConnectDock.AccountPagesByDefault(host, app));
+    public void Account_pages_start_ticked_only_for_an_https_dns_name_on_the_same_site(string host, string app, bool ticked) =>
+        Assert.Equal(ticked, ConnectDock.AccountPagesByDefault(host, app, Ship.Tests.Dock.PublicSuffixesTests.InsideTheList));
+
+    [Theory]
+    [InlineData("https://home.example.com", "https://ship.example.com/", "example.com")]
+    [InlineData("https://home.example.co.uk", "https://ship.example.co.uk/", "example.co.uk")]
+    [InlineData("https://ship.example.com", "https://ship.example.com/", null)]
+    [InlineData("https://example.com", "https://ship.example.com/", null)]
+    [InlineData("https://home.example.com", "https://ship.other.com/", null)]
+    [InlineData("https://home.com", "https://ship.com/", null)]
+    [InlineData("http://home.example.com", "https://ship.example.com/", null)]
+    [InlineData("https://192.168.1.10", "https://192.168.1.11/", null)]
+    public void The_warning_names_a_parent_only_when_both_sit_under_one(string host, string app, string? parent) =>
+        Assert.Equal(parent, ConnectDock.SharedParent(host, app, Ship.Tests.Dock.PublicSuffixesTests.InsideTheList));
+
+    [Fact]
+    public void An_outdated_list_never_names_a_shared_suffix_in_the_warning()
+    {
+        Assert.Equal("example.com", ConnectDock.SharedParent("https://home.example.com", "https://ship.example.com/", Ship.Tests.Dock.PublicSuffixesTests.DaysAfterTheList(365)));
+        Assert.Null(ConnectDock.SharedParent("https://home.example.com", "https://ship.example.com/", Ship.Tests.Dock.PublicSuffixesTests.DaysAfterTheList(366)));
+    }
 
     [Theory]
     [InlineData("https://alice.gitlab.io", "bob.gitlab.io", false)]
     [InlineData("https://alice.uk.com", "bob.uk.com", false)]
-    [InlineData("https://home.example.com", "ship.example.com", false)]
-    [InlineData("https://home.example.co.uk", "ship.example.co.uk", false)]
+    [InlineData("https://home.example.com", "ship.example.com", true)]
+    [InlineData("https://home.example.co.uk", "ship.example.co.uk", true)]
+    [InlineData("https://alice.duckdns.org", "bob.duckdns.org", false)]
+    [InlineData("https://co.uk", "ship.co.uk", false)]
+    [InlineData("https://home.example.com", "ship.example.com.", false)]
     [InlineData("https://ship.example.com:444", "SHIP.example.com", true)]
     [InlineData("https://ship.example.com:444", "SHIP.example.com.", false)]
     [InlineData("https://ship.example.com.:444", "SHIP.example.com", false)]
-    [InlineData("https://ship.example.com.:444", "SHIP.example.com.", true)]
+    [InlineData("https://ship.example.com.:444", "SHIP.example.com.", false)]
     [InlineData("https://ship.example.com", "http://ship.example.com/", false)]
-    [InlineData("http://ship.example.com", "http://ship.example.com/", true)]
-    [InlineData("https://192.168.1.10", "192.168.1.10", true)]
+    [InlineData("http://ship.example.com", "http://ship.example.com/", false)]
+    [InlineData("https://192.168.1.10", "192.168.1.10", false)]
     [InlineData("https://192.168.1.10", "192.168.1.11", false)]
     [InlineData("https://192.168.1.10.", "192.168.1.10", false)]
     [InlineData("https://192.168.1.10", "192.168.1.10.", false)]
-    [InlineData("https://[::1]", "[0:0:0:0:0:0:0:1]", true)]
+    [InlineData("https://[::1]", "[0:0:0:0:0:0:0:1]", false)]
     [InlineData("https://[::1]", "192.168.1.10", false)]
-    [InlineData("https://ship.example.com", "https://else.example.com/", false)]
+    [InlineData("https://ship.example.com", "https://else.example.com/", true)]
     [InlineData("https://ship.example.com", "https://ship.example.com@evil.example/", false)]
     [InlineData("not a uri", "ship.example.com", false)]
     [InlineData("https://ship.example.com", "", false)]
-    public void The_pairing_warning_only_says_same_site_when_it_can_tell(string host, string app, bool known) =>
-        Assert.Equal(known, Ship.Core.Dock.DockOrigin.LooksSameSite(host, app));
+    public void The_pairing_warning_says_same_site_by_the_public_suffix_list(string host, string app, bool known) =>
+        Assert.Equal(known, Ship.Core.Dock.DockOrigin.LooksSameSite(host, app, Ship.Tests.Dock.PublicSuffixesTests.InsideTheList));
 
     [Fact]
     public async Task Pairing_leaves_unknown_sites_unticked_and_explains_the_admin_can_choose()

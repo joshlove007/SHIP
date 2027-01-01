@@ -30,12 +30,10 @@ public sealed partial class OidcLogoutTokenOperation(
     public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
     {
         if (!BrokerRequests.TryRead<OidcLogoutTokenRequest>(request, out var input) ||
-            (input.ClientId is { } named && (named.Length is 0 or > OidcClient.MaxClientIdLength || named.Any(char.IsControl))) ||
+            input.ClientId is not { Length: > 0 and <= OidcClient.MaxClientIdLength } named || named.Any(char.IsControl) ||
             (input.Sid is null && input.Subject is null) ||
             (input.Sid is not null && !OidcSessionIds.IsValid(input.Sid)) ||
-            (input.Subject is not null && (!Guid.TryParseExact(input.Subject, "D", out var subject) || subject == Guid.Empty)) ||
-            (input.ClientId is null && (input.Subject is null || input.FramedBy is not { Length: > 0 and <= OidcUris.MaxLength })) ||
-            input.SessionApps is { Count: > 50 })
+            (input.Subject is not null && (!Guid.TryParseExact(input.Subject, "D", out var subject) || subject == Guid.Empty)))
         {
             return Task.FromResult(BrokerRequests.InvalidRequest(request));
         }
@@ -45,19 +43,10 @@ public sealed partial class OidcLogoutTokenOperation(
             return Task.FromResult(refused);
         }
 
-        var client = input.ClientId is { } clientId ? settings!.Find(clientId) : settings!.Clients.FirstOrDefault(app => app.HomePortal);
+        var client = settings!.Find(input.ClientId);
         if (client is null)
         {
             return Task.FromResult(BrokerResponse.Fail(request.Id, OidcErrorCodes.UnknownClient, "This app isn't registered."));
-        }
-
-        // The home portal's frame only: never another paired host's, and not when the frame's session signed in to it already.
-        if (input.ClientId is null &&
-            (OidcHomePort.BaseOf(client) is not { } home || OriginOf(home) is not { } homeOrigin ||
-             !string.Equals(homeOrigin, OriginOf(input.FramedBy!), StringComparison.OrdinalIgnoreCase) ||
-             input.SessionApps?.Contains(client.ClientId, StringComparer.Ordinal) == true))
-        {
-            return Task.FromResult(BrokerResponse.Fail(request.Id, OidcErrorCodes.NoBackchannel, "Not the home portal's frame, or its own session tells it."));
         }
 
         if (OidcHomePort.BackchannelUri(client) is not { } address)
@@ -96,9 +85,6 @@ public sealed partial class OidcLogoutTokenOperation(
             return Task.FromResult(BrokerResponse.Fail(request.Id, ex.ErrorCode, ex.Message));
         }
     }
-
-    private static string? OriginOf(string address) =>
-        Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0 ? uri.GetLeftPart(UriPartial.Authority) : null;
 
     [LoggerMessage(EventId = 8429, Level = LogLevel.Information, Message = "Signed a back-channel sign-out for the app {Client} ({Scope}), to be sent to {Address}, with key {Kid}.")]
     private static partial void LogSigned(ILogger logger, string client, string address, string scope, string kid);
