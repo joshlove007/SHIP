@@ -32,6 +32,7 @@ internal static class HostCookies
         Auth.EntraSignInEndpoints.FlowCookie,
         Auth.EntraSignInEndpoints.SilentFlowCookie,
         Auth.EntraSignInEndpoints.SilentFrameFlowCookie,
+        .. Auth.EntraSignInEndpoints.DirectFlowCookies,
         Antiforgery,
         Embedding.FrameAncestors.HostHintCookie,
         Auth.SessionChains.CookieName,

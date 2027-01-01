@@ -239,6 +239,13 @@ signs in to SHIP too, in a tab of SHIP's own. In a portal that isn't allowed the
 While the setting is on, a framed sign-in page or surface adds `frame-src 'self' https://login.microsoftonline.com` to
 its Content-Security-Policy, and the last page of the hidden frame may be framed by the same hosts as SHIP.
 
+**A card the portal opens.** When the portal loads a surface (a card) in its frame and nobody is signed in, the card's own
+frame goes to Microsoft and straight back to the card, signed in: no signed-out page first and no second load, with the
+card's `#fragment` kept. It's the portal's own load only (`Sec-Fetch-Site: same-site`), once a minute, and not for 10
+minutes after a try that signed nobody in; meanwhile, and for SHIP's own loads in the frame, the card asks the old way
+(the hidden frame above). A try that signs nobody in, or needs a second step, goes back to the card as it was
+(`?auto=off`). The portal's own CSP must let its frame reach `https://login.microsoftonline.com` (`frame-src`).
+
 ## Recent sign-ins and admin actions
 
 The admin console asks for a fresh sign-in before password resets and changes to protected accounts. When an admin signs in

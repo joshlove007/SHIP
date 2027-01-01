@@ -568,7 +568,8 @@ public sealed class EntraSignInPortalTests : IDisposable
 
         using var crossSite = await FrameAsync(browser, ProfileSurface, "cross-site");
         using var launcher = await FrameAsync(browser, "/in-own-window?page=%2Fsignin%3FreturnUrl%3D%252Fme", "same-site");
-        using var surface = await FrameAsync(browser, ProfileSurface, "same-site");
+        // Loaded by SHIP's own frame (the portal's own load goes to Microsoft itself, below).
+        using var surface = await FrameAsync(browser, ProfileSurface);
         using var notOurs = await FrameAsync(browser, offer, "same-site");
         using var topLevel = await LoadAsync(browser, offer, site: "same-origin");
         using var start = await FrameAsync(browser, offer);
@@ -596,6 +597,64 @@ public sealed class EntraSignInPortalTests : IDisposable
     }
 
     [Fact]
+    public async Task A_card_the_portal_loads_signed_out_goes_to_Microsoft_in_its_own_frame_and_straight_back_signed_in()
+    {
+        await using var portal = await StartAsync(Silent(docked: true));
+        await portal.Factory.Services.GetRequiredService<Ship.Portal.Embedding.DockHosts>().RefreshNowAsync();
+        using var browser = portal.CreateBrowser();
+
+        using var crossSite = await FrameAsync(browser, ProfileSurface, "cross-site");
+        using var fetched = await LoadAsync(browser, ProfileSurface, "empty", "same-site");
+        using var card = await FrameAsync(browser, ProfileSurface, "same-site");
+        var authorize = card.Headers.Location!;
+        var state = Query(authorize)["state"];
+        // Within the minute another card shows as before, with the hidden frame.
+        using var second = await FrameAsync(browser, ProfileSurface, "same-site");
+        using var back = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={state}", "cross-site");
+        using var signedIn = await FrameAsync(browser, back.Headers.Location!.OriginalString, "same-origin");
+
+        Assert.Equal(HttpStatusCode.OK, crossSite.StatusCode);
+        Assert.NotEqual(HttpStatusCode.Redirect, fetched.StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, card.StatusCode);
+        Assert.Equal("none", Query(authorize)["prompt"]);
+        Assert.StartsWith("silent.direct.account-profile.", state, StringComparison.Ordinal);
+        Assert.Equal("no-store", card.Headers.CacheControl?.ToString());
+        Assert.Contains("data-ship-silent", await BodyAsync(second), StringComparison.Ordinal);
+        // Back to the card itself (a redirect, so the browser keeps its #fragment), marked so frame.js tells the other frames.
+        Assert.Equal(HttpStatusCode.Redirect, back.StatusCode);
+        Assert.Equal(ProfileSurface + "?auto=done", back.Headers.Location!.OriginalString);
+        Assert.Contains("data-ship-signed-in=\"true\"", await BodyAsync(signedIn), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_cards_trip_that_signs_nobody_in_goes_back_to_the_card_as_it_was_and_the_cards_ask_as_before_for_a_while()
+    {
+        await using var portal = await StartAsync(Silent(docked: true));
+        await portal.Factory.Services.GetRequiredService<Ship.Portal.Embedding.DockHosts>().RefreshNowAsync();
+        using var browser = portal.CreateBrowser();
+        using var card = await FrameAsync(browser, ProfileSurface, "same-site");
+
+        using var refused = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state={Query(card.Headers.Location!)["state"]}", "cross-site");
+        using var asItWas = await FrameAsync(browser, refused.Headers.Location!.OriginalString, "same-origin");
+        using var next = await FrameAsync(browser, ProfileSurface, "same-site");
+        // A lost cookie is asked for once more from SHIP itself, then the card shows as it was.
+        using var other = portal.CreateBrowser();
+        using var lost = await FrameAsync(other, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state=silent.direct.account-profile.lost", "cross-site");
+        using var still = await FrameAsync(other, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state=silent.direct.account-profile.lost&again=1");
+        using var forged = await FrameAsync(other, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state=silent.direct.elsewhere.lost&again=1");
+
+        Assert.Equal(ProfileSurface + "?auto=off", refused.Headers.Location!.OriginalString);
+        Assert.Equal(HttpStatusCode.OK, asItWas.StatusCode);
+        Assert.DoesNotContain("data-ship-silent", await BodyAsync(asItWas), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, next.StatusCode);
+        Assert.Contains("data-ship-silent", await BodyAsync(next), StringComparison.Ordinal);
+        Assert.Contains("again=1", await BodyAsync(lost), StringComparison.Ordinal);
+        Assert.Equal(ProfileSurface + "?auto=off", still.Headers.Location!.OriginalString);
+        // A state naming no card is any other silent answer: the hidden frame's empty result.
+        Assert.Contains("data-ship-silent-result=\"\"", await BodyAsync(forged), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task In_a_frame_a_failed_attempt_changes_nothing_and_a_lost_cookie_is_asked_for_once_more()
     {
         await using var portal = await StartAsync(Silent(docked: true));
@@ -604,7 +663,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         using var start = await FrameAsync(browser, $"{EntraSignInEndpoints.SilentStartPath}?returnUrl=%2Fme");
 
         using var refused = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state={Query(start.Headers.Location!)["state"]}", "cross-site");
-        using var surface = await FrameAsync(browser, ProfileSurface, "same-site");
+        using var surface = await FrameAsync(browser, ProfileSurface);
         using var lost = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state=silent.lost", "cross-site");
         var bounce = await BodyAsync(lost);
         using var still = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state=silent.lost&again=1");
