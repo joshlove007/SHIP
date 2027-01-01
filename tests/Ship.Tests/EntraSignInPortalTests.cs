@@ -126,9 +126,15 @@ public sealed class EntraSignInPortalTests : IDisposable
     }
 
     /// <summary>A browser's navigation, with what it says about itself.</summary>
-    private static async Task<HttpResponseMessage> LoadAsync(HttpClient browser, string url, string? destination = "document", string site = "none", string? purpose = null)
+    private static async Task<HttpResponseMessage> LoadAsync(
+        HttpClient browser, string url, string? destination = "document", string site = "none", string? purpose = null, string? cookie = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url, UriKind.Relative));
+        if (cookie is not null)
+        {
+            request.Headers.Add("Cookie", cookie);
+        }
+
         if (destination is not null)
         {
             request.Headers.Add("Sec-Fetch-Dest", destination);
@@ -144,7 +150,11 @@ public sealed class EntraSignInPortalTests : IDisposable
         return await browser.SendAsync(request, TestContext.Current.CancellationToken);
     }
 
-    private static Task<HttpResponseMessage> FrameAsync(HttpClient browser, string url, string site = "same-origin") => LoadAsync(browser, url, "iframe", site);
+    private static Task<HttpResponseMessage> FrameAsync(HttpClient browser, string url, string site = "same-origin", string? cookie = null) =>
+        LoadAsync(browser, url, "iframe", site, cookie: cookie);
+
+    // Set once a sign-in from Microsoft inside a frame finished in a browser: only then may a card go to Microsoft itself.
+    private const string DirectWorks = EntraSignInEndpoints.DirectWorksCookie + "=1";
 
     private static Task<string> BodyAsync(HttpResponseMessage response) => response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
@@ -604,12 +614,12 @@ public sealed class EntraSignInPortalTests : IDisposable
         using var browser = portal.CreateBrowser();
 
         using var crossSite = await FrameAsync(browser, ProfileSurface, "cross-site");
-        using var fetched = await LoadAsync(browser, ProfileSurface, "empty", "same-site");
-        using var card = await FrameAsync(browser, ProfileSurface, "same-site");
+        using var fetched = await LoadAsync(browser, ProfileSurface, "empty", "same-site", cookie: DirectWorks);
+        using var card = await FrameAsync(browser, ProfileSurface, "same-site", DirectWorks);
         var authorize = card.Headers.Location!;
         var state = Query(authorize)["state"];
         // Within the minute another card shows as before, with the hidden frame.
-        using var second = await FrameAsync(browser, ProfileSurface, "same-site");
+        using var second = await FrameAsync(browser, ProfileSurface, "same-site", DirectWorks);
         using var back = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={state}", "cross-site");
         using var signedIn = await FrameAsync(browser, back.Headers.Location!.OriginalString, "same-origin");
 
@@ -624,15 +634,46 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.Equal(HttpStatusCode.Redirect, back.StatusCode);
         Assert.Equal(ProfileSurface + "?auto=done", back.Headers.Location!.OriginalString);
         Assert.Contains("data-ship-signed-in=\"true\"", await BodyAsync(signedIn), StringComparison.Ordinal);
+        Assert.Contains(back.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith(DirectWorks + ";", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task A_cards_trip_that_signs_nobody_in_goes_back_to_the_card_as_it_was_and_the_cards_ask_as_before_for_a_while()
+    public async Task A_card_goes_to_Microsoft_itself_only_in_a_browser_where_a_framed_sign_in_has_worked()
     {
         await using var portal = await StartAsync(Silent(docked: true));
         await portal.Factory.Services.GetRequiredService<Ship.Portal.Embedding.DockHosts>().RefreshNowAsync();
         using var browser = portal.CreateBrowser();
-        using var card = await FrameAsync(browser, ProfileSurface, "same-site");
+
+        // Never yet here: the portal's CSP or Microsoft may keep a frame from getting there and back, so the hidden frame asks.
+        using var first = await FrameAsync(browser, ProfileSurface, "same-site");
+        using var start = await FrameAsync(browser, $"{EntraSignInEndpoints.SilentStartPath}?returnUrl={Uri.EscapeDataString(ProfileSurface)}");
+        var authorize = start.Headers.Location!;
+        using var done = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={Query(authorize)["state"]}", "cross-site");
+        var mark = done.Headers.GetValues("Set-Cookie").Single(cookie => cookie.StartsWith(EntraSignInEndpoints.DirectWorksCookie + "=", StringComparison.Ordinal));
+        // A try that was only refused proves nothing.
+        using var refusedBrowser = portal.CreateBrowser();
+        using var refusedStart = await FrameAsync(refusedBrowser, $"{EntraSignInEndpoints.SilentStartPath}?returnUrl={Uri.EscapeDataString(ProfileSurface)}");
+        using var refused = await FrameAsync(refusedBrowser, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state={Query(refusedStart.Headers.Location!)["state"]}", "cross-site");
+        using var marked = await FrameAsync(portal.CreateBrowser(), ProfileSurface, "same-site", DirectWorks);
+
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Contains("data-ship-silent", await BodyAsync(first), StringComparison.Ordinal);
+        Assert.Contains("httponly", mark, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=lax", mark, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("max-age=2592000", mark, StringComparison.OrdinalIgnoreCase);
+        Assert.False(refused.Headers.TryGetValues("Set-Cookie", out var refusedCookies) &&
+            refusedCookies.Any(cookie => cookie.StartsWith(DirectWorks, StringComparison.Ordinal)));
+        Assert.Equal(HttpStatusCode.Redirect, marked.StatusCode);
+        Assert.Equal("login.microsoftonline.com", marked.Headers.Location!.Host);
+    }
+
+    [Fact]
+    public async Task A_cards_trip_that_signs_nobody_in_goes_back_to_the_card_as_it_was_and_the_cards_ask_as_before_until_one_works()
+    {
+        await using var portal = await StartAsync(Silent(docked: true));
+        await portal.Factory.Services.GetRequiredService<Ship.Portal.Embedding.DockHosts>().RefreshNowAsync();
+        using var browser = portal.CreateBrowser();
+        using var card = await FrameAsync(browser, ProfileSurface, "same-site", DirectWorks);
 
         using var refused = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state={Query(card.Headers.Location!)["state"]}", "cross-site");
         using var asItWas = await FrameAsync(browser, refused.Headers.Location!.OriginalString, "same-origin");
@@ -644,6 +685,8 @@ public sealed class EntraSignInPortalTests : IDisposable
         using var forged = await FrameAsync(other, $"{EntraSignInEndpoints.CallbackPath}?error=login_required&state=silent.direct.elsewhere.lost&again=1");
 
         Assert.Equal(ProfileSurface + "?auto=off", refused.Headers.Location!.OriginalString);
+        // The mark goes: until the hidden frame signs someone in again, no card goes to Microsoft itself.
+        Assert.Contains(refused.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith(EntraSignInEndpoints.DirectWorksCookie + "=;", StringComparison.Ordinal));
         Assert.Equal(HttpStatusCode.OK, asItWas.StatusCode);
         Assert.DoesNotContain("data-ship-silent", await BodyAsync(asItWas), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, next.StatusCode);

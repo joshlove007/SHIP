@@ -113,7 +113,13 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
         {
             // A session that really ended takes its linked sign-ins with it (C30 §2): every sid of the chain, to each app it was given.
             var sent = new HashSet<(string Client, string Sid)>();
-            if (_chains.TakeChainOf(session.Id, _sessions.IsLiveRecord) is { } chain)
+            var chain = _chains.TakeChainOf(session.Id, _sessions.IsLiveRecord, out var goesOn);
+            if (goesOn)
+            {
+                continue;
+            }
+
+            if (chain is not null)
             {
                 foreach (var member in chain.Members)
                 {

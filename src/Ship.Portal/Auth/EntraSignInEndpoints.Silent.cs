@@ -54,11 +54,18 @@ internal static partial class EntraSignInEndpoints
     /// <summary>Each card's own flow cookie, so cards loading at once don't overwrite each other's.</summary>
     internal static readonly IReadOnlyList<string> DirectFlowCookies = [.. Ship.Core.Dock.DockProtocol.SurfaceNames.All.Select(DirectFlowCookie)];
 
+    /// <summary>
+    /// Set when a sign-in from Microsoft inside a frame finished in this browser (the hidden frame's, or a card's own): only then
+    /// may a card go to Microsoft itself, since then its frame can get there and back. A card's try that signs nobody in clears
+    /// it, so the cards ask with the hidden frame again, which can't break the card.
+    /// </summary>
+    internal const string DirectWorksCookie = "ship.entra-direct-ok";
+
     // Long enough for the trip to Microsoft and back; a second card in that time shows as before.
     private static readonly TimeSpan DirectStartedLifetime = TimeSpan.FromMinutes(1);
 
-    // After a trip that signed nobody in: the cards ask the way they did before (a hidden frame), without holding up the page.
-    private static readonly TimeSpan DirectFailedLifetime = TimeSpan.FromMinutes(10);
+    // As long as the frame's way to Microsoft is likely to stay the same (the portal's CSP, the app registration).
+    private static readonly TimeSpan DirectWorksLifetime = TimeSpan.FromDays(30);
 
     /// <summary>
     /// The same address, marked so loading it doesn't sign anyone in by itself (before any #fragment, which the browser
@@ -204,7 +211,7 @@ internal static partial class EntraSignInEndpoints
     {
         var request = context.Request;
         if (request.Headers["Sec-Fetch-Mode"] != "navigate" || request.Headers["Sec-Fetch-Site"] != "same-site" || !FramePaths.IsNested(request) ||
-            request.Cookies.ContainsKey(DirectTriedCookie))
+            request.Cookies.ContainsKey(DirectTriedCookie) || !request.Cookies.ContainsKey(DirectWorksCookie))
         {
             return null;
         }
@@ -240,20 +247,22 @@ internal static partial class EntraSignInEndpoints
     }
 
     private static void DirectTried(HttpContext context, TimeSpan lifetime) =>
-        context.Response.Cookies.Append(DirectTriedCookie, "1", new CookieOptions
-        {
-            Path = "/",
-            HttpOnly = true,
-            Secure = context.Request.IsHttps,
-            SameSite = SameSiteMode.Lax,
-            IsEssential = true,
-            MaxAge = lifetime,
-        });
+        context.Response.Cookies.Append(DirectTriedCookie, "1", DirectCookieOptions(context, lifetime));
 
-    // A card's trip that signed nobody in: back to the card as it is, which then asks the way it did before.
+    private static CookieOptions DirectCookieOptions(HttpContext context, TimeSpan? lifetime) => new()
+    {
+        Path = "/",
+        HttpOnly = true,
+        Secure = context.Request.IsHttps,
+        SameSite = SameSiteMode.Lax,
+        IsEssential = true,
+        MaxAge = lifetime,
+    };
+
+    // A card's trip that signed nobody in: back to the card as it is, which then asks with the hidden frame, until that works.
     private static IResult DirectFailed(HttpContext context, string fallback)
     {
-        DirectTried(context, DirectFailedLifetime);
+        context.Response.Cookies.Delete(DirectWorksCookie, DirectCookieOptions(context, null));
         context.Response.Headers.CacheControl = "no-store";
         return Results.LocalRedirect(fallback);
     }
@@ -320,12 +329,20 @@ internal static partial class EntraSignInEndpoints
         var next = (result as RedirectHttpResult)?.Url is { } url && !url.StartsWith(ShipAuthentication.SignInPath + "?error=", StringComparison.Ordinal)
             ? url
             : null;
+        // A sign-in that came back from Microsoft inside a frame: this browser's frames can get there and back.
+        // (Not a second step: that's no sign-in yet.)
+        var page = next?.Split('?', '#')[0];
+        if (page is not null && FramePaths.IsNested(context.Request) && !page.StartsWith(ShipAuthentication.SignInPath, StringComparison.OrdinalIgnoreCase) &&
+            (!direct || DockRoutes.SurfaceOf(page) is not null))
+        {
+            context.Response.Cookies.Append(DirectWorksCookie, "1", DirectCookieOptions(context, DirectWorksLifetime));
+        }
+
         if (direct)
         {
             // A card goes back to itself signed in, saying so for SHIP's other frames (frame.js), or as it was. A second step
             // isn't for a card's own frame: that's the card's Sign in button.
-            var card = next?.Split('?', '#')[0];
-            return card is not null && DockRoutes.SurfaceOf(card) is not null
+            return page is not null && DockRoutes.SurfaceOf(page) is not null
                 ? Results.LocalRedirect(QueryHelpers.AddQueryString(next!, NotAgainParameter, DirectDone))
                 : DirectFailed(context, fallback);
         }

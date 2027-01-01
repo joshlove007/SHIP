@@ -39,7 +39,7 @@ Every accepted call answers `204` with no body, so the app never learns which `s
 | Answer | When |
 |---|---|
 | `204` | Accepted, whatever it moved |
-| `400 invalid_request` | Not JSON, not `application/json`, over 100 sessions, over 32 KiB, a `sid` or `at` missing, an `at` that isn't a UTC RFC 3339 time |
+| `400 invalid_request` | Not JSON, not `application/json`, over 100 sessions, over 32 KiB, a `sid` or `at` missing, an `at` that isn't an RFC 3339 time in UTC with its offset (`Z` or `+00:00`) |
 | `400 unsupported_version` | `version` isn't `1` |
 | `401` | No token, or one that isn't live |
 | `403 insufficient_scope` | A live SHIP token for something else |
@@ -58,6 +58,8 @@ HttpOnly, 30 days), and the portal keeps the links in `session-chains.json` in i
 
 - **The same person signs in again:** the earlier sessions are linked to the new one. No logout token is sent, and an
   app's call with an earlier `sid` moves the newest session, if SHIP gave that app the earlier `sid`.
+- **An earlier sign-in ends while the newest goes on** (a password change keeps the session it was made from): its `sid`
+  still stands for the newest session, so no logout token is sent for it.
 - **Someone else signs in in that browser:** the earlier person's sessions there end, and each app is sent a logout token
   for every `sid` of theirs it was given. Their old `sid`s move nothing.
 - **A real end** (Sign out, an admin's sign-out, a password change, "Wasn't me"): every app is sent a logout token for

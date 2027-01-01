@@ -45,6 +45,11 @@ internal sealed partial class SessionActivity
     private readonly ILogger _logger;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, SessionRecord> _sessions = new(StringComparer.Ordinal);
+
+    // The sid (OidcSessionIds.ForSessionRecord) of each session that signed in to an app, so session activity (C30) finds one
+    // without hashing them all. An entry whose session is gone is dropped when next looked up, and all of them are re-made when
+    // there are far more than sessions.
+    private readonly Dictionary<string, string> _bySid = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> _endedAt = new(StringComparer.Ordinal);
     private readonly HashSet<string> _signedOut = new(StringComparer.Ordinal);
 
@@ -94,6 +99,10 @@ internal sealed partial class SessionActivity
                 if (session is { Id.Length: > 0 } && IsLive(session, now))
                 {
                     _sessions[session.Id] = session;
+                    if (session.OidcClients is { Count: > 0 })
+                    {
+                        _bySid[Ship.Channel.OidcSessionIds.ForSessionRecord(session.Id)] = session.Id;
+                    }
                 }
             }
 
@@ -191,6 +200,7 @@ internal sealed partial class SessionActivity
                 // As many as there can be apps, so none is forgotten; the cap only bounds a broken list.
                 var clients = (session.OidcClients ?? []).TakeLast(MaxOidcClients - 1).Append(clientId).ToList();
                 _sessions[id] = session with { OidcClients = clients };
+                IndexSid(id);
             }
 
             // Written now: an app that isn't told when the session ends stays signed in. Kept in memory when the save fails, so
@@ -238,9 +248,34 @@ internal sealed partial class SessionActivity
         var now = _timeProvider.GetUtcNow();
         lock (_gate)
         {
-            return _sessions.Values.FirstOrDefault(session => IsLive(session, now) && session.OidcClients?.Contains(clientId, StringComparer.Ordinal) == true &&
-                Ship.Channel.OidcSessionIds.ForSessionRecord(session.Id) == sid)?.Id;
+            if (!_bySid.TryGetValue(sid, out var id))
+            {
+                return null;
+            }
+
+            if (!_sessions.TryGetValue(id, out var session))
+            {
+                _bySid.Remove(sid);
+                return null;
+            }
+
+            return IsLive(session, now) && session.OidcClients?.Contains(clientId, StringComparer.Ordinal) == true ? id : null;
         }
+    }
+
+    // Under the lock.
+    private void IndexSid(string id)
+    {
+        if (_bySid.Count > 2 * MaxSessions)
+        {
+            _bySid.Clear();
+            foreach (var session in _sessions.Values.Where(session => session.OidcClients is { Count: > 0 }))
+            {
+                _bySid[Ship.Channel.OidcSessionIds.ForSessionRecord(session.Id)] = session.Id;
+            }
+        }
+
+        _bySid[Ship.Channel.OidcSessionIds.ForSessionRecord(id)] = id;
     }
 
     /// <summary>Whether the session <paramref name="recordId"/> (an <see cref="IdOf"/> id) is live.</summary>

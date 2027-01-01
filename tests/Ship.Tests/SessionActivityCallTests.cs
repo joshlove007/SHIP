@@ -361,6 +361,7 @@ public class SessionActivityCallTests
     [InlineData("{\"version\":1,\"sessions\":[{\"sid\":\"x\"}]}", "invalid_request")]
     [InlineData("{\"version\":1,\"sessions\":[{\"sid\":\"x\",\"at\":\"yesterday\"}]}", "invalid_request")]
     [InlineData("{\"version\":1,\"sessions\":[{\"sid\":\"x\",\"at\":\"2027-01-01T12:00:00+02:00\"}]}", "invalid_request")]
+    [InlineData("{\"version\":1,\"sessions\":[{\"sid\":\"x\",\"at\":\"2027-01-01T12:00:00\"}]}", "invalid_request")]
     public async Task Anything_but_the_contracts_body_is_a_400(string body, string error)
     {
         var (portal, _, _) = await StartAsync();
@@ -505,16 +506,18 @@ public class SessionActivityCallTests
             chains.AddClient("record-b", "homeport");
             var sidA = Ship.Channel.OidcSessionIds.ForSessionRecord("record-a");
 
-            // A password change from the newest session ends the earlier one: only it leaves the chain.
-            Assert.Null(chains.TakeChainOf("record-a", id => id == "record-b"));
-            Assert.False(chains.Knows(sidA));
-            Assert.True(chains.Knows(Ship.Channel.OidcSessionIds.ForSessionRecord("record-b")));
+            // A password change from the newest session ends the earlier one: its sid still stands for the newest session.
+            Assert.Null(chains.TakeChainOf("record-a", id => id == "record-b", out var goesOn));
+            Assert.True(goesOn);
+            Assert.Equal("record-b", chains.NewestFor(sidA, "homeport"));
 
             // Signing out of the newest, with an earlier one still open, ends the whole chain.
             chains.Link(first.BrowserId, "record-c", FakeDirectory.Jordan.Sid, FakeDirectory.Jordan.SamAccountName);
-            var chain = chains.TakeChainOf("record-c", _ => true);
+            var chain = chains.TakeChainOf("record-c", _ => true, out goesOn);
+            Assert.False(goesOn);
             Assert.NotNull(chain);
-            Assert.Equal(["record-b", "record-c"], chain.Members.Select(member => member.RecordId));
+            Assert.Equal(["record-a", "record-b", "record-c"], chain.Members.Select(member => member.RecordId));
+            Assert.False(chains.Knows(sidA));
         }
         finally
         {

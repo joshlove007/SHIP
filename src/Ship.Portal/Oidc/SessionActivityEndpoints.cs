@@ -196,10 +196,14 @@ internal static partial class SessionActivityEndpoints
         }
     }
 
-    // An RFC 3339 time in UTC ("Z" or +00:00).
-    private static bool TryReadUtc(string? text, out DateTimeOffset when) =>
-        DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out when) && when.Offset == TimeSpan.Zero &&
-        text!.Contains('T', StringComparison.Ordinal);
+    // An RFC 3339 time in UTC, which says so ("Z" or +00:00): one without an offset is refused, not taken as UTC.
+    private static bool TryReadUtc(string? text, out DateTimeOffset when)
+    {
+        when = default;
+        return text is { Length: >= 20 and <= 40 } && text.Contains('T', StringComparison.Ordinal) &&
+            (text.EndsWith('Z') || text.EndsWith('z') || text.EndsWith("+00:00", StringComparison.Ordinal) || text.EndsWith("-00:00", StringComparison.Ordinal)) &&
+            DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out when) && when.Offset == TimeSpan.Zero;
+    }
 
     private static string? Bearer(HttpContext context) =>
         context.Request.Headers.Authorization.ToString() is { Length: > 7 } header && header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) &&

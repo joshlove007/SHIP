@@ -241,10 +241,12 @@ its Content-Security-Policy, and the last page of the hidden frame may be framed
 
 **A card the portal opens.** When the portal loads a surface (a card) in its frame and nobody is signed in, the card's own
 frame goes to Microsoft and straight back to the card, signed in: no signed-out page first and no second load, with the
-card's `#fragment` kept. It's the portal's own load only (`Sec-Fetch-Site: same-site`), once a minute, and not for 10
-minutes after a try that signed nobody in; meanwhile, and for SHIP's own loads in the frame, the card asks the old way
-(the hidden frame above). A try that signs nobody in, or needs a second step, goes back to the card as it was
-(`?auto=off`). The portal's own CSP must let its frame reach `https://login.microsoftonline.com` (`frame-src`).
+card's `#fragment` kept. It does so only in a browser where a sign-in from Microsoft inside a frame has already worked
+(the hidden frame's or a card's own, remembered for 30 days in `ship.entra-direct-ok`), since a frame that can't get there
+and back (the portal's CSP `frame-src`, an error page Microsoft won't let be framed) would leave the card broken. Also
+only on the portal's own load (`Sec-Fetch-Site: same-site`) and once a minute. Otherwise, and for SHIP's own loads in the
+frame, the card asks the old way (the hidden frame above). A try that signs nobody in, or needs a second step, goes back
+to the card as it was (`?auto=off`) and clears the mark, so the cards use the hidden frame until it signs someone in again.
 
 ## Recent sign-ins and admin actions
 
