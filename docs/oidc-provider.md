@@ -185,8 +185,9 @@ is exactly one the app registered, before anything happens.
 - A hint naming someone other than the person signed in here ends nothing on its own: SHIP asks **Sign out of SHIP?** with
   the signed-in name, as below. With nobody signed in, it goes straight to the redirect URI (with `state`), hint or not.
 - Without a hint (an older HomePort keeps no ID token to send) but with the app's `client_id`, SHIP asks **Sign out of
-  SHIP?**. Only **Yes**, a form post from that page with its antiforgery token, ends the session; it goes to the redirect
-  URI, already checked against the app's registered ones. **No, stay signed in to SHIP** goes back to the app. A GET
+  SHIP?**. Only **Yes**, a form post from that page with its antiforgery token, ends the session; then a page that goes on
+  by itself (not a redirect, which the page's CSP would block after a form post) takes the person to the redirect URI,
+  already checked against the app's registered ones, with `state`. **No, go back** goes back to the app. A GET
   without a hint never ends a session, so another site can't sign people out.
 - After any sign-out from a browser (of SHIP, or an app's sign-out through this page), the next sign-in to an app from
   that browser shows the **Continue** page first, as for `prompt=select_account`, and `prompt=none` gets

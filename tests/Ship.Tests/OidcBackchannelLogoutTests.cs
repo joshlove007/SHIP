@@ -642,8 +642,9 @@ public class OidcBackchannelLogoutTests
 
         using var yes = await browser.PostAsync(new Uri(OidcUserInfoEndpoints.ConfirmLogoutPath, UriKind.Relative), new FormUrlEncodedContent(fields), Ct);
 
-        Assert.Equal(HttpStatusCode.Redirect, yes.StatusCode);
-        Assert.Equal(SignedOut + "?state=done", yes.Headers.Location?.OriginalString);
+        // A page that goes on by itself, not a redirect, which the page's CSP form-action would block after the post.
+        Assert.Equal(HttpStatusCode.OK, yes.StatusCode);
+        Assert.Equal(SignedOut + "?state=done", Refresh(await yes.Content.ReadAsStringAsync(Ct)));
         Assert.False((await browser.GetAsync(new Uri("/me", UriKind.Relative), Ct)).IsSuccessStatusCode);
     }
 
@@ -673,7 +674,8 @@ public class OidcBackchannelLogoutTests
 
         using var yes = await other.PostAsync(new Uri(OidcUserInfoEndpoints.ConfirmLogoutPath, UriKind.Relative), new FormUrlEncodedContent(fields), Ct);
 
-        Assert.Equal(SignedOut + "?state=done", yes.Headers.Location?.OriginalString);
+        Assert.Equal(HttpStatusCode.OK, yes.StatusCode);
+        Assert.Equal(SignedOut + "?state=done", Refresh(await yes.Content.ReadAsStringAsync(Ct)));
         Assert.False((await other.GetAsync(new Uri("/me", UriKind.Relative), Ct)).IsSuccessStatusCode);
     }
 
@@ -894,10 +896,13 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
     {
         public bool Stuck { get; set; }
 
+        public int Saves { get; private set; }
+
         public override void Save(
             IReadOnlyCollection<SessionRecord> sessions, IReadOnlyDictionary<string, DateTimeOffset> ended, DateTimeOffset? everythingEnded,
             IReadOnlyDictionary<string, DateTimeOffset> needClick)
         {
+            Saves++;
             if (Stuck)
             {
                 throw new IOException("The file is in use.");
@@ -923,6 +928,23 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
         Assert.Equal(SessionActivity.OidcClientRecord.Recorded, activity.AddOidcClient("p", "homeport"));
         var (saved, _, _, _) = store.Load();
         Assert.Equal(["homeport"], Assert.Single(saved).OidcClients!);
+    }
+
+    [Fact]
+    public void Signing_in_again_to_an_app_the_saved_list_has_writes_nothing_after_ordinary_activity()
+    {
+        var store = new StuckStore(Path.Combine(_folder, SessionStore.FileName));
+        var activity = new SessionActivity(_time, store, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionActivity>.Instance);
+        activity.Start("p", Details(_time.GetUtcNow().AddHours(8)));
+        Assert.Equal(SessionActivity.OidcClientRecord.Recorded, activity.AddOidcClient("p", "homeport"));
+
+        // A request a few seconds later: its LastSeen waits for the next activity save.
+        _time.Advance(TimeSpan.FromSeconds(5));
+        activity.Touch("p");
+        var saves = store.Saves;
+
+        Assert.Equal(SessionActivity.OidcClientRecord.Recorded, activity.AddOidcClient("p", "homeport"));
+        Assert.Equal(saves, store.Saves);
     }
 
     [Fact]

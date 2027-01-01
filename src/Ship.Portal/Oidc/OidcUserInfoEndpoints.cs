@@ -276,8 +276,10 @@ internal static partial class OidcUserInfoEndpoints
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         }
 
+        // A page that goes on by itself, not a redirect: this answers a form post, and browsers hold the redirect after one to
+        // the page's CSP form-action, which is SHIP alone (OidcSignInEndpoints.OnwardPage).
         return checkedLogout.RedirectUri is { } uri
-            ? Results.Redirect(state is null ? uri : QueryHelpers.AddQueryString(uri, "state", state))
+            ? OidcSignInEndpoints.OnwardPage(state is null ? uri : QueryHelpers.AddQueryString(uri, "state", state), "Signed out", "You're signed out of SHIP. Taking you back to the app.")
             : Message("You're signed out of SHIP.");
     }
 
