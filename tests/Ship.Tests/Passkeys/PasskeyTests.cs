@@ -992,6 +992,37 @@ public sealed class PasskeyTests
         }
     }
 
+    [Fact]
+    public async Task A_direct_ldap_key_that_cant_be_found_fails_the_add_instead_of_passing_for_no_file()
+    {
+        var folder = TempFolder();
+        try
+        {
+            var keyMissing = false;
+            var services = new ServiceCollection();
+            Ship.Ldap.DirectLdapServices.AddDirectLdapPasskeyFiles(services, folder, bytes => bytes,
+                bytes => keyMissing ? throw new FileNotFoundException("master.key is missing.") : bytes);
+            using var provider = services.BuildServiceProvider();
+            var store = provider.GetRequiredService<IPasskeyStore>();
+            var (ann, bob) = (Guid.NewGuid(), Guid.NewGuid());
+            var held = Stored([5, 9]);
+            await store.WriteAsync(ann, [held], CancellationToken.None);
+
+            keyMissing = true;
+
+            // Every way in fails rather than taking ann's file for none (which would let bob register her credential ID).
+            await Assert.ThrowsAnyAsync<IOException>(() => store.ReadAsync(ann, CancellationToken.None));
+            await Assert.ThrowsAsync<PasskeyLookupException>(() => store.AddAsync(bob, held, Max, requireEmpty: false, CancellationToken.None));
+            await Assert.ThrowsAsync<PasskeyLookupException>(() => store.AddAsync(bob, Stored([5, 8]), Max, requireEmpty: false, CancellationToken.None));
+            keyMissing = false;
+            Assert.Empty(await store.ReadAsync(bob, CancellationToken.None));
+        }
+        finally
+        {
+            DeleteFolder(folder);
+        }
+    }
+
     public static TheoryData<string> Stores => ["memory", "files"];
 
     private static IPasskeyStore StoreFor(string kind, string folder) => kind == "memory" ? new InMemoryPasskeyStore() : PlainFiles(folder);
