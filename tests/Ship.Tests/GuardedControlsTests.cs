@@ -240,6 +240,31 @@ public partial class GuardedControlsTests
         Assert.True(offenders.Count == 0, $"Unguarded controls that make a sensitive change:\n{string.Join('\n', offenders)}");
     }
 
+    // The framed user and group cards hide SHIP's own name heading (the host's card title shows it), so the guard's region is
+    // the whole card: a sensitive button there is only in view along with the visible line saying who or what it acts on.
+    [Theory]
+    [InlineData("AdminUserSurface.razor", "@user.Summary.UserPrincipalName")]
+    [InlineData("AdminGroupSurface.razor", "group.IsSecurity ? \"Security\" : \"Distribution\"")]
+    public void The_framed_cards_guard_their_buttons_with_the_line_saying_who_they_act_on(string file, string identity)
+    {
+        var text = File.ReadAllText(Path.Combine(Root(), "Components", "Admin", file));
+        var region = text.IndexOf("data-guard-region", StringComparison.Ordinal);
+        Assert.True(region >= 0, file);
+        var line = text.IndexOf(identity, region, StringComparison.Ordinal);
+        Assert.True(line > region, file);
+        // The group card has no guarded button today; one added later lands in the same region.
+        var firstGuard = text.IndexOf("data-guard=\"", region, StringComparison.Ordinal);
+        if (firstGuard < 0)
+        {
+            return;
+        }
+
+        Assert.True(firstGuard > line, file);
+        // The region's div is still open at the first guarded button.
+        var between = text[text.LastIndexOf("<div", region, StringComparison.Ordinal)..firstGuard];
+        Assert.True(Regex.Count(between, "<div\\b") > Regex.Count(between, "</div>"), file);
+    }
+
     [Fact]
     public void The_scan_finds_the_sensitive_methods_it_should()
     {

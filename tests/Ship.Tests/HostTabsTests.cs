@@ -98,6 +98,34 @@ public class HostTabsTests
     }
 
     [Fact]
+    public async Task In_a_frame_the_welcome_tab_is_saved_with_no_click_pass_and_no_new_step_up()
+    {
+        var file = new InMemoryPolicyFile(Policy(null));
+        await using var portal = await StartAsync(file);
+        using var scope = portal.Factory.Services.CreateScope();
+        var user = await SignedInAsync(scope, "jordan.langley");
+        // The sign-in's step-up goes on a save of the portals first, so none is left.
+        var settings = scope.ServiceProvider.GetRequiredService<Ship.Portal.Broker.SettingsClient>();
+        var section = (await settings.GetAsync(user, "Dock", Ct)).Value!.Details.Single(detail => detail.Key == "Dock");
+        var hosts = section.Fields.Single(field => field.Key == "Hosts").Value!.Value;
+        var values = System.Text.Json.JsonSerializer.SerializeToElement(new Dictionary<string, object> { ["Hosts"] = hosts });
+        Assert.Null((await settings.UpdateAsync(user, "Dock", section.Version, values, [], Ct)).ErrorCode);
+        section = (await settings.GetAsync(user, "Dock", Ct)).Value!.Details.Single(detail => detail.Key == "Dock");
+        Assert.Equal(Ship.Channel.AdminErrorCodes.ReauthenticationRequired, (await settings.UpdateAsync(user, "Dock", section.Version, values, [], Ct)).ErrorCode);
+        var guard = scope.ServiceProvider.GetRequiredService<Ship.Portal.Embedding.FrameGuard>();
+        guard.Start(framed: true);
+
+        bool result;
+        using (guard.Enter())
+        {
+            result = await scope.ServiceProvider.GetRequiredService<WelcomeTab>().TakeAsync(user, Home, "/tab/Ship2", Ct);
+        }
+
+        Assert.True(result);
+        Assert.Equal("/tab/Ship2", (string?)JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]![0]!["Tab"]);
+    }
+
+    [Fact]
     public async Task Someone_who_isnt_an_admin_leaves_the_stored_tab_alone_and_isnt_remembered()
     {
         // Jordan isn't in this admin group, so isn't an admin here.

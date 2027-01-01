@@ -125,13 +125,13 @@ public sealed record SessionTicket(
 
     /// <summary>
     /// Until when this session has a new step-up, whatever the choices say: a proof from the last few minutes
-    /// (<see cref="JustSignedIn"/> at most) that nothing has used yet. For the changes Dock 1.6 §12.2 always asks for: which
+    /// (<see cref="JustSignedIn"/> at most) that no such change has used yet. For the changes Dock 1.6 §12.2 always asks for: which
     /// portals may show SHIP, and what they may do there. Null when there's none.
     /// </summary>
     public DateTimeOffset? NewStepUpUntil(TimeSpan maxAge)
     {
         // Without a record of what the proof was used for, it can't be told new: none.
-        if (ProvedAt is not { } proof || Use is null || Use.Used(proof))
+        if (ProvedAt is not { } proof || Use is null || Use.SteppedUp(proof))
         {
             return null;
         }
@@ -141,18 +141,24 @@ public sealed record SessionTicket(
     }
 
     /// <summary>
-    /// A new step-up (<see cref="NewStepUpUntil"/>) now, used by this change, so the next such change asks again. Call it
-    /// before any other check of the request, which then still counts the proof it used (<see cref="ProofUse"/>).
+    /// Whether this request has a new step-up (<see cref="NewStepUpUntil"/>), to use when it makes the change that needs it
+    /// (<see cref="TakeStepUp"/>). Asked before anything else in the request uses the proof.
     /// </summary>
-    public bool TakeNewStepUp(TimeSpan maxAge, DateTimeOffset now)
+    public bool HasNewStepUp(TimeSpan maxAge, DateTimeOffset now) => NewStepUpUntil(maxAge) is { } until && now <= until;
+
+    /// <summary>
+    /// Uses the proof as one change's new step-up, once (<see cref="ProofUse.TakeStepUp"/>), if it's still recent enough. The
+    /// caller has checked <see cref="HasNewStepUp"/> first; this makes sure only one change has it.
+    /// </summary>
+    public bool TakeStepUp(TimeSpan maxAge, DateTimeOffset now)
     {
-        if (NewStepUpUntil(maxAge) is not { } until || now > until || ProvedAt is not { } proof)
+        if (ProvedAt is not { } proof || Use is null)
         {
             return false;
         }
 
-        Use!.Use(proof);
-        return true;
+        var until = proof + (maxAge < JustSignedIn ? maxAge : JustSignedIn);
+        return now <= until && now <= ExpiresAt && Use.TakeStepUp(proof);
     }
 }
 

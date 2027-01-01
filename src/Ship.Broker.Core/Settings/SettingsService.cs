@@ -305,16 +305,27 @@ public sealed partial class SettingsService : IDisposable
         }
     }
 
+    private const string WeakerNeedsStepUp = "Asking less often to confirm it's you needs you to confirm it's you for this change. Confirm it's you to continue.";
+
+    private BrokerResponse NoNewStepUp(BrokerRequest request, AdminSession admin, string section)
+    {
+        RecordRefusal(admin, section, "no new step-up for a change to the portals SHIP trusts");
+        return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, Dock.DockPolicy.NewStepUpMessage);
+    }
+
     /// <summary>
     /// Checks and saves one section's new values. The admin's recent sign-in has already been checked (as the policy asks for it);
     /// <paramref name="freshSignIn"/> says whether it is recent whatever the policy asks, which the Directory admin section
-    /// needs for anything but turning "Confirm it's you" on.
+    /// needs for anything but turning "Confirm it's you" on. <paramref name="newStepUp"/> uses up the request's new step-up
+    /// (<see cref="AdminGate.NewStepUp"/>), which a change to which portals may show SHIP and asking less often to confirm
+    /// need each time: here, under the write lock and after the version check, so a retry after a conflict still has it.
     /// </summary>
-    public async Task<BrokerResponse> UpdateAsync(BrokerRequest request, AdminSession admin, SettingsUpdateRequest input, bool freshSignIn, bool proofNow, CancellationToken cancellationToken)
+    public async Task<BrokerResponse> UpdateAsync(BrokerRequest request, AdminSession admin, SettingsUpdateRequest input, bool freshSignIn, Func<bool> newStepUp, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(newStepUp);
         var name = admin.Account.SamAccountName;
         if (Find(input.Section) is not { } section)
         {
@@ -339,6 +350,11 @@ public sealed partial class SettingsService : IDisposable
                     "Someone else changed these settings after you opened them (here or in policy.json). Reload to see their changes, then make yours again.");
             }
 
+            if (Dock.DockPolicy.IsHostTrust(section.Name) && !newStepUp())
+            {
+                return NoNewStepUp(request, admin, section.Name);
+            }
+
             var before = BindOrDefault(section, out _);
             var policy = BindOrDefault(section, out _);
             var errors = new List<SettingFieldError>();
@@ -354,10 +370,10 @@ public sealed partial class SettingsService : IDisposable
                     LogKeptStronger(_logger, admin.Account.SamAccountName);
                 }
             }
-            else if (!proofNow && AsksLessOften(before, policy))
+            else if (AsksLessOften(before, policy) && !newStepUp())
             {
-                RecordRefusal(admin, section.Name, "asking less often to confirm it's you needs a sign-in just now");
-                return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Asking less often to confirm it's you needs a recent sign-in. Sign in again to continue.");
+                RecordRefusal(admin, section.Name, "asking less often to confirm it's you needs a new confirm of its own");
+                return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, WeakerNeedsStepUp);
             }
 
             if (!freshSignIn && NeedsFreshSignIn(section, before, policy, secrets.Count))
@@ -468,8 +484,9 @@ public sealed partial class SettingsService : IDisposable
     /// admin's recent sign-in has already been checked. The defaults go through the same checks a save does, so for example
     /// the admin group can't be reset away.
     /// </summary>
-    public async Task<BrokerResponse> ResetAsync(BrokerRequest request, AdminSession admin, SettingsResetRequest input, bool freshSignIn, bool proofNow, CancellationToken cancellationToken)
+    public async Task<BrokerResponse> ResetAsync(BrokerRequest request, AdminSession admin, SettingsResetRequest input, bool freshSignIn, Func<bool> newStepUp, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(newStepUp);
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(input);
@@ -513,12 +530,17 @@ public sealed partial class SettingsService : IDisposable
                     "Someone else changed these settings after you opened them (here or in policy.json). Reload to see their changes, then try again.");
             }
 
+            if (Dock.DockPolicy.IsHostTrust(section.Name) && !newStepUp())
+            {
+                return NoNewStepUp(request, admin, section.Name);
+            }
+
             var before = BindOrDefault(section, out _);
             var defaults = Activator.CreateInstance(section.PolicyType)!;
-            if (!proofNow && AsksLessOften(before, defaults))
+            if (AsksLessOften(before, defaults) && !newStepUp())
             {
-                RecordRefusal(admin, section.Name, "the defaults ask less often to confirm it's you, which needs a sign-in just now");
-                return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Asking less often to confirm it's you needs a recent sign-in. Sign in again to continue.");
+                RecordRefusal(admin, section.Name, "the defaults ask less often to confirm it's you, which needs a new confirm of its own");
+                return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, WeakerNeedsStepUp);
             }
 
             var errors = SettingValidation.Validate(section.Settings, defaults);

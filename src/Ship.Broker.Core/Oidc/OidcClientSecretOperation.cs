@@ -83,7 +83,7 @@ public sealed partial class OidcClientSecretOperation(
             client[nameof(OidcClient.ClientSecretHash)] = hash;
             var values = JsonSerializer.SerializeToElement(new JsonObject { [nameof(OidcClientsPolicy.Clients)] = new JsonArray([.. clients]) });
             var saved = await settings.UpdateAsync(
-                request, admin, new SettingsUpdateRequest(input.Session, OidcClientsPolicy.SectionName, section.Version, values), freshSignIn: true, proofNow: false, cancellationToken);
+                request, admin, new SettingsUpdateRequest(input.Session, OidcClientsPolicy.SectionName, section.Version, values), freshSignIn: true, newStepUp: static () => false, cancellationToken);
             if (saved.ErrorCode == SettingsErrorCodes.Conflict)
             {
                 secrets.Forget(hash);

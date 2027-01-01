@@ -245,6 +245,15 @@ public partial class FrameGuardTests
             return first && later && !await guard.TakeAsync();
         }));
 
+        // The click it was reported for may await a message box first: it still takes it, seconds later, and only it.
+        guard.Passed(visible: true, spared: false);
+        Assert.True(await ActivityAsync(guard, async () =>
+        {
+            _time.Advance(TimeSpan.FromSeconds(5));
+            var other = await ActivityAsync(guard, guard.TakeAsync);
+            return !other && await guard.TakeAsync();
+        }));
+
         // The report may arrive just after the click it's for.
         var waiting = EnterAsync(guard, guard.TakeAsync);
         guard.Passed(visible: true, spared: false);

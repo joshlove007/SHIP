@@ -28,6 +28,11 @@ internal sealed class SettingsClient(BrokerClient broker, ClientAddress address)
             new SettingsUpdateRequest(ShipClaims.ToSessionRequest(user, address), section, version, values, secrets.Count == 0 ? null : secrets, keepWritten) { Imported = imported },
             cancellationToken);
 
+    /// <summary>A paired host's tab follows its welcome's, only while it's the default (<see cref="DockOperations.AdoptTab"/>).</summary>
+    public Task<BrokerResult<SettingsUpdateResult>> AdoptDockTabAsync(ClaimsPrincipal user, string origin, string tab, CancellationToken cancellationToken) =>
+        broker.CallAsync<SettingsUpdateResult>(
+            DockOperations.AdoptTab, new DockAdoptTabRequest(ShipClaims.ToSessionRequest(user, address), origin, tab), cancellationToken);
+
     public Task<BrokerResult<SettingsUpdateResult>> ResetAsync(ClaimsPrincipal user, string section, string version, CancellationToken cancellationToken) =>
         broker.CallAsync<SettingsUpdateResult>(
             SettingsOperations.Reset, new SettingsResetRequest(ShipClaims.ToSessionRequest(user, address), section, version), cancellationToken);

@@ -144,7 +144,7 @@ internal sealed class FrameGuard(
             return time.GetUtcNow() - activity.PassAt <= Lifetime;
         }
 
-        if (TryTake() is { } taken)
+        if (TryTake(activity) is { } taken)
         {
             return Bind(activity, taken);
         }
@@ -165,7 +165,7 @@ internal sealed class FrameGuard(
             // No pass came: refused below.
         }
 
-        return TryTake() is { } late && Bind(activity, late);
+        return TryTake(activity) is { } late && Bind(activity, late);
     }
 
     private static bool Bind(Activity activity, DateTimeOffset at)
@@ -217,7 +217,10 @@ internal sealed class FrameGuard(
         return still is null || await still(activity.Grant);
     }
 
-    private DateTimeOffset? TryTake()
+    // The pass waiting, if this activity may have it: within Claim of the report, or later (within Lifetime) when it was
+    // already waiting as this activity came in, the click it was reported for, which may have awaited a message box first.
+    // Either way only once: whoever takes it first has it.
+    private DateTimeOffset? TryTake(Activity activity)
     {
         lock (_gate)
         {
@@ -226,8 +229,14 @@ internal sealed class FrameGuard(
                 return null;
             }
 
-            _pass = null;
-            return time.GetUtcNow() - at <= Claim ? at : null;
+            var age = time.GetUtcNow() - at;
+            if (age <= Claim || (activity.Reserved == at && age <= Lifetime))
+            {
+                _pass = null;
+                return at;
+            }
+
+            return null;
         }
     }
 
@@ -235,8 +244,19 @@ internal sealed class FrameGuard(
     internal IDisposable Enter()
     {
         var (circuit, activity) = (Circuit.Value, Current.Value);
+        var entered = new Activity();
+        lock (_gate)
+        {
+            // A pass reported just now is for this click (or the submit that follows it): it may still take it after a
+            // message box it awaits, unless something else took it first.
+            if (_pass is { } at && time.GetUtcNow() - at <= Claim)
+            {
+                entered.Reserved = at;
+            }
+        }
+
         Circuit.Value = this;
-        Current.Value = new Activity();
+        Current.Value = entered;
         return new Leave(circuit, activity);
     }
 
@@ -253,6 +273,7 @@ internal sealed class FrameGuard(
     {
         public bool HasPass;
         public DateTimeOffset PassAt;
+        public DateTimeOffset? Reserved;
         public FramedGrant Grant = FramedGrant.Framing;
     }
 

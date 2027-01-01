@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Ship.Broker.Core.Admin;
-using Ship.Broker.Core.Dock;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -26,13 +25,8 @@ public sealed class SettingsUpdateOperation(AdminGate gate, SettingsService sett
             return refusal!;
         }
 
-        // Which portals may show SHIP, and what they may do there: a new step-up for each change (Dock 1.6 §12.2). Taken first,
-        // so the checks below still count the proof it used.
-        if (DockPolicy.IsHostTrust(input.Section) && !gate.TakeNewStepUp(admin))
-        {
-            settings.RecordRefusal(admin, input.Section, "no new step-up for a change to the portals SHIP trusts");
-            return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, DockPolicy.NewStepUpMessage);
-        }
+        // Asked first, before the checks below use the proof; used up where the change is made (Dock 1.6 §12.2).
+        var newStepUp = gate.NewStepUp(admin);
 
         // Sections in the sensitive groups are checked by the save itself, which lets a change that only asks more often through.
         var group = ConfirmGroups.ForSection(input.Section);
@@ -42,6 +36,6 @@ public sealed class SettingsUpdateOperation(AdminGate gate, SettingsService sett
             return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Changing settings needs a recent sign-in. Sign in again to continue.");
         }
 
-        return await settings.UpdateAsync(request, admin, input, gate.HasRecentSignIn(admin, group), gate.HasProofNow(admin), cancellationToken);
+        return await settings.UpdateAsync(request, admin, input, gate.HasRecentSignIn(admin, group), newStepUp, cancellationToken);
     }
 }

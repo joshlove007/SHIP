@@ -1,5 +1,4 @@
 using Ship.Broker.Core.Admin;
-using Ship.Broker.Core.Dock;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -24,11 +23,8 @@ public sealed class SettingsResetOperation(AdminGate gate, SettingsService setti
             return refusal!;
         }
 
-        if (DockPolicy.IsHostTrust(input.Section) && !gate.TakeNewStepUp(admin))
-        {
-            settings.RecordRefusal(admin, input.Section, "no new step-up for a change to the portals SHIP trusts");
-            return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, DockPolicy.NewStepUpMessage);
-        }
+        // Asked first, before the checks below use the proof; used up where the change is made (Dock 1.6 §12.2).
+        var newStepUp = gate.NewStepUp(admin);
 
         var group = ConfirmGroups.ForSection(input.Section);
         if (!gate.HasRecentSignIn(admin, group))
@@ -37,6 +33,6 @@ public sealed class SettingsResetOperation(AdminGate gate, SettingsService setti
             return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Changing settings needs a recent sign-in. Sign in again to continue.");
         }
 
-        return await settings.ResetAsync(request, admin, input, gate.HasRecentSignIn(admin, group), gate.HasProofNow(admin), cancellationToken);
+        return await settings.ResetAsync(request, admin, input, gate.HasRecentSignIn(admin, group), newStepUp, cancellationToken);
     }
 }

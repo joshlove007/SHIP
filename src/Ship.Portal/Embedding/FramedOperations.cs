@@ -39,7 +39,7 @@ internal static class FramedOperations
     /// <summary>
     /// Not sensitive submits: reads; steps that only lead to a guarded one (a preview, sending a code, starting a set-up);
     /// SHIP's own sign-in and the steps of signed-out flows; what the portal sends without a page (OIDC, feeds, alerts); and
-    /// a person's own saved queries and photo.
+    /// a person's own saved queries and photo; a paired host's default tab following its welcome (the portal does it by itself).
     /// </summary>
     public static readonly FrozenSet<string> NotSensitive = new[]
     {
@@ -61,7 +61,7 @@ internal static class FramedOperations
         AuthenticatorOperations.Mine, AuthenticatorOperations.BeginSetup, AuthenticatorOperations.SignInSetup, AuthenticatorOperations.SignInVerify,
         AuthenticatorOperations.StepUp, ContactVerificationOperations.SendProfileCode, ContactVerificationOperations.ConfirmRegistration,
         ContactVerificationOperations.SendRegistrationCode, DirectoryFeedOperations.Changes, DirectoryFeedOperations.Snapshot, DockOperations.GetHosts,
-        DockOperations.Status, FamilyOperations.AdminOverview, FamilyOperations.Capabilities, FamilyOperations.Mine, HelpdeskOperations.Capabilities,
+        DockOperations.Status, DockOperations.AdoptTab, FamilyOperations.AdminOverview, FamilyOperations.Capabilities, FamilyOperations.Mine, HelpdeskOperations.Capabilities,
         HelpdeskOperations.LinkCheck, HelpdeskOperations.Get, HelpdeskOperations.PasswordRules, HelpdeskOperations.Search,
         HelpdeskOperations.CheckAnswers, HelpdeskOperations.CheckAuthenticator, HelpdeskOperations.CheckCode, HelpdeskOperations.Questions,
         HelpdeskOperations.SendCode, NotificationOperations.NewSignIn, ObservabilityOperations.Counters, OidcOperations.CheckAuthorize,

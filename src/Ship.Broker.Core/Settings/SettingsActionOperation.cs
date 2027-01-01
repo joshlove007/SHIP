@@ -26,7 +26,7 @@ public sealed class SettingsActionOperation(AdminGate gate, SettingsService sett
         }
 
         // A Dock action changes what portals may do (a new security phrase, the full app): a new step-up each time (§12.2).
-        if (DockPolicy.IsHostTrust(input.Section) && !gate.TakeNewStepUp(admin))
+        if (DockPolicy.IsHostTrust(input.Section) && !gate.NewStepUp(admin)())
         {
             settings.RecordRefusal(admin, input.Section, $"{input.Action}: no new step-up for a change to the portals SHIP trusts");
             return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, DockPolicy.NewStepUpMessage);

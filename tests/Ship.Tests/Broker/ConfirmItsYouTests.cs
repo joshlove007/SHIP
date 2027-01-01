@@ -41,6 +41,42 @@ public class ConfirmItsYouTests
             new SettingsUpdateRequest(session, "Dock", section.Version, System.Text.Json.JsonSerializer.SerializeToElement(new { Hosts = Array.Empty<object>() })));
     }
 
+    [Fact]
+    public async Task One_confirm_is_one_change_to_the_portals_or_one_weakening_never_both()
+    {
+        var session = await Broker.SignInAsync(_time);
+        _time.Advance(TimeSpan.FromSeconds(10));
+        await ConfirmAsync(session);
+        Assert.True((await SaveDockAsync(session)).Success);
+
+        // The same confirm can't then make "Confirm it's you" ask less often, by a save or a reset.
+        var weaker = await SaveAsync(session, new() { ["ConfirmTrustSettings"] = "DontAsk" });
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, weaker.ErrorCode);
+        Admin("\"ConfirmEveryHours\": 1");
+        var section = (await Broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, "Admin"))).PayloadAs<SettingsOverview>()!.Details.Single();
+        var reset = await Broker.SendAsync(_time, SettingsOperations.Reset, new SettingsResetRequest(session, "Admin", section.Version));
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, reset.ErrorCode);
+
+        // A confirm of its own does it.
+        _time.Advance(TimeSpan.FromSeconds(10));
+        await ConfirmAsync(session);
+        Assert.True((await SaveAsync(session, new() { ["ConfirmTrustSettings"] = "DontAsk" })).Success);
+    }
+
+    [Fact]
+    public async Task A_change_to_the_portals_that_lost_a_conflict_keeps_its_confirm_for_the_retry()
+    {
+        var session = await Broker.SignInAsync(_time);
+        _time.Advance(TimeSpan.FromSeconds(10));
+        await ConfirmAsync(session);
+
+        var stale = await Broker.SendAsync(_time, SettingsOperations.Update,
+            new SettingsUpdateRequest(session, "Dock", "not-the-version", System.Text.Json.JsonSerializer.SerializeToElement(new { Hosts = Array.Empty<object>() })));
+
+        Assert.Equal(SettingsErrorCodes.Conflict, stale.ErrorCode);
+        Assert.True((await SaveDockAsync(session)).Success);
+    }
+
     [Theory]
     [InlineData("\"ConfirmTrustSettings\": \"DontAsk\"")]
     [InlineData("\"ConfirmItsYou\": false")]
