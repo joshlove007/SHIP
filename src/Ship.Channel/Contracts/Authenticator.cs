@@ -40,7 +40,10 @@ public static class AuthenticatorOperations
 }
 
 /// <summary>Payload of <see cref="AuthenticatorOperations.StepUp"/>: exactly one of a code or a password.</summary>
-public sealed record AuthenticatorStepUpRequest(SessionRequest Session, string? Code = null, string? Password = null)
+/// <param name="Record">
+/// Count it as the session's "Confirm it's you" confirm: SHIP's own dialog on its own pages. Never for a framed step-up.
+/// </param>
+public sealed record AuthenticatorStepUpRequest(SessionRequest Session, string? Code = null, string? Password = null, bool Record = false)
 {
     public override string ToString() => nameof(AuthenticatorStepUpRequest);
 }
@@ -93,7 +96,11 @@ public sealed record AuthenticatorStatus(
     DateTimeOffset? RequiredFrom,
     bool AskedAtSignIn,
     bool Unreadable,
-    DateTimeOffset? RecentSignInUntil);
+    DateTimeOffset? RecentSignInUntil)
+{
+    /// <summary>Whether this session may confirm it's them in SHIP's dialog (not a Microsoft sign-in, which confirms there).</summary>
+    public bool ConfirmHere { get; init; }
+}
 
 /// <summary>A new secret to add to an authenticator app, as a QR code (<see cref="OtpAuthUri"/>) or typed in (<see cref="Secret"/>).</summary>
 /// <param name="Secret">Base32, as authenticator apps expect it.</param>

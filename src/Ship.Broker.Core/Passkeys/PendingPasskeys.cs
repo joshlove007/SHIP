@@ -38,6 +38,10 @@ public sealed class PendingPasskeys(TimeProvider timeProvider)
         return true;
     }
 
+    /// <summary>Whether the session has a registration waiting for this person that still counts, leaving it there.</summary>
+    public bool Has(string portalSessionId, Guid user) =>
+        _bySession.TryGetValue(portalSessionId, out var entry) && entry.User == user && entry.Expires > timeProvider.GetUtcNow();
+
     /// <summary>The session's waiting registration for this person, removed whether or not it still counts.</summary>
     public PasskeyRegistrationStart? Take(string portalSessionId, Guid user) =>
         _bySession.TryRemove(portalSessionId, out var entry) && entry.User == user && entry.Expires > timeProvider.GetUtcNow() ? entry.Start : null;

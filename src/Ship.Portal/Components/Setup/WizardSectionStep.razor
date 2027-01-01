@@ -12,6 +12,7 @@
 @inject ISnackbar Snackbar
 @inject TimeProvider Time
 @inject FramedStepUp StepUp
+@inject InlineConfirm Inline
 @inject FramedAuditor FramedAudit
 @inject IJSRuntime JS
 
@@ -30,7 +31,7 @@
 }
 else
 {
-    @if (!HasRecentSignIn)
+    @if (NeedsSignIn)
     {
         <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4" ContentAlignment="HorizontalAlignment.Start">
             For your security, saving settings needs a recent sign-in.
@@ -84,7 +85,7 @@ else
 
         @foreach (var panel in _panels)
         {
-            <SettingsPanelView Content="panel" Context="PanelContext" HasUnsavedChanges="IsDirty" NeedsSignIn="!HasRecentSignIn" Trust="true" />
+            <SettingsPanelView Content="panel" Context="PanelContext" HasUnsavedChanges="IsDirty" NeedsSignIn="NeedsSignIn" Trust="true" />
         }
     }
 
@@ -220,6 +221,12 @@ else
         _state.Changed += OnChanged;
     }
 
+    protected override async Task OnInitializedAsync()
+    {
+        await Inline.CanAskAsync(User, Embed);
+        _state.Disabled = Locked;
+    }
+
     protected override void OnParametersSet()
     {
         if (_draftFor == $"{Details.Key}:{Details.Version}" || _saving)
@@ -249,7 +256,10 @@ else
             : [];
     }
 
-    private bool Locked => _saving || !HasRecentSignIn;
+    private bool Locked => _saving || NeedsSignIn;
+
+    // Only where confirming would leave the page is anything locked until it's done; elsewhere saving asks.
+    private bool NeedsSignIn => !HasRecentSignIn && !Inline.CanAsk;
 
     private static string Label(SettingsSection details, string path) => details.Fields.FirstOrDefault(field => IsUnder(path, field.Key))?.Label ?? path;
 
@@ -309,8 +319,16 @@ else
 
         if (!HasRecentSignIn)
         {
-            await AskToSignInAgainAsync();
-            return;
+            var confirmed = await Inline.AskAsync(User, Dialogs, Embed);
+            if (confirmed == InlineConfirmResult.Unavailable)
+            {
+                await AskToSignInAgainAsync();
+            }
+
+            if (confirmed != InlineConfirmResult.Confirmed)
+            {
+                return;
+            }
         }
 
         // Inside a home portal's frame these change trust: the admin confirms it's them again first.

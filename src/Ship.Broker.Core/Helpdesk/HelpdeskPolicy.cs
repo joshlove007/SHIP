@@ -76,7 +76,7 @@ public sealed class HelpdeskPolicy : IValidatableObject, IEveryTimeAge
     public IReadOnlyList<string> ProfileFields { get; set; } = ["title", "department", "mail", "telephoneNumber"];
 
     /// <summary>Password resets, clearing security questions and resetting authenticator apps need a sign-in at most this old. Default: 15 minutes.</summary>
-    [Display(Name = "Recent sign-in for sensitive actions", Description = "Password resets, clearing security questions and resetting authenticator apps need a sign-in at most this old. Unlocking doesn't.", GroupName = "General", Order = 50)]
+    [Display(Name = "Recent sign-in for sensitive actions", Description = "Password resets, clearing security questions and resetting authenticator apps need a confirm at most this old. Unlocking doesn't. Only matters while its group is set to Every time, and only below 5 minutes: a confirm then counts for one action, or for 5 minutes if unused, whichever is shorter.", GroupName = "General", Order = 50)]
     [Range(typeof(TimeSpan), "00:01:00", "08:00:00", ErrorMessage = "Choose between 1 minute and 8 hours.")]
     public TimeSpan MaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
 

@@ -21,6 +21,9 @@ internal sealed class BulkApplyOperation(QueryAccess access, BulkActions actions
             return BrokerRequests.InvalidRequest(request);
         }
 
+        // One confirm for the whole action, however many parts it takes.
+        Sessions.ConfirmFlow.Join($"plan:{input.PlanId:N}");
+
         var (admin, policy, refusal) = await access.EnterAsync(request, input.Session, QueryAccess.Need.Bulk, cancellationToken);
         if (refusal is not null)
         {

@@ -1,0 +1,50 @@
+@using Ship.Portal.Embedding
+@implements IDisposable
+@inject ConfirmOnRefusal Refusals
+@inject InlineConfirm Inline
+@inject IDialogService Dialogs
+
+@* Next to the dialog provider: lets a save the broker refused ask "Confirm it's you" and carry on (ConfirmOnRefusal). *@
+
+@code {
+    [CascadingParameter]
+    private EmbedStart? Embed { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthenticationState { get; set; }
+
+    private Func<Task<InlineConfirmResult>>? _ask;
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _ask = AskAsync;
+            Refusals.Ask = _ask;
+        }
+    }
+
+    private async Task<InlineConfirmResult> AskAsync()
+    {
+        var result = InlineConfirmResult.Unavailable;
+        await InvokeAsync(async () =>
+        {
+            if (AuthenticationState is null)
+            {
+                return;
+            }
+
+            var user = (await AuthenticationState).User;
+            result = await Inline.AskAsync(user, Dialogs, Embed, refused: true);
+        });
+        return result;
+    }
+
+    public void Dispose()
+    {
+        if (Refusals.Ask == _ask)
+        {
+            Refusals.Ask = null;
+        }
+    }
+}

@@ -54,7 +54,7 @@ public sealed class AuthenticatorPolicy : IValidatableObject, IEveryTimeAge
     public bool TrustEntraMfa { get; set; } = true;
 
     /// <summary>Setting up, removing, and new recovery codes need a sign-in at most this old. Default: 15 minutes.</summary>
-    [Display(Name = "Recent sign-in needed for changes", GroupName = "Signing in", Order = 13)]
+    [Display(Name = "Recent sign-in needed for changes", Description = "Setting up, removing and new recovery codes need a confirm at most this old. Only matters while its group is set to Every time, and only below 5 minutes: a confirm then counts for one action, or for 5 minutes if unused, whichever is shorter.", GroupName = "Signing in", Order = 13)]
     [Range(typeof(TimeSpan), "00:01:00", "1.00:00:00")]
     public TimeSpan SaveMaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
 

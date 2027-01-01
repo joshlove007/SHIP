@@ -114,6 +114,25 @@ public sealed class PasskeyTests
     }
 
     [Fact]
+    public async Task Adding_one_asks_once_however_long_the_browser_takes_and_the_next_one_asks_again()
+    {
+        var session = await Broker.SignInAsync(_time);
+        // Started late in the sign-in's five minutes, finished well after them (a phone's QR code, say).
+        _time.Advance(TimeSpan.FromMinutes(4));
+        var answer = SoftwareAuthenticator.Register(await BeginAsync(session), Origin);
+        _time.Advance(PendingPasskeys.Lifetime - TimeSpan.FromSeconds(1));
+
+        var added = await CompleteAsync(session, answer);
+
+        Assert.True(added.Success, added.ErrorMessage);
+        // The add is over: under Every time, the next change (once the grace for one save is past) asks.
+        _time.Advance(TimeSpan.FromSeconds(61));
+        var id = Assert.Single((await MineAsync(session)).Items).Id;
+        Assert.Equal(PasskeyErrorCodes.ReauthenticationRequired, (await SendAsync(PasskeyOperations.Remove, new PasskeyRemoveRequest(session, id))).ErrorCode);
+        Assert.Equal(PasskeyErrorCodes.ReauthenticationRequired, (await SendAsync(PasskeyOperations.BeginAdd, session)).ErrorCode);
+    }
+
+    [Fact]
     public async Task With_an_authenticator_adding_needs_a_session_that_entered_a_code()
     {
         var files = new FakeAuthenticatorFiles();
