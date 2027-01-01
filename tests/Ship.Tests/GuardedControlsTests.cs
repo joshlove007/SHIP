@@ -220,7 +220,13 @@ public partial class GuardedControlsTests
             }
 
             return receivers.TryGetValue(call.Groups["receiver"].Value, out var type) && sensitive.Contains((type, name));
-        });
+        }) ||
+        // A method passed on to be called later (StepUp.ConfirmPortalChangeAsync(..., AuthorizeUnpairAsync)).
+        MethodArgument().Matches(code).Any(argument => sensitive.Contains((owner, argument.Groups["name"].Value)) ||
+            bases.Any(inherited => sensitive.Contains((inherited, argument.Groups["name"].Value))));
+
+    [GeneratedRegex(@"[(,]\s*(?<name>[A-Z]\w*Async)\s*(?=[,)])")]
+    private static partial Regex MethodArgument();
 
     // Handlers the scan can't tell apart from a change, with why they aren't one.
     private static readonly HashSet<(string File, string Handler)> Exempt =
@@ -307,6 +313,25 @@ public partial class GuardedControlsTests
         Assert.Equal("() => RemoveAsync(member)", Handler().Match(tag.Value).Groups["value"].Value);
         Assert.DoesNotContain("data-guard", tag.Value, StringComparison.Ordinal);
         Assert.Contains("data-guard", Tag().Match(guarded).Value, StringComparison.Ordinal);
+    }
+
+    // A confirm on the way to a sensitive change is asked with GuardedConfirmDialog, so its yes has the same pass and dwell
+    // as the button that opened it; a plain message box doesn't. "Sign in again" only goes to the sign-in page, so it's not one.
+    [Fact]
+    public void Every_confirm_on_the_way_to_a_sensitive_change_is_guarded()
+    {
+        var root = Root();
+        var sensitive = SensitiveMethods(root);
+        var plain = AllMethods(root)
+            .Where(method => sensitive.Contains((method.Type, method.Name)) &&
+                Regex.Matches(method.Body, @"ShowMessageBoxAsync\((?:[^;])*?;").Any(box => !box.Value.Contains("yesText: \"Sign in again\"", StringComparison.Ordinal)))
+            .Select(method => $"{method.Type}.{method.Name}")
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        Assert.True(plain.Count == 0, "Use GuardedConfirmDialog.AskAsync for: " + string.Join(", ", plain));
+        Assert.Contains(("BrokerConnectionSettings", "UnpairAsync"), sensitive);
+        Assert.Contains(("DirectLdapConnectionSettings", "StopAsync"), sensitive);
     }
 
     [Fact]
