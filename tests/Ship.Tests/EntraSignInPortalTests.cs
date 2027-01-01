@@ -620,7 +620,9 @@ public sealed class EntraSignInPortalTests : IDisposable
         var state = Query(authorize)["state"];
         // Within the minute another card shows as before, with the hidden frame.
         using var second = await FrameAsync(browser, ProfileSurface, "same-site");
-        using var back = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={state}", "cross-site");
+        // Slow enough that another card took it as lost and turned the direct way off: it came back signed in all the same.
+        using var back = await FrameAsync(browser, $"{EntraSignInEndpoints.CallbackPath}?code={_server.Authorize(authorize)}&state={state}", "cross-site",
+            $"{EntraSignInEndpoints.DirectOffCookie}=1");
         using var signedIn = await FrameAsync(browser, back.Headers.Location!.OriginalString, "same-origin");
 
         Assert.Equal(HttpStatusCode.OK, crossSite.StatusCode);
@@ -634,7 +636,10 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.Equal(HttpStatusCode.Redirect, back.StatusCode);
         Assert.Equal(ProfileSurface + "?auto=done", back.Headers.Location!.OriginalString);
         Assert.Contains("data-ship-signed-in=\"true\"", await BodyAsync(signedIn), StringComparison.Ordinal);
-        Assert.False(Sets(back, EntraSignInEndpoints.DirectOffCookie) || Sets(back, EntraSignInEndpoints.DirectWaitCookie));
+        // It works, so the off mark (and any pause) goes: later cards go direct again.
+        Assert.True(Sets(back, EntraSignInEndpoints.DirectOffCookie + "=;"));
+        Assert.True(Sets(back, EntraSignInEndpoints.DirectWaitCookie + "=;"));
+        Assert.False(Sets(back, EntraSignInEndpoints.DirectOffCookie + "=1") || Sets(back, EntraSignInEndpoints.DirectWaitCookie + "=1"));
         // The attempt is over once the callback is reached.
         Assert.Contains(card.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith(EntraSignInEndpoints.DirectTriedCookie + "=", StringComparison.Ordinal) &&
             cookie.Contains("max-age=2592000", StringComparison.OrdinalIgnoreCase));

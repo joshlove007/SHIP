@@ -236,6 +236,9 @@ internal sealed partial class SessionActivityLimiter(TimeProvider time)
     private readonly Lock _gate = new();
     private DateTimeOffset _lastLogged = DateTimeOffset.MinValue;
 
+    // The one flush waiting for the end of the minute, while counts are pending.
+    private ITimer? _flush;
+
     public bool TryTake(string clientId)
     {
         var now = time.GetUtcNow();
@@ -260,7 +263,10 @@ internal sealed partial class SessionActivityLimiter(TimeProvider time)
         }
     }
 
-    /// <summary>Counts a refused call; logs the counts so far when none were logged in the last minute, then starts again.</summary>
+    /// <summary>
+    /// Counts a refused call; logs the counts so far when none were logged in the last minute, then starts again. Counts left
+    /// pending are logged at the end of that minute, by one timer, even when no other call is refused.
+    /// </summary>
     public void Refused(int status, ILogger logger)
     {
         var now = time.GetUtcNow();
@@ -270,9 +276,11 @@ internal sealed partial class SessionActivityLimiter(TimeProvider time)
             _refused[status] = _refused.GetValueOrDefault(status) + 1;
             if (now - _lastLogged >= Window || now < _lastLogged)
             {
-                summary = string.Join(", ", _refused.OrderBy(pair => pair.Key).Select(pair => $"{pair.Value} x {pair.Key}"));
-                _refused.Clear();
-                _lastLogged = now;
+                summary = TakeSummary(now);
+            }
+            else
+            {
+                _flush ??= time.CreateTimer(_ => Flush(logger), null, _lastLogged + Window - now, Timeout.InfiniteTimeSpan);
             }
         }
 
@@ -280,6 +288,34 @@ internal sealed partial class SessionActivityLimiter(TimeProvider time)
         {
             LogRefused(logger, summary);
         }
+    }
+
+    private void Flush(ILogger logger)
+    {
+        string? summary = null;
+        lock (_gate)
+        {
+            _flush?.Dispose();
+            _flush = null;
+            if (_refused.Count > 0)
+            {
+                summary = TakeSummary(time.GetUtcNow());
+            }
+        }
+
+        if (summary is not null)
+        {
+            LogRefused(logger, summary);
+        }
+    }
+
+    // Under the lock.
+    private string TakeSummary(DateTimeOffset now)
+    {
+        var summary = string.Join(", ", _refused.OrderBy(pair => pair.Key).Select(pair => $"{pair.Value} x {pair.Key}"));
+        _refused.Clear();
+        _lastLogged = now;
+        return summary;
     }
 
     [LoggerMessage(EventId = 8464, Level = LogLevel.Warning, Message = "Session activity calls refused lately: {Counts}.")]

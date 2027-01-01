@@ -850,4 +850,34 @@ public class SessionActivityCallTests
         Assert.Equal(newest, chains.NewestFor(b, "homeport"));
         Assert.Equal(newest, Only(portal).Id);
     }
+
+    [Fact]
+    public void A_burst_of_refused_calls_is_one_log_now_and_one_summary_at_the_end_of_the_minute()
+    {
+        var limiter = new SessionActivityLimiter(_time);
+        var logs = new Microsoft.Extensions.Logging.Testing.FakeLogCollector();
+        var logger = new Microsoft.Extensions.Logging.Testing.FakeLogger(logs);
+        for (var i = 0; i < 20; i++)
+        {
+            limiter.Refused(Microsoft.AspNetCore.Http.StatusCodes.Status401Unauthorized, logger);
+        }
+
+        Assert.Equal(["Session activity calls refused lately: 1 x 401."], logs.GetSnapshot().Select(log => log.Message));
+
+        // Nothing else is refused: the rest is logged at the end of the minute anyway, once.
+        _time.Advance(TimeSpan.FromSeconds(59));
+        Assert.Single(logs.GetSnapshot());
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal("Session activity calls refused lately: 19 x 401.", logs.GetSnapshot()[^1].Message);
+        _time.Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal(2, logs.GetSnapshot().Count);
+
+        // And the once-a-minute limit holds after it: the next refusal within the minute waits for its end.
+        limiter.Refused(Microsoft.AspNetCore.Http.StatusCodes.Status403Forbidden, logger);
+        Assert.Equal(3, logs.GetSnapshot().Count);
+        limiter.Refused(Microsoft.AspNetCore.Http.StatusCodes.Status403Forbidden, logger);
+        Assert.Equal(3, logs.GetSnapshot().Count);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal("Session activity calls refused lately: 1 x 403.", logs.GetSnapshot()[^1].Message);
+    }
 }

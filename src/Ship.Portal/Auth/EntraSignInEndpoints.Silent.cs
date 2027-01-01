@@ -396,6 +396,9 @@ internal static partial class EntraSignInEndpoints
                 return DirectFailed(context, fallback);
             }
 
+            // It works: a mark another card set meanwhile (this trip looked lost after 20 seconds) or an earlier pause goes.
+            context.Response.Cookies.Delete(DirectOffCookie, DirectCookieOptions(context, null));
+            context.Response.Cookies.Delete(DirectWaitCookie, DirectCookieOptions(context, null));
             return Results.LocalRedirect(QueryHelpers.AddQueryString(next!, NotAgainParameter, DirectDone));
         }
 
