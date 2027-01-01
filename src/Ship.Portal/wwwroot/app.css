@@ -1305,6 +1305,28 @@ button.ship-auth-microsoft {
   overflow-wrap: anywhere;
 }
 
+/* In a docked card the labels stay on one line ("Password expires"): the label column is as wide as the longest label, and
+   in a very narrow card each label sits over its value instead. */
+.ship-surface-user .ship-details {
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: .25rem 1rem;
+}
+
+.ship-surface-user .ship-details dt {
+  white-space: nowrap;
+}
+
+@media (max-width: 299px) {
+  .ship-surface-user .ship-details {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .ship-surface-user .ship-details dd {
+    margin-bottom: .5rem;
+  }
+}
+
 /* My profile: "Sign-in & recovery" answers "can I get back in?" with what's set up and what's missing. */
 .ship-recovery-answer {
   display: flex;

@@ -24,7 +24,8 @@ else if (User is not { } user || user.Summary.Id != Id)
 else
 {
     <div class="ship-surface-user" data-ship-surface-ready>
-        <MudText Typo="Typo.subtitle1" HtmlTag="h1">@user.Summary.DisplayName</MudText>
+        @* The host's card title already shows the name: kept for screen readers as the card's heading, not shown twice. *@
+        <MudText Typo="Typo.subtitle1" HtmlTag="h1" Class="ship-sr-only">@user.Summary.DisplayName</MudText>
         <MudText Typo="Typo.body2" Class="mud-text-secondary">@user.Summary.UserPrincipalName</MudText>
         <UserStatusChips Summary="user.Summary" Details="user" AuthenticatorLost="@AuthenticatorLost(user)" />
         <dl class="ship-details mt-2">
