@@ -21,6 +21,7 @@
 @inject FramedAuditor FramedAudit
 @inject FramedStepUp StepUp
 @inject FrameHost FrameHost
+@inject IJSRuntime JS
 
 <ShipPageTitle Text="@(CurrentTitle is { } title ? $"{title} · Settings" : "Settings")" />
 
@@ -210,7 +211,7 @@
 
                     @if (details.CanSave)
                     {
-                        <form @onsubmit="SubmitAsync">
+                        <form @ref="_form" @onsubmit="SubmitAsync">
                             <CascadingValue Value="_state" IsFixed="true">
                                 <CascadingValue Name="ShipRowWarnings" Value="details.RowWarnings">
                                     <MudPaper Class="pa-6" Outlined="true">
@@ -541,6 +542,28 @@
 
     private bool IsBrokerSection => !IsCurrent(GeneralKey) && !IsCurrent(BrokerKey) && !IsCurrent(ImportKey) && !IsCurrent(TransferKey);
 
+    // Set when a save found problems: once they're on the page, it scrolls to the first one and puts the cursor in it.
+    private ElementReference _form;
+    private bool _revealError;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_revealError)
+        {
+            return;
+        }
+
+        _revealError = false;
+        try
+        {
+            await JS.InvokeVoidAsync("ship.revealFirstError", _form);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The snackbar has already said so; the field shows its problem either way.
+        }
+    }
+
     protected override async Task OnInitializedAsync()
     {
         _user = (await AuthenticationState).User;
@@ -784,6 +807,7 @@
         if (problems.Count > 0)
         {
             Snackbar.Add("Some settings need attention before you can save.", Severity.Warning);
+            _revealError = true;
             return;
         }
 
@@ -855,6 +879,7 @@
 
                     var general = errors.Where(error => error.Field.Length == 0).Select(error => error.Message).ToList();
                     Snackbar.Add(general.Count > 0 ? string.Join(" ", general) : "Some settings need attention. Nothing was saved.", Severity.Warning);
+                    _revealError = true;
                     break;
                 default:
                     if (result.ErrorCode == SettingsErrorCodes.Conflict)

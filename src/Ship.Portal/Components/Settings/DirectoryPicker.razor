@@ -3,7 +3,7 @@
 <div @onkeydown="OnKeyDown">
     <MudAutocomplete T="string" Value="@Value" ValueChanged="OnValueChanged" Label="@Label" Variant="Variant.Outlined"
                      SearchFunc="SearchAsync" CoerceValue="@(!ClearAfterPick)" TextChanged="TextChanged" CoerceText="false" DebounceInterval="300" MaxItems="null"
-                     ShowProgressIndicator="true" Clearable="@(!ClearAfterPick)" Disabled="State.Disabled" ResetValueOnEmptyText="true"
+                     ShowProgressIndicator="true" Clearable="@(!ClearAfterPick)" MinCharacters="@(ClearAfterPick ? 1 : 0)" Disabled="State.Disabled" ResetValueOnEmptyText="true"
                      Error="Error is not null" ErrorText="@Error" Placeholder="@Placeholder" AdornmentIcon="@Icon" Adornment="Adornment.Start">
         <ItemTemplate Context="value">
             <div class="ship-picker-item">
@@ -43,7 +43,11 @@
     [Parameter]
     public EventCallback<string?> TextChanged { get; set; }
 
-    /// <summary>For adding to a list: only a picked suggestion is a value (typed text is added with the list's Add button).</summary>
+    /// <summary>
+    /// For adding to a list: only a picked suggestion is a value (typed text is added with the list's Add button or Enter).
+    /// Suggestions only come once something is typed, so an Enter pressed before they're back adds what was typed rather
+    /// than the first of a list found for nothing (which is what focusing the box used to show).
+    /// </summary>
     [Parameter]
     public bool ClearAfterPick { get; set; }
 

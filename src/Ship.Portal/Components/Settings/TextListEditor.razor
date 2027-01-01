@@ -110,18 +110,34 @@
 
     private Task Publish(IEnumerable<string> values) => ItemsChanged.InvokeAsync(new JsonArray([.. values.Select(value => (JsonNode)JsonValue.Create(value))]));
 
-    // Enter adds the typed value instead of saving the whole form.
+    // Enter adds the typed value instead of saving the whole form. In a directory picker, Enter on a suggestion picks it (and
+    // that clears what was typed); when none was on show, what was typed is added, as the Add button would.
     private async Task OnKeyDown(KeyboardEventArgs e)
     {
-        if (e.Key != "Enter")
+        if (e.Key is not ("Enter" or "NumpadEnter"))
         {
             return;
         }
 
         State.SuppressSubmitBriefly();
-        if (PickerKind is null && !string.IsNullOrWhiteSpace(_newItem))
+        var typed = _newItem;
+        if (string.IsNullOrWhiteSpace(typed))
         {
-            await Add(_newItem);
+            return;
         }
+
+        if (PickerKind is not null)
+        {
+            // The picker handles the same Enter first; give its pick a moment to land.
+            await Task.Delay(PickSettleTime);
+            if (_newItem != typed)
+            {
+                return;
+            }
+        }
+
+        await Add(typed);
     }
+
+    internal static readonly TimeSpan PickSettleTime = TimeSpan.FromMilliseconds(150);
 }
