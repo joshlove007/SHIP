@@ -111,20 +111,28 @@ public static class DirectLdapServices
             folder,
             path =>
             {
+                byte[] stored;
                 try
                 {
-                    return unprotect(File.ReadAllBytes(path));
+                    // Another broker may replace the file meanwhile: this read lets it, and finishes with the old one.
+                    using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                    stored = new byte[stream.Length];
+                    stream.ReadExactly(stored);
                 }
                 catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
                 {
                     return null;
                 }
+
+                // Outside the catch: a key that can't be found fails the read, never passes for "no passkeys".
+                return unprotect(stored);
             },
             (path, bytes) =>
             {
                 PrivateFile.CreateFolder(folder);
                 PrivateFile.Replace(path, protect(bytes));
-            }));
+            },
+            () => PrivateFile.CreateFolder(folder)));
     }
 
     /// <summary>
