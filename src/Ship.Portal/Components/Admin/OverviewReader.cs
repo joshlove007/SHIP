@@ -22,6 +22,9 @@ internal sealed class OverviewReader(
     public const int ExpiryDays = 14;
     private const int ChangesShown = 6;
 
+    /// <summary>How many pages of activity Recent changes reads at most to find them.</summary>
+    internal const int MaxChangePages = 4;
+
     // Reads and searches, which the log records too: not changes anyone made. What SHIP does on a schedule has no actor.
     private static readonly HashSet<int> ReadEvents = [7306, 7350, 7500, 7502, 7572, 7620, 7623, 7640, 7656, 7657];
 
@@ -46,9 +49,14 @@ internal sealed class OverviewReader(
             // counting who hasn't set one up warns about every person for something none of them can do: one warning for
             // the admin instead.
             var offered = await authenticators.GetMineAsync(user, CancellationToken.None);
-            if (offered.Value is { } status && !(status.Enabled && status.AskedAtSignIn))
+            if (offered.Value is { Enabled: false })
             {
                 return NoSecondFactor;
+            }
+
+            if (offered.Value is { AskedAtSignIn: false })
+            {
+                return NotAskedAtSignIn;
             }
 
             var result = await reports.EnrollmentAsync(user, null, CancellationToken.None);
@@ -67,9 +75,13 @@ internal sealed class OverviewReader(
             return new OverviewValue(Figure(missing, report.Truncated), report.Truncated ? $"{note} Only the first ones were counted." : note);
         });
 
-    /// <summary>What the authenticator tile says when SHIP asks for no second factor at sign-in.</summary>
+    /// <summary>What the authenticator tile says when authenticator apps are off, so SHIP offers no second factor at sign-in.</summary>
     internal static readonly OverviewValue NoSecondFactor = new("Off",
-        "SHIP doesn't offer a second factor at sign-in, so a password alone signs anyone in. Turn on authenticator apps in Settings to offer one.");
+        "SHIP doesn't offer a second factor, so signing in to SHIP with a password asks for nothing more. Turn on authenticator apps in Settings to offer one.");
+
+    /// <summary>What it says when apps are on but signing in never asks for their code.</summary>
+    internal static readonly OverviewValue NotAskedAtSignIn = new("Off",
+        "SHIP doesn't offer a second factor: authenticator apps are on, but \u201cAsk for a code when signing in\u201d is set to Never in Settings, Authenticator app.");
 
     public Task<OverviewValue> StaleAsync(ClaimsPrincipal user, bool fresh) =>
         CachedAsync(user, "stale", fresh, OverviewCache.Lifetime, async () =>
@@ -109,17 +121,30 @@ internal sealed class OverviewReader(
     public Task<OverviewValue> RecentAsync(ClaimsPrincipal user, bool fresh) =>
         CachedAsync(user, "recent", fresh, OverviewCache.Lifetime, async () =>
         {
-            var result = await history.SearchAsync(user, new ActivityFilter(), 0, AdminActivityRequest.MaxPageSize, CancellationToken.None);
-            if (result.Value is not { } page)
+            // What SHIP does by itself (an ID token at each sign-in, a portal reading the feed every minute) can fill a whole
+            // page, so it reads on, a few pages at most, until it has enough changes.
+            var changes = new List<OverviewLine>();
+            AdminActivityPage? first = null;
+            var more = true;
+            for (var index = 0; index < MaxChangePages && more && changes.Count < ChangesShown; index++)
             {
-                return Failed(result.ErrorCode, result.ErrorMessage);
+                var result = await history.SearchAsync(user, new ActivityFilter(), index, AdminActivityRequest.MaxPageSize, CancellationToken.None, first);
+                if (result.Value is not { } page)
+                {
+                    return Failed(result.ErrorCode, result.ErrorMessage);
+                }
+
+                first ??= page;
+                more = page.HasMore;
+                changes.AddRange(page.Events.Where(IsChange).Select(entry => (entry, Headline: OverviewChanges.Headline(entry)))
+                    .Where(change => change.Headline is not null).Take(ChangesShown - changes.Count)
+                    .Select(change => new OverviewLine($"{ShipText.DateTime(change.entry.Time)}: {change.Headline}")));
             }
 
-            var changes = page.Events.Where(IsChange).Select(entry => (entry, Headline: OverviewChanges.Headline(entry)))
-                .Where(change => change.Headline is not null).Take(ChangesShown)
-                .Select(change => new OverviewLine($"{ShipText.DateTime(change.entry.Time)}: {change.Headline}"))
-                .ToList();
-            return new OverviewValue(string.Empty, changes.Count == 0 ? "No recent changes. Activity has everything." : "The latest changes made in SHIP.", changes);
+            var note = changes.Count > 0 ? "The latest changes made in SHIP."
+                : more ? "No changes in the latest activity. Activity has everything."
+                : "No recent changes. Activity has everything.";
+            return new OverviewValue(string.Empty, note, changes);
         });
 
     internal static bool IsChange(AdminActivityEvent entry) =>

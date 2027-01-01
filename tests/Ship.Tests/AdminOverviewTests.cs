@@ -1,3 +1,4 @@
+using Ship.Broker.Core.History;
 using System.Net;
 using System.Security.Claims;
 using Microsoft.Extensions.DependencyInjection;
@@ -33,6 +34,7 @@ public class AdminOverviewTests
     [InlineData(8001, "Settings changed by jordan.langley in OidcClients: Clients = 1 item.", "jordan.langley changed the Apps (sign in with SHIP) settings.")]
     [InlineData(8021, "jordan.langley paired https://home.example.com (HomePort) as a Dock host: capabilities theme, sections, surfaces account.profile.", "jordan.langley paired HomePort as a home portal.")]
     [InlineData(8402, "jordan.langley switched the OpenID Connect signing key to 3q2-7wEAAAAaEjRWeJq83vA0Nu8-3q2-7wEAAAAa. The replaced key x stays published.", "jordan.langley switched to the next signing key for apps.")]
+    [InlineData(8407, "jordan.langley couldn't change the OpenID Connect signing key (switch): the next key isn't ready yet.", "jordan.langley couldn't change the OpenID Connect signing key.")]
     [InlineData(8411, "jordan.langley changed the app homeport: redirect URIs. Who may sign in now: Family, second factor required: False.", "jordan.langley changed the app homeport.")]
     [InlineData(7301, "Admin jordan.langley was shown the BitLocker recovery password of WS-ANN, key ID 1a2b3c4d-5e6f-4a1b-9c2d-3e4f5a6b7c8d (recovery object x).", "Admin jordan.langley was shown the BitLocker recovery password of WS-ANN.")]
     [InlineData(7010, "Admin jordan.langley unlocked ann.example.", "Admin jordan.langley unlocked ann.example.")]
@@ -65,6 +67,44 @@ public class AdminOverviewTests
 
         Assert.Equal(OverviewReader.NoSecondFactor.Figure, value.Figure);
         Assert.Contains("doesn't offer a second factor", value.Note, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(150, true)]
+    [InlineData(OverviewReader.MaxChangePages * AdminActivityRequest.MaxPageSize + 50, false)]
+    public async Task Recent_changes_read_past_what_SHIP_did_by_itself_and_say_so_when_they_stop(int noise, bool found)
+    {
+        const string Session = "portal-session-overview-noise-01";
+        var log = new FakeAuditLog(TimeProvider.System);
+        var start = DateTimeOffset.UtcNow.AddMinutes(-30);
+        log.Add(8001, AuditLogLevel.Information, "Category: Ship.Broker.Core.Settings.SettingsService\nEventId: 8001\nActor: jordan.langley\n\n" +
+            "Settings changed by jordan.langley in Dock: Hosts = [https://home.example.com].", start);
+        // An ID token at each sign-in and a portal reading the feed every minute, all newer than the change.
+        for (var i = 0; i < noise; i++)
+        {
+            log.Add(8420, AuditLogLevel.Information, "Category: Ship.Broker.Core.Oidc.OidcIdTokenOperation\nEventId: 8420\nActor: ann.example\n\n" +
+                "Signed an ID token for ann.example to the app homeport, with the key 3q2-7wEAAAAaEjRWeJq83vA0Nu8.", start.AddSeconds(1 + (i * 0.1)));
+        }
+
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy, brokerServices: log.Register);
+        var ct = TestContext.Current.CancellationToken;
+        var jordan = (await portal.Factory.Services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, Session, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ShipClaims.Ticket, jordan.Ticket), new Claim(ShipClaims.PortalSession, Session), new Claim(ClaimTypes.PrimarySid, FakeDirectory.Jordan.Sid)], "test"));
+        using var scope = portal.Factory.Services.CreateScope();
+
+        var value = await scope.ServiceProvider.GetRequiredService<OverviewReader>().RecentAsync(principal, false);
+
+        Assert.Null(value.Error);
+        if (found)
+        {
+            Assert.Contains(value.Lines!, line => line.Text.EndsWith("jordan.langley changed the Docking settings.", StringComparison.Ordinal));
+        }
+        else
+        {
+            Assert.Empty(value.Lines!);
+            Assert.Equal("No changes in the latest activity. Activity has everything.", value.Note);
+        }
     }
 
     [Fact]

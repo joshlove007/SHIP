@@ -11,10 +11,10 @@ namespace Ship.Portal.Components.Admin;
 /// </summary>
 internal static partial class OverviewChanges
 {
-    // The Settings events (8000-8999) that are a change an admin made. The rest of that range is what SHIP did by itself
+    // The Settings events (8000-8999) that are a change an admin made (or tried to, for the signing key). The rest of that range is what SHIP did by itself
     // (signing an ID token at each sign-in, an app reading the feed, a key made at start), a refusal, or a read.
     private static readonly HashSet<int> SettingsChanges =
-        [8001, 8010, 8013, 8020, 8021, 8022, 8026, 8027, 8031, 8032, 8033, 8034, 8035, 8036, 8050, 8401, 8402, 8410, 8411, 8412, 8413, 8415, 8451];
+        [8001, 8010, 8013, 8020, 8021, 8022, 8026, 8027, 8031, 8032, 8033, 8034, 8035, 8036, 8050, 8401, 8402, 8407, 8410, 8411, 8412, 8413, 8415, 8451];
 
     /// <summary>Longer than this and it's cut at a word, with an ellipsis.</summary>
     internal const int MaxLength = 140;
