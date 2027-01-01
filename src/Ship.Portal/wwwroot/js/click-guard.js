@@ -91,13 +91,21 @@
       return false;
     }
 
-    let length = textOf(element).length;
-    const buttons = typeof element.querySelectorAll === 'function' ? element.querySelectorAll('button, [role="button"]') : [];
-    for (const button of buttons) {
-      length -= textOf(button).length;
+    // Its text without that of every action inside it (buttons, links, fields, menu items): a row of only actions, like
+    // "Edit  Reset password  Groups", explains nothing.
+    let rest = textOf(element);
+    const actions = typeof element.querySelectorAll === 'function'
+      ? element.querySelectorAll('button, a, input, select, textarea, [role="button"], [role="link"], [role="menuitem"]')
+      : [];
+    for (const action of actions) {
+      const words = textOf(action);
+      const at = words ? rest.indexOf(words) : -1;
+      if (at >= 0) {
+        rest = rest.slice(0, at) + ' ' + rest.slice(at + words.length);
+      }
     }
 
-    return length >= 3;
+    return rest.replace(/\s+/g, ' ').trim().length >= 3;
   };
   const hasBox = (element) => {
     if (typeof element.getBoundingClientRect !== 'function') {
@@ -226,8 +234,11 @@
     }
   };
   // The button's region, looked for again when the page has changed around it; a new region starts its half second over.
+  // The button itself is always watched too: one just rendered into a card already in view needs its own half second
+  // (a touch included), so a portal can't slip a new button under a waiting finger.
   const targetsOf = (button) => {
-    const fresh = regionOf(button);
+    const region = regionOf(button);
+    const fresh = region.includes(button) ? region : [button, ...region];
     const known = regions.get(button);
     if (!known || known.length !== fresh.length || known.some((target, index) => target !== fresh[index])) {
       regions.set(button, fresh);

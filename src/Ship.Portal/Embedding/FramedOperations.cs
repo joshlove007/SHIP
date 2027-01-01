@@ -39,7 +39,7 @@ internal static class FramedOperations
     /// <summary>
     /// Not sensitive submits: reads; steps that only lead to a guarded one (a preview, sending a code, starting a set-up);
     /// SHIP's own sign-in and the steps of signed-out flows; what the portal sends without a page (OIDC, feeds, alerts); and
-    /// a person's own saved queries and photo; a paired host's default tab following its welcome (the portal does it by itself).
+    /// a person's own saved queries and photo; signing a back-channel logout token (the portal's background sender, never a page); a paired host's default tab following its welcome (the portal does it by itself).
     /// </summary>
     public static readonly FrozenSet<string> NotSensitive = new[]
     {
@@ -65,7 +65,7 @@ internal static class FramedOperations
         HelpdeskOperations.LinkCheck, HelpdeskOperations.Get, HelpdeskOperations.PasswordRules, HelpdeskOperations.Search,
         HelpdeskOperations.CheckAnswers, HelpdeskOperations.CheckAuthenticator, HelpdeskOperations.CheckCode, HelpdeskOperations.Questions,
         HelpdeskOperations.SendCode, NotificationOperations.NewSignIn, ObservabilityOperations.Counters, OidcOperations.CheckAuthorize,
-        OidcOperations.AuthenticateClient, OidcOperations.AuthorizeFeed, OidcOperations.SignIdToken, OidcOperations.GetKeys,
+        OidcOperations.AuthenticateClient, OidcOperations.SignLogoutToken, OidcOperations.AuthorizeFeed, OidcOperations.SignIdToken, OidcOperations.GetKeys,
         OidcUserInfoOperations.Logout, OidcUserInfoOperations.UserInfo, PasskeyOperations.Mine,
         PasskeyOperations.SignInBegin, PasskeyOperations.SignInVerify, BrokerUpdateOperations.Status,
         BrokerOperations.GetPasswordPolicy, PasswordPolicyOperations.Own, PeopleOperations.Get, PeopleOperations.Options, PeopleOperations.Photo,

@@ -1326,7 +1326,7 @@ public class DockScriptTests
             const fitting = build(small.Element, 200);
             small.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [fitting.button] : [];
             small.click(fitting.button);
-            assert.deepStrictEqual(small.observers[0].targets, [fitting.card], 'the card, button and words, not the button alone');
+            assert.deepStrictEqual(small.observers[0].targets, [fitting.button, fitting.card], 'the button, and the card and words, not the button alone');
             small.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
             now = 500;
             assert.strictEqual(small.click(fitting.button), true);
@@ -1356,7 +1356,7 @@ public class DockScriptTests
             dialog.button.parentElement = trap;
             wrapped.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [dialog.button] : [];
             wrapped.click(dialog.button);
-            assert.deepStrictEqual(wrapped.observers[0].targets, [dialog.card], 'past the boxless wrapper to the card');
+            assert.deepStrictEqual(wrapped.observers[0].targets, [dialog.button, dialog.card], 'past the boxless wrapper to the card');
 
             // A card taller than the frame can never be wholly in view: the button and the nearest words before it.
             now = 0;
@@ -1445,6 +1445,46 @@ public class DockScriptTests
             now = 500;
             assert.strictEqual(real.click(realSave), true, 'so it can go through in a short frame');
 
+            // A row of only actions (buttons and a link, as MudButton with Href renders) explains nothing: the card around it.
+            now = 0;
+            const actionsOnly = makeGuard({ guards: [] });
+            const lockout = build(actionsOnly.Element, 200);
+            const actionRow = new actionsOnly.Element(false);
+            const findLink = new actionsOnly.Element(false);
+            findLink.tagName = 'A';
+            findLink.textContent = 'Find where the lockouts come from';
+            actionRow.textContent = '  Reset password   Find where the lockouts come from  ';
+            actionRow.buttons = [lockout.button, findLink];
+            actionRow.box = [0, 140, 600, 40];
+            actionRow.parentElement = lockout.card;
+            lockout.button.parentElement = actionRow;
+            findLink.parentElement = actionRow;
+            actionsOnly.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [lockout.button] : [];
+            actionsOnly.click(lockout.button);
+            assert.deepStrictEqual(actionsOnly.observers[0].targets, [lockout.button, lockout.card], 'not the row of actions');
+
+            // A button rendered into a card that's been in view a while needs its own half second, a touch included.
+            now = 0;
+            const grown = makeGuard({ guards: [] });
+            const seenCard = build(grown.Element, 200);
+            grown.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [seenCard.button] : [];
+            grown.click(seenCard.button);
+            grown.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            now = 1000;
+            const lateButton = new grown.Element(true, { guard: 'account' });
+            lateButton.tagName = 'BUTTON';
+            lateButton.textContent = 'Unlock';
+            lateButton.parentElement = seenCard.card;
+            lateButton.box = [160, 150, 100, 36];
+            seenCard.card.buttons = [lateButton, ...seenCard.card.buttons];
+            grown.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [seenCard.button, lateButton] : [];
+            assert.strictEqual(grown.click(lateButton, true, 'touch'), false, 'just rendered');
+            grown.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 }, [lateButton]);
+            now = 1499;
+            assert.strictEqual(grown.click(lateButton, true, 'touch'), false, 'in view for less than half a second');
+            now = 1500;
+            assert.strictEqual(grown.click(lateButton, true, 'touch'), true, 'its own half second');
+
             // A region the page marks wins when it fits in the frame.
             now = 0;
             const marked = makeGuard({ guards: [] });
@@ -1452,7 +1492,7 @@ public class DockScriptTests
             row.card.dataset.guardRegion = '';
             marked.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [row.button] : [];
             marked.click(row.button);
-            assert.deepStrictEqual(marked.observers[0].targets, [row.card]);
+            assert.deepStrictEqual(marked.observers[0].targets, [row.button, row.card]);
 
             // In a frame shorter than the card: the button with the card's sign-in name line, so it can still go through.
             now = 0;
