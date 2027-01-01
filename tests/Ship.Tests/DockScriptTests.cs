@@ -1028,7 +1028,8 @@ public class DockScriptTests
             observe(target) { this.targets.push(target); }
             unobserve(target) { this.targets.splice(this.targets.indexOf(target), 1); }
           }
-          class MutationObserver { observe() {} }
+          const mutations = [];
+          class MutationObserver { constructor(callback) { mutations.push(callback); } observe() {} }
           const context = {
             window, document, Element, MutationObserver, Date: { now: () => now }, Math, WeakMap, WeakSet, Promise,
             setTimeout: () => 0, clearTimeout: () => {},
@@ -1065,7 +1066,8 @@ public class DockScriptTests
           // The browser's reading of every observed element (or of those given).
           const seen = (entry, only = null) => observers.forEach((o) => o.callback((only || o.targets).map((target) => Object.assign({ target }, entry))));
           const tab = (state) => { document.visibilityState = state; (listeners['doc:visibilitychange'] || []).forEach((handler) => handler()); };
-          return { click, seen, tab, button, other, proof, document, observers, listeners, appended, stepUps, clicked, passes, prepended,
+          const mutate = () => mutations.forEach((callback) => callback([]));
+          return { click, seen, tab, button, other, proof, document, observers, listeners, appended, stepUps, clicked, passes, prepended, mutate,
             hover, leave, focus, Element, realPointer: () => { resting = false; },
             answer: (value) => { answer = value; }, note: () => appended[0] };
         };
@@ -1444,6 +1446,43 @@ public class DockScriptTests
             real.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
             now = 500;
             assert.strictEqual(real.click(realSave), true, 'so it can go through in a short frame');
+
+            // A button and card gone from the page are dropped and forgotten: put back, they start their half second over.
+            now = 0;
+            const removed = makeGuard({ guards: [] });
+            const goneCard = build(removed.Element, 200);
+            removed.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [goneCard.button] : [];
+            removed.click(goneCard.button);
+            removed.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            goneCard.button.isConnected = false;
+            goneCard.card.isConnected = false;
+            removed.document.querySelectorAll = () => [];
+            removed.mutate();
+            assert.strictEqual(removed.observers[0].targets.length, 0, 'unobserved');
+            goneCard.button.isConnected = true;
+            goneCard.card.isConnected = true;
+            removed.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [goneCard.button] : [];
+            now = 2000;
+            assert.strictEqual(removed.click(goneCard.button), false, 'back in the page: not seen yet');
+            assert.strictEqual(removed.observers[0].targets.length, 2);
+
+            // A card that names who it acts on, in a frame too small for even the button and that line: held, pointing to
+            // SHIP's own window, never some other words instead.
+            now = 0;
+            const tiny = makeGuard({ guards: [], height: 120 });
+            const crampedCard = build(tiny.Element, 900);
+            const farName = new tiny.Element(false);
+            farName.textContent = 'alex.smith@example.com';
+            farName.parentElement = crampedCard.card;
+            farName.box = [20, 20, 240, 20];
+            crampedCard.card.dataset.guardRegion = '';
+            crampedCard.card.querySelector = (selector) => selector === '[data-guard-identity]' ? farName : null;
+            tiny.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [crampedCard.button] : [];
+            tiny.click(crampedCard.button);
+            tiny.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            now = 5000;
+            assert.strictEqual(tiny.click(crampedCard.button), false, 'held however long');
+            assert.ok(tiny.note().textContent.includes('its own window'));
 
             // A row of only actions (buttons and a link, as MudButton with Href renders) explains nothing: the card around it.
             now = 0;

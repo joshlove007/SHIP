@@ -45,12 +45,13 @@
   const NOTE_TEXT = 'Click again to confirm';
   const STEP_UP_TEXT = 'Confirm it\'s you to go on';
   const NOT_READY_TEXT = 'Try again in a moment';
+  const CRAMPED_TEXT = 'Not enough room here to show who this is for. Open SHIP in its own window to do this.';
   const states = new WeakMap();
   const regions = new WeakMap();
   // Every region element watched, for placing the note clear of them (ones gone from the page drop out).
   const watchedRegions = new Set();
-  const watched = new WeakSet();
-  const observedTargets = new WeakSet();
+  const watched = new Set();
+  const observedTargets = new Set();
   const now = () => Date.now();
   const tabShowing = () => document.visibilityState !== 'hidden';
 
@@ -168,6 +169,8 @@
 
     return null;
   };
+  // Buttons whose region names who they act on, in a frame too small to show that with them.
+  const cramped = new Set();
   // What must be in view for a guarded button: its region (see the top), as one or two elements.
   const regionOf = (button) => {
     const marked = typeof button.closest === 'function' ? button.closest('[data-guard-region]') : null;
@@ -178,10 +181,19 @@
 
       // Taller than the frame: the button with the line the region names as saying who or what it acts on.
       const identity = typeof marked.querySelector === 'function' ? marked.querySelector('[data-guard-identity]') : null;
-      if (identity && fitsWith(identity, button)) {
-        return [button, identity];
+      if (identity) {
+        if (fitsWith(identity, button)) {
+          cramped.delete(button);
+          return [button, identity];
+        }
+
+        // Not even the button and who it's for fit: never some other words instead. Held, pointing to SHIP's own window.
+        cramped.add(button);
+        return [button];
       }
     }
+
+    cramped.delete(button);
 
     let node = button.parentElement;
     for (let depth = 0; node && node !== document.body && depth < REGION_DEPTH; depth++, node = node.parentElement) {
@@ -337,7 +349,28 @@
   };
 
   // Buttons appear and go as Blazor renders; each is watched from when it's first seen.
+  // Buttons and regions gone from the page: no longer watched, and their time in view forgotten, so one put back later
+  // starts over and nothing holds on to old elements.
+  const prune = () => {
+    const gone = (element) => element.isConnected === false;
+    for (const element of [...watched].filter(gone)) {
+      watched.delete(element);
+      regions.delete(element);
+      cramped.delete(element);
+    }
+
+    for (const target of [...observedTargets].filter(gone)) {
+      if (observer) {
+        observer.unobserve(target);
+      }
+
+      observedTargets.delete(target);
+      watchedRegions.delete(target);
+      states.delete(target);
+    }
+  };
   const watch = () => {
+    prune();
     for (const element of document.querySelectorAll('[data-guard]')) {
       if (watched.has(element)) {
         continue;
@@ -480,6 +513,10 @@
     }
 
     const targets = targetsOf(element);
+    if (cramped.has(element)) {
+      return false;
+    }
+
     return targets.every((target) => {
       const value = states.get(target);
       return !!value && value.since !== null && now() - value.since >= MIN_VISIBLE_MS;
@@ -534,7 +571,7 @@
     if (!allowed(event, target)) {
       stop(event);
       reveal(target);
-      showNote(target, NOTE_TEXT);
+      showNote(target, cramped.has(target) ? CRAMPED_TEXT : NOTE_TEXT);
       recheck(target);
       return;
     }

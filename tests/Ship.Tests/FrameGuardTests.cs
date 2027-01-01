@@ -179,6 +179,35 @@ public partial class FrameGuardTests
         Assert.Equal(FramedOperations.Sensitive.Order(StringComparer.Ordinal), broker.Sent.Order(StringComparer.Ordinal));
     }
 
+    [Fact]
+    public async Task A_run_in_chunks_goes_on_its_plan_after_the_first_chunk_and_only_that_plan()
+    {
+        var (client, broker) = Client();
+        var guard = new FrameGuard(_time);
+        guard.Start(framed: true);
+        var plan = Guid.NewGuid();
+        var session = new SessionRequest("ticket", "portal");
+
+        Task<BrokerResult<AuthenticatorStepUpResult>> Chunk(Guid id) =>
+            client.CallAsync<AuthenticatorStepUpResult>(AdminQueryOperations.BulkApply, new AdminBulkApplyRequest(session, id, [Guid.NewGuid()]), CancellationToken.None);
+
+        // Without a pass not even the first chunk goes.
+        Assert.Equal(FrameGuard.Refused, (await ActivityAsync(guard, () => Chunk(plan))).ErrorCode);
+
+        guard.Passed(visible: true, spared: false);
+        var (first, later, other) = await ActivityAsync(guard, async () =>
+        {
+            var first = await Chunk(plan);
+            _time.Advance(FrameGuard.Lifetime + TimeSpan.FromMinutes(3));
+            return (first, await Chunk(plan), await Chunk(Guid.NewGuid()));
+        });
+
+        Assert.Null(first.ErrorCode);
+        Assert.Null(later.ErrorCode);
+        Assert.Equal(FrameGuard.Refused, other.ErrorCode);
+        Assert.Equal(2, broker.Sent.Count);
+    }
+
     [Theory]
     [InlineData(OidcOperations.PrepareNextKey)]
     [InlineData(OidcOperations.SwitchKey)]

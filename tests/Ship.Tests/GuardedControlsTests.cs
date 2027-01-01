@@ -136,6 +136,11 @@ public partial class GuardedControlsTests
         return receivers;
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> Bases = new(StringComparer.Ordinal);
+
+    private static string ComponentBases(string root) => Bases.GetOrAdd(root, static root => string.Concat(Sources(Path.Combine(root, "Components"), "*.cs")
+        .Where(file => !file.EndsWith(".razor.cs", StringComparison.Ordinal)).Select(File.ReadAllText)));
+
     private sealed record Method(string Type, string Name, string Body, Dictionary<string, string> Receivers);
 
     private static List<Method> AllMethods(string root) =>
@@ -145,7 +150,10 @@ public partial class GuardedControlsTests
             .SelectMany(file =>
             {
                 var text = File.ReadAllText(file);
-                var receivers = Receivers(text);
+                // A component also has what its base components inject (AdminPageBase's Admin, say).
+                var receivers = Receivers(file.EndsWith(".razor", StringComparison.Ordinal) || file.EndsWith(".razor.cs", StringComparison.Ordinal)
+                    ? text + ComponentBases(root)
+                    : text);
                 return Methods(text).Select(method => new Method(TypeOf(file), method.Name, method.Body, receivers));
             }),
     ];
@@ -210,11 +218,13 @@ public partial class GuardedControlsTests
         var root = Root();
         var sensitive = SensitiveMethods(root);
         var offenders = new List<string>();
+        // Base components (AdminPageBase, inherited through _Imports) inject clients too: their names count for every page.
+        var bases = ComponentBases(root);
         foreach (var file in Sources(Path.Combine(root, "Components"), "*.razor"))
         {
             var text = File.ReadAllText(file);
             var code = File.Exists(file + ".cs") ? File.ReadAllText(file + ".cs") : string.Empty;
-            var receivers = Receivers(text + code);
+            var receivers = Receivers(text + code + bases);
             foreach (Match tag in Tag().Matches(text))
             {
                 var handlers = Handler().Matches(tag.Value).Select(match => match.Groups["value"].Value).ToList();
@@ -265,6 +275,21 @@ public partial class GuardedControlsTests
         Assert.True(Regex.Count(between, "<div\\b") > Regex.Count(between, "</div>"), file);
     }
 
+    // A quoted attribute is one unit, so the ">" of a lambda (OnClick="() => RemoveAsync(x)") doesn't end the tag early and
+    // hide the handler, or a data-guard after it.
+    [Fact]
+    public void A_lambda_handler_is_read_whole_and_one_with_no_guard_is_found()
+    {
+        const string unguarded = "<MudButton Color=\"Color.Error\" OnClick=\"() => RemoveAsync(member)\" Disabled=\"@(_count > 0)\">Remove</MudButton>";
+        const string guarded = "<MudButton OnClick=\"() => RemoveAsync(member)\" data-guard=\"admin\">Remove</MudButton>";
+
+        var tag = Tag().Match(unguarded);
+        Assert.Equal(unguarded[..unguarded.IndexOf(">Remove", StringComparison.Ordinal)] + ">", tag.Value);
+        Assert.Equal("() => RemoveAsync(member)", Handler().Match(tag.Value).Groups["value"].Value);
+        Assert.DoesNotContain("data-guard", tag.Value, StringComparison.Ordinal);
+        Assert.Contains("data-guard", Tag().Match(guarded).Value, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_scan_finds_the_sensitive_methods_it_should()
     {
@@ -303,7 +328,7 @@ public partial class GuardedControlsTests
     private static partial Regex MethodGroup();
 
     // Components and elements that take a click or a submit.
-    [GeneratedRegex(@"<(?:button|form|EditForm|Mud\w*Button|MudMenuItem|MudChip|MudListItem|MudFab|MudSwitch|MudCheckBox)\b[^<>]*>", RegexOptions.Singleline)]
+    [GeneratedRegex(@"<(?:button|form|EditForm|Mud\w*Button|MudMenuItem|MudChip|MudListItem|MudFab|MudSwitch|MudCheckBox)\b(?:[^<>""]|""[^""]*"")*>", RegexOptions.Singleline)]
     private static partial Regex Tag();
 
     [GeneratedRegex(@"(?:@onclick|OnClick|@onsubmit|OnSubmit|OnValidSubmit|ValueChanged|CheckedChanged)\s*=\s*""(?<value>[^""]*)""", RegexOptions.Singleline)]

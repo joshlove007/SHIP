@@ -74,6 +74,14 @@ internal sealed class BrokerClient(BrokerHub hub, Profile.EnrolledAuthenticators
     public Task<BrokerResult<SecureAccountResult>> SecureAccountAsync(string token, CancellationToken cancellationToken) =>
         CallAsync<SecureAccountResult>(SessionOperations.SecureAccount, new SecureAccountRequest(token), cancellationToken);
 
+    // A chunk of a run the broker holds as a plan: later chunks of it go on the plan, not the click's 2 minute pass.
+    private static Guid? PlanOf(object? payload) => payload switch
+    {
+        AdminBulkApplyRequest bulk => bulk.PlanId,
+        AdminImportApplyRequest import => import.PlanId,
+        _ => null,
+    };
+
     /// <summary>For feature clients (registration, admin, ...) that wrap their own operations.</summary>
     /// <param name="timeout">How long to wait for the answer, for operations that wait on something slow (such as a mail server).</param>
     /// <param name="clientAddress">The browser's IP address (<see cref="ClientAddress"/>), for changes the account's owner is told about.</param>
@@ -81,7 +89,8 @@ internal sealed class BrokerClient(BrokerHub hub, Profile.EnrolledAuthenticators
         where T : class
     {
         // In a Dock host's frame, a sensitive change goes only with the page's own click guard having passed for it.
-        if (Embedding.FrameGuard.Of is { Framed: true } guard && Embedding.FramedOperations.IsSensitive(operation) && !await guard.TakeAsync())
+        if (Embedding.FrameGuard.Of is { Framed: true } guard && Embedding.FramedOperations.IsSensitive(operation) &&
+            !await (PlanOf(payload) is { } plan ? guard.TakeForPlanAsync(plan) : guard.TakeAsync()))
         {
             return new BrokerResult<T>(null, Embedding.FrameGuard.Refused, Embedding.FrameGuard.RefusedMessage);
         }
@@ -98,7 +107,7 @@ internal sealed class BrokerClient(BrokerHub hub, Profile.EnrolledAuthenticators
                         // The dialog may have stayed open a while: in a frame, the click's pass and what the host is allowed
                         // are checked again before the change goes.
                         if (Embedding.FrameGuard.Of is { Framed: true } framed && Embedding.FramedOperations.IsSensitive(operation) &&
-                            !await framed.StillAllowedAsync())
+                            !await framed.StillAllowedAsync(PlanOf(payload)))
                         {
                             return new BrokerResult<T>(null, Embedding.FrameGuard.HostLost, Embedding.FrameGuard.HostLostMessage);
                         }

@@ -128,6 +128,32 @@ internal sealed class FrameGuard(
     }
 
     /// <summary>
+    /// For a run applied in chunks (a bulk action, an import): the first chunk needs the click's pass like any change, and
+    /// the later chunks of that same plan, from the same click, go on the plan the broker bounds (30 minutes) rather than
+    /// the pass's 2 minutes. A plan this click didn't start with a pass never goes.
+    /// </summary>
+    public async Task<bool> TakeForPlanAsync(Guid plan)
+    {
+        if (Current.Value is not { } activity)
+        {
+            return false;
+        }
+
+        if (activity.Plans.Contains(plan))
+        {
+            return true;
+        }
+
+        if (!await TakeAsync())
+        {
+            return false;
+        }
+
+        activity.Plans.Add(plan);
+        return true;
+    }
+
+    /// <summary>
     /// Whether a sensitive change may be sent from this click: it already has its pass, or takes the one waiting (after
     /// <see cref="Wait"/> at most). The pass is the click's from then on, and nothing else can use it.
     /// </summary>
@@ -201,15 +227,16 @@ internal sealed class FrameGuard(
     /// confirmed in a dialog that may have stayed open a while): the click still has a pass no older than <see cref="Lifetime"/>
     /// (counted from the click), and the host still has what the change needs.
     /// </summary>
-    public async Task<bool> StillAllowedAsync()
+    public async Task<bool> StillAllowedAsync(Guid? plan = null)
     {
         if (Current.Value is not { } activity)
         {
             return false;
         }
 
-        // Only this click's own pass: a later click's (the dialog's own Confirm) was that click's, not this one's.
-        if (!activity.HasPass || time.GetUtcNow() - activity.PassAt > Lifetime)
+        // Only this click's own pass: a later click's (the dialog's own Confirm) was that click's, not this one's. A chunk of
+        // a plan this click started goes on the plan (TakeForPlanAsync).
+        if (!activity.HasPass || (time.GetUtcNow() - activity.PassAt > Lifetime && !(plan is { } started && activity.Plans.Contains(started))))
         {
             return false;
         }
@@ -274,6 +301,7 @@ internal sealed class FrameGuard(
         public bool HasPass;
         public DateTimeOffset PassAt;
         public DateTimeOffset? Reserved;
+        public readonly HashSet<Guid> Plans = [];
         public FramedGrant Grant = FramedGrant.Framing;
     }
 

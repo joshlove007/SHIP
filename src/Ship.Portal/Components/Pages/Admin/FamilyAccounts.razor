@@ -201,7 +201,7 @@ else
                 else
                 {
                     <span>There's no password policy named @psoName yet. </span>
-                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="() => CreatePolicyAsync(psoName)">Create it</MudButton>
+                    <MudButton data-guard="family" Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="() => CreatePolicyAsync(psoName)">Create it</MudButton>
                 }
             </dd>
             <dt>Time zone</dt>
