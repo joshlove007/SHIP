@@ -36,6 +36,9 @@
   // How far up from the button the region is looked for.
   const REGION_DEPTH = 8;
   const NOTE_MS = 6000;
+  // How far a revealed region stays from the frame's edges, and how long the scroll that brought it there is its own.
+  const EDGE_PX = 16;
+  const REVEAL_MS = 300;
   // How far the note stays from any guarded button: more than the furthest a button's shadow or focus ring reaches.
   const CLEAR_PX = 24;
   const NOTE_TEXT = 'Click again to confirm';
@@ -43,6 +46,8 @@
   const NOT_READY_TEXT = 'Try again in a moment';
   const states = new WeakMap();
   const regions = new WeakMap();
+  // Every region element watched, for placing the note clear of them (ones gone from the page drop out).
+  const watchedRegions = new Set();
   const watched = new WeakSet();
   const observedTargets = new WeakSet();
   const now = () => Date.now();
@@ -85,6 +90,14 @@
 
     return length >= 3;
   };
+  const hasBox = (element) => {
+    if (typeof element.getBoundingClientRect !== 'function') {
+      return false;
+    }
+
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  };
   const fits = (element) => {
     if (typeof element.getBoundingClientRect !== 'function') {
       return false;
@@ -114,7 +127,8 @@
 
     let node = button.parentElement;
     for (let depth = 0; node && node !== document.body && depth < REGION_DEPTH; depth++, node = node.parentElement) {
-      if (ownWords(node)) {
+      // A wrapper with no box of its own (display: contents, like a dialog's focus trap) is never reported in view: look past it.
+      if (ownWords(node) && hasBox(node)) {
         if (fits(node)) {
           return [node];
         }
@@ -167,6 +181,7 @@
     const known = regions.get(button);
     if (!known || known.length !== fresh.length || known.some((target, index) => target !== fresh[index])) {
       regions.set(button, fresh);
+      fresh.forEach((target) => watchedRegions.add(target));
       fresh.forEach(observe);
       return fresh;
     }
@@ -183,6 +198,37 @@
     }
 
     clearTimeout(hideNote);
+  };
+  // Scrolls a held button's region wholly into view (the words first, then the button), so the next click can go through:
+  // with the top of a long form scrolled away, the button alone in sight would otherwise never count. It stops a little
+  // short of the frame's edges, where Chrome counts a region touching the edge as covered. The half second starts once the
+  // browser reports it in view; the note this click shows stays up through that scroll.
+  let revealedAt = null;
+  const reveal = (button) => {
+    const targets = regions.get(button) || [];
+    if (targets.every((target) => state(target).shown)) {
+      return;
+    }
+
+    for (const target of targets) {
+      if (typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      }
+    }
+
+    const boxes = targets.map(boxOf).filter((box) => box && box.height > 0);
+    if (boxes.length > 0 && typeof window.scrollBy === 'function') {
+      const top = Math.min(...boxes.map((box) => box.top));
+      const bottom = Math.max(...boxes.map((box) => box.bottom));
+      const room = window.innerHeight - EDGE_PX;
+      if (top < EDGE_PX && bottom + (EDGE_PX - top) <= room) {
+        window.scrollBy({ top: top - EDGE_PX, behavior: 'instant' });
+      } else if (bottom > room && top - (bottom - room) >= EDGE_PX) {
+        window.scrollBy({ top: bottom - room, behavior: 'instant' });
+      }
+    }
+
+    revealedAt = now();
   };
   // Asks the browser for a fresh reading of a region that isn't counted as visible, so one that's in plain sight again never
   // stays refused for want of an update. Only the browser's answer counts, and the half second starts over with it.
@@ -297,22 +343,35 @@
     }
   }, true);
 
-  // Below the button, or above or beside it, or else at the bottom or top of the frame: wherever it's clear of every
-  // guarded button. With nowhere clear it goes out of sight, where screen readers still announce it.
+  // Below the button's region, or above or beside it, or else at the bottom or top of the frame: wherever it's clear of
+  // every guarded button and every region watched (over one, the browser would count that region as covered and hold the
+  // next click too). With nowhere clear it goes out of sight, where screen readers still announce it.
+  const boxOf = (element) => (typeof element.getBoundingClientRect === 'function' ? element.getBoundingClientRect() : null);
   const place = (element) => {
-    if (typeof element.getBoundingClientRect !== 'function') {
+    const own = [element, ...(regions.get(element) || [])].map(boxOf).filter((box) => box && box.width > 0 && box.height > 0);
+    if (own.length === 0) {
       return;
     }
 
     note.style.top = '0px';
     note.style.left = '0px';
-    const rect = element.getBoundingClientRect();
+    const rect = {
+      left: Math.min(...own.map((box) => box.left)), top: Math.min(...own.map((box) => box.top)),
+      right: Math.max(...own.map((box) => box.right)), bottom: Math.max(...own.map((box) => box.bottom)),
+    };
     const { width, height } = note.getBoundingClientRect();
     const maxLeft = window.innerWidth - width - 8;
     const maxTop = window.innerHeight - height - 8;
-    const left = Math.max(8, Math.min(rect.left, maxLeft));
-    const guarded = [...document.querySelectorAll('[data-guard]')].map((other) => other.getBoundingClientRect())
-      .filter((other) => other.width > 0 && other.height > 0);
+    const left = Math.max(8, Math.min(boxOf(element) ? boxOf(element).left : rect.left, maxLeft));
+    for (const target of watchedRegions) {
+      if (target.isConnected === false) {
+        watchedRegions.delete(target);
+      }
+    }
+
+    const watched = [...watchedRegions];
+    const guarded = [...document.querySelectorAll('[data-guard]'), ...watched].map(boxOf)
+      .filter((other) => other && other.width > 0 && other.height > 0);
     const clear = ([x, y]) => x >= 8 && y >= 8 && x <= maxLeft && y <= maxTop && guarded.every((other) =>
       x + width <= other.left - CLEAR_PX || x >= other.right + CLEAR_PX || y + height <= other.top - CLEAR_PX || y >= other.bottom + CLEAR_PX);
     const [x, y] = [
@@ -404,6 +463,7 @@
     watch();
     if (!allowed(event, target)) {
       stop(event);
+      reveal(target);
       showNote(target, NOTE_TEXT);
       recheck(target);
       return;
@@ -454,7 +514,11 @@
   }, true);
 
   // The note stays put while the page moves, so a button could slide under it.
-  document.addEventListener('scroll', clearNote, true);
+  document.addEventListener('scroll', () => {
+    if (revealedAt === null || now() - revealedAt >= REVEAL_MS) {
+      clearNote();
+    }
+  }, true);
   window.addEventListener('resize', clearNote);
   // A password manager's menu, say, or another window may have been in the way: look again when the person comes back.
   window.addEventListener('focus', () => {

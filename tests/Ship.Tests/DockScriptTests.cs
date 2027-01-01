@@ -1291,7 +1291,31 @@ public class DockScriptTests
             assert.strictEqual(small.click(fitting.button), true);
             small.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 0.9 });
             now = 2000;
+            let scrolled = null;
+            fitting.card.scrollIntoView = (options) => { scrolled = options; };
             assert.strictEqual(small.click(fitting.button), false, 'the explanation clipped away, the button still in view');
+            assert.strictEqual(JSON.stringify(scrolled), '{"block":"nearest","inline":"nearest","behavior":"instant"}', 'a held click brings the whole card into view');
+            const shown = small.note();
+            assert.ok(parseInt(shown.style.top, 10) >= 200 + 24 || parseInt(shown.style.top, 10) + 32 <= -24,
+              `the note (top ${shown.style.top}) stays off the card, or the browser would count the card as covered`);
+            small.listeners['doc:scroll'].forEach((handler) => handler());
+            assert.strictEqual(shown.hidden, false, 'the scroll that brought the card into view leaves the note up');
+            now = 2400;
+            small.listeners['doc:scroll'].forEach((handler) => handler());
+            assert.strictEqual(shown.hidden, true, 'a later scroll takes it away');
+
+            // A wrapper with no box (a dialog's focus trap, display: contents) holds the words but is never in view: the card.
+            const wrapped = makeGuard({ guards: [] });
+            const dialog = build(wrapped.Element, 200);
+            const trap = new wrapped.Element(false);
+            trap.textContent = dialog.card.textContent;
+            trap.buttons = dialog.card.buttons;
+            trap.box = [0, 0, 0, 0];
+            trap.parentElement = dialog.card;
+            dialog.button.parentElement = trap;
+            wrapped.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [dialog.button] : [];
+            wrapped.click(dialog.button);
+            assert.deepStrictEqual(wrapped.observers[0].targets, [dialog.card], 'past the boxless wrapper to the card');
 
             // A card taller than the frame can never be wholly in view: the button and the nearest words before it.
             now = 0;

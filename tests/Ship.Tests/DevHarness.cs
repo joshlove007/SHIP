@@ -198,6 +198,21 @@ public class DevHarness
             policy["Dock:Hosts:0:Search"] = "PagesAndDirectory";
             policy["Dock:Hosts:0:AllowConsole"] = "true";
             policy["Dock:Hosts:0:AccountPages"] = "true";
+            // SHIP_DEV_DOCK_FULLAPP=1: everything works in that host's frame (Dock 1.3), to click through framed changes.
+            if (Environment.GetEnvironmentVariable("SHIP_DEV_DOCK_FULLAPP") == "1")
+            {
+                policy["Dock:Hosts:0:FullApp"] = "true";
+            }
+        }
+
+        // SHIP_DEV_CONFIRM_OFF=1: "Confirm it's you" off and every group following it, so nothing asks after sign-in.
+        if (Environment.GetEnvironmentVariable("SHIP_DEV_CONFIRM_OFF") == "1")
+        {
+            policy["Admin:ConfirmItsYou"] = "false";
+            foreach (var group in new[] { "ProtectedAccounts", "TrustSettings", "TakeoverSettings", "Secrets", "AppSecrets", "AccountSecurity" })
+            {
+                policy[$"Admin:Confirm{group}"] = "Follow";
+            }
         }
 
         using var push = new FakePush
