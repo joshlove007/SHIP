@@ -22,7 +22,11 @@ internal static class ProtectedFile
         byte[] stored;
         try
         {
-            stored = File.ReadAllBytes(path);
+            // Delete sharing, as FileReplacement asks of readers: a save replacing this file meanwhile isn't blocked, and
+            // this read finishes with the old one.
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            stored = new byte[stream.Length];
+            stream.ReadExactly(stored);
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {

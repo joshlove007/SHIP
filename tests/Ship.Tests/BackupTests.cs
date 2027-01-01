@@ -370,6 +370,17 @@ public sealed partial class BackupTests : IDisposable
     }
 
     [Fact]
+    public void The_passkey_folders_lock_file_never_goes_in_a_backup()
+    {
+        var folder = new WindowsFolder(Path.Combine(_root, "dc1"), 1);
+        folder.Write(folder.PathOf("passkeys/S-1.bin")!, folder.Seal("passkeys/S-1.bin", [1]));
+        File.WriteAllBytes(Path.Combine(folder.Folder, "passkeys", Ship.WebAuthn.FilePasskeyStore.LockName), []);
+
+        Assert.Equal(["passkeys/S-1.bin"], folder.Names());
+        Assert.Null(folder.PathOf("passkeys/" + Ship.WebAuthn.FilePasskeyStore.LockName));
+    }
+
+    [Fact]
     public void A_windows_backup_is_sealed_again_for_the_computer_that_restores_it()
     {
         var first = new WindowsFolder(Path.Combine(_root, "dc1"), 1);

@@ -25,10 +25,17 @@ namespace Ship.WebAuthn;
 /// </remarks>
 /// <param name="load">The file's content in clear, or null when there's none.</param>
 /// <param name="save">Writes a file in one step, making its folder.</param>
-public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, Action<string, byte[]> save) : IPasskeyStore
+/// <param name="createFolder">Makes the folder with the host's usual permissions, before the first save takes its lock.</param>
+public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, Action<string, byte[]> save, Action? createFolder = null) : IPasskeyStore
 {
     private const int Version = 1;
     private const string Extension = ".bin";
+
+    /// <summary>
+    /// The lock file every process takes for a save, inside the folder itself, so two paths to the same folder share it. Its
+    /// name starts with a dot, which a backup never takes, and isn't an account's.
+    /// </summary>
+    public const string LockName = ".lock";
 
     private static readonly ConcurrentDictionary<string, Folder> Folders =
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
@@ -63,7 +70,8 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
                 cancellationToken.ThrowIfCancellationRequested();
                 // Another process on the same folder (a second broker) takes the same lock file, so the check and the save are
                 // one step for every process, not only this one.
-                using var across = LockAcrossProcesses(cancellationToken);
+                // A reset with no folder has nothing to remove, so it never makes one.
+                using var across = LockAcrossProcesses(create: passkeys.Count > 0, cancellationToken);
                 // Removing them all (a reset) never reads the file first: it only has to go.
                 var had = passkeys.Count == 0 ? [] : Usable(user).Select(passkey => passkey.Id).ToHashSet(StringComparer.Ordinal);
                 var adds = passkeys.Select(passkey => passkey.Id).Where(id => !had.Contains(id)).ToList();
@@ -108,7 +116,7 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
             lock (_folder.Gate)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using var across = LockAcrossProcesses(cancellationToken);
+                using var across = LockAcrossProcesses(create: true, cancellationToken);
                 // The account's list as it is now, under both locks: another process may have added to it since it was read.
                 var own = Read(user);
                 // The same one again is a duplicate whatever else is true, so it gets that answer.
@@ -136,13 +144,13 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
         }, cancellationToken);
     }
 
-    public Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, string credentialId, byte[] publicKey, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, Passkey checkedOne, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(publicKey);
+        ArgumentNullException.ThrowIfNull(checkedOne);
         return Change(user, own =>
-            own.Any(passkey => passkey.Id == credentialId && !PasskeyUse.SameKey(passkey, credentialId, publicKey))
+            own.Any(passkey => passkey.Id == checkedOne.Id && !PasskeyUse.SameAsChecked(passkey, checkedOne))
                 ? throw new PasskeyChangedException()
-                : [.. own.Where(passkey => passkey.Id != credentialId)], cancellationToken);
+                : [.. own.Where(passkey => passkey.Id != checkedOne.Id)], cancellationToken);
     }
 
     public async Task<bool> RecordUseAsync(Guid user, Passkey used, CancellationToken cancellationToken)
@@ -165,7 +173,8 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
             lock (_folder.Gate)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using var across = LockAcrossProcesses(cancellationToken);
+                // No folder means no list, so nothing to change and nothing to make.
+                using var across = LockAcrossProcesses(create: false, cancellationToken);
                 var own = Read(user);
                 if (change(own) is not { } changed || (changed.Count == own.Count && changed.SequenceEqual(own)))
                 {
@@ -202,7 +211,7 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
 
                 // Taken by the index: read just those people's files again, in case another process removed it meanwhile. Only
                 // the answer changes; the index is left for the save's full check to bring up to date.
-                return owners.ToList().Any(owner => Usable(owner).Any(passkey => passkey.Id == credentialId));
+                return owners.ToList().Any(owner => Checked(owner, () => Usable(owner)).Any(passkey => passkey.Id == credentialId));
             }
         }, cancellationToken);
 
@@ -269,7 +278,7 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
             IReadOnlyList<Passkey> passkeys;
             try
             {
-                passkeys = Read(user);
+                passkeys = Checked(user, () => Read(user));
             }
             catch (Exception ex) when (ex is InvalidDataException or CryptographicException)
             {
@@ -305,24 +314,52 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
         {
             return [];
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new PasskeyLookupException(folder, ex, isFolder: true);
+        }
+    }
+
+    // A read of someone's file for the store-wide check: a failure to get at it (locked, access denied) names the file.
+    private T Checked<T>(Guid user, Func<T> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new PasskeyLookupException(FileFor(user), ex, isFolder: false);
+        }
     }
 
     /// <summary>How long a save waits for another process's save on the same folder before it gives up.</summary>
     internal static readonly TimeSpan CrossProcessWait = TimeSpan.FromSeconds(2);
 
-    // An exclusive lock file beside the folder (the folder may not exist yet; its parent, the data folder, does). .NET takes
-    // FileShare.None as an OS lock on Windows and Linux alike, so a second process's store waits for it, briefly.
-    private FileStream LockAcrossProcesses(CancellationToken cancellationToken)
+    // An exclusive lock file in the folder. .NET takes FileShare.None as an OS lock on Windows and Linux alike, so a second
+    // process's store waits for it, briefly. With no folder yet, a save makes it first (the host's way, with its permissions);
+    // anything else has nothing to lock, and gets null.
+    private FileStream? LockAcrossProcesses(bool create, CancellationToken cancellationToken)
     {
-        var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + ".lock";
-        var until = DateTime.UtcNow + CrossProcessWait;
+        if (!Directory.Exists(folder))
+        {
+            if (!create)
+            {
+                return null;
+            }
+
+            (createFolder ?? (() => Directory.CreateDirectory(folder)))();
+        }
+
+        var path = Path.Combine(folder, LockName);
+        var until = Environment.TickCount64 + (long)CrossProcessWait.TotalMilliseconds;
         while (true)
         {
             try
             {
                 return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.None);
             }
-            catch (IOException ex) when (ex is not (DirectoryNotFoundException or FileNotFoundException) && DateTime.UtcNow < until)
+            catch (IOException ex) when (ex is not (DirectoryNotFoundException or FileNotFoundException) && Environment.TickCount64 < until)
             {
                 cancellationToken.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(50));
                 cancellationToken.ThrowIfCancellationRequested();

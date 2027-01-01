@@ -23,11 +23,12 @@ public interface IPasskeyStore
     Task<IReadOnlyList<Passkey>> AddAsync(Guid user, Passkey passkey, int maxPerAccount, bool requireEmpty, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Removes one passkey from the person's list as it is now, in one step, but only the one that was checked: the one with
-    /// this <paramref name="publicKey"/>. The list afterwards (already gone is fine). When that ID now has another key (removed
-    /// and added again meanwhile), nothing changes and <see cref="PasskeyChangedException"/> is thrown.
+    /// Removes one passkey from the person's list as it is now, in one step, but only the one that was checked: same ID, public
+    /// key, site and second-factor mark as <paramref name="checkedOne"/>. The list afterwards (already gone is fine). When that
+    /// ID now holds something else (removed and added again meanwhile), nothing changes and <see cref="PasskeyChangedException"/>
+    /// is thrown.
     /// </summary>
-    Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, string credentialId, byte[] publicKey, CancellationToken cancellationToken);
+    Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, Passkey checkedOne, CancellationToken cancellationToken);
 
     /// <summary>
     /// Records what a sign-in learned about one passkey, in the list as it is now: only for the same one (same ID and public
@@ -61,8 +62,38 @@ internal static class PasskeyUse
         };
     }
 
-    public static bool SameKey(Passkey passkey, string id, byte[] publicKey) =>
-        passkey.Id == id && passkey.PublicKey.AsSpan().SequenceEqual(publicKey);
+    /// <summary>Whether <paramref name="stored"/> is still the passkey that was checked, in everything a removal's check went by.</summary>
+    public static bool SameAsChecked(Passkey stored, Passkey checkedOne) =>
+        stored.Id == checkedOne.Id && stored.PublicKey.AsSpan().SequenceEqual(checkedOne.PublicKey) &&
+        stored.AddedWithSecondFactor == checkedOne.AddedWithSecondFactor && stored.SiteId == checkedOne.SiteId;
+}
+
+/// <summary>
+/// The store-wide check of credential IDs couldn't read the folder or one of its files (locked, access denied): nothing wrong
+/// with the file's content is known, so it's a failure of the check, not of any one account.
+/// </summary>
+public sealed class PasskeyLookupException : IOException
+{
+    public PasskeyLookupException()
+        : base("The stored passkeys couldn't be checked.")
+    {
+    }
+
+    public PasskeyLookupException(string message)
+        : base(message)
+    {
+    }
+
+    public PasskeyLookupException(string message, Exception inner)
+        : base(message, inner)
+    {
+    }
+
+    public PasskeyLookupException(string file, Exception inner, bool isFolder)
+        : base($"Checking credential IDs couldn't read {(isFolder ? "the folder" : "the file")} {file}.", inner) => File = file;
+
+    /// <summary>The file or folder that couldn't be read, for the log only.</summary>
+    public string? File { get; }
 }
 
 /// <summary>The passkey was removed and added again since it was checked. Nothing was changed; read the list again.</summary>
@@ -188,18 +219,18 @@ public sealed class InMemoryPasskeyStore : IPasskeyStore
         return Task.CompletedTask;
     }
 
-    public Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, string credentialId, byte[] publicKey, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, Passkey checkedOne, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(publicKey);
+        ArgumentNullException.ThrowIfNull(checkedOne);
         lock (_gate)
         {
             var own = _users.TryGetValue(user, out var passkeys) ? passkeys : [];
-            if (own.Any(passkey => passkey.Id == credentialId && !PasskeyUse.SameKey(passkey, credentialId, publicKey)))
+            if (own.Any(passkey => passkey.Id == checkedOne.Id && !PasskeyUse.SameAsChecked(passkey, checkedOne)))
             {
                 throw new PasskeyChangedException();
             }
 
-            IReadOnlyList<Passkey> rest = [.. own.Where(passkey => passkey.Id != credentialId)];
+            IReadOnlyList<Passkey> rest = [.. own.Where(passkey => passkey.Id != checkedOne.Id)];
             if (rest.Count == 0)
             {
                 _users.Remove(user);

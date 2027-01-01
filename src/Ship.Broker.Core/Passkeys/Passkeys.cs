@@ -122,6 +122,11 @@ public sealed partial class Passkeys(
         {
             throw;
         }
+        catch (PasskeyLookupException ex)
+        {
+            LogStoreFailed(logger, ex, caller.Session.Account.SamAccountName, LookupFailed(ex));
+            return null;
+        }
         catch (PasskeyFileUnreadableException ex)
         {
             // Not this person's: name the account whose file it is, so that's the one an admin resets.
@@ -150,7 +155,7 @@ public sealed partial class Passkeys(
         ArgumentNullException.ThrowIfNull(checkedOne);
         try
         {
-            return await store.RemoveAsync(caller.User, checkedOne.Id, checkedOne.PublicKey, cancellationToken);
+            return await store.RemoveAsync(caller.User, checkedOne, cancellationToken);
         }
         catch (PasskeyChangedException)
         {
@@ -172,11 +177,16 @@ public sealed partial class Passkeys(
         {
             return await store.IsTakenAsync(credentialId, cancellationToken);
         }
+        catch (PasskeyLookupException ex)
+        {
+            LogStoreFailed(logger, ex, account, LookupFailed(ex));
+            return null;
+        }
 #pragma warning disable CA1031 // A lookup that can't be answered is never taken for "not there".
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            LogStoreFailed(logger, ex, account, OwnFiles);
+            LogStoreFailed(logger, ex, account, "the check that no one else has this credential ID failed");
             return null;
         }
     }
@@ -346,6 +356,11 @@ public sealed partial class Passkeys(
 
     // What 7803 says went wrong when it was the account's own passkeys.
     private const string OwnFiles = "their passkeys couldn't be read or saved";
+
+    // What 7803 says when the store-wide check of credential IDs couldn't get at a file: not this account's, and nothing known
+    // wrong with its content, so no reset is called for.
+    private static string LookupFailed(PasskeyLookupException ex) =>
+        $"the check that no one else has this credential ID couldn't read {ex.File ?? "the passkey folder"} (locked or access denied)";
 
     [LoggerMessage(EventId = 7803, Level = LogLevel.Error, Message = "A passkey change for {Account} failed: {Problem}.")]
     private static partial void LogStoreFailed(ILogger logger, Exception exception, string account, string problem);

@@ -20,5 +20,6 @@ internal static class BrokerPasskeyFiles
         {
             Directory.CreateDirectory(folder);
             ProtectedFile.Save(path, bytes, Entropy);
-        });
+        },
+        () => Directory.CreateDirectory(folder));
 }

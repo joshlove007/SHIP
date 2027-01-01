@@ -113,7 +113,11 @@ public static class DirectLdapServices
             {
                 try
                 {
-                    return unprotect(File.ReadAllBytes(path));
+                    // Another broker may replace the file meanwhile: this read lets it, and finishes with the old one.
+                    using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                    var stored = new byte[stream.Length];
+                    stream.ReadExactly(stored);
+                    return unprotect(stored);
                 }
                 catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
                 {
@@ -124,7 +128,8 @@ public static class DirectLdapServices
             {
                 PrivateFile.CreateFolder(folder);
                 PrivateFile.Replace(path, protect(bytes));
-            }));
+            },
+            () => PrivateFile.CreateFolder(folder)));
     }
 
     /// <summary>

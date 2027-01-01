@@ -199,7 +199,7 @@ public sealed class PasskeyTests
             Directory.Delete(folder, recursive: true);
         }
 
-        File.Delete(folder + ".lock");
+        
     }
 
     [Fact]
@@ -254,7 +254,8 @@ public sealed class PasskeyTests
 
             // The save checks every file again and fails; with no index left, a lookup has to read them too, and fails the same.
             await Assert.ThrowsAnyAsync<IOException>(() => reader.WriteAsync(Guid.NewGuid(), [held], CancellationToken.None));
-            await Assert.ThrowsAsync<IOException>(() => reader.IsTakenAsync(held.Id, CancellationToken.None));
+            var lookup = await Assert.ThrowsAsync<PasskeyLookupException>(() => reader.IsTakenAsync(held.Id, CancellationToken.None));
+            Assert.Contains(locked.ToString("D") + ".bin", lookup.File, StringComparison.Ordinal);
 
             fail = false;
             Assert.True(await reader.IsTakenAsync(held.Id, CancellationToken.None));
@@ -343,7 +344,7 @@ public sealed class PasskeyTests
             Assert.Equal(0, otherReads);
             Assert.Empty(await reader.ReadAsync(ann, CancellationToken.None));
             // Adding one does need everyone's, and says so rather than guessing.
-            await Assert.ThrowsAsync<IOException>(() => reader.WriteAsync(ann, [Stored([7])], CancellationToken.None));
+            await Assert.ThrowsAsync<PasskeyLookupException>(() => reader.WriteAsync(ann, [Stored([7])], CancellationToken.None));
         }
         finally
         {
@@ -526,7 +527,8 @@ public sealed class PasskeyTests
             var store = PlainFiles(folder);
             var ann = Guid.NewGuid();
             // What a second broker's store holds while it checks and saves.
-            var other = new FileStream(folder + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            Directory.CreateDirectory(folder);
+            var other = new FileStream(Path.Combine(folder, FilePasskeyStore.LockName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             try
             {
                 var started = DateTime.UtcNow;
@@ -549,7 +551,7 @@ public sealed class PasskeyTests
         finally
         {
             DeleteFolder(folder);
-            File.Delete(folder + ".lock");
+            
         }
     }
 
@@ -573,7 +575,7 @@ public sealed class PasskeyTests
         finally
         {
             DeleteFolder(folder);
-            File.Delete(folder + ".lock");
+            
         }
     }
 
@@ -603,7 +605,7 @@ public sealed class PasskeyTests
     }
 
     [Fact]
-    public async Task A_listing_that_fails_leaves_no_index_so_the_next_lookup_tries_again()
+    public async Task A_save_that_fails_on_the_folder_leaves_the_next_add_reading_every_file()
     {
         SkipWhenRoot();
         var parent = TempFolder();
@@ -632,7 +634,7 @@ public sealed class PasskeyTests
 
             await Assert.ThrowsAnyAsync<Exception>(() => store.WriteAsync(Guid.NewGuid(), [Stored([9, 3])], CancellationToken.None));
 
-            // Put right: a lookup builds the index again instead of trusting the one from before.
+            // Put right: the next add reads every file, whatever the quick index says.
             if (OperatingSystem.IsWindows())
             {
                 File.Delete(folder);
@@ -651,6 +653,7 @@ public sealed class PasskeyTests
             File.Copy(Path.Combine(elsewhere, bob.ToString("D") + ".bin"), Path.Combine(folder, bob.ToString("D") + ".bin"));
             DeleteFolder(elsewhere);
 
+            await Assert.ThrowsAsync<PasskeyIdTakenException>(() => store.AddAsync(Guid.NewGuid(), Stored([9, 4]), Max, requireEmpty: false, CancellationToken.None));
             Assert.True(await store.IsTakenAsync(Stored([9, 4]).Id, CancellationToken.None));
             if (Directory.Exists(moved))
             {
@@ -799,7 +802,7 @@ public sealed class PasskeyTests
 
                 // Removed while a sign-in records its counter.
                 await Task.WhenAll(
-                    Task.Run(() => stores[0].RemoveAsync(ann, phone.Id, phone.PublicKey, CancellationToken.None)),
+                    Task.Run(() => stores[0].RemoveAsync(ann, phone, CancellationToken.None)),
                     Task.Run(() => stores[1].RecordUseAsync(ann, phone with { SignCount = 9 }, CancellationToken.None)));
                 Assert.Empty(await stores[0].ReadAsync(ann, CancellationToken.None));
                 Assert.False(await stores[1].RecordUseAsync(ann, phone with { SignCount = 10 }, CancellationToken.None));
@@ -890,6 +893,11 @@ public sealed class PasskeyTests
         Assert.Empty(await _store.ReadAsync(JordanId, CancellationToken.None));
         Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Id.Id == 7802);
         Assert.Contains(_logs.GetSnapshot(), record => record.Level == Microsoft.Extensions.Logging.LogLevel.Error);
+        // Logged as the store-wide check failing on that file, not as this account's passkeys, and with no reset to do.
+        var failed = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 7803);
+        Assert.Contains("the check that no one else has this credential ID", failed.Message, StringComparison.Ordinal);
+        Assert.Contains(LookupStore.LookupFile, failed.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("reset", failed.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -914,6 +922,37 @@ public sealed class PasskeyTests
         }
     }
 
+    [Fact]
+    public async Task The_lock_is_inside_the_folder_which_the_host_makes_first_and_a_reset_makes_nothing()
+    {
+        var parent = TempFolder();
+        var folder = Path.Combine(parent, "data", "passkeys");
+        try
+        {
+            var made = 0;
+            var store = new FilePasskeyStore(folder, path => File.Exists(path) ? File.ReadAllBytes(path) : null,
+                (path, bytes) => File.WriteAllBytes(path, bytes), () =>
+                {
+                    made++;
+                    Directory.CreateDirectory(folder);
+                });
+
+            await store.WriteAsync(Guid.NewGuid(), [], CancellationToken.None);
+            await store.RemoveAsync(Guid.NewGuid(), Stored([8, 8]), CancellationToken.None);
+            Assert.Equal(0, made);
+            Assert.False(Directory.Exists(folder));
+
+            await store.AddAsync(Guid.NewGuid(), Stored([8, 8]), Max, requireEmpty: false, CancellationToken.None);
+            Assert.Equal(1, made);
+            Assert.True(File.Exists(Path.Combine(folder, FilePasskeyStore.LockName)));
+            Assert.False(File.Exists(folder + ".lock"));
+        }
+        finally
+        {
+            DeleteFolder(parent);
+        }
+    }
+
     public static TheoryData<string> Stores => ["memory", "files"];
 
     private static IPasskeyStore StoreFor(string kind, string folder) => kind == "memory" ? new InMemoryPasskeyStore() : PlainFiles(folder);
@@ -931,12 +970,18 @@ public sealed class PasskeyTests
             var again = checkedOne with { PublicKey = [9, 9, 9], AddedWithSecondFactor = true };
             await store.WriteAsync(ann, [again], CancellationToken.None);
 
-            await Assert.ThrowsAsync<PasskeyChangedException>(() => store.RemoveAsync(ann, checkedOne.Id, checkedOne.PublicKey, CancellationToken.None));
+            await Assert.ThrowsAsync<PasskeyChangedException>(() => store.RemoveAsync(ann, checkedOne, CancellationToken.None));
             Assert.Equal(again.PublicKey, Assert.Single(await store.ReadAsync(ann, CancellationToken.None)).PublicKey);
 
+            // Same ID and key, but now one that counts at sign-in (or for another site): not the one checked either.
+            var marked = again with { AddedWithSecondFactor = false };
+            await Assert.ThrowsAsync<PasskeyChangedException>(() => store.RemoveAsync(ann, marked, CancellationToken.None));
+            await Assert.ThrowsAsync<PasskeyChangedException>(() => store.RemoveAsync(ann, again with { SiteId = "other.example.com" }, CancellationToken.None));
+            Assert.Single(await store.ReadAsync(ann, CancellationToken.None));
+
             // The one that was checked goes; already gone is fine.
-            Assert.Empty(await store.RemoveAsync(ann, again.Id, again.PublicKey, CancellationToken.None));
-            Assert.Empty(await store.RemoveAsync(ann, again.Id, again.PublicKey, CancellationToken.None));
+            Assert.Empty(await store.RemoveAsync(ann, again, CancellationToken.None));
+            Assert.Empty(await store.RemoveAsync(ann, again, CancellationToken.None));
         }
         finally
         {
@@ -985,7 +1030,7 @@ public sealed class PasskeyTests
             var used = old with { SignCount = 10, LastUsedAt = DateTimeOffset.UnixEpoch.AddDays(1) };
 
             // Removed and added again with a new key before the sign-in that checked the old one was saved.
-            await store.RemoveAsync(ann, old.Id, old.PublicKey, CancellationToken.None);
+            await store.RemoveAsync(ann, old, CancellationToken.None);
             var again = old with { PublicKey = [7, 7, 7], Name = "New" };
             await store.AddAsync(ann, again, Max, requireEmpty: false, CancellationToken.None);
 
@@ -1286,6 +1331,8 @@ public sealed class PasskeyTests
 
         public bool FailLookups { get; set; }
 
+        public const string LookupFile = "passkeys/00000000-0000-0000-0000-0000000000aa.bin";
+
         // Another account whose stored passkeys can't be read, so every add fails on it.
         public Guid? UnreadableOwner { get; set; }
 
@@ -1300,13 +1347,13 @@ public sealed class PasskeyTests
             UnreadableOwner is { } owner ? throw new PasskeyFileUnreadableException(owner, $"passkeys/{owner:D}.bin", new System.Security.Cryptography.CryptographicException("Can't decrypt."))
             : _inner.AddAsync(user, passkey, maxPerAccount, requireEmpty, cancellationToken);
 
-        public Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, string credentialId, byte[] publicKey, CancellationToken cancellationToken) =>
-            _inner.RemoveAsync(user, credentialId, publicKey, cancellationToken);
+        public Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, Passkey checkedOne, CancellationToken cancellationToken) =>
+            _inner.RemoveAsync(user, checkedOne, cancellationToken);
 
         public Task<bool> RecordUseAsync(Guid user, Passkey used, CancellationToken cancellationToken) => _inner.RecordUseAsync(user, used, cancellationToken);
 
         public Task<bool> IsTakenAsync(string credentialId, CancellationToken cancellationToken) =>
-            FailLookups ? throw new IOException("The file is in use.")
+            FailLookups ? throw new PasskeyLookupException(LookupFile, new IOException("The file is in use."), isFolder: false)
             : LookupsMiss ? Task.FromResult(false)
             : _inner.IsTakenAsync(credentialId, cancellationToken);
     }
