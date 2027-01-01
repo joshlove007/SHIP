@@ -28,8 +28,18 @@ internal sealed partial class OidcAccountApps
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Entry> _accounts = new(StringComparer.OrdinalIgnoreCase);
 
+    // Numbers every sign-in to an app, so a sign-out that finishes late never forgets a newer sign-in to the same app.
+    private long _sequence;
+
+    /// <summary>One sign-in to an app: the app, and which sign-in it was (<see cref="Forget"/> only forgets that one).</summary>
+    internal sealed record App(string ClientId, long Sequence);
+
     /// <summary>One account: its SID and username as SHIP has them, its <c>sub</c>, and the apps.</summary>
-    internal sealed record Entry(string Sid, string Account, string Subject, IReadOnlyList<string> Clients, DateTimeOffset LastSignIn);
+    internal sealed record Entry(string Sid, string Account, string Subject, IReadOnlyList<App> Apps, DateTimeOffset LastSignIn)
+    {
+        [System.Text.Json.Serialization.JsonIgnore]
+        public IReadOnlyList<string> Clients => [.. Apps.Select(app => app.ClientId)];
+    }
 
     public OidcAccountApps(string? path, TimeProvider time, ILogger<OidcAccountApps> logger, int maxFileBytes = DefaultMaxFileBytes)
     {
@@ -46,9 +56,10 @@ internal sealed partial class OidcAccountApps
         {
             if (new FileInfo(path).Length <= _maxFileBytes && JsonSerializer.Deserialize<List<Entry>>(File.ReadAllBytes(path)) is { } entries)
             {
-                foreach (var entry in entries.Where(entry => entry is { Sid.Length: > 0, Subject.Length: > 0, Clients: not null }))
+                foreach (var entry in entries.Where(entry => entry is { Sid.Length: > 0, Subject.Length: > 0, Apps: not null }))
                 {
                     _accounts[entry.Sid] = entry;
+                    _sequence = Math.Max(_sequence, entry.Apps.Select(app => app.Sequence).DefaultIfEmpty().Max());
                 }
             }
         }
@@ -69,9 +80,9 @@ internal sealed partial class OidcAccountApps
         var now = _time.GetUtcNow();
         lock (_gate)
         {
-            var clients = _accounts.TryGetValue(sid, out var known) && known.Subject == subject ? known.Clients : [];
+            var apps = _accounts.TryGetValue(sid, out var known) && known.Subject == subject ? known.Apps : [];
             _accounts[sid] = new Entry(sid, account ?? string.Empty, subject,
-                [.. clients.Where(client => client != clientId).TakeLast(Ship.Portal.Auth.SessionActivity.MaxOidcClients - 1), clientId], now);
+                [.. apps.Where(app => app.ClientId != clientId).TakeLast(Ship.Portal.Auth.SessionActivity.MaxOidcClients - 1), new App(clientId, ++_sequence)], now);
             Prune(now);
             Save();
         }
@@ -93,19 +104,22 @@ internal sealed partial class OidcAccountApps
         }
     }
 
-    /// <summary>The app <paramref name="clientId"/> was told to end the account's sessions (or has nothing to tell): forgotten.</summary>
-    public void Forget(string sid, string subject, string clientId)
+    /// <summary>
+    /// The sign-in <paramref name="app"/> was told to end the account's sessions (or has nothing to tell): forgotten. A sign-in
+    /// to the same app since then (another <see cref="App.Sequence"/>) is newer than what was sent, so it stays.
+    /// </summary>
+    public void Forget(string sid, string subject, App app)
     {
+        ArgumentNullException.ThrowIfNull(app);
         lock (_gate)
         {
-            // A sign-in since then (a new subject, or the app again) is newer than what was sent.
             if (!_accounts.TryGetValue(sid, out var entry) || entry.Subject != subject)
             {
                 return;
             }
 
-            var left = entry.Clients.Where(client => client != clientId).ToList();
-            if (left.Count == entry.Clients.Count)
+            var left = entry.Apps.Where(known => known != app).ToList();
+            if (left.Count == entry.Apps.Count)
             {
                 return;
             }
@@ -116,7 +130,7 @@ internal sealed partial class OidcAccountApps
             }
             else
             {
-                _accounts[sid] = entry with { Clients = left };
+                _accounts[sid] = entry with { Apps = left };
             }
 
             Save();

@@ -71,23 +71,20 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
             return;
         }
 
-        foreach (var client in entry.Clients)
+        foreach (var app in entry.Apps)
         {
-            if (!_queue.Writer.TryWrite(new Job(client, null, entry.Account, entry.Subject, AccountSid: entry.Sid)))
+            if (!_queue.Writer.TryWrite(new Job(app.ClientId, null, entry.Account, entry.Subject, AccountSid: entry.Sid, AppSequence: app.Sequence)))
             {
-                LogDropped(_logger, client, entry.Account);
+                LogDropped(_logger, app.ClientId, entry.Account);
             }
         }
     }
 
     /// <summary>One app to tell about one ended session (<see cref="Sid"/>), or about a person (<see cref="Subject"/> alone).</summary>
-    /// <param name="ClientId">The app; null for the one ticked Home portal.</param>
-    /// <param name="FramedBy">For the home portal: the host whose frame the person signed out in.</param>
-    /// <param name="SessionApps">For the home portal: the apps the framed session signed in to.</param>
+    /// <param name="ClientId">The app.</param>
     /// <param name="AccountSid">For an account-wide end: the account in <see cref="OidcAccountApps"/>, forgotten for this app once it answers.</param>
     internal sealed record Job(
-        string? ClientId, string? Sid, string Account, string? Subject = null, string? FramedBy = null, IReadOnlyList<string>? SessionApps = null,
-        string? AccountSid = null);
+        string ClientId, string? Sid, string Account, string? Subject = null, string? AccountSid = null, long AppSequence = 0);
 
     public static void AddTo(IServiceCollection services)
     {
@@ -113,18 +110,6 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
         }
     }
 
-    /// <summary>
-    /// Signing out inside the home portal's frame: the home portal ends all of the person's sessions from SHIP (<c>sub</c>
-    /// alone), since the frame's SHIP session may not be the one they signed in to the portal with. Returns at once.
-    /// </summary>
-    internal void EnqueueHomePortal(string subject, string account, string framedBy, IReadOnlyList<string> sessionApps)
-    {
-        if (!_queue.Writer.TryWrite(new Job(null, null, account, subject, framedBy, sessionApps)))
-        {
-            LogDropped(_logger, "home portal", account);
-        }
-    }
-
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await foreach (var job in _queue.Reader.ReadAllAsync(stoppingToken))
@@ -137,7 +122,7 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
                 {
                     if (await SendAsync(job, stoppingToken) && job is { AccountSid: { } accountSid, ClientId: { } client, Subject: { } subject })
                     {
-                        _accountApps.Forget(accountSid, subject, client);
+                        _accountApps.Forget(accountSid, subject, new OidcAccountApps.App(client, job.AppSequence));
                     }
                 }
                 finally
@@ -164,7 +149,7 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
                 }
 
                 // A fresh token every try: each has its own jti and a recent iat.
-                var signed = await _broker.CallAsync<OidcLogoutTokenResult>(OidcOperations.SignLogoutToken, new OidcLogoutTokenRequest(job.ClientId, job.Sid, job.Subject, job.FramedBy, job.SessionApps), cancellationToken);
+                var signed = await _broker.CallAsync<OidcLogoutTokenResult>(OidcOperations.SignLogoutToken, new OidcLogoutTokenRequest(job.ClientId, job.Sid, job.Subject), cancellationToken);
                 if (signed.Value is not { } token)
                 {
                     // Final: nothing to send. Unavailable is only direct LDAP mode, which never changes while running.
@@ -173,7 +158,7 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
                         return true;
                     }
 
-                    LogNotSigned(_logger, job.ClientId ?? "home portal", job.Account, signed.ErrorCode ?? "no answer");
+                    LogNotSigned(_logger, job.ClientId, job.Account, signed.ErrorCode ?? "no answer");
                     continue;
                 }
 
@@ -188,28 +173,28 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
                     using var response = await _http.CreateClient(HttpClientName).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptLimit.Token);
                     if (response.StatusCode is HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500)
                     {
-                        LogTryFailed(_logger, job.ClientId ?? "home portal", job.Account, response.StatusCode is HttpStatusCode.TooManyRequests ? "it's busy (429)" : "it had a server error (5xx)");
+                        LogTryFailed(_logger, job.ClientId, job.Account, response.StatusCode is HttpStatusCode.TooManyRequests ? "it's busy (429)" : "it had a server error (5xx)");
                         continue;
                     }
 
                     if (response.IsSuccessStatusCode)
                     {
-                        LogSent(_logger, job.ClientId ?? "home portal", job.Account);
+                        LogSent(_logger, job.ClientId, job.Account);
                     }
                     else
                     {
-                        LogRefused(_logger, job.ClientId ?? "home portal", job.Account, (int)response.StatusCode);
+                        LogRefused(_logger, job.ClientId, job.Account, (int)response.StatusCode);
                     }
 
                     return true;
                 }
                 catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
                 {
-                    LogTryFailed(_logger, job.ClientId ?? "home portal", job.Account, ex is OperationCanceledException ? "it didn't answer in time" : ex.Message);
+                    LogTryFailed(_logger, job.ClientId, job.Account, ex is OperationCanceledException ? "it didn't answer in time" : ex.Message);
                 }
             }
 
-            LogGaveUp(_logger, job.ClientId ?? "home portal", job.Account);
+            LogGaveUp(_logger, job.ClientId, job.Account);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -219,7 +204,7 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
         catch (Exception ex)
 #pragma warning restore CA1031
         {
-            LogFailed(_logger, ex, job.ClientId ?? "home portal", job.Account);
+            LogFailed(_logger, ex, job.ClientId, job.Account);
         }
 
         return false;

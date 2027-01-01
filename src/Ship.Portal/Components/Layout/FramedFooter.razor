@@ -20,7 +20,6 @@
         <Authorized>
             <form method="post" action="/auth/signout" class="ship-inline-form" data-ship-docked-hide>
                 <AntiforgeryToken />
-                <SignOutFrameHostField />
                 <input type="hidden" name="@SignInRedirect.FormField" value="@Redirect.PageId" />
                 <button type="submit" class="ship-framed-signout">Sign out</button>
             </form>

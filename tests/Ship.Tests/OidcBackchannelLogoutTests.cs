@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core.Oidc;
 using Ship.Channel;
+using Ship.Portal.Auth;
 using Ship.Portal.Oidc;
 using Ship.Tests.Broker;
 
@@ -114,8 +115,8 @@ public class OidcBackchannelLogoutTests
         Assert.Equal(BrokerErrorCodes.InvalidRequest, (await Sign(broker, new("homeport", null))).ErrorCode);
         Assert.Equal(BrokerErrorCodes.InvalidRequest, (await Sign(broker, new("homeport", "not a sid"))).ErrorCode);
         Assert.Equal(BrokerErrorCodes.InvalidRequest, (await Sign(broker, new("homeport", null, "not-a-guid"))).ErrorCode);
-        // No client ID: the home portal, signing out in its own frame.
-        Assert.Equal(Backchannel, (await Sign(broker, new(null, null, JordanGuid.ToString("D"), HomePortOrigin))).PayloadAs<OidcLogoutTokenResult>()!.Address);
+        // Always a named app: nothing signs "all of the person's sessions" for whichever app is the home portal.
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, (await Sign(broker, new(null!, null, JordanGuid.ToString("D")))).ErrorCode);
 
         // Not ticked Home portal: SHIP can't tell it's a HomePort.
         Assert.Equal(OidcErrorCodes.NoBackchannel, (await Sign(Broker(Policy(homePortal: false)), new("homeport", sid))).ErrorCode);
@@ -167,7 +168,7 @@ public class OidcBackchannelLogoutTests
         }
     }
 
-    private static async Task<PortalWithBroker> PortalAsync(FakeApp app, bool docked = false, bool onlyHomePort = false)
+    private static async Task<PortalWithBroker> PortalAsync(FakeApp app, bool docked = false)
     {
         var policy = Policy();
         if (docked)
@@ -175,11 +176,8 @@ public class OidcBackchannelLogoutTests
             policy["Dock:Hosts:0:Origin"] = HomePortOrigin;
             policy["Dock:Hosts:0:Name"] = "HomePort";
             policy["Dock:Hosts:0:AccountPages"] = "true";
-            if (!onlyHomePort)
-            {
-                policy["Dock:Hosts:1:Origin"] = OtherHost;
-                policy["Dock:Hosts:1:Name"] = "Another portal";
-            }
+            policy["Dock:Hosts:1:Origin"] = OtherHost;
+            policy["Dock:Hosts:1:Name"] = "Another portal";
         }
 
         var portal = await PortalWithBroker.StartAsync(policy: policy,
@@ -271,6 +269,8 @@ public class OidcBackchannelLogoutTests
         Assert.Equal(Part(idToken, 1)["sid"]!.GetValue<string>(), claims["sid"]!.GetValue<string>());
         Assert.Equal("homeport", claims["aud"]!.GetValue<string>());
         Assert.False(claims.ContainsKey("nonce"));
+        // One session, never all of the person's.
+        Assert.False(claims.ContainsKey("sub"));
     }
 
     [Fact]
@@ -290,38 +290,32 @@ public class OidcBackchannelLogoutTests
         await app.Got.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
     }
 
-    // Signing out in a frame: the frame header, and the host the page's CSP named, as the page puts it in the form.
-    private static Task<HttpResponseMessage> SignOutFramedAsync(PortalWithBroker portal, HttpClient browser, string host) =>
-        SignOutAsync(browser, request => request.Headers.Add("Sec-Fetch-Dest", "iframe"), new Dictionary<string, string>
-        {
-            [Ship.Portal.Auth.SignOutFrameHost.Field] = Ship.Portal.Auth.SignOutFrameHost.Protect(
-                portal.Factory.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), host),
-        });
+    // Signing out in a frame, as the browser says it.
+    private static Task<HttpResponseMessage> SignOutFramedAsync(HttpClient browser) =>
+        SignOutAsync(browser, request => request.Headers.Add("Sec-Fetch-Dest", "iframe"));
 
-    private static async Task<PortalWithBroker> DockedAsync(FakeApp app, bool onlyHomePort = false)
+    private static async Task<PortalWithBroker> DockedAsync(FakeApp app)
     {
-        var portal = await PortalAsync(app, docked: true, onlyHomePort);
+        var portal = await PortalAsync(app, docked: true);
         await portal.Factory.Services.GetRequiredService<Ship.Portal.Embedding.FrameAncestors>().EnsureFreshAsync(Ct);
         return portal;
     }
 
     [Fact]
-    public async Task Signing_out_in_the_home_portals_frame_of_a_session_that_never_signed_in_to_it_signs_the_person_out_of_it()
+    public async Task Signing_out_in_the_home_portals_frame_of_a_session_that_never_signed_in_to_it_tells_it_nothing()
     {
         var app = new FakeApp();
         await using var portal = await DockedAsync(app);
-        // The frame's own SHIP session never signed in to HomePort (a browser may keep a frame's cookies apart).
+        // The person is signed in to HomePort with another SHIP session (another device, or a frame whose cookies a browser
+        // keeps apart): signing out here must not sign every device out of HomePort.
+        using var other = await SignedInAsync(portal);
+        await SignInToHomePortAsync(portal, other);
         using var framed = await SignedInAsync(portal);
 
-        (await SignOutFramedAsync(portal, framed, HomePortOrigin)).Dispose();
-        await app.Got.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        (await SignOutFramedAsync(framed)).Dispose();
 
-        // The person, not a session: HomePort ends all of their sessions from SHIP.
-        var (address, token) = Assert.Single(app.Received);
-        Assert.Equal(Backchannel, address.ToString());
-        var claims = Part(token, 1);
-        Assert.Equal(JordanGuid.ToString("D"), claims["sub"]!.GetValue<string>());
-        Assert.False(claims.ContainsKey("sid"));
+        await Task.Delay(500, Ct);
+        Assert.Empty(app.Received);
     }
 
     [Fact]
@@ -332,63 +326,15 @@ public class OidcBackchannelLogoutTests
         using var framed = await SignedInAsync(portal);
         var idToken = await SignInToHomePortAsync(portal, framed);
 
-        (await SignOutFramedAsync(portal, framed, HomePortOrigin)).Dispose();
+        (await SignOutFramedAsync(framed)).Dispose();
         await app.Got.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         await Task.Delay(300, Ct);
 
         // Only its sid: the person's sessions elsewhere stay.
         var (_, token) = Assert.Single(app.Received);
-        Assert.Equal(Part(idToken, 1)["sid"]!.GetValue<string>(), Part(token, 1)["sid"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public async Task A_framed_pages_sign_out_carries_the_host_its_CSP_named()
-    {
-        var app = new FakeApp();
-        // The one host that may show it, so its CSP names just that one.
-        await using var portal = await DockedAsync(app, onlyHomePort: true);
-        using var browser = await SignedInAsync(portal);
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/me", UriKind.Relative));
-        request.Headers.Add("Sec-Fetch-Dest", "iframe");
-
-        using var response = await browser.SendAsync(request, Ct);
-        var page = await response.Content.ReadAsStringAsync(Ct);
-
-        var field = Regex.Match(page, $"name=\"{Ship.Portal.Auth.SignOutFrameHost.Field}\" value=\"([^\"]+)\"");
-        Assert.True(field.Success, "no frame host in the framed page's sign-out");
-        Assert.Equal(HomePortOrigin, Ship.Portal.Auth.SignOutFrameHost.Read(
-            portal.Factory.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), WebUtility.HtmlDecode(field.Groups[1].Value)));
-    }
-
-    [Fact]
-    public async Task Signing_out_in_another_hosts_frame_never_signs_the_person_out_of_the_home_portal()
-    {
-        var app = new FakeApp();
-        await using var portal = await DockedAsync(app);
-        using var framed = await SignedInAsync(portal);
-        using var noHost = await SignedInAsync(portal);
-
-        (await SignOutFramedAsync(portal, framed, OtherHost)).Dispose();
-        // A frame whose page named no single host.
-        (await SignOutAsync(noHost, request => request.Headers.Add("Sec-Fetch-Dest", "iframe"))).Dispose();
-
-        await Task.Delay(500, Ct);
-        Assert.Empty(app.Received);
-    }
-
-    [Fact]
-    public async Task The_broker_signs_a_home_portal_sign_out_only_for_its_own_frame()
-    {
-        var broker = Broker();
-        var sub = JordanGuid.ToString("D");
-        Task<BrokerResponse> Sign(OidcLogoutTokenRequest request) => broker.SendAsync(_time, OidcOperations.SignLogoutToken, request);
-
-        Assert.True((await Sign(new(null, null, sub, HomePortOrigin))).Success);
-        Assert.True((await Sign(new(null, null, sub, HomePortOrigin + "/portal/whatever"))).Success);
-        Assert.Equal(OidcErrorCodes.NoBackchannel, (await Sign(new(null, null, sub, OtherHost))).ErrorCode);
-        Assert.Equal(OidcErrorCodes.NoBackchannel, (await Sign(new(null, null, sub, "http://home.example.test"))).ErrorCode);
-        Assert.Equal(OidcErrorCodes.NoBackchannel, (await Sign(new(null, null, sub, HomePortOrigin, ["homeport"]))).ErrorCode);
-        Assert.Equal(BrokerErrorCodes.InvalidRequest, (await Sign(new(null, null, sub))).ErrorCode);
+        var claims = Part(token, 1);
+        Assert.Equal(Part(idToken, 1)["sid"]!.GetValue<string>(), claims["sid"]!.GetValue<string>());
+        Assert.False(claims.ContainsKey("sub"));
     }
 
     [Fact]
@@ -647,12 +593,120 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
         apps.Remember(sid, "jordan.langley", sub, "grafana");
 
         Assert.Equal(["homeport", "grafana"], apps.Find(sid, null)!.Clients);
-        apps.Forget(sid, sub, "homeport");
+        apps.Forget(sid, sub, apps.Find(sid, null)!.Apps[0]);
         Assert.Equal(["grafana"], apps.Find(sid, null)!.Clients);
         // Found by username when an older broker sent no SID.
         Assert.NotNull(apps.Find(null, "jordan.langley"));
-        apps.Forget(sid, sub, "grafana");
+        apps.Forget(sid, sub, apps.Find(sid, null)!.Apps[0]);
         Assert.Null(apps.Find(sid, null));
+    }
+
+    [Fact]
+    public void A_late_answer_never_forgets_a_newer_sign_in_to_the_same_app()
+    {
+        var logger = Microsoft.Extensions.Logging.Abstractions.NullLogger<OidcAccountApps>.Instance;
+        var apps = new OidcAccountApps(File, _time, logger);
+        const string sid = "S-1-5-21-1-2-3-1100";
+        var sub = Guid.NewGuid().ToString("D");
+        apps.Remember(sid, "jordan.langley", sub, "homeport");
+        var sent = Assert.Single(apps.Find(sid, null)!.Apps);
+
+        // Signed in to it again while that sign-out was on its way.
+        apps.Remember(sid, "jordan.langley", sub, "homeport");
+        apps.Forget(sid, sub, sent);
+        var newer = Assert.Single(apps.Find(sid, null)!.Apps);
+        Assert.NotEqual(sent, newer);
+
+        // The numbering carries on after a restart, so an older sign-in's number never comes back.
+        var reloaded = new OidcAccountApps(File, _time, logger);
+        reloaded.Remember(sid, "jordan.langley", sub, "homeport");
+        reloaded.Forget(sid, sub, newer);
+        Assert.Single(reloaded.Find(sid, null)!.Apps);
+        reloaded.Forget(sid, sub, reloaded.Find(sid, null)!.Apps[0]);
+        Assert.Null(reloaded.Find(sid, null));
+    }
+
+    private sealed class TestNavigation : Microsoft.AspNetCore.Components.NavigationManager
+    {
+        public TestNavigation() => Initialize("https://ship.example.test/", "https://ship.example.test/");
+
+        protected override void NavigateToCore(string uri, Microsoft.AspNetCore.Components.NavigationOptions options)
+        {
+        }
+    }
+
+    private static SessionDetails Details(DateTimeOffset expiresAt) =>
+        new("S-1-5-21-1-2-3-1100", "jordan.langley", "Edge on Windows", null, SignInMethods.Password, expiresAt);
+
+    private static System.Security.Claims.ClaimsPrincipal UserOf(string portalSession) =>
+        new(new System.Security.Claims.ClaimsIdentity([new System.Security.Claims.Claim(ShipClaims.PortalSession, portalSession)], "test"));
+
+    [Fact]
+    public void A_session_the_broker_turned_down_tells_no_app_even_when_it_was_still_live_or_had_run_out()
+    {
+        var activity = new SessionActivity(_time);
+        var told = new List<SessionRecord>();
+        activity.SessionsEnded += told.AddRange;
+        // One that ran out (a page left open past its 8 hours), and one the broker refused while it was live here.
+        activity.Start("ran-out", Details(_time.GetUtcNow().AddHours(8)));
+        Assert.True(activity.AddOidcClient("ran-out", "homeport"));
+        activity.Start("refused", Details(_time.GetUtcNow().AddHours(16)));
+        Assert.True(activity.AddOidcClient("refused", "homeport"));
+
+        // The broker answers the same for a ticket that ran out or whose key was rotated as for a disabled account.
+        ShipAuthentication.EndRejectedSession(UserOf("refused"), activity, new TestNavigation());
+        Assert.False(activity.IsActive("refused"));
+        _time.Advance(TimeSpan.FromHours(8) + TimeSpan.FromMinutes(1));
+        ShipAuthentication.EndRejectedSession(UserOf("ran-out"), activity, new TestNavigation());
+
+        Assert.Empty(told);
+    }
+
+    [Fact]
+    public void Ending_a_live_session_or_a_whole_account_tells_its_apps_and_one_that_had_run_out_doesnt()
+    {
+        var activity = new SessionActivity(_time);
+        var told = new List<SessionRecord>();
+        activity.SessionsEnded += told.AddRange;
+        activity.Start("signed-out", Details(_time.GetUtcNow().AddHours(8)));
+        Assert.True(activity.AddOidcClient("signed-out", "homeport"));
+        activity.Start("account", Details(_time.GetUtcNow().AddHours(8)));
+        Assert.True(activity.AddOidcClient("account", "grafana"));
+
+        activity.End("signed-out");
+        // The account itself was ended (an admin, a reset, "Wasn't me").
+        activity.EndAll("S-1-5-21-1-2-3-1100", null, null);
+
+        Assert.Equal([["homeport"], ["grafana"]], told.Select(record => record.OidcClients));
+
+        told.Clear();
+        activity.Start("old", Details(_time.GetUtcNow().AddHours(1)));
+        Assert.True(activity.AddOidcClient("old", "homeport"));
+        _time.Advance(TimeSpan.FromHours(2));
+        activity.End("old");
+        Assert.Empty(told);
+    }
+
+    [Fact]
+    public void A_full_session_list_is_read_back_whole_with_every_app_each_session_signed_in_to()
+    {
+        var store = new SessionStore(Path.Combine(_folder, SessionStore.FileName));
+        var now = _time.GetUtcNow();
+        var sessions = Enumerable.Range(0, SessionActivity.MaxSessions).Select(i => new SessionRecord(
+            Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(BitConverter.GetBytes(i))), $"S-1-5-21-1111111111-2222222222-3333333333-{100000 + i}",
+            $"someone.with.a.long.name{i}", "Microsoft Edge on Windows", "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff", SignInMethods.Password, now, now, now.AddHours(8),
+            [.. Enumerable.Range(0, SessionActivity.MaxOidcClients).Select(app => $"{i:D6}-{app:D2}-".PadRight(OidcClient.MaxClientIdLength, 'x'))])).ToList();
+        var marks = Enumerable.Range(0, SessionActivity.MaxEndedMarks).ToDictionary(i => $"S-1-5-21-1111111111-2222222222-3333333333-{100000 + i}", _ => now);
+
+        store.Save(sessions, marks, now, marks);
+
+        Assert.True(new FileInfo(store.Path).Length <= SessionStore.MaxFileBytes);
+        var (loaded, ended, _, needClick) = store.Load();
+        Assert.Equal(SessionActivity.MaxSessions, loaded.Count);
+        Assert.Equal(sessions[^1].OidcClients, loaded[^1].OidcClients);
+        Assert.All(loaded, record => Assert.Equal(SessionActivity.MaxOidcClients, record.OidcClients!.Count));
+        Assert.Equal(SessionActivity.MaxEndedMarks, ended.Count);
+        Assert.Equal(SessionActivity.MaxEndedMarks, needClick.Count);
     }
 
     [Fact]

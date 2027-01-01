@@ -180,20 +180,6 @@ internal sealed partial class SessionActivity
         }
     }
 
-    /// <summary>The apps this live session signed in to (<see cref="AddOidcClient"/>).</summary>
-    public IReadOnlyList<string> OidcClientsOf(string? portalSessionId)
-    {
-        if (string.IsNullOrEmpty(portalSessionId))
-        {
-            return [];
-        }
-
-        lock (_gate)
-        {
-            return _sessions.TryGetValue(IdOf(portalSessionId), out var session) ? session.OidcClients ?? [] : [];
-        }
-    }
-
     /// <summary>How a session is named in memory, in the file and on pages: a hash of its id, which can't be turned back into one.</summary>
     public static string IdOf(string portalSessionId) =>
         Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes(portalSessionId)));
@@ -361,7 +347,11 @@ internal sealed partial class SessionActivity
     /// <param name="fromPage">
     /// For Sign out, the <see cref="SignInRedirect.PageId"/> of the open page whose button it was, when the form sent one.
     /// </param>
-    public void End(string? portalSessionId, string? fromPage = null)
+    /// <param name="tellApps">
+    /// Whether the apps the session signed in to are told (<see cref="SessionsEnded"/>): not for a session the broker turned
+    /// down, which may only have run out.
+    /// </param>
+    public void End(string? portalSessionId, string? fromPage = null, bool tellApps = true)
     {
         if (string.IsNullOrEmpty(portalSessionId))
         {
@@ -374,7 +364,7 @@ internal sealed partial class SessionActivity
             SignedOut?.Invoke(id, fromPage);
         }
 
-        Remove(id);
+        Remove(id, tellApps);
     }
 
     /// <summary>The account's live sessions, most recently used first.</summary>
@@ -408,7 +398,7 @@ internal sealed partial class SessionActivity
             }
         }
 
-        return Remove(id);
+        return Remove(id, tellApps: true);
     }
 
     /// <summary>
@@ -449,9 +439,10 @@ internal sealed partial class SessionActivity
         return ended.Count;
     }
 
-    private bool Remove(string id)
+    private bool Remove(string id, bool tellApps)
     {
         SessionRecord? record;
+        bool live;
         lock (_gate)
         {
             if (!_sessions.Remove(id, out record))
@@ -459,12 +450,17 @@ internal sealed partial class SessionActivity
                 return false;
             }
 
+            // A session that had already gone idle or expired ended on its own: its apps aren't told now either.
+            live = IsLive(record, _timeProvider.GetUtcNow());
             RememberSignedOut(id);
             Save(_timeProvider.GetUtcNow(), removed: true);
         }
 
         Notify(new HashSet<string>(StringComparer.Ordinal) { id });
-        NotifyEnded([record]);
+        if (tellApps && live)
+        {
+            NotifyEnded([record]);
+        }
         return true;
     }
 

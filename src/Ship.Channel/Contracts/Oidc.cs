@@ -235,18 +235,14 @@ public sealed record OidcFeedAuthorizeResult(string ClientId, string Proof)
 }
 
 /// <summary>Payload of <see cref="OidcOperations.SignLogoutToken"/>: at least one of <paramref name="Sid"/> and <paramref name="Subject"/>.</summary>
-/// <param name="ClientId">
-/// The app; null for the one ticked Home portal, signing out inside its own frame: then <paramref name="FramedBy"/> must be
-/// the home portal's origin, and nothing is signed when <paramref name="SessionApps"/> already names it (its session's own
-/// <c>sid</c> token tells it).
-/// </param>
+/// <param name="ClientId">The app.</param>
 /// <param name="Sid">The SHIP session that ended, as the app's ID tokens named it (<see cref="OidcSessionIds"/>).</param>
-/// <param name="Subject">The person (their objectGUID, as <c>sub</c>): alone, it signs them out of all their sessions in the app.</param>
-/// <param name="FramedBy">The origin of the page that framed SHIP when the person signed out there (as its CSP named it).</param>
-/// <param name="SessionApps">The apps the framed session itself signed in to.</param>
+/// <param name="Subject">
+/// The person (their objectGUID, as <c>sub</c>): alone, it signs them out of all their sessions in the app, so the portal
+/// sends it alone only when a whole account's sessions were ended, never for one sign-out.
+/// </param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record OidcLogoutTokenRequest(
-    string? ClientId, string? Sid, string? Subject = null, string? FramedBy = null, IReadOnlyList<string>? SessionApps = null);
+public sealed record OidcLogoutTokenRequest(string ClientId, string? Sid, string? Subject = null);
 
 /// <summary>A signed <c>logout_token</c> and where to post it (https, the app's registered or HomePort's own back-channel address).</summary>
 public sealed record OidcLogoutTokenResult(string LogoutToken, string Address)
