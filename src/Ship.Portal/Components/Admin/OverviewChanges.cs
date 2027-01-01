@@ -69,13 +69,13 @@ internal static partial class OverviewChanges
                 $"{match.Groups["admin"].Value} made a new client secret for the app {match.Groups["client"].Value}.",
             8451 when FeedSwitched().Match(plain) is { Success: true } match =>
                 $"{match.Groups["admin"].Value} turned the directory feed {match.Groups["state"].Value} for {Either(match.Groups["name"].Value, match.Groups["client"].Value)}.",
-            7004 or 7204 or 7402 or 7453 or 7571 when PartlyApplied().Match(text) is { Success: true } match =>
-                $"{WithoutAsides(match.Groups["head"].Value)}, only partly done.",
-            7683 when ImportRow().Match(text) is { Success: true } match =>
-                $"{match.Groups["who"].Value}: import row {match.Groups["line"].Value}, {match.Groups["target"].Value.Trim()}: {match.Groups["state"].Value}.",
+            7004 or 7204 or 7402 or 7453 or 7571 when WhoFirst(text, entry.Actor) is { } who && Verb(who.Tail) is { Verb: PartlyAppliedVerb } cut =>
+                $"{who.Head}: {WithoutAsides(who.Tail[..cut.At])}, only partly done.",
+            7683 when WhoFirst(text, entry.Actor) is { } who && ImportRow().Match(who.Tail) is { Success: true } match =>
+                $"{who.Head}: import row {match.Groups["line"].Value}, {match.Groups["target"].Value.Trim()}: {match.Groups["state"].Value}.",
             8401 => $"{entry.Actor} announced the next signing key for apps.",
             8402 => $"{entry.Actor} switched to the next signing key for apps.",
-            _ => FirstClause(text),
+            _ => FirstClause(text, entry.Actor),
         };
         return Shorten(sentence);
     }
@@ -90,22 +90,27 @@ internal static partial class OverviewChanges
 
     // What comes before the details: "X changed the app Y: redirect URIs ..." is "X changed the app Y.", and asides in
     // brackets go too.
-    private static string FirstClause(string text)
+    private static string FirstClause(string text, string? actor)
     {
-        var colon = ColonOutsideBrackets(text);
-        // "Admin josh: reset password for ann (guid, DN) succeeded: details" names who first: the clause is what follows,
-        // up to the next ": " or "; ".
-        if (colon > 0 && WhoFirst().IsMatch(text[..colon]))
+        // "Admin josh: reset password for ann (guid, DN) succeeded: details" names who first: the clause is what follows, up
+        // to its verb ("succeeded"), or else up to a ": " or "; " after the target's aside. A name may hold spaces, colons
+        // and semicolons ("Sales: West"), so a break before the aside isn't one. With no aside left (a bare ID is taken out
+        // before this), the details are what follows the last break: the name comes first.
+        if (WhoFirst(text, actor) is { } who)
         {
-            var rest = text[(colon + 2)..];
-            var end = BreakOutsideBrackets(rest);
-            var clause = WithoutAsides(end > 0 ? rest[..end] : rest).TrimEnd(' ', '.', ',', ';');
+            var rest = who.Tail;
+            var end = Verb(rest) is { } cut ? cut.At + (cut.Verb == PartlyAppliedVerb ? 0 : cut.Verb.Length)
+                : AfterAside(rest) is var aside and > 0 ? (OutsideBrackets(rest[aside..], ":;") is var mark and >= 0 ? aside + mark : rest.Length)
+                : LastBreak(rest) is var last and > 0 ? last
+                : rest.Length;
+            var clause = WithoutAsides(rest[..end]).TrimEnd(' ', '.', ',', ';');
             if (clause.Length > 0)
             {
-                return $"{text[..colon]}: {clause}.";
+                return $"{who.Head}: {clause}.";
             }
         }
 
+        var colon = ColonOutsideBrackets(text);
         var head = WithoutAsides(colon > 0 ? text[..colon] : text);
         // A clause of a word or two ("Admin x: ...") says too little on its own.
         if (head.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length < 3)
@@ -120,8 +125,95 @@ internal static partial class OverviewChanges
     // The first ": " that isn't inside brackets (a name such as "HomePort: family" keeps its colon), or -1.
     private static int ColonOutsideBrackets(string text) => OutsideBrackets(text, ":");
 
-    // The first ": " or "; " outside brackets, or -1.
-    private static int BreakOutsideBrackets(string text) => OutsideBrackets(text, ":;");
+    private const string PartlyAppliedVerb = " only partly applied";
+    private static readonly string[] Verbs = [" succeeded", " refused", " failed", PartlyAppliedVerb];
+
+    // "Admin {actor}: " or "Helpdesk {actor}: " at the start, matched by the actor's own name (it may hold spaces).
+    private static (string Head, string Tail)? WhoFirst(string text, string? actor)
+    {
+        if (string.IsNullOrWhiteSpace(actor))
+        {
+            return null;
+        }
+
+        foreach (var role in (ReadOnlySpan<string>)["Admin", "Helpdesk"])
+        {
+            var head = $"{role} {actor}";
+            if (text.StartsWith(head + ": ", StringComparison.OrdinalIgnoreCase))
+            {
+                return (text[..head.Length], text[(head.Length + 2)..]);
+            }
+        }
+
+        return null;
+    }
+
+    // The first outcome verb outside brackets, as a whole word, and where it starts.
+    private static (int At, string Verb)? Verb(string rest)
+    {
+        (int At, string Verb)? first = null;
+        foreach (var verb in Verbs)
+        {
+            for (var at = rest.IndexOf(verb, StringComparison.Ordinal); at >= 0; at = rest.IndexOf(verb, at + 1, StringComparison.Ordinal))
+            {
+                var after = at + verb.Length;
+                if ((after == rest.Length || rest[after] is ' ' or '.' or ':' or ';' or ',') && Depth(rest, at) == 0)
+                {
+                    if (first is null || at < first.Value.At)
+                    {
+                        first = (at, verb);
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        return first;
+    }
+
+    // The last ": " or "; " outside brackets, or -1.
+    private static int LastBreak(string text)
+    {
+        var last = -1;
+        for (var at = OutsideBrackets(text, ":;"); at >= 0; at = OutsideBrackets(text[(last + 1)..], ":;") is var next and >= 0 ? last + 1 + next : -1)
+        {
+            last = at;
+        }
+
+        return last;
+    }
+
+    // Where the first aside in brackets ends (just after its closing bracket), or -1.
+    private static int AfterAside(string text)
+    {
+        var open = text.IndexOf('(', StringComparison.Ordinal);
+        if (open < 0)
+        {
+            return -1;
+        }
+
+        for (var i = open; i < text.Length; i++)
+        {
+            if (text[i] == ')' && Depth(text, i + 1) == 0)
+            {
+                return i + 1;
+            }
+        }
+
+        return -1;
+    }
+
+    private static int Depth(string text, int end)
+    {
+        var depth = 0;
+        for (var i = 0; i < end; i++)
+        {
+            depth += text[i] == '(' ? 1 : text[i] == ')' && depth > 0 ? -1 : 0;
+        }
+
+        return depth;
+    }
 
     private static int OutsideBrackets(string text, string marks)
     {
@@ -200,13 +292,7 @@ internal static partial class OverviewChanges
     [GeneratedRegex(@"(?:, key ID|, key| with the key| by key ID)\s*(?=[,.;()]|$)", RegexOptions.CultureInvariant)]
     private static partial Regex KeyIdPhrase();
 
-    [GeneratedRegex(@"^(?<head>(?:Admin|Helpdesk) \S+: .+?) only partly applied", RegexOptions.CultureInvariant)]
-    private static partial Regex PartlyApplied();
-
-    [GeneratedRegex(@"^(?:Admin|Helpdesk) \S+$", RegexOptions.CultureInvariant)]
-    private static partial Regex WhoFirst();
-
-    [GeneratedRegex(@"^(?<who>Admin \S+): import row (?<line>\d+) \((?<target>[^,()]+?)[,)].*\): (?<state>[^.]+)\.?$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^import row (?<line>\d+) \((?<target>[^,()]+?)[,)].*\): (?<state>[^.]+)\.?$", RegexOptions.CultureInvariant)]
     private static partial Regex ImportRow();
 
     [GeneratedRegex(@": 0 of \d+ steps done\.?$", RegexOptions.CultureInvariant)]

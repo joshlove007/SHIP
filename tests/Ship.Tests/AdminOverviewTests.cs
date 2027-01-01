@@ -47,27 +47,35 @@ public class AdminOverviewTests
     [InlineData(8411, "jordan.langley changed the app homeport: redirect URIs. Who may sign in now: Family, second factor required: False.", "jordan.langley changed the app homeport.")]
     [InlineData(7301, "Admin jordan.langley was shown the BitLocker recovery password of WS-ANN, key ID 1a2b3c4d-5e6f-4a1b-9c2d-3e4f5a6b7c8d (recovery object x).", "Admin jordan.langley was shown the BitLocker recovery password of WS-ANN.")]
     [InlineData(7010, "Admin jordan.langley unlocked ann.example.", "Admin jordan.langley unlocked ann.example.")]
-    [InlineData(7201, "Admin josh: rename of ann.example (6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11, CN=Ann Example,OU=Family,OU=People,DC=home,DC=example,DC=com) succeeded: CN=Ann Example,OU=Family,OU=People,DC=home,DC=example,DC=com to CN=Ann Smith,OU=Family,OU=People,DC=home,DC=example,DC=com.", "Admin josh: rename of ann.example succeeded.")]
-    [InlineData(7560, "Helpdesk sam.help: reset password for ann.example (6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11, CN=Ann Example,OU=Family,DC=home,DC=example,DC=com) succeeded; checked with a code by email.", "Helpdesk sam.help: reset password for ann.example succeeded.")]
-    [InlineData(7001, "Admin josh: unlock for ann.example (6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11, CN=Ann Example,DC=home,DC=example,DC=com) succeeded.", "Admin josh: unlock for ann.example succeeded.")]
-    [InlineData(7101, "Admin josh: add members on Staff (6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11, CN=Staff,DC=home,DC=example,DC=com) succeeded.", "Admin josh: add members on Staff succeeded.")]
-    [InlineData(7683, "Admin josh: import row 3 (ann.example, plan 7c1e): created.", "Admin josh: import row 3, ann.example: created.")]
-    [InlineData(7683, "Admin josh: import row 4 (ann.example, plan 7c1e): already that way.", null)]
+    [InlineData(7201, "Admin josh: rename of ann.example (6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11, CN=Ann Example,OU=Family,OU=People,DC=home,DC=example,DC=com) succeeded: CN=Ann Example,OU=Family,OU=People,DC=home,DC=example,DC=com to CN=Ann Smith,OU=Family,OU=People,DC=home,DC=example,DC=com.", "Admin josh: rename of ann.example succeeded.", "josh")]
+    [InlineData(7560, "Helpdesk sam.help: reset password for ann.example (6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11, CN=Ann Example,OU=Family,DC=home,DC=example,DC=com) succeeded; checked with a code by email.", "Helpdesk sam.help: reset password for ann.example succeeded.", "sam.help")]
+    [InlineData(7001, "Admin josh: unlock for ann.example (6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11, CN=Ann Example,DC=home,DC=example,DC=com) succeeded.", "Admin josh: unlock for ann.example succeeded.", "josh")]
+    [InlineData(7101, "Admin josh: add members on Staff (6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11, CN=Staff,DC=home,DC=example,DC=com) succeeded.", "Admin josh: add members on Staff succeeded.", "josh")]
+    [InlineData(7683, "Admin josh: import row 3 (ann.example, plan 7c1e): created.", "Admin josh: import row 3, ann.example: created.", "josh")]
+    [InlineData(7004, "Admin Ann Lee: reset password for bob (6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11, CN=Bob,DC=home,DC=example,DC=com) only partly applied: the password was reset, the rest wasn't.", "Admin Ann Lee: reset password for bob, only partly done.", "Ann Lee")]
+    [InlineData(7201, "Admin Ann Lee: rename of bob (6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11, CN=Bob,DC=home,DC=example,DC=com) succeeded: CN=Bob to CN=Robert.", "Admin Ann Lee: rename of bob succeeded.", "Ann Lee")]
+    [InlineData(7560, "Helpdesk Ann Lee: reset password for bob (6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11, CN=Bob,DC=home,DC=example,DC=com) succeeded; checked with a code by email.", "Helpdesk Ann Lee: reset password for bob succeeded.", "Ann Lee")]
+    [InlineData(7001, "Admin Ann Lee: reset password for bob (6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11, CN=Bob,DC=home,DC=example,DC=com) succeeded.", "Admin Ann Lee: reset password for bob succeeded.", "Ann Lee")]
+    [InlineData(7101, "Admin josh: add members on Sales: West (6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11, CN=Sales: West,DC=home,DC=example,DC=com) succeeded.", "Admin josh: add members on Sales: West succeeded.", "josh")]
+    [InlineData(7101, "Admin josh: add members on Ops; Night (6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11, CN=Ops; Night,DC=home,DC=example,DC=com) succeeded.", "Admin josh: add members on Ops; Night succeeded.", "josh")]
+    [InlineData(7101, "Admin josh: add members on Sales: West (6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11): 2 added.", "Admin josh: add members on Sales: West.", "josh")]
+    [InlineData(7101, "Admin josh: add members on Sales: West (6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11, CN=Sales: West,DC=home,DC=example,DC=com): 2 added: ann; bob.", "Admin josh: add members on Sales: West.", "josh")]
+    [InlineData(7683, "Admin josh: import row 4 (ann.example, plan 7c1e): already that way.", null, "josh")]
     [InlineData(7806, "Sign-in finished with the passkey \"Laptop\" for ann.example (amr hwk).", null)]
     [InlineData(7800, "ann.example added the passkey \"Laptop\" (can be synced: True).", null)]
     [InlineData(7804, "Admin josh removed the passkeys of ann.example (2; -1 for a file that couldn't be read).", "Admin josh removed the passkeys of ann.example.")]
-    [InlineData(7567, "Helpdesk sam.help: a set-password link for ann.example was sent to their recovery email; it works until 2027-01-02 10:00:00Z.", "Helpdesk sam.help: a set-password link for ann.example was sent to their recovery email.")]
-    [InlineData(7403, "Admin josh: ann.example was told at their recovery email that their password was reset.", "Admin josh: ann.example was told at their recovery email that their password was reset.")]
+    [InlineData(7567, "Helpdesk sam.help: a set-password link for ann.example was sent to their recovery email; it works until 2027-01-02 10:00:00Z.", "Helpdesk sam.help: a set-password link for ann.example was sent to their recovery email.", "sam.help")]
+    [InlineData(7403, "Admin josh: ann.example was told at their recovery email that their password was reset.", "Admin josh: ann.example was told at their recovery email that their password was reset.", "josh")]
     [InlineData(7020, "Admin jordan.langley offboarded or locked down ann.example: 0 of 5 steps done.", null)]
     [InlineData(7004, "Admin jordan.langley: reset password for ann.example only partly applied: the password was reset, the rest wasn't.", "Admin jordan.langley: reset password for ann.example, only partly done.")]
-    [InlineData(7571, "Helpdesk sam.help: reset password for ann.example only partly applied: the password was reset, the rest wasn't; by phone.", "Helpdesk sam.help: reset password for ann.example, only partly done.")]
+    [InlineData(7571, "Helpdesk sam.help: reset password for ann.example only partly applied: the password was reset, the rest wasn't; by phone.", "Helpdesk sam.help: reset password for ann.example, only partly done.", "sam.help")]
     [InlineData(7204, "Admin jordan.langley: rename of Staff (group) only partly applied: the display name changed, but the object's name didn't: in use.", "Admin jordan.langley: rename of Staff, only partly done.")]
     [InlineData(7402, "Admin jordan.langley: account settings for ann.example only partly applied: \"User cannot change password\" was turned off, but the other changes weren't saved.", "Admin jordan.langley: account settings for ann.example, only partly done.")]
     [InlineData(7453, "Admin jordan.langley: restoring Ann Example only partly applied: 1 of the OUs it was in were restored, then Staff wasn't (gone).", "Admin jordan.langley: restoring Ann Example, only partly done.")]
     [InlineData(7020, "Admin jordan.langley offboarded or locked down ann.example: 3 of 5 steps done.", "Admin jordan.langley offboarded or locked down ann.example.")]
-    public void Recent_changes_read_as_news_without_key_ids_or_details(int eventId, string message, string? expected) =>
+    public void Recent_changes_read_as_news_without_key_ids_or_details(int eventId, string message, string? expected, string actor = "jordan.langley") =>
         Assert.Equal(expected, OverviewChanges.Headline(new AdminActivityEvent(1, DateTimeOffset.UnixEpoch, eventId, AdminActivityFeatures.Of(eventId)?.Key,
-            AdminActivityOutcome.Succeeded, null, "jordan.langley", null, [], message)));
+            AdminActivityOutcome.Succeeded, null, actor, null, [], message)));
 
     // Outcome comes from the log level: a warning is a refusal, except for the changes logged as warnings and those only
     // partly applied, which are logged once part of them was done.
