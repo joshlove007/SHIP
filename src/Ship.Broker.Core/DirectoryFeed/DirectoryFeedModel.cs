@@ -13,7 +13,8 @@ internal static class DirectoryFeedModel
     /// <summary>The items, by objectGUID, and the ids that exist in the directory (to tell a deletion from leaving the scope).</summary>
     public sealed record Result(IReadOnlyDictionary<Guid, DirectoryFeedItem> Items, IReadOnlySet<Guid> ExistingUsers, IReadOnlySet<Guid> ExistingGroups);
 
-    public static Result Compute(IReadOnlyList<FeedSourceUser> users, IReadOnlyList<FeedSourceGroup> groups, DirectoryFeedScope scope)
+    /// <param name="kindOf">A user's kind (C24 1.1), null for a person; without it everyone is sent as a person.</param>
+    public static Result Compute(IReadOnlyList<FeedSourceUser> users, IReadOnlyList<FeedSourceGroup> groups, DirectoryFeedScope scope, Func<FeedSourceUser, string?>? kindOf = null)
     {
         var usersById = users.GroupBy(user => user.Id).ToDictionary(group => group.Key, group => group.First());
         var groupsById = WithPrimaryMembers(usersById.Values, groups);
@@ -29,7 +30,7 @@ internal static class DirectoryFeedModel
             var user = usersById[id];
             items[id] = new DirectoryFeedItem(
                 DirectoryFeedTypes.User, id, Username: user.SamAccountName, DisplayName: Blank(user.DisplayName), Email: Blank(user.Mail),
-                Enabled: user.Enabled, Locked: user.Locked);
+                Enabled: user.Enabled, Locked: user.Locked, Kind: kindOf?.Invoke(user));
         }
 
         // The groups the app's filter lists (by name or DN, as the groups claim finds them), then every group nested in them, which

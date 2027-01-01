@@ -20,7 +20,7 @@ namespace Ship.Broker.Core.DirectoryFeed;
 /// <see cref="IDirectoryFeedSource"/>. The comparison and its log are kept in memory, so a restart (or a changed scope) ends every
 /// cursor and the app starts again from a snapshot, as the contract says it must be ready to.
 /// </summary>
-public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvider time, ILogger<DirectoryFeed> logger)
+public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvider time, ILogger<DirectoryFeed> logger, PersonKinds? kinds = null)
 {
     public const int DefaultPageSize = 200;
     public const int MaxPageSize = 500;
@@ -57,6 +57,8 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
     public static void Register(IServiceCollection services)
     {
         services.TryAddSingleton<IDirectoryFeedSource, NoDirectoryFeedSource>();
+        services.TryAddSingleton<IPersonKindStore, InMemoryPersonKindStore>();
+        services.AddSingleton<PersonKinds>();
         services.AddSingleton<DirectoryFeed>();
         services.AddSingleton<ISettingsNotice, DirectoryFeedNotice>();
         services.AddSingleton<IBrokerOperation>(provider => ActivatorUtilities.CreateInstance<DirectoryFeedOperation>(provider, DirectoryFeedOperations.Snapshot));
@@ -185,7 +187,7 @@ public sealed partial class DirectoryFeed(IDirectoryFeedSource source, TimeProvi
             DirectoryFeedModel.Result model;
             try
             {
-                model = DirectoryFeedModel.Compute(users, groups, scope);
+                model = DirectoryFeedModel.Compute(users, groups, scope, kinds?.Rules());
             }
             catch (DirectoryFeedGroupUnresolvedException ex)
             {
