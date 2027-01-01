@@ -115,6 +115,21 @@ public static class PaletteCatalog
         (SettingsMenu.Broker, "Broker"),
     ];
 
+    /// <summary>A Settings section's title ("Dock" is "Docking"), or its key in words when it has none here ("OidcClients", "Oidc clients").</summary>
+    public static string SettingsTitleOf(string key)
+    {
+        foreach (var (section, title) in SettingsSections)
+        {
+            if (string.Equals(section, key, StringComparison.OrdinalIgnoreCase))
+            {
+                return title;
+            }
+        }
+
+        var words = System.Text.RegularExpressions.Regex.Replace(key.Trim(), "(?<=[a-z])(?=[A-Z])", " ").ToLowerInvariant();
+        return words.Length == 0 ? key : char.ToUpperInvariant(words[0]) + words[1..];
+    }
+
     /// <summary>The address of a quick action on a user's page.</summary>
     public static string ActionHref(Guid user, PaletteUserAction action) =>
         $"/admin/users/{user:D}?{ActionParameter}={(action == PaletteUserAction.Unlock ? "unlock" : "reset")}";

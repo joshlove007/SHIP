@@ -374,11 +374,8 @@ public sealed partial class SettingsService : IDisposable
             var keptStronger = false;
             if (input.Imported)
             {
+                // Logged once the import is saved, so one that's refused below doesn't say it kept anything.
                 keptStronger = KeepStronger(before, policy);
-                if (keptStronger)
-                {
-                    LogKeptStronger(_logger, admin.Account.SamAccountName);
-                }
             }
 
             // Used up last, once nothing else can refuse the save (below, right before it's written).
@@ -482,6 +479,11 @@ public sealed partial class SettingsService : IDisposable
             {
                 LogChanged(_logger, name, section.Name, changes);
                 Report(new SettingsChange(section.Name, policy, admin) { Previous = before });
+            }
+
+            if (keptStronger)
+            {
+                LogKeptStronger(_logger, admin.Account.SamAccountName);
             }
 
             return BrokerResponse.Ok(request.Id, new SettingsUpdateResult(DescribeSection(section, _document.Snapshot()), []) { KeptStronger = keptStronger });
