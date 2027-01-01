@@ -818,4 +818,36 @@ public class SessionActivityCallTests
         Assert.Equal(records[1].Id, chains.NewestFor(b, "homeport"));
         Assert.Equal(records[1].Id, Assert.Single(Live(portal)).Id);
     }
+
+    [Fact]
+    public async Task Signing_out_an_earlier_linked_sign_in_that_went_idle_still_tells_its_apps_and_unlinks_it()
+    {
+        var (portal, _, app) = await StartAsync();
+        await using var _portal = portal;
+        var activity = portal.Factory.Services.GetRequiredService<SessionActivity>();
+        var chains = portal.Factory.Services.GetRequiredService<SessionChains>();
+        using var browser = await SignedInAsync(portal);
+        var a = await SidAsync(portal, browser);
+        var earlier = Only(portal).Id;
+
+        // B signs in after A, and is used on while A, as an earlier sign-in of a chain usually does, goes idle.
+        _time.Advance(TimeSpan.FromMinutes(1));
+        await SignInAsync(browser);
+        var b = await SidAsync(portal, browser);
+        var newest = Live(portal).OrderBy(record => record.SignedInAt).Last().Id;
+        _time.Advance(TimeSpan.FromMinutes(20));
+        (await browser.GetAsync(new Uri("/", UriKind.Relative), Ct)).Dispose();
+        _time.Advance(TimeSpan.FromMinutes(15));
+        Assert.Equal(newest, Only(portal).Id);
+        Assert.Equal(newest, chains.NewestFor(a, "homeport"));
+
+        // Signed out of A on purpose: told, and A's sid moves nothing now.
+        Assert.True(activity.EndOne(FakeDirectory.Jordan.Sid, earlier));
+
+        Assert.Equal([a], await ReceivedAsync(app, 1));
+        Assert.False(chains.Knows(a));
+        Assert.Null(chains.NewestFor(a, "homeport"));
+        Assert.Equal(newest, chains.NewestFor(b, "homeport"));
+        Assert.Equal(newest, Only(portal).Id);
+    }
 }

@@ -528,7 +528,9 @@ internal sealed partial class SessionActivity
             }
         }
 
-        return Remove(id, tellApps: true);
+        // Signed out of it on purpose: its apps are told even if it had gone idle (an earlier sign-in of a chain usually has),
+        // so it leaves its chain and its sid no longer moves the newest session.
+        return Remove(id, tellApps: true, evenIfIdle: true);
     }
 
     /// <summary>
@@ -577,7 +579,7 @@ internal sealed partial class SessionActivity
         return ended.Count;
     }
 
-    private bool Remove(string id, bool tellApps)
+    private bool Remove(string id, bool tellApps, bool evenIfIdle = false)
     {
         SessionRecord? record;
         bool live;
@@ -588,8 +590,9 @@ internal sealed partial class SessionActivity
                 return false;
             }
 
-            // A session that had already gone idle or expired ended on its own: its apps aren't told now either.
-            live = IsLive(record, _timeProvider.GetUtcNow());
+            // A session that had already gone idle or expired ended on its own: its apps aren't told now either, unless it's
+            // ended on purpose (evenIfIdle).
+            live = IsLive(record, _timeProvider.GetUtcNow()) || evenIfIdle;
             RememberSignedOut(id);
             Save(_timeProvider.GetUtcNow(), removed: true);
         }
