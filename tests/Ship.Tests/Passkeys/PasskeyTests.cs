@@ -388,18 +388,129 @@ public sealed class PasskeyTests
     public async Task A_folder_that_cant_be_listed_fails_the_lookup_and_only_a_missing_one_is_empty()
     {
         var parent = TempFolder();
+        var unreadable = Path.Combine(parent, "passkeys");
         try
         {
             Directory.CreateDirectory(parent);
-            var notAFolder = Path.Combine(parent, "passkeys");
-            await File.WriteAllTextAsync(notAFolder, "a file where the folder should be", CancellationToken.None);
+            if (OperatingSystem.IsWindows())
+            {
+                // A file where the folder should be: Windows can't list it, and says so.
+                await File.WriteAllTextAsync(unreadable, "not a folder", CancellationToken.None);
+            }
+            else
+            {
+                // A folder this process may not list (Linux maps a file in its place to "not found").
+                Directory.CreateDirectory(unreadable);
+                File.SetUnixFileMode(unreadable, UnixFileMode.None);
+            }
 
-            await Assert.ThrowsAnyAsync<IOException>(() => PlainFiles(notAFolder).IsTakenAsync(Stored([1]).Id, CancellationToken.None));
+            await Assert.ThrowsAnyAsync<Exception>(() => PlainFiles(unreadable).IsTakenAsync(Stored([1]).Id, CancellationToken.None));
             Assert.False(await PlainFiles(Path.Combine(parent, "missing")).IsTakenAsync(Stored([1]).Id, CancellationToken.None));
         }
         finally
         {
+            if (!OperatingSystem.IsWindows() && Directory.Exists(unreadable))
+            {
+                File.SetUnixFileMode(unreadable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+
             DeleteFolder(parent);
+        }
+    }
+
+    [Fact]
+    public async Task Removing_all_of_someones_passkeys_never_reads_their_file_and_frees_their_ids()
+    {
+        var folder = TempFolder();
+        try
+        {
+            var ann = Guid.NewGuid();
+            var phone = Stored([4, 4]);
+            var writer = PlainFiles(folder);
+            await writer.WriteAsync(ann, [phone], CancellationToken.None);
+            Assert.True(await writer.IsTakenAsync(phone.Id, CancellationToken.None));
+            var annReads = 0;
+            // Shares the writer's index, which is built now.
+            var reader = PlainFiles(folder, path =>
+            {
+                if (path.Contains(ann.ToString("D"), StringComparison.Ordinal))
+                {
+                    annReads++;
+                    throw new IOException("The file is in use.");
+                }
+
+                return File.Exists(path) ? File.ReadAllBytes(path) : null;
+            });
+
+            await reader.WriteAsync(ann, [], CancellationToken.None);
+
+            Assert.Equal(0, annReads);
+            Assert.False(File.Exists(Path.Combine(folder, ann.ToString("D") + ".bin")));
+            Assert.False(await reader.IsTakenAsync(phone.Id, CancellationToken.None));
+        }
+        finally
+        {
+            DeleteFolder(folder);
+        }
+    }
+
+    [Fact]
+    public async Task A_file_replaced_with_the_same_name_size_and_time_is_still_noticed()
+    {
+        var folder = TempFolder();
+        var elsewhere = TempFolder();
+        try
+        {
+            var (ann, bob) = (Guid.NewGuid(), Guid.NewGuid());
+            var store = PlainFiles(folder);
+            await store.WriteAsync(ann, [Stored([1, 1, 1])], CancellationToken.None);
+            Assert.True(await store.IsTakenAsync(Stored([1, 1, 1]).Id, CancellationToken.None));
+            var path = Path.Combine(folder, ann.ToString("D") + ".bin");
+            var written = File.GetLastWriteTimeUtc(path);
+
+            // Same length: an ID of the same size, in a file made the same way.
+            var swapped = Stored([2, 2, 2]);
+            await PlainFiles(elsewhere).WriteAsync(ann, [swapped], CancellationToken.None);
+            var bytes = await File.ReadAllBytesAsync(Path.Combine(elsewhere, ann.ToString("D") + ".bin"), CancellationToken.None);
+            Assert.Equal(new FileInfo(path).Length, bytes.Length);
+            await File.WriteAllBytesAsync(path, bytes, CancellationToken.None);
+            File.SetLastWriteTimeUtc(path, written);
+
+            Assert.True(await store.IsTakenAsync(swapped.Id, CancellationToken.None));
+            await Assert.ThrowsAsync<PasskeyIdTakenException>(() => store.WriteAsync(bob, [swapped], CancellationToken.None));
+            Assert.False(await store.IsTakenAsync(Stored([1, 1, 1]).Id, CancellationToken.None));
+        }
+        finally
+        {
+            DeleteFolder(folder);
+            DeleteFolder(elsewhere);
+        }
+    }
+
+    [Fact]
+    public async Task A_counter_save_keeps_everyone_elses_ids_and_only_moves_its_own()
+    {
+        var folder = TempFolder();
+        try
+        {
+            var (ann, bob) = (Guid.NewGuid(), Guid.NewGuid());
+            var store = PlainFiles(folder);
+            var (phone, key, bobs) = (Stored([1, 2]), Stored([1, 3]), Stored([1, 4]));
+            await store.WriteAsync(ann, [phone, key], CancellationToken.None);
+            await store.WriteAsync(bob, [bobs], CancellationToken.None);
+            Assert.True(await store.IsTakenAsync(bobs.Id, CancellationToken.None));
+
+            await store.WriteAsync(ann, [phone with { SignCount = 2 }], CancellationToken.None);
+
+            Assert.True(await store.IsTakenAsync(phone.Id, CancellationToken.None));
+            Assert.False(await store.IsTakenAsync(key.Id, CancellationToken.None));
+            Assert.True(await store.IsTakenAsync(bobs.Id, CancellationToken.None));
+            await store.WriteAsync(bob, [bobs, key], CancellationToken.None);
+            Assert.True(await store.IsTakenAsync(key.Id, CancellationToken.None));
+        }
+        finally
+        {
+            DeleteFolder(folder);
         }
     }
 

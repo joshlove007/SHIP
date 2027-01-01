@@ -13,8 +13,24 @@ namespace Ship.Broker;
 /// </summary>
 internal static class ProtectedFile
 {
-    public static byte[]? Load(string path, byte[] entropy) =>
-        File.Exists(path) ? ProtectedData.Unprotect(File.ReadAllBytes(path), entropy, DataProtectionScope.LocalMachine) : null;
+    /// <summary>
+    /// The file decrypted, or null only when it isn't there. Any other failure to read it (access denied, locked) is thrown,
+    /// never taken for "no file".
+    /// </summary>
+    public static byte[]? Load(string path, byte[] entropy)
+    {
+        byte[] stored;
+        try
+        {
+            stored = File.ReadAllBytes(path);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+
+        return ProtectedData.Unprotect(stored, entropy, DataProtectionScope.LocalMachine);
+    }
 
     /// <summary>
     /// Encrypts and saves <paramref name="plain"/>, replacing the file in one step through a staging file of its own (two

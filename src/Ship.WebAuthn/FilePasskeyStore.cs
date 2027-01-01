@@ -10,9 +10,10 @@ namespace Ship.WebAuthn;
 /// private: whoever can write one can add their own passkey to that account.
 /// </summary>
 /// <remarks>
-/// A credential ID is a key across every file. The folder keeps an index of them (credential ID to the people who have it),
-/// built under the folder's lock the first time it's needed and built again when the folder's files changed some other way (a
-/// restore). Only a save that adds IDs the person didn't have looks at the index; it refuses one another person has, checked and
+/// A credential ID is a key across every file. The folder keeps an index of them (credential ID to the people who have it, and
+/// each person's IDs), built under the folder's lock the first time it's needed and built again when the folder's files changed
+/// some other way: each lookup compares every file's name, size, write time and a hash of its bytes with what the index was
+/// built from. (SHIP's own restore runs with the broker stopped, so the broker starts with a fresh index anyway.) Only a save that adds IDs the person didn't have looks at the index; it refuses one another person has, checked and
 /// saved under that lock, so two saves can't both add it. Other saves (a removal, a sign-in's counter) touch only the person's
 /// own file, and keep the index up to date when it's built. The lock and the index belong to the folder, not to one store, so a
 /// second store opened on the same folder (settings read again) shares them.
@@ -37,7 +38,7 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
     private sealed record Stored(int Version, Guid User, IReadOnlyList<Passkey> Passkeys);
 
     // A file as the folder listing shows it, to notice it changed without reading it.
-    private readonly record struct Seen(long Length, long Written);
+    private readonly record struct Seen(long Length, long Written, string Hash);
 
     // What one folder's stores share.
     private sealed class Folder
@@ -46,6 +47,9 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
 
         /// <summary>Credential ID to the people who have it, or null until built.</summary>
         public Dictionary<string, HashSet<Guid>>? Index { get; set; }
+
+        /// <summary>Each person's IDs in <see cref="Index"/>, so a save touches only that person's entries.</summary>
+        public Dictionary<Guid, HashSet<string>>? ByUser { get; set; }
 
         /// <summary>Each file as it was when the index was last right.</summary>
         public Dictionary<string, Seen>? Files { get; set; }
@@ -63,7 +67,8 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
             lock (_folder.Gate)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var had = Usable(user).Select(passkey => passkey.Id).ToHashSet(StringComparer.Ordinal);
+                // Removing them all (a reset) never reads the file first: it only has to go.
+                var had = passkeys.Count == 0 ? [] : Usable(user).Select(passkey => passkey.Id).ToHashSet(StringComparer.Ordinal);
                 var adds = passkeys.Select(passkey => passkey.Id).Where(id => !had.Contains(id)).ToList();
                 if (adds.Count > 0)
                 {
@@ -102,37 +107,56 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
     // Under the lock, after a save: the index (when built) gets the person's IDs as they are now, and the file's new listing.
     private void Saved(Guid user, string path, IReadOnlyList<Passkey> passkeys)
     {
-        if (_folder.Index is not { } index || _folder.Files is not { } files)
+        if (_folder.Index is not { } index || _folder.ByUser is not { } byUser || _folder.Files is not { } files)
         {
             return;
         }
 
-        foreach (var (id, owners) in index.ToList())
+        if (byUser.Remove(user, out var old))
         {
-            if (owners.Remove(user) && owners.Count == 0)
+            foreach (var id in old)
             {
-                index.Remove(id);
+                if (index.TryGetValue(id, out var owners) && owners.Remove(user) && owners.Count == 0)
+                {
+                    index.Remove(id);
+                }
             }
         }
 
         foreach (var passkey in passkeys)
         {
-            Own(index, passkey.Id, user);
+            Own(index, byUser, passkey.Id, user);
         }
 
         var name = Path.GetFileName(path);
         var file = new FileInfo(path);
-        if (file.Exists)
+        try
         {
-            files[name] = new Seen(file.Length, file.LastWriteTimeUtc.Ticks);
+            if (file.Exists)
+            {
+                files[name] = SeenOf(file);
+            }
+            else
+            {
+                files.Remove(name);
+            }
         }
-        else
+#pragma warning disable CA1031 // Saved; only the record of how it looks is missing, so the next lookup builds the index again.
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+#pragma warning restore CA1031
         {
-            files.Remove(name);
+            ForgetIndex();
         }
     }
 
-    private static void Own(Dictionary<string, HashSet<Guid>> index, string id, Guid user)
+    private void ForgetIndex()
+    {
+        _folder.Index = null;
+        _folder.ByUser = null;
+        _folder.Files = null;
+    }
+
+    private static void Own(Dictionary<string, HashSet<Guid>> index, Dictionary<Guid, HashSet<string>> byUser, string id, Guid user)
     {
         if (!index.TryGetValue(id, out var owners))
         {
@@ -140,7 +164,16 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
         }
 
         owners.Add(user);
+        if (!byUser.TryGetValue(user, out var ids))
+        {
+            byUser[user] = ids = new HashSet<string>(StringComparer.Ordinal);
+        }
+
+        ids.Add(id);
     }
+
+    private static Seen SeenOf(FileInfo file) =>
+        new(file.Length, file.LastWriteTimeUtc.Ticks, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file.FullName))));
 
     // Under the lock. The index as the files are now: kept when the listing shows nothing changed them since, built again
     // otherwise. Throws, leaving no index, when the folder or a file can't be read for a reason other than its content.
@@ -153,9 +186,9 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
             return kept;
         }
 
-        _folder.Index = null;
-        _folder.Files = null;
+        ForgetIndex();
         var index = new Dictionary<string, HashSet<Guid>>(StringComparer.Ordinal);
+        var byUser = new Dictionary<Guid, HashSet<string>>();
         foreach (var name in listed.Keys)
         {
             if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(name), "D", out var user))
@@ -165,16 +198,18 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
 
             foreach (var passkey in Usable(user))
             {
-                Own(index, passkey.Id, user);
+                Own(index, byUser, passkey.Id, user);
             }
         }
 
         _folder.Index = index;
+        _folder.ByUser = byUser;
         _folder.Files = listed;
         return index;
     }
 
-    // The folder's files from its listing (nothing is read or decrypted). Only a folder that isn't there counts as empty.
+    // The folder's files: name, size, write time and a hash of the stored bytes (read, never decrypted). Only a folder that
+    // isn't there counts as empty; a file that can't be read fails the lookup.
     private Dictionary<string, Seen> Listing()
     {
         var files = new Dictionary<string, Seen>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
@@ -182,7 +217,7 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
         {
             foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*" + Extension))
             {
-                files[file.Name] = new Seen(file.Length, file.LastWriteTimeUtc.Ticks);
+                files[file.Name] = SeenOf(file);
             }
         }
         catch (DirectoryNotFoundException)
