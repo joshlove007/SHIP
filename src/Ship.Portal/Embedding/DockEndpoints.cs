@@ -35,11 +35,13 @@ internal static partial class DockEndpoints
         builder.Services.AddSingleton<DockStatusLimiter>();
         builder.Services.AddScoped<FrameHost>();
         builder.Services.AddScoped<FramedStepUp>();
+        builder.Services.AddSingleton<FramedConfirmations>();
         builder.Services.AddScoped<InlineConfirm>();
         builder.Services.AddScoped<ConfirmOnRefusal>();
         builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler>(services => services.GetRequiredService<ConfirmOnRefusal>());
         builder.Services.AddScoped<FramedAuditor>();
         builder.Services.AddScoped<DockSurfaceContext>();
+        builder.Services.AddScoped<SurfaceUserRead>();
         builder.Services.AddScoped<ISettingsPanel, DockSettingsPanel>();
     }
 

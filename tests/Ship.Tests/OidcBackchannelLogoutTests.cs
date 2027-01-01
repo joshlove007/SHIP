@@ -423,6 +423,29 @@ public class OidcBackchannelLogoutTests
     }
 
     [Fact]
+    public async Task An_app_gets_no_code_while_the_list_of_apps_accounts_signed_in_to_cant_be_saved()
+    {
+        var app = new FakeApp();
+        await using var portal = await PortalAsync(app);
+        using var browser = await SignedInAsync(portal);
+        // A folder where the file goes: it can't be written.
+        var path = portal.Factory.Services.GetRequiredService<OidcAccountApps>().Path!;
+        File.Delete(path);
+        Directory.CreateDirectory(path);
+
+        var page = await browser.GetStringAsync(new Uri(AuthorizeRequest("a-verifier-that-is-long-enough-for-pkce-0000"), UriKind.Relative), Ct);
+
+        var back = QueryHelpers.ParseQuery(new Uri(Refresh(page)).Query);
+        Assert.Equal("temporarily_unavailable", back["error"].ToString());
+        Assert.False(back.ContainsKey("code"));
+
+        // Once it can be saved, the sign-in goes through.
+        Directory.Delete(path);
+        await SignInToHomePortAsync(portal, browser);
+        Assert.Contains("homeport", System.IO.File.ReadAllText(path), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_app_that_never_answers_doesnt_hold_up_the_sign_out()
     {
         var app = new FakeApp(answers: false);
@@ -620,8 +643,9 @@ public class OidcBackchannelLogoutTests
 
         using var yes = await browser.PostAsync(new Uri(OidcUserInfoEndpoints.ConfirmLogoutPath, UriKind.Relative), new FormUrlEncodedContent(fields), Ct);
 
-        Assert.Equal(HttpStatusCode.Redirect, yes.StatusCode);
-        Assert.Equal(SignedOut + "?state=done", yes.Headers.Location?.OriginalString);
+        // A page that goes on by itself, not a redirect, which the page's CSP form-action would block after the post.
+        Assert.Equal(HttpStatusCode.OK, yes.StatusCode);
+        Assert.Equal(SignedOut + "?state=done", Refresh(await yes.Content.ReadAsStringAsync(Ct)));
         Assert.False((await browser.GetAsync(new Uri("/me", UriKind.Relative), Ct)).IsSuccessStatusCode);
     }
 
@@ -651,7 +675,8 @@ public class OidcBackchannelLogoutTests
 
         using var yes = await other.PostAsync(new Uri(OidcUserInfoEndpoints.ConfirmLogoutPath, UriKind.Relative), new FormUrlEncodedContent(fields), Ct);
 
-        Assert.Equal(SignedOut + "?state=done", yes.Headers.Location?.OriginalString);
+        Assert.Equal(HttpStatusCode.OK, yes.StatusCode);
+        Assert.Equal(SignedOut + "?state=done", Refresh(await yes.Content.ReadAsStringAsync(Ct)));
         Assert.False((await other.GetAsync(new Uri("/me", UriKind.Relative), Ct)).IsSuccessStatusCode);
     }
 
@@ -689,6 +714,59 @@ public class OidcBackchannelLogoutTests
 
         Assert.Equal(HttpStatusCode.Redirect, authorize.StatusCode);
         Assert.StartsWith(OidcContinue.PagePath, authorize.Headers.Location?.OriginalString, StringComparison.Ordinal);
+    }
+
+    public enum AfterSignOut { SignedIn, Disabled, StatusUnreadable, BrokerDown }
+
+    // With the signed-out mark set, a silent sign-in gets the answer it would get without it first (the suite sign-in profile's
+    // §2.7 order: an outage, then a disabled account), and interaction_required only where it would have been signed in. Never
+    // a code, and never the Continue page.
+    [Theory]
+    [InlineData(AfterSignOut.SignedIn, "interaction_required")]
+    [InlineData(AfterSignOut.Disabled, "access_denied")]
+    [InlineData(AfterSignOut.StatusUnreadable, "temporarily_unavailable")]
+    // The broker can't even check the app and its address, so nothing goes back to it: SHIP's own "try again" page.
+    [InlineData(AfterSignOut.BrokerDown, null)]
+    public async Task After_a_sign_out_a_silent_sign_in_gets_the_brokers_answer_first(AfterSignOut state, string? expected)
+    {
+        var app = new FakeApp();
+        await using var portal = await PortalAsync(app);
+        using var browser = await SignedInAsync(portal);
+        var hint = await SignInToHomePortAsync(portal, browser);
+        var silent = new Uri(QueryHelpers.AddQueryString(AuthorizeRequest("a-verifier-that-is-long-enough-for-pkce-0123456789"),
+            new Dictionary<string, string?> { ["prompt"] = "none", ["id_token_hint"] = hint }), UriKind.Relative);
+        // A renewal before the sign-out goes through (and the portal has the keys that check the hint, so the broker being
+        // down later is seen at the sign-in itself).
+        Assert.Contains("code=", await browser.GetStringAsync(silent, Ct), StringComparison.Ordinal);
+        (await browser.GetAsync(new Uri(OidcEndpoints.EndSessionPath + "?client_id=homeport", UriKind.Relative), Ct)).Dispose();
+        switch (state)
+        {
+            case AfterSignOut.Disabled:
+                portal.Directory.Replace(FakeDirectory.Jordan with { ObjectGuid = JordanGuid, IsEnabled = false });
+                break;
+            case AfterSignOut.StatusUnreadable:
+                portal.Directory.Replace(FakeDirectory.Jordan with { ObjectGuid = JordanGuid, IsEnabled = false, StatusUnreadable = true });
+                break;
+            case AfterSignOut.BrokerDown:
+                portal.DisconnectBroker();
+                break;
+        }
+
+        using var authorize = await browser.GetAsync(silent, Ct);
+        if (expected is null)
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, authorize.StatusCode);
+            Assert.DoesNotContain("http-equiv=\"refresh\"", await authorize.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+            return;
+        }
+
+        var back = authorize.StatusCode == HttpStatusCode.Redirect
+            ? authorize.Headers.Location!.OriginalString
+            : Refresh(await authorize.Content.ReadAsStringAsync(Ct));
+        Assert.StartsWith(Callback, back, StringComparison.Ordinal);
+        var query = QueryHelpers.ParseQuery(new Uri(back).Query);
+        Assert.Equal(expected, query["error"].ToString());
+        Assert.False(query.ContainsKey("code"));
     }
 }
 
@@ -760,6 +838,25 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
         Assert.NotNull(apps.Find(null, "jordan.langley"));
         apps.Forget(sid, sub, apps.Find(sid, null)!.Apps[0]);
         Assert.Null(apps.Find(sid, null));
+    }
+
+    [Fact]
+    public void Remember_says_when_the_list_couldnt_be_saved()
+    {
+        var logger = Microsoft.Extensions.Logging.Abstractions.NullLogger<OidcAccountApps>.Instance;
+        var apps = new OidcAccountApps(File, _time, logger);
+        var sub = Guid.NewGuid().ToString("D");
+        Directory.CreateDirectory(File);
+
+        Assert.False(apps.Remember("S-1-5-21-1-2-3-1100", "jordan.langley", sub, "homeport"));
+        // Still kept while SHIP runs.
+        Assert.NotNull(apps.Find("S-1-5-21-1-2-3-1100", null));
+        // Nothing to keep without a SID.
+        Assert.True(apps.Remember(null, "jordan.langley", sub, "homeport"));
+
+        Directory.Delete(File);
+        Assert.True(apps.Remember("S-1-5-21-1-2-3-1100", "jordan.langley", sub, "homeport"));
+        Assert.Single(new OidcAccountApps(File, _time, logger).Find("S-1-5-21-1-2-3-1100", null)!.Apps);
     }
 
     [Fact]
@@ -853,10 +950,13 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
     {
         public bool Stuck { get; set; }
 
+        public int Saves { get; private set; }
+
         public override void Save(
             IReadOnlyCollection<SessionRecord> sessions, IReadOnlyDictionary<string, DateTimeOffset> ended, DateTimeOffset? everythingEnded,
             IReadOnlyDictionary<string, DateTimeOffset> needClick)
         {
+            Saves++;
             if (Stuck)
             {
                 throw new IOException("The file is in use.");
@@ -882,6 +982,23 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
         Assert.Equal(SessionActivity.OidcClientRecord.Recorded, activity.AddOidcClient("p", "homeport"));
         var (saved, _, _, _) = store.Load();
         Assert.Equal(["homeport"], Assert.Single(saved).OidcClients!);
+    }
+
+    [Fact]
+    public void Signing_in_again_to_an_app_the_saved_list_has_writes_nothing_after_ordinary_activity()
+    {
+        var store = new StuckStore(Path.Combine(_folder, SessionStore.FileName));
+        var activity = new SessionActivity(_time, store, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionActivity>.Instance);
+        activity.Start("p", Details(_time.GetUtcNow().AddHours(8)));
+        Assert.Equal(SessionActivity.OidcClientRecord.Recorded, activity.AddOidcClient("p", "homeport"));
+
+        // A request a few seconds later: its LastSeen waits for the next activity save.
+        _time.Advance(TimeSpan.FromSeconds(5));
+        activity.Touch("p");
+        var saves = store.Saves;
+
+        Assert.Equal(SessionActivity.OidcClientRecord.Recorded, activity.AddOidcClient("p", "homeport"));
+        Assert.Equal(saves, store.Saves);
     }
 
     [Fact]

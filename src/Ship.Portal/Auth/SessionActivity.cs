@@ -60,6 +60,10 @@ internal sealed partial class SessionActivity
     private DateTimeOffset _lastSave;
     private bool _unsaved;
 
+    // An app was added to a session's list and the save that carried it failed: the list on disk may be missing it. Apart from
+    // _unsaved, which an ordinary LastSeen move sets too, so a repeat sign-in to an app that's already saved writes nothing.
+    private bool _clientsUnsaved;
+
     // Sessions ended since the list was last saved: until a save works, every save is one after sessions ended.
     private bool _endedUnsaved;
 
@@ -196,7 +200,7 @@ internal sealed partial class SessionActivity
 
             // Already there, and the list on disk is current: nothing to write. An earlier save that failed is tried again, since
             // the app may be on the list only in memory.
-            if (session.OidcClients?.Contains(clientId, StringComparer.Ordinal) == true && !_unsaved)
+            if (session.OidcClients?.Contains(clientId, StringComparer.Ordinal) == true && !_clientsUnsaved)
             {
                 return OidcClientRecord.Recorded;
             }
@@ -211,7 +215,13 @@ internal sealed partial class SessionActivity
 
             // Written now: an app that isn't told when the session ends stays signed in. Kept in memory when the save fails, so
             // it's still told while SHIP runs.
-            return Save(now, removed: false) ? OidcClientRecord.Recorded : OidcClientRecord.NotSaved;
+            if (Save(now, removed: false))
+            {
+                return OidcClientRecord.Recorded;
+            }
+
+            _clientsUnsaved = true;
+            return OidcClientRecord.NotSaved;
         }
     }
 
@@ -699,6 +709,7 @@ internal sealed partial class SessionActivity
             _store.Save([.. _sessions.Values], _endedAt, now - _everythingEndedAt < EndedMarkLifetime ? _everythingEndedAt : null, _needClick);
             _unsaved = false;
             _endedUnsaved = false;
+            _clientsUnsaved = false;
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

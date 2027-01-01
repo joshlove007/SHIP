@@ -69,12 +69,19 @@ internal sealed partial class OidcAccountApps
         }
     }
 
-    /// <summary>The account signed in to the app <paramref name="clientId"/> as <paramref name="subject"/>.</summary>
-    public void Remember(string? sid, string? account, string subject, string clientId)
+    /// <summary>Where the list is kept; null for none.</summary>
+    internal string? Path => _path;
+
+    /// <summary>
+    /// The account signed in to the app <paramref name="clientId"/> as <paramref name="subject"/>. False when the list couldn't
+    /// be saved with it: then the app mustn't be signed in, since after a restart an account-wide end couldn't reach it. True
+    /// with nothing to keep (no SID from an older broker).
+    /// </summary>
+    public bool Remember(string? sid, string? account, string subject, string clientId)
     {
         if (string.IsNullOrEmpty(sid) || string.IsNullOrEmpty(subject))
         {
-            return;
+            return true;
         }
 
         var now = _time.GetUtcNow();
@@ -84,7 +91,8 @@ internal sealed partial class OidcAccountApps
             _accounts[sid] = new Entry(sid, account ?? string.Empty, subject,
                 [.. apps.Where(app => app.ClientId != clientId).TakeLast(Ship.Portal.Auth.SessionActivity.MaxOidcClients - 1), new App(clientId, ++_sequence)], now);
             Prune(now);
-            Save();
+            // Kept in memory when it fails, so an account-wide end still reaches the app while SHIP runs.
+            return Save();
         }
     }
 
@@ -150,11 +158,12 @@ internal sealed partial class OidcAccountApps
         }
     }
 
-    private void Save()
+    // True when the list is in the file now (or there's no file).
+    private bool Save()
     {
         if (_path is null)
         {
-            return;
+            return true;
         }
 
         try
@@ -172,10 +181,12 @@ internal sealed partial class OidcAccountApps
             }
 
             StagedFile.Write(_path, content, PrivateFile.Create, PrivateFile.Secure);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             LogSaveFailed(_logger, ex, _path);
+            return false;
         }
     }
 
