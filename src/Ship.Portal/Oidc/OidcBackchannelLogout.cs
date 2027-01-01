@@ -92,9 +92,10 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
     /// <param name="ClientId">The app.</param>
     /// <param name="AccountSid">For an account-wide end: the account in <see cref="OidcAccountApps"/>, forgotten for this app once it answers.</param>
     /// <param name="Sids">Several ended sessions for the same app, told one after another (<see cref="Sid"/> is then null).</param>
+    /// <param name="Unanswered">The app let a sid's tries all go unanswered just before: one try each, until it answers.</param>
     internal sealed record Job(
         string ClientId, string? Sid, string Account, string? Subject = null, string? AccountSid = null, long AppSequence = 0,
-        IReadOnlyList<string>? Sids = null)
+        IReadOnlyList<string>? Sids = null, bool Unanswered = false)
     {
         public int Tokens => Sids?.Count ?? 1;
     }
@@ -181,7 +182,8 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
         }
     }
 
-    private void Write(Job job)
+    // admitted: the rest of a job already taken from the queue, put back at its end; never dropped.
+    private void Write(Job job, bool admitted = false)
     {
         lock (_waitingGate)
         {
@@ -191,7 +193,7 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
             }
 
             // Bounded by what the chains and sessions can hold, so only a flood from elsewhere reaches it.
-            if (_waitingTokens + job.Tokens > MaxWaitingTokens)
+            if (!admitted && _waitingTokens + job.Tokens > MaxWaitingTokens)
             {
                 LogDropped(_logger, job.ClientId, job.Account);
                 return;
@@ -236,7 +238,11 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
         return taken;
     }
 
-    private const int MaxWaitingTokens = SessionChains.MaxAllMembers + SessionActivity.MaxSessions;
+    // The most tokens all chains and sessions can call for at once: every member of every chain, and every session, each given
+    // to every app it can be (and then the account-wide jobs, one per app). A waiting job holds only its app's id and the
+    // sids, references to strings the chains and sessions made already (tokens are signed as they're sent), so about 8 bytes
+    // a token: (50,000 + 2,000) x 50 = 2.6 million, about 21 MB, at the very worst; a few KB in any real portal.
+    private const int MaxWaitingTokens = (SessionChains.MaxAllMembers + SessionActivity.MaxSessions) * SessionActivity.MaxOidcClients;
     private readonly object _waitingGate = new();
     private readonly Queue<Job> _waiting = new();
     private int _waitingTokens;
@@ -252,39 +258,98 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
 
             // One at a time would let one slow app hold up every other, and all at once would flood them after a mass sign-out.
             await _sending.WaitAsync(stoppingToken);
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    if (job.Sids is { } sids)
-                    {
-                        foreach (var sid in sids)
-                        {
-                            await SendAsync(job with { Sid = sid, Sids = null }, stoppingToken);
-                        }
-                    }
-                    else if (await SendAsync(job, stoppingToken) && job is { AccountSid: { } accountSid, ClientId: { } client, Subject: { } subject })
-                    {
-                        _accountApps.Forget(accountSid, subject, new OidcAccountApps.App(client, job.AppSequence));
-                    }
-                }
-                finally
-                {
-                    _sending.Release();
-                }
-            }, CancellationToken.None);
+            _ = Task.Run(() => RunAsync(job, stoppingToken), CancellationToken.None);
         }
     }
+
+    // Holding one of the senders. An app already using its share waits without one, so apps that are down can't hold them all.
+    private async Task RunAsync(Job job, CancellationToken stoppingToken)
+    {
+        var app = _perApp.GetOrAdd(job.ClientId, _ => new SemaphoreSlim(MaxPerApp));
+        var holding = true;
+        try
+        {
+            if (!app.Wait(0, CancellationToken.None))
+            {
+                _sending.Release();
+                holding = false;
+                await app.WaitAsync(stoppingToken);
+                try
+                {
+                    await _sending.WaitAsync(stoppingToken);
+                }
+                catch
+                {
+                    app.Release();
+                    throw;
+                }
+
+                holding = true;
+            }
+
+            try
+            {
+                if (job.Sids is { } sids)
+                {
+                    // Once the app has let one sid's tries all go unanswered, each one after gets a single try: an app that's
+                    // down mustn't hold a sender for a minute per sid. Back to every try once it answers. A slice at a time,
+                    // the rest going to the back of the queue, so one big chain can't keep a sender long.
+                    var answering = !job.Unanswered;
+                    foreach (var sid in sids.Take(SidsPerTurn))
+                    {
+                        answering = await SendAsync(job with { Sid = sid, Sids = null }, stoppingToken, answering ? 0 : 1);
+                    }
+
+                    if (sids.Count > SidsPerTurn)
+                    {
+                        string[] rest = [.. sids.Skip(SidsPerTurn)];
+                        Write(job with { Sid = rest.Length == 1 ? rest[0] : null, Sids = rest.Length == 1 ? null : rest, Unanswered = !answering }, admitted: true);
+                    }
+                }
+                else if (job.AccountSid is null && job.Unanswered)
+                {
+                    await SendAsync(job, stoppingToken, 1);
+                }
+                else if (await SendAsync(job, stoppingToken) && job is { AccountSid: { } accountSid, ClientId: { } client, Subject: { } subject })
+                {
+                    _accountApps.Forget(accountSid, subject, new OidcAccountApps.App(client, job.AppSequence));
+                }
+            }
+            finally
+            {
+                app.Release();
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Stopping.
+        }
+        finally
+        {
+            if (holding)
+            {
+                _sending.Release();
+            }
+        }
+    }
+
+    /// <summary>How many sids of a job are sent before the rest goes to the back of the queue.</summary>
+    internal const int SidsPerTurn = 10;
+
+    /// <summary>At most this many of the senders for one app at a time.</summary>
+    internal const int MaxPerApp = 2;
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _perApp = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Signs and sends one job, with its retries. True once the app had its final answer (told, or it refused the token, or
     /// there's nothing to send it); false when it couldn't be reached. Never throws.
     /// </summary>
-    internal async Task<bool> SendAsync(Job job, CancellationToken cancellationToken)
+    internal async Task<bool> SendAsync(Job job, CancellationToken cancellationToken, int tries = 0)
     {
         try
         {
-            for (var attempt = 0; attempt <= RetryDelays.Count; attempt++)
+            for (var attempt = 0; attempt < (tries > 0 ? Math.Min(tries, RetryDelays.Count + 1) : RetryDelays.Count + 1); attempt++)
             {
                 if (attempt > 0)
                 {

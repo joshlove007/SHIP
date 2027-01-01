@@ -317,9 +317,10 @@ public class OidcBackchannelLogoutTests
         Assert.Single(app.Tries);
     }
 
-    private static async Task<PortalWithBroker> PortalAsync(FakeApp app, bool docked = false)
+    private static async Task<PortalWithBroker> PortalAsync(FakeApp app, bool docked = false, Action<Dictionary<string, string?>>? change = null)
     {
         var policy = Policy();
+        change?.Invoke(policy);
         if (docked)
         {
             policy["Dock:Hosts:0:Origin"] = HomePortOrigin;
@@ -768,9 +769,74 @@ public class OidcBackchannelLogoutTests
         Assert.Equal(expected, query["error"].ToString());
         Assert.False(query.ContainsKey("code"));
     }
+
+    // Answers HomePort at once, and never answers Grafana (it's down).
+    private sealed class OneAppDown(FakeTimeProvider time) : HttpMessageHandler, IHttpClientFactory
+    {
+        public ConcurrentQueue<TimeSpan> DownTries { get; } = new();
+
+        public ConcurrentQueue<TimeSpan> Told { get; } = new();
+
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.Host == "grafana.example.test")
+            {
+                DownTries.Enqueue(time.GetUtcNow() - Start);
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            Told.Enqueue(time.GetUtcNow() - Start);
+            return new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request };
+        }
+    }
+
+    [Fact]
+    public async Task An_app_thats_down_gets_one_try_per_sid_after_the_first_and_holds_up_no_other_apps_logout()
+    {
+        var time = new FakeTimeProvider(Start);
+        var apps = new OneAppDown(time);
+        await using var portal = await PortalAsync(new FakeApp(),
+            change: policy => policy["OidcClients:Clients:1:BackchannelLogoutUri"] = "https://grafana.example.test/logout/backchannel");
+        var services = portal.Factory.Services;
+        using var sender = new OidcBackchannelLogout(
+            new SessionActivity(time), services.GetRequiredService<OidcAccountApps>(), services.GetRequiredService<SessionChains>(),
+            services.GetRequiredService<Ship.Portal.Broker.BrokerClient>(), apps, time,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<OidcBackchannelLogout>.Instance);
+        await sender.StartAsync(Ct);
+
+        // One chain: three sign-ins Grafana got, queued first, and 25 HomePort got (more than one turn's worth).
+        sender.EnqueueChain(new SessionChains.Chain("key", FakeDirectory.Jordan.Sid, "jordan.langley",
+            [new("record-1", ["grafana"]), new("record-2", ["grafana"]), new("record-3", ["grafana"]),
+             .. Enumerable.Range(0, 25).Select(i => new SessionChains.Member("homeport-" + i, ["homeport"]))], time.GetUtcNow()));
+
+        // HomePort is told of all of them without the clock moving at all: Grafana holds one sender, not every one.
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (apps.Told.Count < 25 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(5, Ct);
+        }
+
+        Assert.Equal(Enumerable.Repeat(TimeSpan.Zero, 25), apps.Told);
+
+        // Grafana: the first sid gets every try (at 0, 7, 22 and 57 s), each after it only one, 5 s apart.
+        for (var second = 0; second < 90 && DateTime.UtcNow < deadline; second++)
+        {
+            var seen = apps.DownTries.Count;
+            time.Advance(TimeSpan.FromSeconds(1));
+            var settle = DateTime.UtcNow.AddMilliseconds(50);
+            while (apps.DownTries.Count == seen && DateTime.UtcNow < settle)
+            {
+                await Task.Delay(2, Ct);
+            }
+        }
+
+        Assert.Equal(new double[] { 0, 7, 22, 57, 62, 67 }, apps.DownTries.Select(at => at.TotalSeconds));
+        await sender.StopAsync(Ct);
+    }
 }
 
-/// <summary>The pieces of back-channel sign-out that need no portal.</summary>
 public class OidcBackchannelLogoutPartsTests : IDisposable
 {
     private readonly string _folder = Directory.CreateTempSubdirectory("ship-oidc-apps-").FullName;
@@ -1089,6 +1155,29 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
         // None lost, in the order they came.
         Assert.Equal(Enumerable.Range(0, 1500).Select(i => "person" + i), told);
         Assert.Equal(0, sender.Pending);
+    }
+
+    [Fact]
+    public void A_full_size_chain_in_every_app_there_can_be_waits_whole_behind_a_full_queue()
+    {
+        var sender = Idle(new SessionChains(null, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionChains>.Instance));
+        for (var i = 0; i < 1000; i++)
+        {
+            sender.EnqueueChain(new SessionChains.Chain("key-" + i, "S-1-5-21-9-" + i, "person" + i, [new SessionChains.Member("record-" + i, ["homeport"])], _time.GetUtcNow()));
+        }
+
+        // Every member given to every app: 100,000 tokens, all waiting.
+        string[] apps = [.. Enumerable.Range(0, SessionActivity.MaxOidcClients).Select(app => "app-" + app)];
+        sender.EnqueueChain(new SessionChains.Chain("full", FakeDirectory.Jordan.Sid, "jordan.langley",
+            [.. Enumerable.Range(0, SessionChains.MaxMembers).Select(m => new SessionChains.Member("member-" + m, apps))], _time.GetUtcNow()));
+
+        var tokens = 0;
+        while (sender.TryTake(out var job))
+        {
+            tokens += job.Tokens;
+        }
+
+        Assert.Equal(1000 + (SessionChains.MaxMembers * SessionActivity.MaxOidcClients), tokens);
     }
 
     [Fact]
