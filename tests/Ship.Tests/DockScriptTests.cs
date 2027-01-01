@@ -1344,6 +1344,27 @@ public class DockScriptTests
             assert.strictEqual(focused.length, 1, 'the cursor goes to its field once');
             assert.strictEqual(JSON.stringify(focused[0]), JSON.stringify({ preventScroll: true }));
             assert.strictEqual(scrolled.length, 1);
+
+            // A second dialog opened while the person is already in one of its controls (the "With the reset" checkbox):
+            // neither the cursor nor the view moves to its first field.
+            const moved = [];
+            const checkbox = { matches: (selector) => selector.includes('input') };
+            const second = Object.assign({}, dialog, {
+              querySelector: () => ({ focus: () => moved.push('focus'), scrollIntoView: () => moved.push('scroll') }),
+              contains: (element) => element === checkbox,
+            });
+            page.document.activeElement = checkbox;
+            page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [dialog, second] : [];
+            page.changed();
+            tick(500);
+            assert.strictEqual(moved.length, 0, 'someone already in a control stays where they are');
+            // Not in a control: a new dialog gets both.
+            const third = Object.assign({}, second, { contains: () => false });
+            page.document.activeElement = null;
+            page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [dialog, second, third] : [];
+            page.changed();
+            tick(500);
+            assert.strictEqual(moved.join(','), 'focus,scroll');
             """);
     }
 

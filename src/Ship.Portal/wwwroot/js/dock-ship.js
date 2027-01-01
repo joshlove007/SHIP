@@ -344,11 +344,16 @@
           return;
         }
 
-        // The dialog itself holding focus (MudBlazor's focus trap) doesn't count: only a field in it does.
+        // The dialog itself holding focus (MudBlazor's focus trap) doesn't count; a control in it does, and then the person
+        // is already somewhere in the dialog: neither the cursor nor the view moves.
         const active = document.activeElement;
-        const typing = active && typeof active.matches === 'function' && active.matches('input, textarea, select') &&
+        const inControl = active && typeof active.matches === 'function' && active.matches('input, textarea, select, button, [contenteditable="true"]') &&
           typeof dialog.contains === 'function' && dialog.contains(active);
-        if (!typing && typeof field.focus === 'function') {
+        if (inControl) {
+          return;
+        }
+
+        if (typeof field.focus === 'function') {
           field.focus({ preventScroll: true });
         }
 
