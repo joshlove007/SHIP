@@ -1334,12 +1334,18 @@ public class DockScriptTests
             const asked = ofType(page, 'dock:resize').at(-1).data.height;
             assert.strictEqual(asked, 200 + 390 + 32, 'its own height, what is out of view and a margin');
 
-            // The host gives the room: nothing is out of view any more, and the height stays.
-            frame = asked;
-            page.window.innerHeight = asked;
-            page.changed();
-            tick(100);
-            assert.strictEqual(ofType(page, 'dock:resize').at(-1).data.height, asked, 'it settles');
+            // The host gives the room each time; the frame and margins take more than allowed for, so a little is still
+            // hidden at first, and the ask grows past it until nothing is, then stays.
+            for (let round = 0; round < 5; round += 1) {
+              frame = ofType(page, 'dock:resize').at(-1).data.height;
+              page.window.innerHeight = frame;
+              page.changed();
+              tick(100);
+            }
+            const settled = ofType(page, 'dock:resize').at(-1).data.height;
+            assert.strictEqual(body.scrollHeight - body.clientHeight, 0, 'nothing of it is hidden');
+            assert.strictEqual(frame, settled, 'it settles');
+            assert.ok(settled <= 590 + 40, 'no more than it needs');
             tick(300);
             assert.strictEqual(focused.length, 1, 'the cursor goes to its field once');
             assert.strictEqual(JSON.stringify(focused[0]), JSON.stringify({ preventScroll: true }));

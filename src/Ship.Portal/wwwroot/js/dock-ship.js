@@ -309,6 +309,8 @@
   // room first (TALL); its own pages keep that minimum and report their height when they change.
   const TALL = 640;
   let lastHeight = null;
+  // The most asked for while a dialog is open, so it never shrinks back into clipping it.
+  let dialogFloor = 0;
   let tall = root.dataset.shipSurfaceSignin === '1';
   let pendingTall = null;
   const heightOf = (element) => (element && typeof element.getBoundingClientRect === 'function' ? element.getBoundingClientRect().height : 0);
@@ -371,11 +373,18 @@
     const viewport = typeof window.innerHeight === 'number' ? window.innerHeight : 0;
     // A dialog held in by the frame scrolls inside itself, so what it's missing is added (SH-29): that part shrinks as the
     // frame grows, so this settles at the dialog's full height.
-    Array.prototype.forEach.call(all('.mud-dialog'), (dialog) => {
+    // The host's frame and the dialog's own margins may take more than the 32 px allowed for, so while part of a dialog is
+    // still hidden the ask grows by at least that much past the last one; once nothing is hidden it doesn't shrink back
+    // while a dialog stays open.
+    const dialogs = all('.mud-dialog');
+    Array.prototype.forEach.call(dialogs, (dialog) => {
       const own = heightOf(dialog);
       const hidden = overflowOf(dialog);
-      height = Math.max(height, own >= viewport - 1 ? viewport + hidden : own + hidden + 32);
+      const fits = own >= viewport - 1 ? viewport : own + 32;
+      height = Math.max(height, hidden > 0 ? Math.max(fits + hidden, (lastHeight || 0) + hidden) : fits);
     });
+    dialogFloor = dialogs.length > 0 ? Math.max(dialogFloor, height) : 0;
+    height = Math.max(height, dialogFloor);
     // A menu fits down to its bottom edge, wherever it opens.
     Array.prototype.forEach.call(all('.mud-popover-open'), (popover) => {
       if (popover && typeof popover.getBoundingClientRect === 'function') {
