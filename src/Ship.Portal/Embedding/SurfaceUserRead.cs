@@ -48,6 +48,9 @@ internal sealed class SurfaceUserRead(AdminClient admin) : IDisposable
 
     public void Dispose() => _cancel?.Dispose();
 
+    /// <summary>Whether a read is under way and not yet taken (for tests).</summary>
+    internal bool Reading => _read is not null;
+
     /// <summary>The read started for <paramref name="id"/>, once (a later look reads again), or a new read.</summary>
     public Task<BrokerResult<AdminUserDetails>> TakeOrRead(ClaimsPrincipal user, Guid id)
     {

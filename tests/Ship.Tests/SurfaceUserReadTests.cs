@@ -34,7 +34,9 @@ public class SurfaceUserReadTests
         var taken = await read.TakeOrRead(principal, ann);
         read.Start(principal, ann);
 
+        // The taken read has answered, so it reached the broker; the repeat started none.
         Assert.Equal(ann, taken.Value?.Summary.Id);
+        Assert.False(read.Reading);
         Assert.Equal(1, Reads());
         // Someone else: a read of its own.
         var other = await read.TakeOrRead(principal, FakeDirectory.LockedBob.Summary.Id);
@@ -47,9 +49,10 @@ public class SurfaceUserReadTests
     {
         const string Session = "portal-session-surface-read-0002";
         var asked = new List<string>();
+        Recording recording = null!;
         await using var portal = await PortalWithBroker.StartAsync(
             policy: new Dictionary<string, string?> { ["Admin:Group"] = FakeDirectory.AdminGroup },
-            wrapBroker: inner => new Recording(inner, asked));
+            wrapBroker: inner => recording = new Recording(inner, asked));
         var ct = TestContext.Current.CancellationToken;
         var jordan = (await portal.Factory.Services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, Session, ct)).Value!;
         var principal = new ClaimsPrincipal(new ClaimsIdentity(
@@ -59,13 +62,15 @@ public class SurfaceUserReadTests
         int Reads() { lock (asked) { return asked.Count(operation => operation == AdminOperations.GetUser); } }
 
         read.Start(principal, FakeDirectory.Ann.Summary.Id);
+        // The read ahead reaches the broker before the check says no.
+        await recording.GetUserSeen.WaitAsync(TimeSpan.FromSeconds(10), ct);
         read.Stop();
-        var before = Reads();
         read.Start(principal, FakeDirectory.LockedBob.Summary.Id);
         read.Start(principal, FakeDirectory.Ann.Summary.Id);
 
-        Assert.Equal(before, Reads());
-        Assert.True(before <= 1);
+        // Nothing is left to reach the broker later: no read is under way, and only the one before the no went out.
+        Assert.False(read.Reading);
+        Assert.Equal(1, Reads());
     }
 
     [Fact]
@@ -88,13 +93,23 @@ public class SurfaceUserReadTests
         return directory.FullName;
     }
 
+    // Records each request as it reaches the broker, and says when the first user read has.
     private sealed class Recording(IBrokerRequestHandler inner, List<string> asked) : IBrokerRequestHandler
     {
+        private readonly TaskCompletionSource _getUser = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task GetUserSeen => _getUser.Task;
+
         public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
         {
             lock (asked)
             {
                 asked.Add(request.Operation);
+            }
+
+            if (request.Operation == AdminOperations.GetUser)
+            {
+                _getUser.TrySetResult();
             }
 
             return inner.HandleAsync(request, cancellationToken);
