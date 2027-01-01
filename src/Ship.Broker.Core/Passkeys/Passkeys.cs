@@ -161,6 +161,11 @@ public sealed partial class Passkeys(
             await store.WriteAsync(caller.User, passkeys, cancellationToken);
             return true;
         }
+        catch (PasskeyIdTakenException)
+        {
+            // Not a store failure: the caller refuses it as a passkey that can't be added.
+            throw;
+        }
 #pragma warning disable CA1031 // Any failure to save is reported to the person and logged.
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031

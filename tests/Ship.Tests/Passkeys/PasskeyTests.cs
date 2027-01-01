@@ -90,6 +90,112 @@ public sealed class PasskeyTests
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7802);
     }
 
+    private static Passkey Stored(byte[] credentialId) =>
+        new(System.Buffers.Text.Base64Url.EncodeToString(credentialId), [1, 2, 3], 0, true, true, PasskeyAttestation.None, Guid.Empty, [], "Key", "id.example.com",
+            DateTimeOffset.UnixEpoch);
+
+    [Fact]
+    public async Task The_same_credential_id_twice_on_one_account_adds_it_once()
+    {
+        // Both started before either finished (two windows), so neither's exclude list has the other.
+        var session = await Broker.SignInAsync(_time);
+        var elsewhere = await SendAsync(BrokerOperations.SignInWithPassword,
+            new PasswordSignInRequest("jordan.langley", FakeDirectory.Password, "another-browser-session"));
+        var other = new SessionRequest(elsewhere.PayloadAs<SignInResult>()!.Ticket, "another-browser-session");
+        var id = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        var firstOptions = await BeginAsync(session);
+        var secondOptions = await BeginAsync(other);
+        var first = await CompleteAsync(session, SoftwareAuthenticator.Register(firstOptions, Origin, credentialId: id));
+
+        var again = await CompleteAsync(other, SoftwareAuthenticator.Register(secondOptions, Origin, credentialId: id));
+
+        Assert.True(first.Success, first.ErrorMessage);
+        Assert.Equal(PasskeyErrorCodes.NotAccepted, again.ErrorCode);
+        Assert.Single(await _store.ReadAsync(JordanId, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_credential_id_another_account_has_is_refused_without_saying_whose()
+    {
+        var other = Guid.NewGuid();
+        var id = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        await _store.WriteAsync(other, [Stored(id)], CancellationToken.None);
+        var session = await Broker.SignInAsync(_time);
+
+        var refused = await CompleteAsync(session, SoftwareAuthenticator.Register(await BeginAsync(session), Origin, credentialId: id));
+        var fresh = await CompleteAsync(session, SoftwareAuthenticator.Register(await BeginAsync(session), Origin));
+
+        Assert.Equal(PasskeyErrorCodes.NotAccepted, refused.ErrorCode);
+        Assert.DoesNotContain(other.ToString("D"), refused.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(other.ToString("D"), StringComparison.OrdinalIgnoreCase));
+        Assert.Single(await _store.ReadAsync(other, CancellationToken.None));
+        Assert.True(fresh.Success, fresh.ErrorMessage);
+        Assert.Single(await _store.ReadAsync(JordanId, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Two_accounts_saving_the_same_credential_id_at_once_get_it_for_one_of_them_only()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "ship-passkeys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var file = new FilePasskeyStore(folder, path => File.Exists(path) ? File.ReadAllBytes(path) : null, (path, bytes) =>
+            {
+                Directory.CreateDirectory(folder);
+                File.WriteAllBytes(path, bytes);
+            });
+            foreach (IPasskeyStore store in new IPasskeyStore[] { file, new InMemoryPasskeyStore() })
+            {
+                var passkey = Stored(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+                var users = Enumerable.Range(0, 8).Select(_ => Guid.NewGuid()).ToArray();
+
+                var results = await Task.WhenAll(users.Select(async user =>
+                {
+                    try
+                    {
+                        await Task.Yield();
+                        await store.WriteAsync(user, [passkey], CancellationToken.None);
+                        return true;
+                    }
+                    catch (PasskeyIdTakenException)
+                    {
+                        return false;
+                    }
+                }));
+
+                Assert.Single(results, saved => saved);
+                Assert.True(await store.IsTakenAsync(passkey.Id, CancellationToken.None));
+                var holders = 0;
+                foreach (var user in users)
+                {
+                    holders += (await store.ReadAsync(user, CancellationToken.None)).Count;
+                }
+
+                Assert.Equal(1, holders);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task An_owner_saving_their_own_passkeys_again_is_never_refused()
+    {
+        var store = new InMemoryPasskeyStore();
+        var ann = Guid.NewGuid();
+        var passkey = Stored([1, 2, 3, 4]);
+        await store.WriteAsync(ann, [passkey], CancellationToken.None);
+
+        await store.WriteAsync(ann, [passkey with { SignCount = 5 }], CancellationToken.None);
+
+        Assert.Equal(5u, Assert.Single(await store.ReadAsync(ann, CancellationToken.None)).SignCount);
+    }
+
     [Fact]
     public async Task A_challenge_works_once_only_for_its_session_and_only_for_a_few_minutes()
     {

@@ -118,6 +118,8 @@ public sealed class PasskeyResetTests
             _broken = false;
             return Task.CompletedTask;
         }
+
+        public Task<bool> IsTakenAsync(string credentialId, CancellationToken cancellationToken) => Task.FromResult(false);
     }
 
     [Fact]

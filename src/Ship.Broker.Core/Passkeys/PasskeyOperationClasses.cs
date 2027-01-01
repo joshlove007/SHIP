@@ -117,7 +117,7 @@ public sealed partial class PasskeyCompleteAddOperation(
         Passkey added;
         try
         {
-            added = await PasskeyRegistration.CompleteAsync(caller.Site, "SHIP", start, input.ResponseJson, name, passkeys.Now, cancellationToken);
+            added = await PasskeyRegistration.CompleteAsync(caller.Site, "SHIP", start, input.ResponseJson, name, passkeys.Now, passkeys.Store.IsTakenAsync, cancellationToken);
         }
         catch (PasskeyException ex)
         {
@@ -148,9 +148,16 @@ public sealed partial class PasskeyCompleteAddOperation(
             var ticket = caller.Session.Ticket;
             added = added with { AddedWithSecondFactor = ticket.HasMfa, AddedAmr = [.. ticket.Amr] };
             IReadOnlyList<Passkey> all = [.. stored, added];
-            if (!await passkeys.WriteAsync(caller, all, cancellationToken))
+            try
             {
-                return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, Passkeys.UnavailableMessage);
+                if (!await passkeys.WriteAsync(caller, all, cancellationToken))
+                {
+                    return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, Passkeys.UnavailableMessage);
+                }
+            }
+            catch (PasskeyIdTakenException)
+            {
+                return passkeys.Refuse(request, Change, account.SamAccountName, "its credential ID is already registered", PasskeyErrorCodes.NotAccepted, StartAgain);
             }
 
             LogAdded(logger, account.SamAccountName, name, added.BackupEligible);

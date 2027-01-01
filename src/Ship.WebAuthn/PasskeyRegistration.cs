@@ -63,10 +63,13 @@ public static class PasskeyRegistration
     }
 
     /// <summary>Checks the browser's answer against what was asked for.</summary>
-    /// <exception cref="PasskeyException">It doesn't check out.</exception>
+    /// <param name="isTaken">Whether anyone already has a passkey with this credential ID (<see cref="IPasskeyStore.IsTakenAsync"/>).</param>
+    /// <exception cref="PasskeyException">It doesn't check out, or its credential ID is already registered.</exception>
     public static async Task<Passkey> CompleteAsync(
-        PasskeySite site, string siteName, PasskeyRegistrationStart start, string responseJson, string name, DateTimeOffset now, CancellationToken cancellationToken)
+        PasskeySite site, string siteName, PasskeyRegistrationStart start, string responseJson, string name, DateTimeOffset now,
+        Func<string, CancellationToken, Task<bool>> isTaken, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(isTaken);
         ArgumentNullException.ThrowIfNull(site);
         ArgumentNullException.ThrowIfNull(start);
         ArgumentNullException.ThrowIfNull(responseJson);
@@ -84,8 +87,8 @@ public static class PasskeyRegistration
             {
                 AttestationResponse = response,
                 OriginalOptions = CredentialCreateOptions.FromJson(start.OptionsJson),
-                // IDs are random and only ever looked up within one account, whose own list was excluded above.
-                IsCredentialIdUniqueToUserCallback = (_, _) => Task.FromResult(true),
+                // Across every account, not only this one's: the store also refuses it on save, in case two arrive at once.
+                IsCredentialIdUniqueToUserCallback = async (args, token) => !await isTaken(Base64Url.EncodeToString(args.CredentialId), token),
             }, cancellationToken);
         }
 #pragma warning disable CA1031 // The library throws many kinds of exception for a bad answer; each means the same: not accepted.
