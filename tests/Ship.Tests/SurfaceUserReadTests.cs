@@ -42,6 +42,52 @@ public class SurfaceUserReadTests
         Assert.Equal(2, Reads());
     }
 
+    [Fact]
+    public async Task Once_the_admin_check_says_no_nothing_more_is_read_ahead()
+    {
+        const string Session = "portal-session-surface-read-0002";
+        var asked = new List<string>();
+        await using var portal = await PortalWithBroker.StartAsync(
+            policy: new Dictionary<string, string?> { ["Admin:Group"] = FakeDirectory.AdminGroup },
+            wrapBroker: inner => new Recording(inner, asked));
+        var ct = TestContext.Current.CancellationToken;
+        var jordan = (await portal.Factory.Services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, Session, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ShipClaims.Ticket, jordan.Ticket), new Claim(ShipClaims.PortalSession, Session), new Claim(ClaimTypes.PrimarySid, FakeDirectory.Jordan.Sid)], "test"));
+        using var scope = portal.Factory.Services.CreateScope();
+        var read = scope.ServiceProvider.GetRequiredService<SurfaceUserRead>();
+        int Reads() { lock (asked) { return asked.Count(operation => operation == AdminOperations.GetUser); } }
+
+        read.Start(principal, FakeDirectory.Ann.Summary.Id);
+        read.Stop();
+        var before = Reads();
+        read.Start(principal, FakeDirectory.LockedBob.Summary.Id);
+        read.Start(principal, FakeDirectory.Ann.Summary.Id);
+
+        Assert.Equal(before, Reads());
+        Assert.True(before <= 1);
+    }
+
+    [Fact]
+    public void The_card_reads_ahead_only_while_the_admin_check_is_out_or_said_yes()
+    {
+        var page = File.ReadAllText(Path.Combine(RepoRoot(), "src", "Ship.Portal", "Components", "Pages", "DockSurface.razor"));
+
+        Assert.Contains("(!_capabilitiesRead || _capabilities?.IsAdmin == true)", page, StringComparison.Ordinal);
+        Assert.Contains("UserRead.Stop();", page, StringComparison.Ordinal);
+    }
+
+    private static string RepoRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(directory!.FullName, "Ship.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory.FullName;
+    }
+
     private sealed class Recording(IBrokerRequestHandler inner, List<string> asked) : IBrokerRequestHandler
     {
         public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)

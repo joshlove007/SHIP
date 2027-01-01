@@ -9,8 +9,13 @@ namespace Ship.Portal.Embedding;
 /// check, instead of after it (SH-26). The broker still decides what the person may read; the card shows the answer only
 /// once the check lets it show anything. One per circuit, for one subject at a time.
 /// </summary>
-internal sealed class SurfaceUserRead(AdminClient admin)
+internal sealed class SurfaceUserRead(AdminClient admin) : IDisposable
 {
+    private CancellationTokenSource? _cancel;
+
+    // The admin check said no: nothing more is read ahead, since the broker would only refuse it.
+    private bool _stopped;
+
     private Guid? _id;
     private Task<BrokerResult<AdminUserDetails>>? _read;
 
@@ -20,14 +25,28 @@ internal sealed class SurfaceUserRead(AdminClient admin)
     /// <summary>Starts reading <paramref name="id"/>, unless that read is already under way.</summary>
     public void Start(ClaimsPrincipal user, Guid id)
     {
-        if ((_id == id && _read is not null) || _taken == id)
+        if (_stopped || (_id == id && _read is not null) || _taken == id)
         {
             return;
         }
 
+        _cancel?.Cancel();
+        _cancel?.Dispose();
+        _cancel = new CancellationTokenSource();
         _id = id;
-        _read = admin.GetUserAsync(user, id, CancellationToken.None);
+        _read = admin.GetUserAsync(user, id, _cancel.Token);
     }
+
+    /// <summary>For someone the admin check turned down: the read under way is dropped, and none is started again.</summary>
+    public void Stop()
+    {
+        _stopped = true;
+        _cancel?.Cancel();
+        _id = null;
+        _read = null;
+    }
+
+    public void Dispose() => _cancel?.Dispose();
 
     /// <summary>The read started for <paramref name="id"/>, once (a later look reads again), or a new read.</summary>
     public Task<BrokerResult<AdminUserDetails>> TakeOrRead(ClaimsPrincipal user, Guid id)

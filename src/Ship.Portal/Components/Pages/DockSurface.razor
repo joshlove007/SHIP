@@ -180,6 +180,10 @@
             ReadSubjectSoon();
             _capabilities = (await Admin.GetCapabilitiesAsync(_principal, CancellationToken.None)).Value;
             _capabilitiesRead = true;
+            if (_capabilities?.IsAdmin != true)
+            {
+                UserRead.Stop();
+            }
         }
     }
 
@@ -211,7 +215,9 @@
     // The admin.user card's read starts as soon as the host names someone, alongside the admin check (SH-26).
     private void ReadSubjectSoon() => _ = InvokeAsync(() =>
     {
-        if (_signedIn && RendererInfo.IsInteractive && _surface == DockProtocol.SurfaceNames.AdminUser && Context.Subject is { } id)
+        // Only while the admin check is still out or said yes: for anyone else the broker would refuse it.
+        if (_signedIn && RendererInfo.IsInteractive && _surface == DockProtocol.SurfaceNames.AdminUser && Context.Subject is { } id &&
+            (!_capabilitiesRead || _capabilities?.IsAdmin == true))
         {
             UserRead.Start(_principal, id);
         }
