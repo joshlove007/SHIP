@@ -27,8 +27,28 @@ public sealed class BrokerUpdateOperationTests : IDisposable
     public void Dispose()
     {
         _key.Dispose();
+        // A held download (a test that failed before letting it go) mustn't keep the run waiting.
+        _github.Release();
+        // A test may end with an update still running (it only checks the answer), and that run works in and tidies the
+        // staging folder under the root. Let it finish before the root goes, so the two never race.
+        try
+        {
+            _updates?.Running?.Wait(TimeSpan.FromSeconds(30));
+        }
+        catch (AggregateException)
+        {
+            // How the run ended is each test's business; here it only has to be over.
+        }
+
         _updates?.Dispose();
-        Directory.Delete(_root, recursive: true);
+        try
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // Already gone (or a folder under it was, while it was being deleted): nothing left to tidy.
+        }
     }
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policyFile: _file,
