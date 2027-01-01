@@ -579,6 +579,89 @@ public sealed class PasskeyTests
     }
 
     [Fact]
+    public async Task An_id_another_broker_removed_meanwhile_isnt_reported_taken_from_the_index()
+    {
+        var folder = TempFolder();
+        try
+        {
+            var (ann, bob) = (Guid.NewGuid(), Guid.NewGuid());
+            var phone = Stored([9, 1]);
+            var store = PlainFiles(folder);
+            await store.WriteAsync(ann, [phone], CancellationToken.None);
+            Assert.True(await store.IsTakenAsync(phone.Id, CancellationToken.None));
+
+            // Another broker resets ann's passkeys: the file goes without this process seeing it.
+            File.Delete(Path.Combine(folder, ann.ToString("D") + ".bin"));
+
+            Assert.False(await store.IsTakenAsync(phone.Id, CancellationToken.None));
+            await store.WriteAsync(bob, [phone], CancellationToken.None);
+            Assert.True(await store.IsTakenAsync(phone.Id, CancellationToken.None));
+        }
+        finally
+        {
+            DeleteFolder(folder);
+        }
+    }
+
+    [Fact]
+    public async Task A_listing_that_fails_leaves_no_index_so_the_next_lookup_tries_again()
+    {
+        var parent = TempFolder();
+        var folder = Path.Combine(parent, "passkeys");
+        try
+        {
+            // The data folder the passkey folder (and its lock file) sits in.
+            Directory.CreateDirectory(parent);
+            var store = PlainFiles(folder);
+            var ann = Guid.NewGuid();
+            await store.WriteAsync(ann, [Stored([9, 2])], CancellationToken.None);
+            Assert.True(await store.IsTakenAsync(Stored([9, 2]).Id, CancellationToken.None));
+            var moved = parent + "-moved";
+            var blocked = OperatingSystem.IsWindows() ? null : folder;
+            if (OperatingSystem.IsWindows())
+            {
+                // The folder goes and a file takes its place: listing it fails.
+                Directory.Move(folder, moved);
+                await File.WriteAllTextAsync(folder, "not a folder", CancellationToken.None);
+            }
+            else
+            {
+                File.SetUnixFileMode(folder, UnixFileMode.None);
+            }
+
+            await Assert.ThrowsAnyAsync<Exception>(() => store.WriteAsync(Guid.NewGuid(), [Stored([9, 3])], CancellationToken.None));
+
+            // Put right: a lookup builds the index again instead of trusting the one from before.
+            if (OperatingSystem.IsWindows())
+            {
+                File.Delete(folder);
+                Directory.CreateDirectory(folder);
+            }
+            else
+            {
+                File.SetUnixFileMode(blocked!, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+
+            // Meanwhile someone's file arrived that an index kept from before would never have.
+            var bob = Guid.NewGuid();
+            var elsewhere = TempFolder();
+            await PlainFiles(elsewhere).WriteAsync(bob, [Stored([9, 4])], CancellationToken.None);
+            File.Copy(Path.Combine(elsewhere, bob.ToString("D") + ".bin"), Path.Combine(folder, bob.ToString("D") + ".bin"));
+            DeleteFolder(elsewhere);
+
+            Assert.True(await store.IsTakenAsync(Stored([9, 4]).Id, CancellationToken.None));
+            if (Directory.Exists(moved))
+            {
+                Directory.Delete(moved, recursive: true);
+            }
+        }
+        finally
+        {
+            DeleteFolder(parent);
+        }
+    }
+
+    [Fact]
     public async Task A_cancelled_save_saves_nothing()
     {
         var folder = TempFolder();

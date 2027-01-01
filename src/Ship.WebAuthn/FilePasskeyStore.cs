@@ -112,33 +112,31 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 // A quick answer for registration from the index as built; the save checks every file again and has the last word.
-                return (_folder.Index ?? IndexNow()).ContainsKey(credentialId);
+                var index = _folder.Index ?? IndexNow();
+                if (!index.TryGetValue(credentialId, out var owners))
+                {
+                    return false;
+                }
+
+                // Taken by the index: read just those people's files again, in case another process removed it meanwhile.
+                foreach (var owner in owners.ToList())
+                {
+                    Resync(owner, Usable(owner));
+                }
+
+                return _folder.Index?.ContainsKey(credentialId) ?? IndexNow().ContainsKey(credentialId);
             }
         }, cancellationToken);
 
     // Under the lock, after a save: the index (when built) gets the person's IDs as they are now, and the file's new listing.
     private void Saved(Guid user, string path, IReadOnlyList<Passkey> passkeys)
     {
-        if (_folder.Index is not { } index || _folder.ByUser is not { } byUser || _folder.Files is not { } files)
+        if (_folder.Index is null || _folder.Files is not { } files)
         {
             return;
         }
 
-        if (byUser.Remove(user, out var old))
-        {
-            foreach (var id in old)
-            {
-                if (index.TryGetValue(id, out var owners) && owners.Remove(user) && owners.Count == 0)
-                {
-                    index.Remove(id);
-                }
-            }
-        }
-
-        foreach (var passkey in passkeys)
-        {
-            Own(index, byUser, passkey.Id, user);
-        }
+        Resync(user, passkeys);
 
         var name = Path.GetFileName(path);
         var file = new FileInfo(path);
@@ -158,6 +156,31 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
 #pragma warning restore CA1031
         {
             ForgetIndex();
+        }
+    }
+
+    // Under the lock: one person's entries in the index set to what their file holds now.
+    private void Resync(Guid user, IReadOnlyList<Passkey> passkeys)
+    {
+        if (_folder.Index is not { } index || _folder.ByUser is not { } byUser)
+        {
+            return;
+        }
+
+        if (byUser.Remove(user, out var old))
+        {
+            foreach (var id in old)
+            {
+                if (index.TryGetValue(id, out var owners) && owners.Remove(user) && owners.Count == 0)
+                {
+                    index.Remove(id);
+                }
+            }
+        }
+
+        foreach (var passkey in passkeys)
+        {
+            Own(index, byUser, passkey.Id, user);
         }
     }
 
@@ -191,7 +214,18 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
     // otherwise. Throws, leaving no index, when the folder or a file can't be read for a reason other than its content.
     private Dictionary<string, HashSet<Guid>> IndexNow()
     {
-        var listed = Listing();
+        Dictionary<string, Seen> listed;
+        try
+        {
+            listed = Listing();
+        }
+        catch
+        {
+            // Nothing known to be right any more: the next lookup lists and reads again.
+            ForgetIndex();
+            throw;
+        }
+
         if (_folder.Index is { } kept && _folder.Files is { } known && known.Count == listed.Count &&
             listed.All(file => known.TryGetValue(file.Key, out var seen) && seen == file.Value))
         {
