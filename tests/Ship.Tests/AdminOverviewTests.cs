@@ -47,6 +47,8 @@ public class AdminOverviewTests
     [InlineData(8411, "jordan.langley changed the app homeport: redirect URIs. Who may sign in now: Family, second factor required: False.", "jordan.langley changed the app homeport.")]
     [InlineData(7301, "Admin jordan.langley was shown the BitLocker recovery password of WS-ANN, key ID 1a2b3c4d-5e6f-4a1b-9c2d-3e4f5a6b7c8d (recovery object x).", "Admin jordan.langley was shown the BitLocker recovery password of WS-ANN.")]
     [InlineData(7010, "Admin jordan.langley unlocked ann.example.", "Admin jordan.langley unlocked ann.example.")]
+    [InlineData(7020, "Admin jordan.langley offboarded or locked down ann.example: 0 of 5 steps done.", null)]
+    [InlineData(7020, "Admin jordan.langley offboarded or locked down ann.example: 3 of 5 steps done.", "Admin jordan.langley offboarded or locked down ann.example.")]
     public void Recent_changes_read_as_news_without_key_ids_or_details(int eventId, string message, string? expected) =>
         Assert.Equal(expected, OverviewChanges.Headline(new AdminActivityEvent(1, DateTimeOffset.UnixEpoch, eventId, AdminActivityFeatures.Of(eventId)?.Key,
             AdminActivityOutcome.Succeeded, null, "jordan.langley", null, [], message)));

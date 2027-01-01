@@ -29,6 +29,12 @@ internal static partial class OverviewChanges
         }
 
         var plain = ActivityText.Plain(entry.Message).Trim();
+        // Offboarding is logged at the end of every run, even one where no step was done: that one changed nothing.
+        if (entry.EventId == 7020 && NothingOffboarded().IsMatch(plain))
+        {
+            return null;
+        }
+
         // Key IDs, thumbprints and the like (24 or more letters and digits in a row, some of them digits, or 40 or more of
         // any) mean nothing to a person.
         var text = Spaces().Replace(KeyIdPhrase().Replace(LongToken().Replace(plain, string.Empty), string.Empty), " ").Replace(" ,", ",", StringComparison.Ordinal).Trim();
@@ -158,6 +164,9 @@ internal static partial class OverviewChanges
     // What's left of ", key ID 1a2b..." once the ID itself is gone.
     [GeneratedRegex(@"(?:, key ID|, key| with the key| by key ID)\s*(?=[,.;()]|$)", RegexOptions.CultureInvariant)]
     private static partial Regex KeyIdPhrase();
+
+    [GeneratedRegex(@": 0 of \d+ steps done\.?$", RegexOptions.CultureInvariant)]
+    private static partial Regex NothingOffboarded();
 
     [GeneratedRegex(@"\s{2,}", RegexOptions.CultureInvariant)]
     private static partial Regex Spaces();
