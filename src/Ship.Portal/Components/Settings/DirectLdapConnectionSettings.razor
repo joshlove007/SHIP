@@ -132,9 +132,9 @@ else
 
     private async Task StopAsync()
     {
-        if (await Dialogs.ShowMessageBoxAsync("Stop using direct LDAP?",
+        if (!await Common.GuardedConfirmDialog.AskAsync(Dialogs, "Stop using direct LDAP?",
                 "Nobody can sign in until SHIP is set up again from the setup page, with a new setup code from the container log.",
-                yesText: "Stop using it", cancelText: "Cancel") != true)
+                "Stop using it", "settings"))
         {
             return;
         }
