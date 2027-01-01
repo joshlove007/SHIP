@@ -168,6 +168,154 @@ public class OidcBackchannelLogoutTests
         }
     }
 
+    /// <summary>An app that answers each try as told (null: never, until the try's time is up), noting when each came, on the fake clock.</summary>
+    private sealed class ScriptedApp(FakeTimeProvider time, Func<int, HttpStatusCode?> answer) : HttpMessageHandler, IHttpClientFactory
+    {
+        public ConcurrentQueue<(TimeSpan At, string Token)> Tries { get; } = new();
+
+        /// <summary>How many tries it has left unanswered.</summary>
+        public int Unanswered => _unanswered;
+
+        private int _unanswered;
+
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var form = QueryHelpers.ParseQuery(await request.Content!.ReadAsStringAsync(cancellationToken));
+            var index = Tries.Count;
+            Tries.Enqueue((time.GetUtcNow() - Start, form["logout_token"].ToString()));
+            if (answer(index) is null)
+            {
+                Interlocked.Increment(ref _unanswered);
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            return new HttpResponseMessage(answer(index)!.Value) { RequestMessage = request };
+        }
+    }
+
+    private static readonly DateTimeOffset Start = new(2026, 12, 31, 12, 0, 0, TimeSpan.Zero);
+
+    /// <summary>The fake clock, noting how long each timer made on it was set for (the waits, and each try's time limit).</summary>
+    private sealed class WatchedClock(FakeTimeProvider inner) : TimeProvider
+    {
+        public ConcurrentQueue<TimeSpan> Timers { get; } = new();
+
+        public override DateTimeOffset GetUtcNow() => inner.GetUtcNow();
+
+        public override long GetTimestamp() => inner.GetTimestamp();
+
+        public override long TimestampFrequency => inner.TimestampFrequency;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Timers.Enqueue(dueTime);
+            return inner.CreateTimer(callback, state, dueTime, period);
+        }
+    }
+
+    // Sends one sign-out with the portal's broker. The fake clock moves on only when the sender is waiting for it: by a retry's
+    // wait when it's waiting that out, or by a try's time limit when the app left that try unanswered. So the times are exact.
+    private static async Task<bool> SendOnFakeClockAsync(PortalWithBroker portal, FakeTimeProvider time, ScriptedApp app)
+    {
+        var clock = new WatchedClock(time);
+        var services = portal.Factory.Services;
+        var sender = new OidcBackchannelLogout(
+            new SessionActivity(time), services.GetRequiredService<OidcAccountApps>(), services.GetRequiredService<Ship.Portal.Broker.BrokerClient>(),
+            app, clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OidcBackchannelLogout>.Instance);
+        var sending = sender.SendAsync(new OidcBackchannelLogout.Job("homeport", OidcSessionIds.ForSessionRecord("a-session-record"), "jordan.langley"), Ct);
+
+        async Task<bool> Until(Func<bool> done)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(20);
+            while (!done() && !sending.IsCompleted && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(5, Ct);
+            }
+
+            return done();
+        }
+
+        var handled = 0;
+        var unanswered = 0;
+        while (await Until(() => clock.Timers.Count > handled))
+        {
+            var due = clock.Timers.ElementAt(handled);
+            if (due == OidcBackchannelLogout.TryTimeout)
+            {
+                // A try's time limit: it runs out only when the app doesn't answer; otherwise the next timer is the retry's wait.
+                await Until(() => app.Unanswered > unanswered || clock.Timers.Count > handled + 1);
+                if (app.Unanswered > unanswered)
+                {
+                    unanswered++;
+                    time.Advance(due);
+                }
+            }
+            else
+            {
+                Assert.Contains(due, OidcBackchannelLogout.RetryDelays);
+                time.Advance(due);
+            }
+
+            handled++;
+        }
+
+        Assert.True(sending.IsCompleted, "still sending");
+        return await sending;
+    }
+
+    // The tries came at these times, in seconds from the first.
+    private static void AssertTriesAt(ScriptedApp app, params double[] seconds) =>
+        Assert.Equal(seconds, app.Tries.Select(attempt => (attempt.At - app.Tries.First().At).TotalSeconds));
+
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task A_busy_or_failing_app_is_tried_four_times_after_2_10_and_30_seconds_with_a_fresh_token_each_time(HttpStatusCode status)
+    {
+        var time = new FakeTimeProvider(Start);
+        var app = new ScriptedApp(time, _ => status);
+        await using var portal = await PortalAsync(new FakeApp());
+
+        Assert.False(await SendOnFakeClockAsync(portal, time, app));
+
+        AssertTriesAt(app, 0, 2, 12, 42);
+        var jtis = app.Tries.Select(attempt => Part(attempt.Token, 1)["jti"]!.GetValue<string>()).ToList();
+        Assert.Equal(jtis.Count, jtis.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
+    public async Task An_app_that_doesnt_answer_in_time_is_tried_again_and_one_that_then_answers_is_done()
+    {
+        var time = new FakeTimeProvider(Start);
+        // No answer twice (five seconds each), then an answer.
+        var app = new ScriptedApp(time, index => index < 2 ? null : HttpStatusCode.OK);
+        await using var portal = await PortalAsync(new FakeApp());
+
+        Assert.True(await SendOnFakeClockAsync(portal, time, app));
+
+        AssertTriesAt(app, 0, 5 + 2, 5 + 2 + 5 + 10);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK)]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.Found)]
+    [InlineData(HttpStatusCode.TemporaryRedirect)]
+    public async Task Any_other_answer_is_final_after_one_try(HttpStatusCode status)
+    {
+        var time = new FakeTimeProvider(Start);
+        var app = new ScriptedApp(time, _ => status);
+        await using var portal = await PortalAsync(new FakeApp());
+
+        Assert.True(await SendOnFakeClockAsync(portal, time, app));
+
+        Assert.Single(app.Tries);
+    }
+
     private static async Task<PortalWithBroker> PortalAsync(FakeApp app, bool docked = false)
     {
         var policy = Policy();
@@ -565,6 +713,18 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
         Assert.False(OidcHomePort.AllowsPostLogout(Client("https://api/v2/oidc/ship/callback"), "https://signed-out"));
         Assert.Null(OidcHomePort.BaseOf(Client("https://home.example.test" + OidcHomePort.CallbackPath + "?x=1")));
         Assert.Null(OidcHomePort.BaseOf(Client("https://user@home.example.test" + OidcHomePort.CallbackPath)));
+
+        // HomePort's own sign-out page, however the default port and host are written; a registered one exactly as registered.
+        var withPort = Client("https://home.example.test:443/portal" + OidcHomePort.CallbackPath);
+        Assert.True(OidcHomePort.AllowsPostLogout(withPort, "https://home.example.test:443/portal/signed-out"));
+        Assert.True(OidcHomePort.AllowsPostLogout(withPort, "https://HOME.example.test/portal/signed-out"));
+        Assert.True(OidcHomePort.AllowsPostLogout(Client("https://home.example.test" + OidcHomePort.CallbackPath), "https://home.example.test:443/signed-out"));
+        Assert.False(OidcHomePort.AllowsPostLogout(withPort, "https://home.example.test:8443/portal/signed-out"));
+        Assert.False(OidcHomePort.AllowsPostLogout(withPort, "https://home.example.test/portal/signed-out?next=x"));
+        Assert.False(OidcHomePort.AllowsPostLogout(withPort, "https://home.example.test/other/signed-out"));
+        var registered = new OidcClient { ClientId = "app", RedirectUris = ["https://app.example.test/callback"], PostLogoutRedirectUris = ["https://app.example.test/bye"] };
+        Assert.True(OidcHomePort.AllowsPostLogout(registered, "https://app.example.test/bye"));
+        Assert.False(OidcHomePort.AllowsPostLogout(registered, "https://app.example.test:443/bye"));
     }
 
     [Fact]
@@ -649,9 +809,9 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
         activity.SessionsEnded += told.AddRange;
         // One that ran out (a page left open past its 8 hours), and one the broker refused while it was live here.
         activity.Start("ran-out", Details(_time.GetUtcNow().AddHours(8)));
-        Assert.True(activity.AddOidcClient("ran-out", "homeport"));
+        Assert.Equal(SessionActivity.OidcClientRecord.Recorded, activity.AddOidcClient("ran-out", "homeport"));
         activity.Start("refused", Details(_time.GetUtcNow().AddHours(16)));
-        Assert.True(activity.AddOidcClient("refused", "homeport"));
+        Assert.Equal(SessionActivity.OidcClientRecord.Recorded, activity.AddOidcClient("refused", "homeport"));
 
         // The broker answers the same for a ticket that ran out or whose key was rotated as for a disabled account.
         ShipAuthentication.EndRejectedSession(UserOf("refused"), activity, new TestNavigation());
@@ -669,9 +829,9 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
         var told = new List<SessionRecord>();
         activity.SessionsEnded += told.AddRange;
         activity.Start("signed-out", Details(_time.GetUtcNow().AddHours(8)));
-        Assert.True(activity.AddOidcClient("signed-out", "homeport"));
+        Assert.Equal(SessionActivity.OidcClientRecord.Recorded, activity.AddOidcClient("signed-out", "homeport"));
         activity.Start("account", Details(_time.GetUtcNow().AddHours(8)));
-        Assert.True(activity.AddOidcClient("account", "grafana"));
+        Assert.Equal(SessionActivity.OidcClientRecord.Recorded, activity.AddOidcClient("account", "grafana"));
 
         activity.End("signed-out");
         // The account itself was ended (an admin, a reset, "Wasn't me").
@@ -681,10 +841,46 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
 
         told.Clear();
         activity.Start("old", Details(_time.GetUtcNow().AddHours(1)));
-        Assert.True(activity.AddOidcClient("old", "homeport"));
+        Assert.Equal(SessionActivity.OidcClientRecord.Recorded, activity.AddOidcClient("old", "homeport"));
         _time.Advance(TimeSpan.FromHours(2));
         activity.End("old");
         Assert.Empty(told);
+    }
+
+    /// <summary>A session list that can't be written while <see cref="Stuck"/>.</summary>
+    private sealed class StuckStore(string path) : SessionStore(path)
+    {
+        public bool Stuck { get; set; }
+
+        public override void Save(
+            IReadOnlyCollection<SessionRecord> sessions, IReadOnlyDictionary<string, DateTimeOffset> ended, DateTimeOffset? everythingEnded,
+            IReadOnlyDictionary<string, DateTimeOffset> needClick)
+        {
+            if (Stuck)
+            {
+                throw new IOException("The file is in use.");
+            }
+
+            base.Save(sessions, ended, everythingEnded, needClick);
+        }
+    }
+
+    [Fact]
+    public void An_app_isnt_recorded_as_signed_in_until_the_session_list_is_saved_with_it()
+    {
+        var store = new StuckStore(Path.Combine(_folder, SessionStore.FileName));
+        var activity = new SessionActivity(_time, store, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionActivity>.Instance);
+        activity.Start("p", Details(_time.GetUtcNow().AddHours(8)));
+
+        store.Stuck = true;
+        Assert.Equal(SessionActivity.OidcClientRecord.NotSaved, activity.AddOidcClient("p", "homeport"));
+        // Asked again (the app tries again) while it still can't be saved: still not, though it's in memory now.
+        Assert.Equal(SessionActivity.OidcClientRecord.NotSaved, activity.AddOidcClient("p", "homeport"));
+
+        store.Stuck = false;
+        Assert.Equal(SessionActivity.OidcClientRecord.Recorded, activity.AddOidcClient("p", "homeport"));
+        var (saved, _, _, _) = store.Load();
+        Assert.Equal(["homeport"], Assert.Single(saved).OidcClients!);
     }
 
     [Fact]

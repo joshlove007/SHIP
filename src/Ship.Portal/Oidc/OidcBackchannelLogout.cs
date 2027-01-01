@@ -162,8 +162,8 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
                     continue;
                 }
 
-                using var attemptLimit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                attemptLimit.CancelAfter(TryTimeout);
+                using var timeout = new CancellationTokenSource(TryTimeout, _time);
+                using var attemptLimit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
                 try
                 {
                     using var request = new HttpRequestMessage(HttpMethod.Post, token.Address)

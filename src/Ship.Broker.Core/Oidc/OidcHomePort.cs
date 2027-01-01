@@ -39,11 +39,21 @@ public static class OidcHomePort
     public static string? BackchannelUri(OidcClient client) =>
         client.BackchannelLogoutUri is { Length: > 0 } registered ? registered : BaseOf(client) is { } home ? home + BackchannelPath : null;
 
-    /// <summary>Whether the app may send people to <paramref name="uri"/> after signing out: registered exactly, or HomePort's own page.</summary>
+    /// <summary>
+    /// Whether the app may send people to <paramref name="uri"/> after signing out: registered exactly, or HomePort's own page,
+    /// compared the way <see cref="BaseOf"/> wrote it (so <c>:443</c> or an upper-case host is the same page).
+    /// </summary>
     public static bool AllowsPostLogout(OidcClient client, string uri)
     {
         ArgumentNullException.ThrowIfNull(client);
         return client.PostLogoutRedirectUris.Contains(uri, StringComparer.Ordinal) ||
-            (BaseOf(client) is { } home && string.Equals(uri, home + SignedOutPath, StringComparison.Ordinal));
+            (BaseOf(client) is { } home && Normalized(uri) is { } asked && string.Equals(asked, home + SignedOutPath, StringComparison.Ordinal));
     }
+
+    // Scheme, host and default port as Uri writes them, the path as sent; null for anything BaseOf would never have written.
+    private static string? Normalized(string uri) =>
+        Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.Scheme == Uri.UriSchemeHttps && parsed.UserInfo.Length == 0 &&
+        parsed.Query.Length == 0 && parsed.Fragment.Length == 0
+            ? parsed.GetLeftPart(UriPartial.Authority) + parsed.AbsolutePath
+            : null;
 }
