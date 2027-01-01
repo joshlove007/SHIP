@@ -148,20 +148,21 @@ internal static partial class OverviewChanges
         return null;
     }
 
-    // The first outcome verb outside brackets, as a whole word, and where it starts.
+    // The outcome, where the event text puts it: the last outcome verb outside brackets that ends the sentence or comes
+    // before the details (".", ":", ";" or the end), and where it starts. A name may hold the same word ("Jobs failed Team").
     private static (int At, string Verb)? Verb(string rest)
     {
-        (int At, string Verb)? first = null;
+        (int At, string Verb)? last = null;
         foreach (var verb in Verbs)
         {
-            for (var at = rest.IndexOf(verb, StringComparison.Ordinal); at >= 0; at = rest.IndexOf(verb, at + 1, StringComparison.Ordinal))
+            for (var at = rest.LastIndexOf(verb, StringComparison.Ordinal); at >= 0; at = at == 0 ? -1 : rest.LastIndexOf(verb, at - 1, StringComparison.Ordinal))
             {
                 var after = at + verb.Length;
-                if ((after == rest.Length || rest[after] is ' ' or '.' or ':' or ';' or ',') && Depth(rest, at) == 0)
+                if ((after == rest.Length || rest[after] is '.' or ':' or ';') && Depth(rest, at) == 0)
                 {
-                    if (first is null || at < first.Value.At)
+                    if (last is null || at > last.Value.At)
                     {
-                        first = (at, verb);
+                        last = (at, verb);
                     }
 
                     break;
@@ -169,7 +170,7 @@ internal static partial class OverviewChanges
             }
         }
 
-        return first;
+        return last;
     }
 
     // The last ": " or "; " outside brackets, or -1.
