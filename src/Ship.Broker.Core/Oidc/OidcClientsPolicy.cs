@@ -104,7 +104,16 @@ public sealed class OidcClient : IValidatableObject
     /// The SHA-256 of the app's client secret, as 64 lowercase hex digits. The broker makes the secret (256 random bits) and
     /// shows it once; only this hash is kept. Set with New secret in Settings, never typed.
     /// </summary>
-    [Display(Name = "Client secret (SHA-256)", Description = "Set with New secret below this list. SHIP keeps only this hash, never the secret.", Order = 12)]
+    /// <summary>
+    /// The app may tell SHIP which of the sessions SHIP gave it a person is using, so their SHIP sign-in doesn't go idle while
+    /// they use the app (suite contract C30, docs/session-activity.md): client credentials with the scope
+    /// <c>ship.session.activity</c>. It moves only the idle timer of sessions SHIP gave this app; never a "Confirm it's you",
+    /// never past a session's absolute end. Off unless an admin turns it on; confidential apps only.
+    /// </summary>
+    [Display(Name = "Keep SHIP sign-ins alive while people use this app", Description = "Lets this app's server tell SHIP, with its own client secret, when someone who signed in to it with SHIP is using it, so their SHIP sign-in doesn't end for being idle. Only for sessions SHIP gave this app; never longer than a SHIP sign-in lasts, and never counts as confirming it's you. Off unless you turn it on, and turning it off stops it at once.", Order = 12)]
+    public bool SessionActivity { get; set; }
+
+    [Display(Name = "Client secret (SHA-256)", Description = "Set with New secret below this list. SHIP keeps only this hash, never the secret.", Order = 13)]
     [SettingEditor(SettingEditor.ReadOnly)]
     [RegularExpression("^[0-9a-f]{64}$", ErrorMessage = "This isn't a SHA-256 hash SHIP made. Use New secret.")]
     public string? ClientSecretHash { get; set; }
@@ -176,6 +185,11 @@ public sealed class OidcClient : IValidatableObject
         if (DirectoryFeed && GroupClaimFilter.Count == 0)
         {
             yield return new ValidationResult("Name the groups the app may see before it can read the directory feed.", [nameof(DirectoryFeed)]);
+        }
+
+        if (SessionActivity && string.IsNullOrEmpty(ClientSecretHash))
+        {
+            yield return new ValidationResult("Only an app with a client secret can keep SHIP sign-ins alive. Make its secret first.", [nameof(SessionActivity)]);
         }
 
         if (DirectoryFeed && string.IsNullOrEmpty(ClientSecretHash))

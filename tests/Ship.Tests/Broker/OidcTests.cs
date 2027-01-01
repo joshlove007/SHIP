@@ -607,6 +607,73 @@ public class OidcTests
             record.Message.Contains(granted.PayloadAs<OidcFeedAuthorizeResult>()!.Proof, StringComparison.Ordinal));
     }
 
+    // Saves the apps again with session activity (C30) on or off for HomePort, keeping its secret.
+    private async Task<SettingsUpdateResult> SetSessionActivityAsync(IBrokerRequestHandler broker, SessionRequest session, bool on, bool withSecret = true)
+    {
+        var section = (await broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, OidcClientsPolicy.SectionName)))
+            .PayloadAs<SettingsOverview>()!.Details.Single();
+        var clients = JsonNode.Parse(section.Fields.Single(field => field.Key == "Clients").Value!.Value.GetRawText())!.AsArray();
+        var client = clients[0]!.AsObject();
+        client["SessionActivity"] = on;
+        if (!withSecret)
+        {
+            client.Remove("ClientSecretHash");
+        }
+
+        return await SaveAppsAsync(broker, session, clients.ToJsonString());
+    }
+
+    [Fact]
+    public async Task Session_activity_is_off_until_an_admin_turns_it_on_and_its_proof_stops_when_they_turn_it_off()
+    {
+        var (broker, session) = await SignerAsync();
+        Task<BrokerResponse> Authorize(string? scope = OidcGrantScopes.SessionActivity, string? secret = null) =>
+            broker.SendAsync(_time, OidcOperations.AuthorizeFeed, new OidcFeedAuthorizeRequest("homeport", secret ?? _secret!, scope));
+        Task<BrokerResponse> Check(string proof, string client = "homeport") =>
+            broker.SendAsync(_time, OidcOperations.CheckSessionActivity, new OidcSessionActivityCheckRequest(client, proof));
+
+        var off = await Authorize();
+        var on = await SetSessionActivityAsync(broker, session, true);
+        var granted = await Authorize();
+        var proof = granted.PayloadAs<OidcFeedAuthorizeResult>()!.Proof;
+        var feedStillOff = await Authorize(scope: null);
+        var otherScope = await Authorize(scope: "ship.everything");
+        var wrong = await Authorize(secret: _secret + "x");
+        var allowed = await Check(proof);
+        var forged = await Check(new string('a', 43));
+        var otherApp = await Check(proof, "nobody");
+        var again = await SetSessionActivityAsync(broker, session, false);
+        var revoked = await Check(proof);
+
+        Assert.Equal(OidcErrorCodes.SessionActivityNotAllowed, off.ErrorCode);
+        Assert.Empty(on.Errors);
+        Assert.True(granted.Success, granted.ErrorMessage);
+        // Its proof is not the feed's: turning one on never turns on the other.
+        Assert.Equal(OidcErrorCodes.FeedNotAllowed, feedStillOff.ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, otherScope.ErrorCode);
+        Assert.Equal(OidcErrorCodes.InvalidClient, wrong.ErrorCode);
+        Assert.True(allowed.Success, allowed.ErrorMessage);
+        Assert.Equal(OidcErrorCodes.InvalidProof, forged.ErrorCode);
+        Assert.False(otherApp.Success);
+        Assert.Empty(again.Errors);
+        Assert.Equal(OidcErrorCodes.SessionActivityNotAllowed, revoked.ErrorCode);
+        // Turning it on and off is in the audit log, naming the admin and never the secret or the proof.
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8460 && record.Message.Contains(" on ", StringComparison.Ordinal));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8460 && record.Message.Contains(" off ", StringComparison.Ordinal));
+        Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(_secret!, StringComparison.Ordinal) ||
+            record.Message.Contains(proof, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Session_activity_needs_the_apps_client_secret()
+    {
+        var (broker, session) = await SignerAsync();
+
+        var saved = await SetSessionActivityAsync(broker, session, true, withSecret: false);
+
+        Assert.Contains(saved.Errors, error => error.Message.Contains("keep SHIP sign-ins alive", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task A_directory_feed_read_needs_the_brokers_proof_and_stops_when_the_feed_is_turned_off()
     {

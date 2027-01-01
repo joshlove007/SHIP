@@ -42,16 +42,21 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
 
     private readonly SemaphoreSlim _sending = new(MaxConcurrent);
     private readonly OidcAccountApps _accountApps;
+    private readonly SessionChains _chains;
+    private readonly SessionActivity _sessions;
     private readonly BrokerClient _broker;
     private readonly IHttpClientFactory _http;
     private readonly TimeProvider _time;
     private readonly ILogger<OidcBackchannelLogout> _logger;
 
     public OidcBackchannelLogout(
-        SessionActivity sessions, OidcAccountApps accountApps, BrokerClient broker, IHttpClientFactory http, TimeProvider time, ILogger<OidcBackchannelLogout> logger)
+        SessionActivity sessions, OidcAccountApps accountApps, SessionChains chains, BrokerClient broker, IHttpClientFactory http, TimeProvider time,
+        ILogger<OidcBackchannelLogout> logger)
     {
         ArgumentNullException.ThrowIfNull(sessions);
         _accountApps = accountApps;
+        _chains = chains;
+        _sessions = sessions;
         _broker = broker;
         _http = http;
         _time = time;
@@ -66,6 +71,12 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
     /// </summary>
     internal void EnqueueAccount(string? sid, string? account, bool keptOne)
     {
+        // Linked sign-ins are dropped with the account's sessions (C30 §2): the apps are told by account below.
+        if (!keptOne)
+        {
+            _chains.DropAccount(sid, account);
+        }
+
         if (keptOne || _accountApps.Find(sid, account) is not { } entry)
         {
             return;
@@ -103,11 +114,50 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
     {
         foreach (var session in ended)
         {
+            // A session that really ended takes its linked sign-ins with it (C30 §2): every sid of the chain, to each app it was given.
+            var sent = new HashSet<(string Client, string Sid)>();
+            if (_chains.TakeChainOf(session.Id) is { } chain)
+            {
+                foreach (var member in chain.Members)
+                {
+                    foreach (var client in member.Clients)
+                    {
+                        sent.Add((client, member.Sid));
+                    }
+
+                    // An earlier sign-in of the chain still open ends with it: its apps are told here, and nothing may keep it alive.
+                    if (member.RecordId != session.Id)
+                    {
+                        _sessions.EndRecord(member.RecordId, tellApps: false);
+                    }
+                }
+            }
+
             foreach (var client in session.OidcClients ?? [])
             {
-                if (!_queue.Writer.TryWrite(new Job(client, OidcSessionIds.ForSessionRecord(session.Id), session.Account)))
+                sent.Add((client, OidcSessionIds.ForSessionRecord(session.Id)));
+            }
+
+            foreach (var (client, sid) in sent)
+            {
+                if (!_queue.Writer.TryWrite(new Job(client, sid, session.Account)))
                 {
                     LogDropped(_logger, client, session.Account);
+                }
+            }
+        }
+    }
+
+    /// <summary>Another person signed in in the chain's browser (C30 §2): every sid of the chain, to each app it was given.</summary>
+    internal void EnqueueChain(SessionChains.Chain chain)
+    {
+        foreach (var member in chain.Members)
+        {
+            foreach (var client in member.Clients)
+            {
+                if (!_queue.Writer.TryWrite(new Job(client, member.Sid, chain.Account)))
+                {
+                    LogDropped(_logger, client, chain.Account);
                 }
             }
         }

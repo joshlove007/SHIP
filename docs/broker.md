@@ -3913,6 +3913,11 @@ an object's history or activity doesn't name it as a target.
 | 8455 | Information | An app read the directory feed (a snapshot page or changes, how many items, never what was in them) |
 | 8456 | Warning | A directory feed read was refused: no live proof from the app's token, or an admin turned the feed off |
 | 8457 | Warning | The directory feed has no answer because a group in the app's settings doesn't resolve to exactly one group (naming it): renamed, deleted or never there |
+| 8460 | Warning | An admin turned an app's "Keep SHIP sign-ins alive" on or off (naming the admin and the app; [session activity](session-activity.md)) |
+| 8461 | Warning | An app asked to keep SHIP sign-ins alive with its right secret while that's off for it |
+| 8462 | Warning | (Portal) `session-chains.json`, the linked sign-ins of each browser, couldn't be read |
+| 8463 | Warning | (Portal) `session-chains.json` couldn't be saved |
+| 8464 | Warning | (Portal) Session activity calls were refused lately (how many of each `400`, `401`, `403`, `429`), at most once a minute |
 | 8430 | Warning | (Portal) `oidc-apps.json`, which apps accounts signed in to lately, couldn't be read; an account-wide sign-out then only reaches apps through sessions still open |
 | 8431 | Warning | (Portal) `oidc-apps.json` couldn't be saved |
 | 8440 | Warning | (Portal) The signing keys couldn't be read from the broker, with why; the last key set read is served for at most an hour. Once per outage |

@@ -57,6 +57,23 @@ public static class OidcOperations
     /// the token endpoint's client credentials grant.
     /// </summary>
     public const string AuthorizeFeed = "oidc.feed.authorize";
+
+    /// <summary>
+    /// <see cref="OidcSessionActivityCheckRequest"/> → <see cref="OidcSessionActivityCheckResult"/>: whether the app's proof (from
+    /// <see cref="AuthorizeFeed"/> with <see cref="OidcGrantScopes.SessionActivity"/>) is the broker's and an admin still has "Keep SHIP
+    /// sign-ins alive" on for it (suite contract C30). Anonymous: the portal's session activity endpoint, once per call.
+    /// </summary>
+    public const string CheckSessionActivity = "oidc.session-activity.check";
+}
+
+/// <summary>Scopes of the client credentials grant.</summary>
+public static class OidcGrantScopes
+{
+    /// <summary>The directory feed (C24).</summary>
+    public const string DirectoryRead = "ship.directory.read";
+
+    /// <summary>Using a portal keeps the SHIP sign-in alive (C30): the app may move the idle timer of sessions SHIP gave it.</summary>
+    public const string SessionActivity = "ship.session.activity";
 }
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to the OpenID Connect provider.</summary>
@@ -109,6 +126,12 @@ public static class OidcErrorCodes
 
     /// <summary>The app's secret is right, but an admin hasn't turned the directory feed on for it.</summary>
     public const string FeedNotAllowed = "oidc_feed_not_allowed";
+
+    /// <summary>The app's secret is right, but an admin hasn't turned "Keep SHIP sign-ins alive" on for it, or has turned it off.</summary>
+    public const string SessionActivityNotAllowed = "oidc_session_activity_not_allowed";
+
+    /// <summary>The proof isn't the broker's for this app (forged, expired, or the broker restarted).</summary>
+    public const string InvalidProof = "oidc_invalid_proof";
 }
 
 /// <summary>Where a signing key is in its life.</summary>
@@ -221,7 +244,8 @@ public sealed record OidcClientAuthenticateRequest(string ClientId, string Secre
 public sealed record OidcClientAuthenticateResult(string ClientId);
 
 /// <summary>Payload of <see cref="OidcOperations.AuthorizeFeed"/>.</summary>
-public sealed record OidcFeedAuthorizeRequest(string ClientId, string Secret)
+/// <param name="Scope">The one scope asked for: <see cref="OidcGrantScopes.DirectoryRead"/> (also when null) or <see cref="OidcGrantScopes.SessionActivity"/>.</param>
+public sealed record OidcFeedAuthorizeRequest(string ClientId, string Secret, string? Scope = null)
 {
     public override string ToString() => $"{nameof(OidcFeedAuthorizeRequest)} {{ ClientId = {ClientId} }}";
 }
@@ -233,6 +257,15 @@ public sealed record OidcFeedAuthorizeResult(string ClientId, string Proof)
 {
     public override string ToString() => $"{nameof(OidcFeedAuthorizeResult)} {{ ClientId = {ClientId} }}";
 }
+
+/// <summary>Payload of <see cref="OidcOperations.CheckSessionActivity"/>.</summary>
+public sealed record OidcSessionActivityCheckRequest(string ClientId, string Proof)
+{
+    public override string ToString() => $"{nameof(OidcSessionActivityCheckRequest)} {{ ClientId = {ClientId} }}";
+}
+
+/// <summary>The app may keep its sessions' sign-ins alive now.</summary>
+public sealed record OidcSessionActivityCheckResult(string ClientId);
 
 /// <summary>Payload of <see cref="OidcOperations.SignLogoutToken"/>: at least one of <paramref name="Sid"/> and <paramref name="Subject"/>.</summary>
 /// <param name="ClientId">

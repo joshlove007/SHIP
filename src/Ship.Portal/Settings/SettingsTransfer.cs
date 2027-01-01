@@ -209,10 +209,23 @@ internal static class SettingsTransfer
                 app["DirectoryFeed"] = false;
             }
 
-            if (had || feed)
+            // Keeping sign-ins alive needs the secret too (C30).
+            var alive = app["SessionActivity"] is JsonValue keeps && keeps.TryGetValue<bool>(out var keeping) && keeping;
+            if (alive)
             {
-                notes.Add($"{id}: new secret needed. After saving, use New secret on Apps that sign in with SHIP and give it to the app" +
-                          (feed ? ", then turn its directory feed back on." : "."));
+                app["SessionActivity"] = false;
+            }
+
+            if (had || feed || alive)
+            {
+                var back = (feed, alive) switch
+                {
+                    (true, true) => ", then turn its directory feed and \"Keep SHIP sign-ins alive\" back on.",
+                    (true, false) => ", then turn its directory feed back on.",
+                    (false, true) => ", then turn \"Keep SHIP sign-ins alive\" back on.",
+                    _ => ".",
+                };
+                notes.Add($"{id}: new secret needed. After saving, use New secret on Apps that sign in with SHIP and give it to the app" + back);
             }
         }
     }

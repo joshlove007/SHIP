@@ -239,6 +239,7 @@ internal static partial class OidcSignInEndpoints
             return Back("login_required");
         }
 
+        context.RequestServices.GetRequiredService<SessionChains>().AddClient(SessionActivity.IdOf(context.User.FindFirstValue(ShipClaims.PortalSession)!), clientId);
         accountApps.Remember(context.User.FindFirstValue(ClaimTypes.PrimarySid), context.User.Identity?.Name, subject, clientId);
         // Bound to this session: a code whose session ends before the app redeems it is refused (the app may already have
         // been told the session ended).
@@ -369,13 +370,16 @@ internal static partial class OidcSignInEndpoints
             return Error("temporarily_unavailable", StatusCodes.Status429TooManyRequests);
         }
 
+        // One scope per token: the directory feed's, or session activity's (C30).
+        var activity = One("scope") == OidcGrantScopes.SessionActivity;
         var authorized = await broker.CallAsync<OidcFeedAuthorizeResult>(OidcOperations.AuthorizeFeed,
-            new OidcFeedAuthorizeRequest(client.ClientId, client.Secret), context.RequestAborted);
+            new OidcFeedAuthorizeRequest(client.ClientId, client.Secret, activity ? OidcGrantScopes.SessionActivity : null), context.RequestAborted);
         if (authorized.Value is not { } proof)
         {
             // Only an answer about the client, its secret or its feed counts as a failed try. An app whose feed was turned off
             // loses its proven secret too, or one retrying in a loop would never be limited.
-            if (authorized.ErrorCode is OidcErrorCodes.InvalidClient or BrokerErrorCodes.InvalidRequest or OidcErrorCodes.FeedNotAllowed)
+            if (authorized.ErrorCode is OidcErrorCodes.InvalidClient or BrokerErrorCodes.InvalidRequest or OidcErrorCodes.FeedNotAllowed or
+                OidcErrorCodes.SessionActivityNotAllowed)
             {
                 limiter.Refused(attempt);
             }
@@ -387,20 +391,22 @@ internal static partial class OidcSignInEndpoints
             return authorized.ErrorCode switch
             {
                 OidcErrorCodes.InvalidClient or BrokerErrorCodes.InvalidRequest => InvalidClient(context, basic is not null),
-                OidcErrorCodes.FeedNotAllowed => Error("unauthorized_client"),
+                OidcErrorCodes.FeedNotAllowed or OidcErrorCodes.SessionActivityNotAllowed => Error("unauthorized_client"),
                 OidcErrorCodes.NotConfigured or OidcErrorCodes.Unavailable => Results.NotFound(),
                 _ => Error("temporarily_unavailable", StatusCodes.Status503ServiceUnavailable),
             };
         }
 
         limiter.Succeeded(attempt);
-        if (One("scope") != OidcAccessGrant.FeedScope)
+        if (!activity && One("scope") != OidcAccessGrant.FeedScope)
         {
             return Error("invalid_scope");
         }
 
-        string[] scopes = [OidcAccessGrant.FeedScope];
-        if (grants.IssueAccessToken(expires => new OidcAccessGrant(proof.ClientId, string.Empty, scopes, expires, proof.Proof, OidcAccessGrant.FeedAudience)) is not { } accessToken)
+        var scope = activity ? OidcGrantScopes.SessionActivity : OidcAccessGrant.FeedScope;
+        string[] scopes = [scope];
+        var audience = activity ? OidcAccessGrant.SessionActivityAudience : OidcAccessGrant.FeedAudience;
+        if (grants.IssueAccessToken(expires => new OidcAccessGrant(proof.ClientId, string.Empty, scopes, expires, proof.Proof, audience)) is not { } accessToken)
         {
             return Error("temporarily_unavailable", StatusCodes.Status503ServiceUnavailable);
         }
@@ -410,7 +416,7 @@ internal static partial class OidcSignInEndpoints
             ["access_token"] = accessToken,
             ["token_type"] = "Bearer",
             ["expires_in"] = (long)OidcGrants.AccessTokenLifetime.TotalSeconds,
-            ["scope"] = OidcAccessGrant.FeedScope,
+            ["scope"] = scope,
         });
     }
 

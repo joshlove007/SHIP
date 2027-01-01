@@ -180,6 +180,56 @@ internal sealed partial class SessionActivity
         }
     }
 
+    /// <summary>
+    /// Session activity (suite contract C30): the live session <paramref name="recordId"/> (an <see cref="IdOf"/> id) was used at
+    /// <paramref name="at"/>, which the caller has already kept within the last few minutes. Moves only its idle timer, to the
+    /// later of its last use and <paramref name="at"/>: never its sign-in time, never its absolute end, and never a session that
+    /// has ended. Says whether it was live.
+    /// </summary>
+    public bool MoveIdle(string recordId, DateTimeOffset at)
+    {
+        var now = _timeProvider.GetUtcNow();
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(recordId, out var session) || !IsLive(session, now))
+            {
+                return false;
+            }
+
+            if (at > session.LastSeen)
+            {
+                _sessions[recordId] = session with { LastSeen = at > now ? now : at };
+                _unsaved = true;
+                if (now - _lastSave >= SaveActivityEvery)
+                {
+                    Save(now, removed: false);
+                }
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// The live session whose <c>sid</c> is <paramref name="sid"/> and that gave it to the app <paramref name="clientId"/>, as an
+    /// <see cref="IdOf"/> id, or null. For sessions that signed in before sign-ins were linked (<see cref="SessionChains"/>).
+    /// </summary>
+    public string? LiveRecordFor(string sid, string clientId)
+    {
+        var now = _timeProvider.GetUtcNow();
+        lock (_gate)
+        {
+            return _sessions.Values.FirstOrDefault(session => IsLive(session, now) && session.OidcClients?.Contains(clientId, StringComparer.Ordinal) == true &&
+                Ship.Channel.OidcSessionIds.ForSessionRecord(session.Id) == sid)?.Id;
+        }
+    }
+
+    /// <summary>
+    /// Ends the session <paramref name="recordId"/> (an <see cref="IdOf"/> id) because another person signed in in its browser.
+    /// With <paramref name="tellApps"/> false the caller tells its apps itself (the whole chain at once).
+    /// </summary>
+    public bool EndRecord(string recordId, bool tellApps) => Remove(recordId, tellApps);
+
     /// <summary>The apps this live session signed in to (<see cref="AddOidcClient"/>).</summary>
     public IReadOnlyList<string> OidcClientsOf(string? portalSessionId)
     {
@@ -449,7 +499,9 @@ internal sealed partial class SessionActivity
         return ended.Count;
     }
 
-    private bool Remove(string id)
+    private bool Remove(string id) => Remove(id, tellApps: true);
+
+    private bool Remove(string id, bool tellApps)
     {
         SessionRecord? record;
         lock (_gate)
@@ -464,7 +516,11 @@ internal sealed partial class SessionActivity
         }
 
         Notify(new HashSet<string>(StringComparer.Ordinal) { id });
-        NotifyEnded([record]);
+        if (tellApps)
+        {
+            NotifyEnded([record]);
+        }
+
         return true;
     }
 

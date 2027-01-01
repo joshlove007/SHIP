@@ -35,6 +35,7 @@ internal static partial class OidcEndpoints
         builder.Services.AddSingleton<OidcKeyCache>();
         builder.Services.AddSingleton<OidcGrants>();
         builder.Services.AddSingleton<OidcFeedTokenLimiter>();
+        builder.Services.AddSingleton<SessionActivityLimiter>();
         builder.Services.AddSingleton<DirectoryFeedReadLimiter>();
         builder.Services.AddSingleton<OidcReauthentication>();
         builder.Services.AddSingleton<OidcContinue>();
@@ -52,6 +53,7 @@ internal static partial class OidcEndpoints
         app.MapPost(TokenPath, OidcSignInEndpoints.TokenAsync);
         app.MapShipOidcUserInfo();
         app.MapDirectoryFeed();
+        app.MapSessionActivity();
     }
 
     /// <summary>The discovery document for <paramref name="issuer"/> (OpenID Connect Discovery 1.0 §3), as built so far.</summary>
@@ -75,7 +77,9 @@ internal static partial class OidcEndpoints
             ["id_token_signing_alg_values_supported"] = Strings("RS256"),
             ["code_challenge_methods_supported"] = Strings("S256"),
             ["token_endpoint_auth_methods_supported"] = Strings("client_secret_basic", "client_secret_post"),
-            ["scopes_supported"] = Strings("openid", "profile", "email", "groups"),
+            // C30 §8: listed while SHIP serves it, which is whenever this document is served.
+            ["scopes_supported"] = Strings("openid", "profile", "email", "groups", Ship.Channel.OidcGrantScopes.SessionActivity),
+            ["ship_session_activity_endpoint"] = issuer + SessionActivityEndpoints.Path,
             ["claims_supported"] = Strings(Claims),
             ["acr_values_supported"] = Strings("mfa", "pwd"),
             // Both default to true when left out.

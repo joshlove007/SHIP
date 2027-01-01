@@ -25,7 +25,8 @@ public sealed partial class OidcFeedAuthorizeOperation(
     {
         if (!BrokerRequests.TryRead<OidcFeedAuthorizeRequest>(request, out var input) ||
             input.ClientId is not { Length: > 0 and <= OidcClient.MaxClientIdLength } clientId || clientId.Any(char.IsControl) ||
-            input.Secret is not { Length: > 0 and <= MaxSecretLength } secret)
+            input.Secret is not { Length: > 0 and <= MaxSecretLength } secret ||
+            input.Scope is not (null or Ship.Channel.OidcGrantScopes.DirectoryRead or Ship.Channel.OidcGrantScopes.SessionActivity))
         {
             return Task.FromResult(BrokerRequests.InvalidRequest(request));
         }
@@ -44,6 +45,17 @@ public sealed partial class OidcFeedAuthorizeOperation(
             return Task.FromResult(BrokerResponse.Fail(request.Id, OidcErrorCodes.InvalidClient, "The client ID or secret isn't right."));
         }
 
+        if (input.Scope == Ship.Channel.OidcGrantScopes.SessionActivity)
+        {
+            if (!client.SessionActivity)
+            {
+                LogSessionActivityNotAllowed(logger, clientId);
+                return Task.FromResult(BrokerResponse.Fail(request.Id, OidcErrorCodes.SessionActivityNotAllowed, "An admin hasn't turned \"Keep SHIP sign-ins alive\" on for this app."));
+            }
+
+            return Task.FromResult(BrokerResponse.Ok(request.Id, new OidcFeedAuthorizeResult(clientId, proofs.Issue(SessionActivityProof(clientId)))));
+        }
+
         if (!client.DirectoryFeed)
         {
             LogNotAllowed(logger, clientId);
@@ -53,6 +65,12 @@ public sealed partial class OidcFeedAuthorizeOperation(
         LogGranted(logger, clientId);
         return Task.FromResult(BrokerResponse.Ok(request.Id, new OidcFeedAuthorizeResult(clientId, proofs.Issue(clientId))));
     }
+
+    /// <summary>What a session activity proof is issued for, kept apart from the feed's: a feed proof never checks out here.</summary>
+    public static string SessionActivityProof(string clientId) => "session-activity:" + clientId;
+
+    [LoggerMessage(EventId = 8461, Level = LogLevel.Warning, Message = "The app {Client} asked to keep SHIP sign-ins alive with its right secret, but an admin hasn't turned that on for it.")]
+    private static partial void LogSessionActivityNotAllowed(ILogger logger, string client);
 
     [LoggerMessage(EventId = 8452, Level = LogLevel.Information, Message = "The app {Client} was given a token for the read-only directory feed.")]
     private static partial void LogGranted(ILogger logger, string client);

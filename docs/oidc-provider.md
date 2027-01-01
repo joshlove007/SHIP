@@ -17,6 +17,7 @@ gets a signed token saying who they are. The app never sees a password.
 | S6 | Sign-in itself: `/oidc/authorize` and `/oidc/token` (code flow with PKCE) | **This release** |
 | S6, S7 | Userinfo, the profile picture, sign-out, and the profile, email and group claims | **This release** |
 | S8 | Back-channel logout, and HomePort's sign-out addresses without registering them | **This release** |
+| C30 | [Keeping SHIP sign-ins alive](session-activity.md) while people use an app, and linking a browser's sign-ins | **This release** |
 
 Apps follow the suite's [sign-in profile](https://github.com/joshlove007/OwnWaters/blob/main/docs/suite/sign-in-profile.md). An app that also keeps its own people and groups may
 read them through the [directory feed](directory-feed.md), with its sign-in registration as the credential and the
@@ -126,7 +127,8 @@ The authorization code flow with PKCE (S256 only), as the suite's sign-in profil
   hash in constant time; only a request with a live code reaches it. A wrong redirect URI or verifier uses the code up.
   The answer has the ID token and an opaque access token for five minutes.
   With `grant_type=client_credentials` and `scope=ship.directory.read` it gives an app that an admin allowed the [directory feed](directory-feed.md) a
-  feed-only access token instead (no ID token, no refresh token); userinfo refuses it. Codes and
+  feed-only access token instead (no ID token, no refresh token); userinfo refuses it. With `scope=ship.session.activity`
+  it gives an app allowed to [keep SHIP sign-ins alive](session-activity.md) a token for that call only. Codes and
   access tokens live in the portal's memory only, so a restart means signing in again; SHIP runs as one instance.
 - Both, like discovery, userinfo, the picture and sign-out, answer `404` while the provider is off, including when the
   broker's issuer isn't exactly `Ship__Hosting__PublicUrl`, so the `iss` in the answer is always the ID token's (and `503`
