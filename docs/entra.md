@@ -247,8 +247,8 @@ back signed in is remembered (`ship.entra-direct-ok`, 30 days). One that signs n
 comes back (a frame stopped by the portal's CSP or an error page Microsoft won't let be framed) turns it off for 30 days
 (`ship.entra-direct-off`), and only a later card's own sign-in turns it back on, never the hidden frame's. So a portal
 whose CSP keeps Microsoft out costs a browser one blank card load every 30 days. A trip that never comes back is noticed
-at the next card load: each trip notes when it started (`ship.entra-direct-tried`, 2 minutes, cleared by the callback),
-and one still open after 20 seconds counts as failed. Only the portal's own load (`Sec-Fetch-Site: same-site`) goes;
+at the next card load, however much later: each trip notes when it started (`ship.entra-direct-tried`, until the callback
+clears it) and drops the mark as it leaves, and one still open after 20 seconds counts as failed. Only the portal's own load (`Sec-Fetch-Site: same-site`) goes;
 otherwise, and for SHIP's own loads in the frame, the card asks the old way (the hidden frame above). A try that doesn't
 sign in goes back to the card as it was (`?auto=off`). All three cookies are `__Host-` cookies over https.
 

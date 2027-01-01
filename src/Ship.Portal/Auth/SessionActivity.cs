@@ -139,9 +139,15 @@ internal sealed partial class SessionActivity
     /// <summary>
     /// Raised after sessions were ended by someone (signed out, signed out elsewhere, by an admin, after a password change or
     /// reset, "Wasn't me"), with their records as they were, so the apps they signed in to can be told (back-channel logout).
-    /// Not for sessions that only went idle or expired, or that a newer one pushed out. Handlers run on the caller's thread.
+    /// Not for sessions that only went idle or expired, or that a newer one pushed out. When every session of an account but
+    /// the one it was done from was ended (a password change), that one is named as kept, and this is raised even if no other
+    /// session was open, so the earlier sign-ins linked to them (<see cref="SessionChains"/>) are ended too. Handlers run on the
+    /// caller's thread.
     /// </summary>
-    public event Action<IReadOnlyList<SessionRecord>>? SessionsEnded;
+    public event Action<IReadOnlyList<SessionRecord>, KeptSession?>? SessionsEnded;
+
+    /// <summary>The session an account-wide end kept (an <see cref="IdOf"/> id), and whose account it is.</summary>
+    public sealed record KeptSession(string RecordId, string? AccountSid, string? Account);
 
     /// <summary>The most apps one session's record keeps for back-channel logout.</summary>
     public const int MaxOidcClients = Ship.Broker.Core.Oidc.OidcClientsPolicy.MaxClients;
@@ -548,7 +554,15 @@ internal sealed partial class SessionActivity
         }
 
         Notify(ended);
-        NotifyEnded(records);
+        if (keep is not null)
+        {
+            SessionsEnded?.Invoke(records, new KeptSession(keep, sid, account));
+        }
+        else
+        {
+            NotifyEnded(records);
+        }
+
         AccountEnded?.Invoke(sid, account, keep is not null);
         return ended.Count;
     }
@@ -582,7 +596,7 @@ internal sealed partial class SessionActivity
     {
         if (records.Count > 0)
         {
-            SessionsEnded?.Invoke(records);
+            SessionsEnded?.Invoke(records, null);
         }
     }
 

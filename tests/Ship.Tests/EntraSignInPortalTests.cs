@@ -638,7 +638,9 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.Contains(back.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith(EntraSignInEndpoints.DirectOffCookie + "=;", StringComparison.Ordinal));
         // The attempt is over once the callback is reached.
         Assert.Contains(card.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith(EntraSignInEndpoints.DirectTriedCookie + "=", StringComparison.Ordinal) &&
-            cookie.Contains("max-age=120", StringComparison.OrdinalIgnoreCase));
+            cookie.Contains("max-age=2592000", StringComparison.OrdinalIgnoreCase));
+        // The mark goes as the card leaves: only this trip's callback sets it again.
+        Assert.Contains(card.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith(EntraSignInEndpoints.DirectWorksCookie + "=;", StringComparison.Ordinal));
         Assert.Contains(back.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith(EntraSignInEndpoints.DirectTriedCookie + "=;", StringComparison.Ordinal));
     }
 
@@ -718,6 +720,16 @@ public sealed class EntraSignInPortalTests : IDisposable
         // Signed out again (idle): still the hidden frame, with no second lost load.
         Assert.Equal(HttpStatusCode.OK, afterIdle.StatusCode);
         Assert.Null(afterIdle.Headers.Location);
+        // A trip that never came back, with no card opened for 5 minutes after it: still noticed at the next one.
+        using var later = portal.CreateBrowser();
+        using var laterTried = await FrameAsync(later, ProfileSurface, "same-site", DirectWorks);
+        time.Advance(TimeSpan.FromMinutes(5));
+        using var laterNext = await FrameAsync(later, ProfileSurface, "same-site");
+        Assert.Equal(HttpStatusCode.Redirect, laterTried.StatusCode);
+        Assert.True(Sets(laterTried, EntraSignInEndpoints.DirectWorksCookie + "=;"));
+        Assert.Equal(HttpStatusCode.OK, laterNext.StatusCode);
+        Assert.True(Sets(laterNext, EntraSignInEndpoints.DirectOffCookie + "=1"));
+
         // A browser marked off, even with the old mark, never goes.
         using var marked = await FrameAsync(portal.CreateBrowser(), ProfileSurface, "same-site", $"{EntraSignInEndpoints.DirectOffCookie}=1; {DirectWorks}");
         Assert.Equal(HttpStatusCode.OK, marked.StatusCode);
@@ -747,7 +759,11 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.DoesNotContain("data-ship-silent", await BodyAsync(asItWas), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, next.StatusCode);
         Assert.Contains("data-ship-silent", await BodyAsync(next), StringComparison.Ordinal);
-        Assert.Contains("again=1", await BodyAsync(lost), StringComparison.Ordinal);
+        // Asked again by a script that keeps the card's #fragment (a refresh would drop it), with the refresh only without script.
+        var onward = await BodyAsync(lost);
+        Assert.Contains("data-ship-onward=\"/auth/entra/callback?error=login_required&amp;state=silent.direct.account-profile.lost&amp;again=1\"", onward, StringComparison.Ordinal);
+        Assert.Contains("<script src=\"/js/onward.js\"></script>", onward, StringComparison.Ordinal);
+        Assert.Contains("<noscript><meta http-equiv=\"refresh\"", onward, StringComparison.Ordinal);
         Assert.Equal(ProfileSurface + "?auto=off", still.Headers.Location!.OriginalString);
         // A state naming no card is any other silent answer: the hidden frame's empty result.
         Assert.Contains("data-ship-silent-result=\"\"", await BodyAsync(forged), StringComparison.Ordinal);

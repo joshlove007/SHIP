@@ -243,7 +243,12 @@ internal static partial class OidcSignInEndpoints
                 return Back("temporarily_unavailable");
         }
 
-        context.RequestServices.GetRequiredService<SessionChains>().AddClient(SessionActivity.IdOf(context.User.FindFirstValue(ShipClaims.PortalSession)!), clientId);
+        // The linked sign-ins too (C30 §2): a chain that couldn't be saved wouldn't tell the app after a restart.
+        if (!context.RequestServices.GetRequiredService<SessionChains>().AddClient(SessionActivity.IdOf(context.User.FindFirstValue(ShipClaims.PortalSession)!), clientId))
+        {
+            return Back("temporarily_unavailable");
+        }
+
         accountApps.Remember(context.User.FindFirstValue(ClaimTypes.PrimarySid), context.User.Identity?.Name, subject, clientId);
         // Bound to this session: a code whose session ends before the app redeems it is refused (the app may already have
         // been told the session ended).
@@ -516,6 +521,32 @@ internal static partial class OidcSignInEndpoints
                 <meta name="color-scheme" content="light dark" />
                 <meta name="referrer" content="no-referrer" />
                 <meta http-equiv="refresh" content="0;url={{encoded}}" />
+                <title>{{title}}</title>
+            </head>
+            <body>
+                <p>{{message}} If nothing happens, <a href="{{encoded}}">continue</a>.</p>
+            </body>
+            </html>
+            """, "text/html; charset=utf-8");
+    }
+
+    /// <summary>
+    /// <see cref="OnwardPage"/> that keeps the address's #fragment (wwwroot/js/onward.js), with the refresh only without script,
+    /// so the two never race. For a local <paramref name="url"/> only.
+    /// </summary>
+    internal static IResult OnwardKeepingFragment(string url, string title, string message)
+    {
+        var encoded = System.Text.Encodings.Web.HtmlEncoder.Default.Encode(url);
+        return Results.Content($$"""
+            <!DOCTYPE html>
+            <html lang="en" data-ship-onward="{{encoded}}">
+            <head>
+                <meta charset="utf-8" />
+                <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+                <meta name="color-scheme" content="light dark" />
+                <meta name="referrer" content="no-referrer" />
+                <noscript><meta http-equiv="refresh" content="0;url={{encoded}}" /></noscript>
+                <script src="/js/onward.js"></script>
                 <title>{{title}}</title>
             </head>
             <body>

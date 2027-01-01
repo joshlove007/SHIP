@@ -107,8 +107,14 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
     }
 
     /// <summary>Queues a logout token for each app each session signed in to. Returns at once.</summary>
-    internal void Enqueue(IReadOnlyList<SessionRecord> ended)
+    internal void Enqueue(IReadOnlyList<SessionRecord> ended, SessionActivity.KeptSession? kept = null)
     {
+        if (kept is not null)
+        {
+            EnqueueKeeping(ended, kept);
+            return;
+        }
+
         foreach (var session in ended)
         {
             // A session that really ended takes its linked sign-ins with it (C30 §2): every sid of the chain, to each app it was given.
@@ -147,6 +153,39 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
                 {
                     LogDropped(_logger, client, session.Account);
                 }
+            }
+        }
+    }
+
+    // Every session of an account but one ended (a password change keeps the session it was made from): every other sign-in of
+    // the account's chains ends too, also those no longer open, and each app is told of each sid it was given. The kept session
+    // is never ended or named, wherever it was in its chain.
+    private void EnqueueKeeping(IReadOnlyList<SessionRecord> ended, SessionActivity.KeptSession kept)
+    {
+        var sent = new HashSet<(string Client, string Sid, string Account)>();
+        foreach (var (member, account) in _chains.TrimAccount(kept.AccountSid, kept.Account, kept.RecordId))
+        {
+            foreach (var client in member.Clients)
+            {
+                sent.Add((client, member.Sid, account));
+            }
+
+            _sessions.EndRecord(member.RecordId, tellApps: false);
+        }
+
+        foreach (var session in ended.Where(session => session.Id != kept.RecordId))
+        {
+            foreach (var client in session.OidcClients ?? [])
+            {
+                sent.Add((client, OidcSessionIds.ForSessionRecord(session.Id), session.Account));
+            }
+        }
+
+        foreach (var (client, sid, account) in sent)
+        {
+            if (!_queue.Writer.TryWrite(new Job(client, sid, account)))
+            {
+                LogDropped(_logger, client, account);
             }
         }
     }

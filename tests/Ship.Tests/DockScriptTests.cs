@@ -225,6 +225,28 @@ public class DockScriptTests
     }
 
     [Fact]
+    public void The_ask_again_page_goes_on_with_the_cards_fragment_and_only_within_SHIP()
+    {
+        RunInNode("""
+            const fs = require('fs');
+            const vm = require('vm');
+            const assert = require('assert');
+            const run = (onward, hash) => {
+              const location = { hash, replaced: null, replace(url) { this.replaced = url; } };
+              vm.runInNewContext(fs.readFileSync(`${process.argv[2]}/onward.js`, 'utf8'),
+                { location, document: { documentElement: { dataset: onward === null ? {} : { shipOnward: onward } } } });
+              return location.replaced;
+            };
+            assert.strictEqual(run('/auth/entra/callback?state=s&again=1', '#authenticator'), '/auth/entra/callback?state=s&again=1#authenticator');
+            assert.strictEqual(run('/auth/entra/callback?again=1', ''), '/auth/entra/callback?again=1');
+            assert.strictEqual(run('//evil.example/x', '#a'), null);
+            assert.strictEqual(run('https://evil.example/x', '#a'), null);
+            assert.strictEqual(run('/\\evil.example', '#a'), null);
+            assert.strictEqual(run(null, '#a'), null);
+            """);
+    }
+
+    [Fact]
     public void A_card_that_signed_itself_in_on_the_way_tells_the_other_frames_and_drops_the_mark()
     {
         RunInNode(Page + """

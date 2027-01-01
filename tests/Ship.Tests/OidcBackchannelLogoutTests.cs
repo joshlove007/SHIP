@@ -807,7 +807,7 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
     {
         var activity = new SessionActivity(_time);
         var told = new List<SessionRecord>();
-        activity.SessionsEnded += told.AddRange;
+        activity.SessionsEnded += (records, _) => told.AddRange(records);
         // One that ran out (a page left open past its 8 hours), and one the broker refused while it was live here.
         activity.Start("ran-out", Details(_time.GetUtcNow().AddHours(8)));
         Assert.Equal(SessionActivity.OidcClientRecord.Recorded, activity.AddOidcClient("ran-out", "homeport"));
@@ -828,7 +828,7 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
     {
         var activity = new SessionActivity(_time);
         var told = new List<SessionRecord>();
-        activity.SessionsEnded += told.AddRange;
+        activity.SessionsEnded += (records, _) => told.AddRange(records);
         activity.Start("signed-out", Details(_time.GetUtcNow().AddHours(8)));
         Assert.Equal(SessionActivity.OidcClientRecord.Recorded, activity.AddOidcClient("signed-out", "homeport"));
         activity.Start("account", Details(_time.GetUtcNow().AddHours(8)));

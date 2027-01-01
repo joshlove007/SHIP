@@ -27,11 +27,20 @@ internal sealed partial class SessionChains
     /// <summary>How long after its last sign-in a chain is kept (the contract's "at least 30 days").</summary>
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(30);
 
-    /// <summary>The most sessions one chain keeps; past it the oldest go, with their <c>sid</c>s.</summary>
-    public const int MaxMembers = 100;
+    /// <summary>
+    /// The most sessions one chain keeps: as many as SHIP keeps sessions, so a chain under <see cref="Lifetime"/> never loses a
+    /// <c>sid</c> an app still holds; the bound only stops a broken or hostile browser.
+    /// </summary>
+    public const int MaxMembers = SessionActivity.MaxSessions;
 
-    private const int MaxChains = 5000;
-    private const int MaxFileBytes = 8 * 1024 * 1024;
+    /// <summary>The most chains kept; past it, expired ones go first, then the oldest, never the one signing in.</summary>
+    internal const int MaxChains = 5000;
+
+    /// <summary>The most sessions kept in all chains together, which keeps the file well under <see cref="MaxFileBytes"/>.</summary>
+    internal const int MaxAllMembers = 50_000;
+
+    /// <summary>The biggest file read back; a save that would be bigger is refused, so what's saved can always be read.</summary>
+    internal const long MaxFileBytes = 32 * 1024 * 1024;
 
     private readonly string? _path;
     private readonly TimeProvider _time;
@@ -64,7 +73,12 @@ internal sealed partial class SessionChains
 
         try
         {
-            if (new FileInfo(path).Length <= MaxFileBytes && JsonSerializer.Deserialize<List<Chain>>(File.ReadAllBytes(path)) is { } chains)
+            if (new FileInfo(path).Length > MaxFileBytes)
+            {
+                throw new IOException($"The file is bigger than the {MaxFileBytes} bytes it's read with.");
+            }
+
+            if (JsonSerializer.Deserialize<List<Chain>>(File.ReadAllBytes(path)) is { } chains)
             {
                 foreach (var chain in chains.Where(chain => chain is { Key.Length: > 0, Members.Count: > 0 }))
                 {
@@ -92,9 +106,13 @@ internal sealed partial class SessionChains
         var now = _time.GetUtcNow();
         lock (_gate)
         {
-            Prune(now);
+            // This browser's own chain is looked up before any room is made, so making room can never take it.
             Chain? ended = null;
-            if (browserId is { Length: > 0 and <= 64 } && _chains.TryGetValue(Key(browserId), out var chain))
+            var own = browserId is { Length: > 0 and <= 64 } && _chains.TryGetValue(Key(browserId), out var found) && now - found.LastSignIn <= Lifetime
+                ? found
+                : null;
+            Prune(now, own?.Key);
+            if (own is { } chain)
             {
                 if (SamePerson(chain, accountSid, account))
                 {
@@ -107,7 +125,7 @@ internal sealed partial class SessionChains
 
                     Put(chain with { Members = members, LastSignIn = now });
                     Save();
-                    return new Linked(browserId, null);
+                    return new Linked(browserId!, null);
                 }
 
                 Remove(chain);
@@ -121,22 +139,64 @@ internal sealed partial class SessionChains
         }
     }
 
-    /// <summary>The session <paramref name="recordId"/> gave its <c>sid</c> to the app <paramref name="clientId"/>.</summary>
-    public void AddClient(string recordId, string clientId)
+    /// <summary>
+    /// The session <paramref name="recordId"/> gave its <c>sid</c> to the app <paramref name="clientId"/>. False when that couldn't
+    /// be saved: the app mustn't get the sign-in, since after a restart nothing would tell it when the chain ends (kept in memory
+    /// meanwhile, and saved again next time).
+    /// </summary>
+    public bool AddClient(string recordId, string clientId)
     {
         lock (_gate)
         {
             if (!_byRecord.TryGetValue(recordId, out var key) || !_chains.TryGetValue(key, out var chain))
             {
-                return;
+                return true;
+            }
+
+            if (chain.Members.Any(member => member.RecordId == recordId && member.Clients.Contains(clientId, StringComparer.Ordinal)) && !_unsaved)
+            {
+                return true;
             }
 
             var members = chain.Members.Select(member => member.RecordId == recordId && !member.Clients.Contains(clientId, StringComparer.Ordinal)
                 ? member with { Clients = [.. member.Clients.TakeLast(SessionActivity.MaxOidcClients - 1), clientId] }
                 : member).ToList();
             Put(chain with { Members = members });
-            Save();
+            return Save();
         }
+    }
+
+    /// <summary>
+    /// Every session of an account but <paramref name="keptRecordId"/> was ended (a password change keeps the session it was
+    /// made from): every other sign-in of the account's chains leaves them, also those no longer open, and is returned so its
+    /// apps are told. The kept session stays, in its own chain, wherever it was in it.
+    /// </summary>
+    public IReadOnlyList<(Member Member, string Account)> TrimAccount(string? accountSid, string? account, string keptRecordId)
+    {
+        var removed = new List<(Member, string)>();
+        lock (_gate)
+        {
+            foreach (var chain in _chains.Values.Where(chain => SamePerson(chain, accountSid ?? string.Empty, account ?? string.Empty)).ToList())
+            {
+                var kept = chain.Members.Where(member => member.RecordId == keptRecordId).ToList();
+                removed.AddRange(chain.Members.Where(member => member.RecordId != keptRecordId).Select(member => (member, chain.Account)));
+                if (kept.Count > 0)
+                {
+                    Put(chain with { Members = kept });
+                }
+                else
+                {
+                    Remove(chain);
+                }
+            }
+
+            if (removed.Count > 0)
+            {
+                Save();
+            }
+        }
+
+        return removed;
     }
 
     /// <summary>
@@ -250,33 +310,58 @@ internal sealed partial class SessionChains
         _bySid.Remove(member.Sid);
     }
 
-    private void Prune(DateTimeOffset now)
+    // Under the lock: expired chains go first; then, only when there's still no room for one more chain or member, the oldest,
+    // never the chain signing in (ownKey).
+    private void Prune(DateTimeOffset now, string? ownKey)
     {
-        foreach (var old in _chains.Values.Where(chain => now - chain.LastSignIn > Lifetime).ToList())
+        foreach (var old in _chains.Values.Where(chain => now - chain.LastSignIn > Lifetime && chain.Key != ownKey).ToList())
         {
             Remove(old);
         }
 
-        foreach (var oldest in _chains.Values.OrderBy(chain => chain.LastSignIn).Take(Math.Max(0, _chains.Count - MaxChains + 1)).ToList())
+        // Room for one more member, and for one more chain unless this browser has one.
+        var chainsAllowed = ownKey is null ? MaxChains - 1 : MaxChains;
+        var members = _byRecord.Count;
+        foreach (var oldest in _chains.Values.Where(chain => chain.Key != ownKey).OrderBy(chain => chain.LastSignIn).ToList())
         {
+            if (_chains.Count <= chainsAllowed && members < MaxAllMembers)
+            {
+                break;
+            }
+
+            members -= oldest.Members.Count;
             Remove(oldest);
         }
     }
 
-    private void Save()
+    // Whether the last save failed (what's in memory is newer than the file).
+    private bool _unsaved;
+
+    // Under the lock. False when it couldn't be written (what's in memory stays, and is written with the next save).
+    private bool Save()
     {
         if (_path is null)
         {
-            return;
+            return true;
         }
 
         try
         {
-            StagedFile.Write(_path, JsonSerializer.SerializeToUtf8Bytes(_chains.Values.ToList()), PrivateFile.Create, PrivateFile.Secure);
+            var content = JsonSerializer.SerializeToUtf8Bytes(_chains.Values.ToList());
+            if (content.Length > MaxFileBytes)
+            {
+                throw new IOException($"The list of linked sign-ins would be {content.Length} bytes, more than the {MaxFileBytes} it can be read back with.");
+            }
+
+            StagedFile.Write(_path, content, PrivateFile.Create, PrivateFile.Secure);
+            _unsaved = false;
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             LogSaveFailed(_logger, ex, _path);
+            _unsaved = true;
+            return false;
         }
     }
 

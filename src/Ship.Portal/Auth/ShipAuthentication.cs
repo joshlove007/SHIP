@@ -173,6 +173,14 @@ internal static class ShipAuthentication
                 };
                 options.Events.OnValidatePrincipal = context =>
                 {
+                    // Bearer only (C30): a cookie that comes along is ignored, so the answer sets none and no session is touched
+                    // but those named in the call.
+                    if (context.Request.Path.Equals(Oidc.SessionActivityEndpoints.Path, StringComparison.OrdinalIgnoreCase))
+                    {
+                        context.RejectPrincipal();
+                        return Task.CompletedTask;
+                    }
+
                     var services = context.HttpContext.RequestServices;
                     var activity = services.GetRequiredService<SessionActivity>();
                     if (context.Principal is not { } user || !ShipSession.IsActive(user, activity, services.GetRequiredService<TimeProvider>()))

@@ -70,8 +70,9 @@ internal static partial class EntraSignInEndpoints
     /// </summary>
     internal const string DirectOffCookie = "ship.entra-direct-off";
 
-    // Long enough to tell the next card load a trip never came back.
-    private static readonly TimeSpan DirectStartedLifetime = TimeSpan.FromMinutes(2);
+    // Until the callback clears it: the next card load, however much later, finds out that a trip never came back. (A short
+    // one ran out before the next card when nobody opened one for a while, so the failure went unseen.)
+    private static readonly TimeSpan DirectStartedLifetime = TimeSpan.FromDays(30);
 
     // A trip this recent may still be on its way (another card loading at the same time): that card asks the old way, but
     // it isn't counted as a failure yet.
@@ -261,6 +262,8 @@ internal static partial class EntraSignInEndpoints
         var flow = new Flow(DirectStatePrefix + surface.Replace('.', '-') + "." + Random(), Random(), ShipAuthentication.NewPortalSessionId(), target, false,
             NotByItself(target));
         DirectTried(context, DirectStartedLifetime);
+        // Proved again only by this trip's own callback: a trip that never comes back leaves no mark that it works.
+        context.Response.Cookies.Delete(DirectWorksCookie, DirectCookieOptions(context, null));
         context.Response.Headers.CacheControl = "no-store";
         return AuthorizeUrl(context, services.GetRequiredService<IDataProtectionProvider>(), services.GetRequiredService<IOptions<EntraSignInOptions>>().Value,
             tenantId, clientId, flow, DirectFlowCookie(surface), new() { ["prompt"] = "none" });
@@ -367,8 +370,11 @@ internal static partial class EntraSignInEndpoints
         }
 
         await AllowFramingAsync(context);
-        return OidcSignInEndpoints.OnwardPage(
-            request.PathBase + CallbackPath + request.QueryString.Value + $"&{AskedAgainParameter}=1", "Signing in", "Continuing your sign-in.");
+        var again = request.PathBase + CallbackPath + request.QueryString.Value + $"&{AskedAgainParameter}=1";
+        // A card keeps its #fragment (its section) on the way back, which a refresh would drop.
+        return directSurface is not null
+            ? OidcSignInEndpoints.OnwardKeepingFragment(again, "Signing in", "Continuing your sign-in.")
+            : OidcSignInEndpoints.OnwardPage(again, "Signing in", "Continuing your sign-in.");
     }
 
     // Turns what a clicked sign-in would answer into what a silent one does: on success or a second step the same place,

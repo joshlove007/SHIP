@@ -162,9 +162,11 @@ public class SessionActivityCallTests
         })]),
     }.ToJsonString();
 
-    private static async Task<HttpResponseMessage> PostAsync(PortalWithBroker portal, string? token, string body, string type = "application/json")
+    private static async Task<HttpResponseMessage> PostAsync(
+        PortalWithBroker portal, string? token, string body, string type = "application/json", HttpClient? from = null)
     {
-        using var app = portal.Factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var own = from is null ? portal.Factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { AllowAutoRedirect = false }) : null;
+        var app = from ?? own!;
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(SessionActivityEndpoints.Path, UriKind.Relative))
         {
             Content = new StringContent(body, Encoding.UTF8, type),
@@ -522,6 +524,187 @@ public class SessionActivityCallTests
         finally
         {
             File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task A_cookie_sent_along_is_ignored_so_no_cookie_is_set_and_only_the_named_sessions_move()
+    {
+        var (portal, _, _) = await StartAsync();
+        await using var _portal = portal;
+        using var browser = await SignedInAsync(portal);
+        await SidAsync(portal, browser);
+        var seen = Only(portal).LastSeen;
+        _time.Advance(TimeSpan.FromMinutes(10));
+        var token = await ActivityTokenAsync(portal);
+
+        // The browser's live session cookie comes along: it isn't touched, and nothing is renewed.
+        using var live = await PostAsync(portal, token, Body((Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16)), _time.GetUtcNow())), from: browser);
+        Assert.Equal(HttpStatusCode.NoContent, live.StatusCode);
+        Assert.False(live.Headers.Contains("Set-Cookie"));
+        Assert.Equal(seen, Only(portal).LastSeen);
+
+        // Gone idle: no cookie is deleted either.
+        _time.Advance(SessionActivity.IdleTimeout);
+        token = await ActivityTokenAsync(portal);
+        using var idle = await PostAsync(portal, token, Body((Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16)), _time.GetUtcNow())), from: browser);
+        Assert.Equal(HttpStatusCode.NoContent, idle.StatusCode);
+        Assert.False(idle.Headers.Contains("Set-Cookie"));
+    }
+
+    [Fact]
+    public async Task A_password_change_that_keeps_its_session_ends_and_tells_every_other_sign_in_of_the_chain_even_gone_ones()
+    {
+        var (portal, _, app) = await StartAsync();
+        await using var _portal = portal;
+        var activity = portal.Factory.Services.GetRequiredService<SessionActivity>();
+        using var browser = await SignedInAsync(portal);
+        var a = await SidAsync(portal, browser);
+        _time.Advance(TimeSpan.FromMinutes(31));
+        await SignInAsync(browser);
+        var b = await SidAsync(portal, browser);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        // Signed in again while b's session is open: the kept session isn't the chain's newest.
+        await SignInAsync(browser);
+        var n = await SidAsync(portal, browser);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        using var other = await SignedInAsync(portal);
+        var c = await SidAsync(portal, other);
+        var records = Live(portal).OrderBy(record => record.SignedInAt).ToList();
+        Assert.Equal(3, records.Count);
+        var kept = records[0];
+
+        // What SessionActivity.EndAll does when it keeps the session the change was made from: ends the others, names the kept one.
+        foreach (var record in records.Skip(1))
+        {
+            activity.EndRecord(record.Id, tellApps: false);
+        }
+
+        portal.Factory.Services.GetRequiredService<OidcBackchannelLogout>().Enqueue(
+            [.. records.Skip(1)], new SessionActivity.KeptSession(kept.Id, FakeDirectory.Jordan.Sid, FakeDirectory.Jordan.SamAccountName));
+        var sent = await ReceivedAsync(app, 3);
+
+        // a had long gone idle (no longer in the session list), n was newer than the kept session, c was another browser's.
+        Assert.Equal(new[] { a, n, c }.Order(), sent.Order());
+        Assert.Equal(kept.Id, Assert.Single(Live(portal)).Id);
+        Assert.Equal(Ship.Channel.OidcSessionIds.ForSessionRecord(kept.Id), b);
+        // The kept session stays in its chain, alone: its own sid still moves it.
+        var chains = portal.Factory.Services.GetRequiredService<SessionChains>();
+        Assert.Equal(kept.Id, chains.NewestFor(b, "homeport"));
+        Assert.False(chains.Knows(a));
+    }
+
+    [Fact]
+    public void An_account_wide_end_that_keeps_a_session_names_it_even_with_nothing_else_open()
+    {
+        var activity = new SessionActivity(_time);
+        var heard = new List<(int Ended, SessionActivity.KeptSession? Kept)>();
+        activity.SessionsEnded += (ended, kept) => heard.Add((ended.Count, kept));
+        var details = new SessionDetails(FakeDirectory.Jordan.Sid, FakeDirectory.Jordan.SamAccountName, "test", null, "password", _time.GetUtcNow().AddHours(8));
+        activity.Start("portal-session-kept", details);
+
+        activity.EndAll(FakeDirectory.Jordan.Sid, FakeDirectory.Jordan.SamAccountName, "portal-session-kept");
+
+        var (ended, kept) = Assert.Single(heard);
+        Assert.Equal(0, ended);
+        Assert.Equal(SessionActivity.IdOf("portal-session-kept"), kept!.RecordId);
+        Assert.Equal(FakeDirectory.Jordan.Sid, kept.AccountSid);
+    }
+
+    [Fact]
+    public void Chains_keep_every_member_under_30_days_and_making_room_never_takes_the_browser_signing_in()
+    {
+        var chains = new SessionChains(null, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionChains>.Instance);
+        var own = chains.Link(null, "own-0", FakeDirectory.Jordan.Sid, FakeDirectory.Jordan.SamAccountName);
+        for (var i = 1; i <= 150; i++)
+        {
+            chains.Link(own.BrowserId, "own-" + i, FakeDirectory.Jordan.Sid, FakeDirectory.Jordan.SamAccountName);
+        }
+
+        // More than 100 sign-ins: the first is still linked.
+        chains.AddClient("own-0", "homeport");
+        Assert.Equal("own-150", chains.NewestFor(Ship.Channel.OidcSessionIds.ForSessionRecord("own-0"), "homeport"));
+
+        // The oldest chain of all, with the list full when its browser signs in again.
+        _time.Advance(TimeSpan.FromMinutes(1));
+        for (var i = 1; i < SessionChains.MaxChains; i++)
+        {
+            chains.Link(null, "other-" + i, "S-1-5-21-9-" + i, "other" + i);
+        }
+
+        chains.AddClient("other-1", "homeport");
+        _time.Advance(TimeSpan.FromMinutes(1));
+        chains.Link(own.BrowserId, "own-151", FakeDirectory.Jordan.Sid, FakeDirectory.Jordan.SamAccountName);
+        Assert.Equal("own-151", chains.NewestFor(Ship.Channel.OidcSessionIds.ForSessionRecord("own-0"), "homeport"));
+        // Nobody else made room for it either: it needed none.
+        Assert.True(chains.Knows(Ship.Channel.OidcSessionIds.ForSessionRecord("other-1")));
+
+        // A new browser makes room: the oldest chain goes, now not this one.
+        chains.Link(null, "newcomer", "S-1-5-21-9-99999", "newcomer");
+        Assert.False(chains.Knows(Ship.Channel.OidcSessionIds.ForSessionRecord("other-1")));
+        Assert.True(chains.Knows(Ship.Channel.OidcSessionIds.ForSessionRecord("own-0")));
+    }
+
+    [Fact]
+    public void A_full_list_of_linked_sign_ins_is_saved_and_read_back_and_a_bigger_one_is_refused()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "ship-chains-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            // As full as it gets: every chain there may be, every member there may be, one member per chain in every app.
+            var perChain = SessionChains.MaxAllMembers / SessionChains.MaxChains;
+            string[] apps = [.. Enumerable.Range(0, SessionActivity.MaxOidcClients).Select(app => "app-" + app)];
+            var full = Enumerable.Range(0, SessionChains.MaxChains).Select(c => new SessionChains.Chain(
+                Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes("chain-" + c))), "S-1-5-21-9-" + c, "user" + c,
+                [.. Enumerable.Range(0, perChain).Select(m => new SessionChains.Member($"r{c}-{m}", m == 0 ? apps : []))], _time.GetUtcNow())).ToList();
+            File.WriteAllBytes(path, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(full));
+            var logs = new Microsoft.Extensions.Logging.Testing.FakeLogCollector();
+            var chains = new SessionChains(path, _time, new Microsoft.Extensions.Logging.Testing.FakeLogger<SessionChains>(logs));
+
+            // Saved through the list itself (one more app on one member), then read back.
+            Assert.True(chains.AddClient("r0-1", "app-0"), string.Join("; ", logs.GetSnapshot().Select(log => log.Exception?.Message)));
+            Assert.True(new FileInfo(path).Length <= SessionChains.MaxFileBytes);
+            var read = new SessionChains(path, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionChains>.Instance);
+            Assert.Equal($"r{SessionChains.MaxChains - 1}-{perChain - 1}",
+                read.NewestFor(Ship.Channel.OidcSessionIds.ForSessionRecord($"r{SessionChains.MaxChains - 1}-0"), "app-0"));
+
+            // A save that would be bigger than it can be read back with is refused, and the file stays readable.
+            Assert.False(read.AddClient("r0-2", new string('x', (int)SessionChains.MaxFileBytes)));
+            Assert.Equal($"r0-{perChain - 1}", new SessionChains(path, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionChains>.Instance)
+                .NewestFor(Ship.Channel.OidcSessionIds.ForSessionRecord("r0-0"), "app-0"));
+
+            // A file bigger than that isn't read.
+            File.WriteAllBytes(path, new byte[SessionChains.MaxFileBytes + 1]);
+            var tooBig = new SessionChains(path, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionChains>.Instance);
+            Assert.False(tooBig.Knows(Ship.Channel.OidcSessionIds.ForSessionRecord("r0-0")));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void An_app_recorded_on_a_chain_that_couldnt_be_saved_is_refused_the_sign_in()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "ship-chains-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            // A folder where the file should be: every save fails.
+            var path = Path.Combine(directory, "chains.json");
+            Directory.CreateDirectory(path);
+            var chains = new SessionChains(path, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionChains>.Instance);
+            chains.Link(null, "record-a", FakeDirectory.Jordan.Sid, FakeDirectory.Jordan.SamAccountName);
+
+            Assert.False(chains.AddClient("record-a", "homeport"));
+            // Kept in memory meanwhile, and asked again it tries to save again.
+            Assert.False(chains.AddClient("record-a", "homeport"));
+            Assert.True(chains.Knows(Ship.Channel.OidcSessionIds.ForSessionRecord("record-a")));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
         }
     }
 }
