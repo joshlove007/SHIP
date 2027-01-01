@@ -246,7 +246,9 @@ card's `#fragment` kept. It does so only in a browser where a sign-in from Micro
 and back (the portal's CSP `frame-src`, an error page Microsoft won't let be framed) would leave the card broken. Also
 only on the portal's own load (`Sec-Fetch-Site: same-site`) and once a minute. Otherwise, and for SHIP's own loads in the
 frame, the card asks the old way (the hidden frame above). A try that signs nobody in, or needs a second step, goes back
-to the card as it was (`?auto=off`) and clears the mark, so the cards use the hidden frame until it signs someone in again.
+to the card as it was (`?auto=off`) and clears the mark, so the cards use the hidden frame until it signs someone in again. A trip that never comes back at all (a frame stopped by the portal's CSP or an error page Microsoft won't let be
+framed) is noticed at the next card load: SHIP notes when each trip starts (`ship.entra-direct-tried`, 2 minutes, cleared
+by the callback), and one still open after 20 seconds clears the mark too.
 
 ## Recent sign-ins and admin actions
 

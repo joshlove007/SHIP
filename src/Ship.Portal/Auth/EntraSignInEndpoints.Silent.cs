@@ -48,7 +48,10 @@ internal static partial class EntraSignInEndpoints
     // card even when the flow's cookie didn't come back.
     private const string DirectStatePrefix = SilentStatePrefix + "direct.";
 
-    /// <summary>Set while a card may not go to Microsoft itself (it just did, or that didn't sign anyone in).</summary>
+    /// <summary>
+    /// Set, with when, just before a card goes to Microsoft itself; its callback clears it. Still there on a later card load, it
+    /// means the card never came back (a frame the portal's CSP or Microsoft's error page stopped), so that counts as a failure.
+    /// </summary>
     internal const string DirectTriedCookie = "ship.entra-direct-tried";
 
     /// <summary>Each card's own flow cookie, so cards loading at once don't overwrite each other's.</summary>
@@ -61,8 +64,12 @@ internal static partial class EntraSignInEndpoints
     /// </summary>
     internal const string DirectWorksCookie = "ship.entra-direct-ok";
 
-    // Long enough for the trip to Microsoft and back; a second card in that time shows as before.
-    private static readonly TimeSpan DirectStartedLifetime = TimeSpan.FromMinutes(1);
+    // Long enough to tell the next card load a trip never came back.
+    private static readonly TimeSpan DirectStartedLifetime = TimeSpan.FromMinutes(2);
+
+    // A trip this recent may still be on its way (another card loading at the same time): that card asks the old way, but
+    // it isn't counted as a failure yet.
+    private static readonly TimeSpan DirectStillUnderWay = TimeSpan.FromSeconds(20);
 
     // As long as the frame's way to Microsoft is likely to stay the same (the portal's CSP, the app registration).
     private static readonly TimeSpan DirectWorksLifetime = TimeSpan.FromDays(30);
@@ -210,8 +217,28 @@ internal static partial class EntraSignInEndpoints
     private static async Task<string?> BeginDirectAsync(HttpContext context, string surface, string target)
     {
         var request = context.Request;
-        if (request.Headers["Sec-Fetch-Mode"] != "navigate" || request.Headers["Sec-Fetch-Site"] != "same-site" || !FramePaths.IsNested(request) ||
-            request.Cookies.ContainsKey(DirectTriedCookie) || !request.Cookies.ContainsKey(DirectWorksCookie))
+        if (request.Headers["Sec-Fetch-Mode"] != "navigate" || request.Headers["Sec-Fetch-Site"] != "same-site" || !FramePaths.IsNested(request))
+        {
+            return null;
+        }
+
+        var time = context.RequestServices.GetRequiredService<TimeProvider>();
+        if (request.Cookies[DirectTriedCookie] is { } tried)
+        {
+            // An earlier trip never came back: the frame can't get there and back any more. Only the hidden frame, until it works.
+            var started = long.TryParse(tried, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seconds)
+                ? DateTimeOffset.FromUnixTimeSeconds(Math.Min(seconds, DateTimeOffset.MaxValue.ToUnixTimeSeconds() - 1))
+                : DateTimeOffset.MinValue;
+            if (time.GetUtcNow() - started >= DirectStillUnderWay)
+            {
+                context.Response.Cookies.Delete(DirectWorksCookie, DirectCookieOptions(context, null));
+                context.Response.Cookies.Delete(DirectTriedCookie, DirectCookieOptions(context, null));
+            }
+
+            return null;
+        }
+
+        if (!request.Cookies.ContainsKey(DirectWorksCookie))
         {
             return null;
         }
@@ -247,7 +274,13 @@ internal static partial class EntraSignInEndpoints
     }
 
     private static void DirectTried(HttpContext context, TimeSpan lifetime) =>
-        context.Response.Cookies.Append(DirectTriedCookie, "1", DirectCookieOptions(context, lifetime));
+        context.Response.Cookies.Append(DirectTriedCookie,
+            context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture),
+            DirectCookieOptions(context, lifetime));
+
+    /// <summary>A card's trip came back, whatever it brought: the attempt is over.</summary>
+    private static void DirectCameBack(HttpContext context) =>
+        context.Response.Cookies.Delete(DirectTriedCookie, DirectCookieOptions(context, null));
 
     private static CookieOptions DirectCookieOptions(HttpContext context, TimeSpan? lifetime) => new()
     {

@@ -635,6 +635,36 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.Equal(ProfileSurface + "?auto=done", back.Headers.Location!.OriginalString);
         Assert.Contains("data-ship-signed-in=\"true\"", await BodyAsync(signedIn), StringComparison.Ordinal);
         Assert.Contains(back.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith(DirectWorks + ";", StringComparison.Ordinal));
+        // The attempt is over once the callback is reached.
+        Assert.Contains(card.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith(EntraSignInEndpoints.DirectTriedCookie + "=", StringComparison.Ordinal) &&
+            cookie.Contains("max-age=120", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(back.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith(EntraSignInEndpoints.DirectTriedCookie + "=;", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_card_whose_trip_to_Microsoft_never_came_back_clears_the_mark_and_the_cards_use_the_hidden_frame()
+    {
+        await using var portal = await StartAsync(Silent(docked: true));
+        await portal.Factory.Services.GetRequiredService<Ship.Portal.Embedding.DockHosts>().RefreshNowAsync();
+        string Tried(TimeSpan ago) => $"{EntraSignInEndpoints.DirectTriedCookie}={(DateTimeOffset.UtcNow - ago).ToUnixTimeSeconds()}; {DirectWorks}";
+
+        // Another card loading while a trip is under way asks the old way, and counts nothing against the frame.
+        using var underWay = await FrameAsync(portal.CreateBrowser(), ProfileSurface, "same-site", Tried(TimeSpan.FromSeconds(2)));
+        // No callback within a while: the frame can't get there and back (the portal's CSP, a page Microsoft won't let be framed).
+        using var lost = await FrameAsync(portal.CreateBrowser(), ProfileSurface, "same-site", Tried(TimeSpan.FromSeconds(30)));
+        using var garbled = await FrameAsync(portal.CreateBrowser(), ProfileSurface, "same-site", $"{EntraSignInEndpoints.DirectTriedCookie}=x; {DirectWorks}");
+
+        Assert.Equal(HttpStatusCode.OK, underWay.StatusCode);
+        Assert.Contains("data-ship-silent", await BodyAsync(underWay), StringComparison.Ordinal);
+        Assert.False(underWay.Headers.TryGetValues("Set-Cookie", out var kept) && kept.Any(cookie => cookie.StartsWith(EntraSignInEndpoints.DirectWorksCookie, StringComparison.Ordinal)));
+        foreach (var failed in new[] { lost, garbled })
+        {
+            Assert.Equal(HttpStatusCode.OK, failed.StatusCode);
+            Assert.Contains("data-ship-silent", await BodyAsync(failed), StringComparison.Ordinal);
+            var cookies = failed.Headers.GetValues("Set-Cookie").ToList();
+            Assert.Contains(cookies, cookie => cookie.StartsWith(EntraSignInEndpoints.DirectWorksCookie + "=;", StringComparison.Ordinal));
+            Assert.Contains(cookies, cookie => cookie.StartsWith(EntraSignInEndpoints.DirectTriedCookie + "=;", StringComparison.Ordinal));
+        }
     }
 
     [Fact]

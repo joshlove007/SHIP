@@ -180,6 +180,10 @@ internal static partial class EntraSignInEndpoints
         var silent = state.StartsWith(SilentStatePrefix, StringComparison.Ordinal);
         var directSurface = DirectSurfaceOf(state);
         var direct = directSurface is not null;
+        if (direct)
+        {
+            DirectCameBack(context);
+        }
         var cookieName = direct ? DirectFlowCookie(directSurface!) : silent ? SilentCookieFor(context) : FlowCookie;
         var flow = ReadFlow(context, protection, cookieName);
         if (flow is null || !FixedTimeEquals(state, flow.State))
