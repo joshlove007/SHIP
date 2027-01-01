@@ -141,22 +141,40 @@ public partial class GuardedControlsTests
     private static string ComponentBases(string root) => Bases.GetOrAdd(root, static root => string.Concat(Sources(Path.Combine(root, "Components"), "*.cs")
         .Where(file => !file.EndsWith(".razor.cs", StringComparison.Ordinal)).Select(File.ReadAllText)));
 
-    private sealed record Method(string Type, string Name, string Body, Dictionary<string, string> Receivers);
+    private sealed record Method(string Type, string Name, string Body, Dictionary<string, string> Receivers, bool Component);
 
-    private static List<Method> AllMethods(string root) =>
+    private static bool IsComponent(string file) => file.EndsWith(".razor", StringComparison.Ordinal) || file.EndsWith(".razor.cs", StringComparison.Ordinal);
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string[]> Inherited = new(StringComparer.Ordinal);
+
+    // The base components pages inherit (@inherits AdminPageBase, often through _Imports): a bare call in a component may be
+    // one of theirs (RunUserCommandAsync, MoveObjectsAsync).
+    private static string[] InheritedBases(string root) => Inherited.GetOrAdd(root, static root =>
     [
-        .. Sources(root, "*.cs").Concat(Sources(root, "*.razor"))
+        .. Sources(root, "*.razor").SelectMany(file => Regex.Matches(File.ReadAllText(file), @"@inherits\s+(?:[\w.]+\.)?(\w+)").Select(match => match.Groups[1].Value))
+            .Distinct(StringComparer.Ordinal),
+    ]);
+
+    private static List<Method> AllMethods(string root)
+    {
+        var files = Sources(root, "*.cs").Concat(Sources(root, "*.razor"))
             .Where(file => !file.EndsWith("FramedOperations.cs", StringComparison.Ordinal) && !file.EndsWith("BrokerClient.cs", StringComparison.Ordinal))
-            .SelectMany(file =>
+            .ToList();
+        // A partial type's fields and injections are in any of its files (AdminPageBase.cs injects Admin for
+        // AdminPageBase.Users.cs), and a component also has what its base components inject.
+        var byType = files.GroupBy(TypeOf, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => string.Concat(group.Select(File.ReadAllText)), StringComparer.Ordinal);
+        return
+        [
+            .. files.SelectMany(file =>
             {
-                var text = File.ReadAllText(file);
-                // A component also has what its base components inject (AdminPageBase's Admin, say).
-                var receivers = Receivers(file.EndsWith(".razor", StringComparison.Ordinal) || file.EndsWith(".razor.cs", StringComparison.Ordinal)
-                    ? text + ComponentBases(root)
-                    : text);
-                return Methods(text).Select(method => new Method(TypeOf(file), method.Name, method.Body, receivers));
+                var component = IsComponent(file);
+                var whole = byType[TypeOf(file)];
+                var receivers = Receivers(component ? whole + ComponentBases(root) : whole);
+                return Methods(File.ReadAllText(file)).Select(method => new Method(TypeOf(file), method.Name, method.Body, receivers, component));
             }),
-    ];
+        ];
+    }
 
     /// <summary>
     /// The sensitive methods, as (type, name): ones that send a sensitive operation or authorize a portal-local change, and
@@ -168,6 +186,7 @@ public partial class GuardedControlsTests
         var constants = SensitiveConstants();
         var methods = AllMethods(root);
         var sensitive = new HashSet<(string, string)> { ("AdminClient", "AuthorizeChangeAsync") };
+        var bases = InheritedBases(root);
         foreach (var method in methods)
         {
             if (Constant().Matches(method.Body).Any(match => constants.Contains(match.Value)))
@@ -181,7 +200,7 @@ public partial class GuardedControlsTests
             grown = false;
             foreach (var method in methods.Where(method => !sensitive.Contains((method.Type, method.Name))))
             {
-                if (Reaches(method.Body, method.Type, method.Receivers, sensitive))
+                if (Reaches(method.Body, method.Type, method.Receivers, sensitive, method.Component ? bases : []))
                 {
                     grown |= sensitive.Add((method.Type, method.Name));
                 }
@@ -191,13 +210,13 @@ public partial class GuardedControlsTests
         return sensitive;
     }
 
-    private static bool Reaches(string code, string owner, Dictionary<string, string> receivers, HashSet<(string, string)> sensitive) =>
+    private static bool Reaches(string code, string owner, Dictionary<string, string> receivers, HashSet<(string, string)> sensitive, string[] bases) =>
         Calls().Matches(code).Any(call =>
         {
             var name = call.Groups["name"].Value;
             if (!call.Groups["receiver"].Success)
             {
-                return sensitive.Contains((owner, name));
+                return sensitive.Contains((owner, name)) || bases.Any(inherited => sensitive.Contains((inherited, name)));
             }
 
             return receivers.TryGetValue(call.Groups["receiver"].Value, out var type) && sensitive.Contains((type, name));
@@ -228,7 +247,7 @@ public partial class GuardedControlsTests
             foreach (Match tag in Tag().Matches(text))
             {
                 var handlers = Handler().Matches(tag.Value).Select(match => match.Groups["value"].Value).ToList();
-                if (handlers.Count == 0 || !handlers.Any(handler => Reaches(MethodGroup().IsMatch(handler) ? handler + "(" : handler, TypeOf(file), receivers, sensitive)))
+                if (handlers.Count == 0 || !handlers.Any(handler => Reaches(MethodGroup().IsMatch(handler) ? handler + "(" : handler, TypeOf(file), receivers, sensitive, bases: InheritedBases(root))))
                 {
                     continue;
                 }
