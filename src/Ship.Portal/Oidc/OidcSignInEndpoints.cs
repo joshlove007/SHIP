@@ -534,9 +534,10 @@ internal static partial class OidcSignInEndpoints
     /// <see cref="OnwardPage"/> that keeps the address's #fragment (wwwroot/js/onward.js), with the refresh only without script,
     /// so the two never race. For a local <paramref name="url"/> only.
     /// </summary>
-    internal static IResult OnwardKeepingFragment(string url, string title, string message)
+    internal static IResult OnwardKeepingFragment(HttpContext context, string url, string title, string message)
     {
         var encoded = System.Text.Encodings.Web.HtmlEncoder.Default.Encode(url);
+        var script = System.Text.Encodings.Web.HtmlEncoder.Default.Encode(Hosting.PortalAssets.Url(context, "js/onward.js"));
         return Results.Content($$"""
             <!DOCTYPE html>
             <html lang="en" data-ship-onward="{{encoded}}">
@@ -546,7 +547,7 @@ internal static partial class OidcSignInEndpoints
                 <meta name="color-scheme" content="light dark" />
                 <meta name="referrer" content="no-referrer" />
                 <noscript><meta http-equiv="refresh" content="0;url={{encoded}}" /></noscript>
-                <script src="/js/onward.js"></script>
+                <script src="{{script}}"></script>
                 <title>{{title}}</title>
             </head>
             <body>

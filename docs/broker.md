@@ -4045,6 +4045,7 @@ an object's history or activity doesn't name it as a target.
 | 8464 | Warning | (Portal) Session activity calls were refused lately (how many of each `400`, `401`, `403`, `429`), at most once a minute |
 | 8466 | Warning | (Portal) `session-chains.json` wasn't read at start because a save had failed (`session-chains.json.stale`); apps whose sign-ins were linked sign in again |
 | 8467 | Error | (Portal) `session-chains.json` couldn't be saved, removed, or marked as not current; a restart may bring back links to ended sign-ins |
+| 8468 | Warning | (Portal) `session-chains.json` was saved but `session-chains.json.stale` couldn't be removed; the next start still skips the file, and the next save tries again |
 | 8430 | Warning | (Portal) `oidc-apps.json`, which apps accounts signed in to lately, couldn't be read; an account-wide sign-out then only reaches apps through sessions still open |
 | 8431 | Warning | (Portal) `oidc-apps.json` couldn't be saved |
 | 8440 | Warning | (Portal) The signing keys couldn't be read from the broker, with why; the last key set read is served for at most an hour. Once per outage |

@@ -756,7 +756,8 @@ public sealed class EntraSignInPortalTests : IDisposable
         // Asked again by a script that keeps the card's #fragment (a refresh would drop it), with the refresh only without script.
         var onward = await BodyAsync(lost);
         Assert.Contains("data-ship-onward=\"/auth/entra/callback?error=login_required&amp;state=silent.direct.account-profile.lost&amp;again=1\"", onward, StringComparison.Ordinal);
-        Assert.Contains("<script src=\"/js/onward.js\"></script>", onward, StringComparison.Ordinal);
+        // Loaded like the other scripts: fingerprinted, so a new build never comes from a cache.
+        Assert.Matches("<script src=\"/js/onward\\.[a-z0-9]+\\.js\"></script>", onward);
         Assert.Contains("<noscript><meta http-equiv=\"refresh\"", onward, StringComparison.Ordinal);
         Assert.Equal(ProfileSurface + "?auto=off", still.Headers.Location!.OriginalString);
         // An answer with no flow of this browser's could come from any site: it changes nothing.

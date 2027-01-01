@@ -375,7 +375,7 @@ internal static partial class EntraSignInEndpoints
         var again = request.PathBase + CallbackPath + request.QueryString.Value + $"&{AskedAgainParameter}=1";
         // A card keeps its #fragment (its section) on the way back, which a refresh would drop.
         return directSurface is not null
-            ? OidcSignInEndpoints.OnwardKeepingFragment(again, "Signing in", "Continuing your sign-in.")
+            ? OidcSignInEndpoints.OnwardKeepingFragment(context, again, "Signing in", "Continuing your sign-in.")
             : OidcSignInEndpoints.OnwardPage(again, "Signing in", "Continuing your sign-in.");
     }
 

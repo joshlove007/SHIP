@@ -362,9 +362,6 @@ internal sealed partial class SessionChains
             }
 
             StagedFile.Write(_path, content, PrivateFile.Create, PrivateFile.Secure);
-            File.Delete(StaleMarkerPath(_path));
-            _unsaved = false;
-            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -373,9 +370,26 @@ internal sealed partial class SessionChains
             NotCurrent(_path);
             return false;
         }
+
+        _unsaved = false;
+        // Saved: the file is current again. A marker that can't be removed only costs the links at the next start (safe), so
+        // the save still counts, and the next one tries again.
+        try
+        {
+            DeleteFile(StaleMarkerPath(_path));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LogMarkerKept(_logger, ex, _path);
+        }
+
+        return true;
     }
 
     internal static string StaleMarkerPath(string path) => path + ".stale";
+
+    // How a failed save removes the file (tests make it fail the same way on every system).
+    internal Action<string> DeleteFile { get; init; } = File.Delete;
 
     // The file is older than what's in memory, and may link a sign-in that was ended since: a restart mustn't trust it. It's
     // removed, or when that fails too, marked as not current. (What's in memory is written again with the next save.)
@@ -383,7 +397,7 @@ internal sealed partial class SessionChains
     {
         try
         {
-            File.Delete(path);
+            DeleteFile(path);
             if (!File.Exists(path))
             {
                 return;
@@ -408,6 +422,9 @@ internal sealed partial class SessionChains
 
     [LoggerMessage(EventId = 8466, Level = LogLevel.Warning, Message = "The list of linked sign-ins, {Path}, isn't current (a save failed), so it's not read; apps whose sign-ins were linked sign in again.")]
     private static partial void LogStale(ILogger logger, string path);
+
+    [LoggerMessage(EventId = 8468, Level = LogLevel.Warning, Message = "The list of linked sign-ins, {Path}, was saved, but its not-current marker couldn't be removed; the next start won't read it, and the next save tries again.")]
+    private static partial void LogMarkerKept(ILogger logger, Exception exception, string path);
 
     [LoggerMessage(EventId = 8467, Level = LogLevel.Error, Message = "The list of linked sign-ins, {Path}, couldn't be saved, removed, or marked as not current; a restart may bring back links to ended sign-ins.")]
     private static partial void LogCantMarkStale(ILogger logger, Exception exception, string path);
