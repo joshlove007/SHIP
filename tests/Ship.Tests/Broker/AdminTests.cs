@@ -239,6 +239,38 @@ public class AdminTests
     }
 
     [Fact]
+    public async Task Marking_someone_not_a_person_is_audited_read_back_and_changes_nothing_in_the_directory()
+    {
+        var session = await SignInAsync();
+
+        var marked = await SendAsync(AdminOperations.SetPersonKind, new AdminPersonKindRequest(session, Id(FakeDirectory.Ann), false));
+        var read = (await SendAsync(AdminOperations.GetUser, new AdminUserRequest(session, Id(FakeDirectory.Ann)))).PayloadAs<AdminUserDetails>()!;
+        var cleared = await SendAsync(AdminOperations.SetPersonKind, new AdminPersonKindRequest(session, Id(FakeDirectory.Ann), null));
+
+        Assert.True(marked.Success, marked.ErrorMessage);
+        Assert.False(marked.PayloadAs<AdminUserDetails>()!.PersonOverride);
+        Assert.False(read.PersonOverride);
+        Assert.Null(cleared.PayloadAs<AdminUserDetails>()!.PersonOverride);
+        Assert.Empty(Changes());
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7001 && record.Message.Contains("mark as not a person for other apps", StringComparison.Ordinal));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7001 && record.Message.Contains("let SHIP decide", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Marking_a_protected_account_waits_for_a_fresh_sign_in_like_any_change()
+    {
+        _policy["Admin:ConfirmItsYou"] = "false";
+        _policy.Remove("Admin:ConfirmAccountChanges");
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromHours(2));
+
+        var refused = await SendAsync(AdminOperations.SetPersonKind, new AdminPersonKindRequest(session, Id(FakeDirectory.ProtectedDana), false));
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, refused.ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7002 && record.Message.Contains("not a person", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task With_fresh_sign_ins_off_an_old_session_is_enough_except_for_protected_accounts()
     {
         _policy["Admin:ConfirmItsYou"] = "false";

@@ -45,6 +45,12 @@ public static class AdminOperations
     /// portal then signs out every SHIP session of the account the answer names (its SID).
     /// </summary>
     public const string SignOutSessions = "admin.users.signOutSessions";
+
+    /// <summary>
+    /// <see cref="AdminPersonKindRequest"/> → <see cref="AdminUserDetails"/>: what the directory feed tells apps the account is,
+    /// overriding SHIP's own rules (C24 1.1 kind). Audited; it never changes the account itself or anyone's access.
+    /// </summary>
+    public const string SetPersonKind = "admin.users.setPersonKind";
 }
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to the admin console. Generic ones (invalid session, invalid request) come from <see cref="BrokerErrorCodes"/>.</summary>
@@ -197,6 +203,9 @@ public sealed record AdminUserRequest(SessionRequest Session, string Target);
 
 public sealed record AdminSetEnabledRequest(SessionRequest Session, string Target, bool Enabled);
 
+/// <summary>Payload of <see cref="AdminOperations.SetPersonKind"/>: <c>true</c> "This is a person", <c>false</c> "Not a person", null SHIP's own rules.</summary>
+public sealed record AdminPersonKindRequest(SessionRequest Session, string Target, bool? Person);
+
 /// <summary>Payload of <see cref="AdminOperations.ResetPassword"/>.</summary>
 /// <param name="AcceptProblems">
 /// After a <see cref="PasswordQualityErrorCodes.Warning"/>: the <see cref="PasswordProblem.Code"/>s the admin was shown and
@@ -243,4 +252,5 @@ public sealed record AdminUserDetails(
     bool IsCritical,
     bool? SecurityQuestionsSet = null,
     bool? AuthenticatorSet = null,
-    int? PasskeyCount = null);
+    int? PasskeyCount = null,
+    bool? PersonOverride = null);

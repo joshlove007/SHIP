@@ -243,7 +243,8 @@ from the last hour. Neither ever answers an empty key set.
 ## Directory feed (contract version 4)
 
 A read-only copy of the people and groups an app may see, for an app that keeps its own user and group tables (HomePort first),
-keyed by `objectGUID`, with paging, an opaque change cursor and removals. The full contract is [directory-feed.md](directory-feed.md)
+keyed by `objectGUID`, with paging, an opaque change cursor and removals, and (C24 revision 1.1, additive) an optional `kind` on
+people that aren't people (`service`, `system`; left out for a person). The full contract is [directory-feed.md](directory-feed.md)
 (suite contract C24); this section pins the paths. An app asks for a token with the **client credentials grant** at
 `POST /oidc/token` (`scope=ship.directory.read`, its own client secret as for the code flow); an admin turns that on per app in
 Settings, Apps, and it's off by default. The token (opaque, five minutes, feed only) goes in `Authorization: Bearer`.

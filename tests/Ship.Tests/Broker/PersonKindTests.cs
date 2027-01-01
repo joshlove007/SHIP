@@ -1,0 +1,69 @@
+using Ship.Broker.Core.DirectoryFeed;
+using Ship.Channel;
+
+namespace Ship.Tests.Broker;
+
+public class PersonKindTests
+{
+    private static FeedSourceUser User(string sam, string rid = "1105", string? mail = null, bool critical = false, bool spn = false, string? description = null) =>
+        new(Guid.NewGuid(), sam, sam, mail, Enabled: true, Locked: false, "S-1-5-21-1-2-3-513", "S-1-5-21-1-2-3-" + rid, AppAccount: false, critical, spn, description);
+
+    [Theory]
+    [InlineData("ann", null)]
+    [InlineData("krbtgt_12345", DirectoryFeedKinds.System)]
+    [InlineData("MSOL_0123456789ab", DirectoryFeedKinds.Service)]
+    [InlineData("AAD_0123456789ab", DirectoryFeedKinds.Service)]
+    [InlineData("MSOL_notanid", null)]
+    [InlineData("noreply", DirectoryFeedKinds.Service)]
+    [InlineData("no-reply", DirectoryFeedKinds.Service)]
+    [InlineData("postmaster", DirectoryFeedKinds.Service)]
+    [InlineData("noreplyfan", null)]
+    public void Names_decide_only_what_they_clearly_say(string sam, string? kind) => Assert.Equal(kind, PersonKinds.Classify(User(sam), null, null, null));
+
+    [Theory]
+    [InlineData("500", DirectoryFeedKinds.System)]
+    [InlineData("503", DirectoryFeedKinds.System)]
+    [InlineData("504", DirectoryFeedKinds.System)]
+    [InlineData("505", null)]
+    [InlineData("1500", null)]
+    public void The_well_known_accounts_are_system_by_their_rid(string rid, string? kind) =>
+        Assert.Equal(kind, PersonKinds.Classify(User("renamed", rid), null, null, null));
+
+    [Fact]
+    public void Attributes_and_the_mail_settings_mark_service_accounts()
+    {
+        Assert.Equal(DirectoryFeedKinds.System, PersonKinds.Classify(User("defaultaccount", critical: true), null, null, null));
+        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("sql", spn: true), null, null, null));
+        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("sync", description: "Account created by Microsoft Azure Active Directory Connect with installation identifier x"), null, null, null));
+        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("shipmail"), null, "shipmail", null));
+        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("sender", mail: "ship@example.test"), null, null, "ship@example.test"));
+        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("alerts", mail: "do-not-reply@example.test"), null, null, null));
+        Assert.Null(PersonKinds.Classify(User("ann", mail: "ann@example.test"), null, "shipmail", "ship@example.test"));
+    }
+
+    [Fact]
+    public void An_admins_choice_overrides_the_guesses_but_never_a_system_account_or_the_mail_account()
+    {
+        Assert.Null(PersonKinds.Classify(User("sql", spn: true), true, null, null));
+        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("ann"), false, null, null));
+        Assert.Equal(DirectoryFeedKinds.System, PersonKinds.Classify(User("krbtgt_9"), true, null, null));
+        Assert.Equal(DirectoryFeedKinds.System, PersonKinds.Classify(User("defaultaccount", critical: true), true, null, null));
+        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("shipmail"), true, "shipmail", null));
+    }
+
+    [Fact]
+    public void Choices_are_saved_and_read_again_and_a_broken_file_reads_as_none()
+    {
+        var store = new InMemoryPersonKindStore();
+        var ann = Guid.NewGuid();
+        new PersonKinds(store).SetChoice(ann, false);
+
+        Assert.False(new PersonKinds(store).Choice(ann));
+
+        store.Write("{ not json");
+        var broken = new PersonKinds(store);
+        Assert.Null(broken.Choice(ann));
+        Assert.ThrowsAny<Exception>(() => broken.SetChoice(ann, true));
+        Assert.Equal("{ not json", store.Read());
+    }
+}

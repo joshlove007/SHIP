@@ -28,7 +28,11 @@ public interface IDirectoryFeedSource
 /// <param name="Sid">The account's objectSid: the built-in Administrator and Guest are left out by it.</param>
 /// <param name="AppAccount">One of the bind accounts "Connect an app" makes, which the feed leaves out.</param>
 /// <param name="PrimaryGroupSid">The objectSid of the account's primary group (primaryGroupID), which AD leaves out of <c>member</c>.</param>
-public sealed record FeedSourceUser(Guid Id, string SamAccountName, string? DisplayName, string? Mail, bool Enabled, bool Locked, string PrimaryGroupSid, string Sid, bool AppAccount = false);
+/// <param name="CriticalSystemObject">isCriticalSystemObject is TRUE (built-in accounts such as krbtgt and DefaultAccount).</param>
+/// <param name="ServicePrincipal">The account has a servicePrincipalName (only whether it has one is read).</param>
+/// <param name="Description">Its description, only to recognise Entra Connect's account; never sent.</param>
+public sealed record FeedSourceUser(Guid Id, string SamAccountName, string? DisplayName, string? Mail, bool Enabled, bool Locked, string PrimaryGroupSid, string Sid, bool AppAccount = false,
+    bool CriticalSystemObject = false, bool ServicePrincipal = false, string? Description = null);
 
 /// <summary>
 /// A group with the members its <c>member</c> attribute lists, by objectGUID (people and groups alike; anything else is left

@@ -371,6 +371,38 @@ else
                     }
 
                     <MudItem xs="12">
+                        <MudPaper Class="pa-6 ship-card" Outlined="true" id="person-kind">
+                            <MudText Typo="Typo.h6" HtmlTag="h2">Shown to other apps as</MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                                @(user.PersonOverride switch
+                                {
+                                    true => "A person, because an admin said so.",
+                                    false => "Not a person (a service account), because an admin said so.",
+                                    _ => "Decided by SHIP: built-in, service and no-reply accounts are marked as not a person.",
+                                })
+                                Apps like HomePort may tuck non-person accounts away in their lists. It never changes access or sign-in.
+                            </MudText>
+                            <div class="d-flex flex-wrap gap-2">
+                                @if (user.PersonOverride != false)
+                                {
+                                    <MudButton data-guard="account" Variant="Variant.Outlined" Size="Size.Small" Disabled="@(!CanAct || _busy)"
+                                               OnClick="() => SetPersonKindAsync(false)">Not a person</MudButton>
+                                }
+                                @if (user.PersonOverride != true)
+                                {
+                                    <MudButton data-guard="account" Variant="Variant.Outlined" Size="Size.Small" Disabled="@(!CanAct || _busy)"
+                                               OnClick="() => SetPersonKindAsync(true)">This is a person</MudButton>
+                                }
+                                @if (user.PersonOverride is not null)
+                                {
+                                    <MudButton data-guard="account" Variant="Variant.Text" Size="Size.Small" Disabled="@(!CanAct || _busy)"
+                                               OnClick="() => SetPersonKindAsync(null)">Let SHIP decide</MudButton>
+                                }
+                            </div>
+                        </MudPaper>
+                    </MudItem>
+
+                    <MudItem xs="12">
                         <MudPaper Class="pa-6 ship-card" Outlined="true" id="sessions">
                             <div class="ship-card-header ship-session-header">
                                 <MudText Typo="Typo.h6" HtmlTag="h2">@(Full ? "SHIP sessions" : "Devices")</MudText>
@@ -845,6 +877,22 @@ else
         }
 
         await RunAsync(user.Summary.Id, principal => RunUserCommandAsync(principal, user.Summary.Id, command), UserCommandDone(user.Summary.DisplayName, command));
+    }
+
+    private async Task SetPersonKindAsync(bool? person)
+    {
+        if (User is not { } user)
+        {
+            return;
+        }
+
+        var (done, action) = person switch
+        {
+            true => ($"{user.Summary.DisplayName} is shown to other apps as a person.", $"marked {user.Summary.SamAccountName} as a person for other apps"),
+            false => ($"{user.Summary.DisplayName} is shown to other apps as not a person.", $"marked {user.Summary.SamAccountName} as not a person for other apps"),
+            null => ($"SHIP decides again whether {user.Summary.DisplayName} is a person.", $"let SHIP decide whether {user.Summary.SamAccountName} is a person"),
+        };
+        await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.SetPersonKindAsync(principal, user.Summary.Id, person, CancellationToken.None), action), done);
     }
 
     private async Task ClearQuestionsAsync()

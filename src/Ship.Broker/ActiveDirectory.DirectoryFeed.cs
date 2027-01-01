@@ -15,7 +15,7 @@ internal sealed partial class ActiveDirectory : IDirectoryFeedSource
     public Task<IReadOnlyList<FeedSourceUser>> ReadUsersAsync(CancellationToken cancellationToken) =>
         Task.Run<IReadOnlyList<FeedSourceUser>>(() => AsBroker(connection =>
         {
-            var request = new SearchRequest(_baseDn.Value, AdminDirectoryText.AllUsersFilter, SearchScope.Subtree, [.. AdminSummaryAttributes, "primaryGroupID", "memberOf"]);
+            var request = new SearchRequest(_baseDn.Value, AdminDirectoryText.AllUsersFilter, SearchScope.Subtree, [.. AdminSummaryAttributes, "primaryGroupID", "memberOf", "isCriticalSystemObject", "servicePrincipalName", "description"]);
             var paging = new PageResultRequestControl(FeedPageSize);
             request.Controls.Add(paging);
             // Read once for the whole list. A record that can't be read would make every account an app's, and the feed would tell
@@ -48,7 +48,9 @@ internal sealed partial class ActiveDirectory : IDirectoryFeedSource
                     }
 
                     users.Add(new FeedSourceUser(new Guid(guid), sam, Text(entry, "displayName") ?? sam, Text(entry, "mail"), (control & AccountDisabled) == 0, IsLockedOut(entry),
-                        $"{domain.Value}-{primaryGroup}", new SecurityIdentifier(sid, 0).Value, isApp(entry.DistinguishedName, Texts(entry, "memberOf"))));
+                        $"{domain.Value}-{primaryGroup}", new SecurityIdentifier(sid, 0).Value, isApp(entry.DistinguishedName, Texts(entry, "memberOf")),
+                        CriticalSystemObject: string.Equals(Text(entry, "isCriticalSystemObject"), "TRUE", StringComparison.OrdinalIgnoreCase),
+                        ServicePrincipal: entry.Attributes.Contains("servicePrincipalName"), Description: Text(entry, "description")));
                 }
 
                 if (users.Count > DirectoryFeedLimits.MaxUsers)

@@ -499,6 +499,31 @@ public class DirectoryFeedTests
         public IDisposable? OnChange(Action<OidcClientsPolicy, string?> listener) => null;
     }
 
+    [Fact]
+    public async Task Non_person_accounts_carry_a_kind_and_an_admins_choice_goes_out_as_a_change()
+    {
+        var kinds = new PersonKinds(new InMemoryPersonKindStore());
+        var feed = new DirectoryFeed(_source, _time, NullLogger<DirectoryFeed>.Instance, kinds);
+        _source.Users = [User(Ann, "ann"), User(Bob, "bob") with { ServicePrincipal = true }, User(Cy, "cy")];
+        var everyone = new DirectoryFeedScope("homeport", true, [], []);
+
+        var snapshot = await feed.SnapshotAsync(everyone, null, 100, TestContext.Current.CancellationToken);
+        kinds.SetChoice(Ann, false);
+        kinds.SetChoice(Bob, true);
+        feed.Expire();
+        var changed = await feed.ChangesAsync(everyone, snapshot.Page!.Cursor, 100, TestContext.Current.CancellationToken);
+        kinds.SetChoice(Ann, null);
+        feed.Expire();
+        var back = await feed.ChangesAsync(everyone, changed.Page!.Cursor, 100, TestContext.Current.CancellationToken);
+
+        var users = snapshot.Page.Items.Where(item => item.Type == DirectoryFeedTypes.User).ToDictionary(item => item.Id);
+        Assert.Null(users[Ann].Kind);
+        Assert.Equal(DirectoryFeedKinds.Service, users[Bob].Kind);
+        Assert.Null(users[Cy].Kind);
+        Assert.Equal([(Ann, DirectoryFeedKinds.Service), (Bob, (string?)null)], changed.Page.Items.Select(item => (item.Id, item.Kind)).Order());
+        Assert.Equal([(Ann, (string?)null)], back.Page!.Items.Select(item => (item.Id, item.Kind)));
+    }
+
     private sealed class FakeSource : IDirectoryFeedSource
     {
         public IReadOnlyList<FeedSourceUser> Users { get; set; } = [];
