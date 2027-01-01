@@ -11,7 +11,17 @@ public static class DockOperations
     /// reads), read as the signed-in person. Accounts they may not see or manage are left out, never refused.
     /// </summary>
     public const string Status = "dock.status";
+
+    /// <summary>
+    /// <see cref="DockAdoptTabRequest"/> → <see cref="SettingsUpdateResult"/>: a paired host's tab follows the one its welcome
+    /// gave (Dock §9.1), only while the admin left it at the default. Changes nothing else, so it needs no click pass and no
+    /// new step-up (unlike a change to which portals may show SHIP).
+    /// </summary>
+    public const string AdoptTab = "dock.adoptTab";
 }
+
+/// <summary>Payload of <see cref="DockOperations.AdoptTab"/>: the paired host (as the portal checked it) and the tab.</summary>
+public sealed record DockAdoptTabRequest(SessionRequest Session, string Origin, string Tab);
 
 /// <summary>Payload of <see cref="DockOperations.Status"/>.</summary>
 /// <param name="Self">The signed-in person's own account; <paramref name="Ids"/> is then empty.</param>
@@ -23,7 +33,15 @@ public sealed record DockStatusRequest(SessionRequest Session, bool Self, IReadO
 }
 
 /// <summary>The status of the accounts the person may see, in no particular order.</summary>
-public sealed record DockStatusResult(IReadOnlyList<DockAccountStatus> Users);
+public sealed record DockStatusResult(IReadOnlyList<DockAccountStatus> Users)
+{
+    /// <summary>
+    /// Whether SHIP offers any second factor at sign-in (C12 <c>mfaAvailable</c>): authenticator apps that sign-in asks for,
+    /// which passkeys can stand in for as the second step. False when none, so a host shows one warning instead of everyone's
+    /// missing MFA. Null when unknown: the Authenticator settings can't be used, or a broker from before it.
+    /// </summary>
+    public bool? MfaAvailable { get; init; }
+}
 
 /// <summary>One account's status, as the Dock protocol's status read returns it (§8.4). Null means unknown.</summary>
 /// <param name="PasswordNeverExpires">The password never expires (then <paramref name="PasswordExpiresAt"/> is null).</param>

@@ -79,7 +79,7 @@ public class DockScriptTests
             window, document, location, navigator: { platform: 'Win32', userAgent: 'test' }, URL, URLSearchParams, JSON, Date: { now: () => now },
             setTimeout: (run, ms) => { const timer = { at: now + (ms || 0), run }; timers.push(timer); return timer; },
             clearTimeout: (timer) => { timers = timers.filter((other) => other !== timer); },
-            BroadcastChannel, MutationObserver, TextEncoder, Element: class {}, Promise, Map, Set, Number, Array, Object, Math, String, decodeURIComponent,
+            BroadcastChannel, MutationObserver, TextEncoder, Element: class {}, Promise, Map, Set, WeakSet, Number, Array, Object, Math, String, decodeURIComponent,
           };
           context.window.location = location;
           vm.createContext(context);
@@ -340,12 +340,16 @@ public class DockScriptTests
             };
             const shown = (page) => page.document.documentElement.dataset.shipOtherPerson === undefined && ofType(page, 'dock:sections').pop().data.items.length === 1;
 
-            assert.ok(shown(start({ shipPerson: me }, { kind: 'user', id: me })), 'the same person: the page as usual');
+            const same = start({ shipPerson: me }, { kind: 'user', id: me });
+            assert.ok(shown(same), 'the same person: the page as usual');
+            assert.strictEqual(same.document.documentElement.dataset.shipSamePerson, '1', 'and the footer leaves out its own "Signed in as"');
+            assert.strictEqual(start({ shipPerson: me }).document.documentElement.dataset.shipSamePerson, undefined, 'not without a subject');
             assert.strictEqual(start({ shipPerson: me }, { kind: 'user', id: other, name: 'Ann' }).document.documentElement.dataset.shipOtherPerson, '1',
               'fields SHIP doesn\'t know are ignored (§6)');
 
             const someoneElse = start({ shipPerson: me }, { kind: 'user', id: other });
             assert.strictEqual(someoneElse.document.documentElement.dataset.shipOtherPerson, '1');
+            assert.strictEqual(someoneElse.document.documentElement.dataset.shipSamePerson, undefined);
             assert.deepStrictEqual(ofType(someoneElse, 'dock:sections').pop().data.items, [], 'no sections of this account in the host');
             assert.strictEqual(ofType(someoneElse, 'dock:badge').length, 0, 'nor its badge');
             someoneElse.send({ dock: 1, type: 'dock:search', requestId: 'r1', query: 'ann' });
@@ -455,6 +459,30 @@ public class DockScriptTests
             assert.strictEqual(ofType(page, 'dock:badge').length, 1, 'over the rate');
             tick(1500);
             assert.deepStrictEqual(ofType(page, 'dock:badge').pop().data, { dock: 1, type: 'dock:badge', badge: null }, 'the latest one, cleared');
+            """);
+    }
+
+    [Fact]
+    public void The_welcome_tab_is_passed_to_the_live_page_as_it_came_and_an_over_long_one_is_dropped()
+    {
+        RunInNode(Page + """
+            (() => {
+              const told = [];
+              const page = docked();
+              tick(0);
+              page.send(welcome(['theme'], { host: { name: 'HomePort', tab: '/#Ship2' } }));
+              page.window.shipFrame.connect({ invokeMethodAsync: (method, origin, tab) => {
+                if (method === 'HostWelcomed') { told.push([origin, tab]); } return Promise.resolve(); } });
+              assert.deepStrictEqual(told, [['https://homepage.example.com', '/#Ship2']], 'the server normalizes and checks it');
+
+              const told2 = [];
+              const other = docked();
+              tick(0);
+              other.send(welcome(['theme'], { host: { name: 'HomePort', tab: '/' + 'x'.repeat(256) } }));
+              other.window.shipFrame.connect({ invokeMethodAsync: (method, origin, tab) => {
+                if (method === 'HostWelcomed') { told2.push([origin, tab]); } return Promise.resolve(); } });
+              assert.deepStrictEqual(told2, [['https://homepage.example.com', null]]);
+            })();
             """);
     }
 
@@ -954,13 +982,16 @@ public class DockScriptTests
         const dir = process.argv[2];
         let now = 0;
 
-        const makeGuard = ({ framed = true, v2 = true, observer = true, signedIn = 'true' } = {}) => {
+        const makeGuard = ({ framed = true, v2 = true, observer = true, signedIn = 'true', bridge = true, guards = null, height = 460 } = {}) => {
           const listeners = {};
           const observers = [];
           const clicked = [];
           class Element {
             constructor(guard, dataset = {}) { this.guard = guard; this.dataset = dataset; this.attributes = {}; this.style = {}; this.hidden = false; this.textContent = ''; }
-            closest(selector) { return selector === '[data-guard]' && this.guard ? this : null; }
+            matches(selector) { return selector === '[data-guard]' ? !!this.guard : selector === '[data-guard-region]' ? this.dataset.guardRegion !== undefined : false; }
+            closest(selector) { for (let node = this; node; node = node.parentElement) { if (node.matches && node.matches(selector)) { return node; } } return null; }
+            querySelectorAll() { return this.buttons || []; }
+            blur() { if (document.activeElement === this) { document.activeElement = null; } }
             getBoundingClientRect() {
               // The note is 160 by 32; a button is where its box says.
               const [left, top, width, height] = this.box || [0, 0, 160, 32];
@@ -981,13 +1012,15 @@ public class DockScriptTests
             visibilityState: 'visible',
             focused: true,
             hasFocus() { return this.focused; },
-            querySelectorAll: (selector) => selector === '[data-guard]' ? [button, proof] : [],
-            querySelector: (selector) => selector === '[data-ship-framed-bar]' ? { dataset: { shipSignedIn: signedIn } } : null,
+            querySelectorAll: (selector) => selector === '[data-guard]' ? (guards || [button, proof]) : [],
+            querySelector: (selector) => selector === '[data-ship-framed-bar]' ? { dataset: { shipSignedIn: signedIn } }
+              : (prepended.find((node) => selector === `button[data-ship-no-default="${node.attributes['data-ship-no-default']}"]`) || null),
             addEventListener: (type, handler) => { (listeners['doc:' + type] ||= []).push(handler); },
             createElement: () => new Element(false),
-            body: { append: (node) => appended.push(node) },
+            body: { append: (node) => appended.push(node), prepend: (node) => prepended.push(node) },
           };
-          const window = { innerWidth: 700, innerHeight: 460, addEventListener: (type, handler, capture) => { (listeners[type] ||= []).push({ handler, capture }); } };
+          const prepended = [];
+          const window = { innerWidth: 700, innerHeight: height, addEventListener: (type, handler, capture) => { (listeners[type] ||= []).push({ handler, capture }); } };
           window.top = framed ? {} : window;
           window.self = window;
           class IntersectionObserver {
@@ -995,7 +1028,8 @@ public class DockScriptTests
             observe(target) { this.targets.push(target); }
             unobserve(target) { this.targets.splice(this.targets.indexOf(target), 1); }
           }
-          class MutationObserver { observe() {} }
+          const mutations = [];
+          class MutationObserver { constructor(callback) { mutations.push(callback); } observe() {} }
           const context = {
             window, document, Element, MutationObserver, Date: { now: () => now }, Math, WeakMap, WeakSet, Promise,
             setTimeout: () => 0, clearTimeout: () => {},
@@ -1004,19 +1038,37 @@ public class DockScriptTests
           if (observer && v2) { context.IntersectionObserverEntry = class { get isVisible() { return false; } }; }
           const stepUps = [];
           let answer = true;
+          const passes = [];
           window.shipFrame = { stepUp: () => { stepUps.push(now); return Promise.resolve(answer); } };
+          if (bridge) { window.shipFrame.guardPassed = (visible, spared) => { passes.push([visible, spared]); return true; }; }
           vm.createContext(context);
           vm.runInContext(fs.readFileSync(`${dir}/click-guard.js`, 'utf8'), context);
-          const dispatch = (target, trusted) => {
+          const fire = (type, event) => (listeners['doc:' + type] || []).forEach((handler) => handler(event));
+          // The pointer arrives over a guarded button, or the focus moves to it, now.
+          let lastHover = null;
+          const hover = (target) => { lastHover = target; fire('pointerover', { target }); };
+          const leave = (target, to = null) => { lastHover = to; fire('pointerout', { target, relatedTarget: to }); };
+          const focus = (target) => fire('focusin', { target });
+          // By default a mouse click with the pointer resting on the button long since, so other rules can be seen alone.
+          const rest = (target) => { if (lastHover !== target) { const was = now; now -= 60000; hover(target); now = was; } };
+          const dispatch = (target, trusted, kind = 'mouse') => {
             const event = { target, isTrusted: trusted, prevented: false, stopped: false,
+              detail: kind === 'keyboard' ? 0 : 1, pointerType: kind === 'keyboard' ? '' : kind,
               preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; } };
             (listeners.click || []).forEach(({ handler }) => handler(event));
             return !(event.prevented || event.stopped);
           };
-          const click = (target = button, trusted = true) => dispatch(target, trusted);
-          const seen = (entry) => observers.forEach((o) => o.callback([button, proof].map((target) => Object.assign({ target }, entry))));
+          let resting = true;
+          const click = (target = button, trusted = true, kind = 'mouse') => {
+            if (resting && kind === 'mouse' && target && target.guard) { rest(target); }
+            return dispatch(target, trusted, kind);
+          };
+          // The browser's reading of every observed element (or of those given).
+          const seen = (entry, only = null) => observers.forEach((o) => o.callback((only || o.targets).map((target) => Object.assign({ target }, entry))));
           const tab = (state) => { document.visibilityState = state; (listeners['doc:visibilitychange'] || []).forEach((handler) => handler()); };
-          return { click, seen, tab, button, other, proof, document, observers, listeners, appended, stepUps, clicked,
+          const mutate = () => mutations.forEach((callback) => callback([]));
+          return { click, seen, tab, button, other, proof, document, observers, listeners, appended, stepUps, clicked, passes, prepended, mutate, window,
+            hover, leave, focus, Element, realPointer: () => { resting = false; },
             answer: (value) => { answer = value; }, note: () => appended[0] };
         };
 
@@ -1148,6 +1200,390 @@ public class DockScriptTests
             page.click(page.button, false);
             page.listeners['doc:scroll'].forEach((handler) => handler());
             assert.strictEqual(page.note().hidden, true);
+            """);
+    }
+
+    [Fact]
+    public void A_guarded_click_needs_half_a_second_of_the_pointer_over_it_or_the_focus_on_it()
+    {
+        RunInNode(GuardPage + """
+            now = 0;
+            const page = makeGuard();
+            page.realPointer();
+            page.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            now = 1000;
+            page.hover(page.button);
+            now = 1499;
+            assert.strictEqual(page.click(), false, 'the pointer only just arrived');
+            now = 1500;
+            assert.strictEqual(page.click(), true, 'half a second over the button');
+
+            // Leaving starts it over; moving within the button doesn't.
+            page.leave(page.button, page.other);
+            page.hover(page.button);
+            now = 1700;
+            assert.strictEqual(page.click(), false);
+            page.leave(page.button, page.button);
+            now = 2000;
+            assert.strictEqual(page.click(), true);
+            page.hover(page.proof);
+            now = 2400;
+            assert.strictEqual(page.click(page.proof), false, 'over the other button for less than half a second');
+
+            // The keyboard: half a second of focus, and the pointer resting there doesn't count for it.
+            page.hover(page.button);
+            now = 5000;
+            page.focus(page.button);
+            now = 5499;
+            assert.strictEqual(page.click(page.button, true, 'keyboard'), false, 'focused only just now');
+            now = 5500;
+            assert.strictEqual(page.click(page.button, true, 'keyboard'), true);
+            page.focus(page.proof);
+            assert.strictEqual(page.click(page.button, true, 'keyboard'), false, 'the focus moved away');
+
+            // A touch tap can't hover (a residual risk the spec names): the other rules still hold.
+            assert.strictEqual(page.click(page.proof, true, 'touch'), true);
+            assert.strictEqual(page.click(page.proof, false, 'touch'), false);
+            """);
+    }
+
+    [Fact]
+    public void A_click_the_guard_lets_through_tells_the_server_and_without_a_live_page_none_goes_through()
+    {
+        RunInNode(GuardPage + """
+            (async () => {
+              now = 0;
+              const page = makeGuard();
+              page.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+              now = 500;
+              assert.strictEqual(page.click(page.button, false), false, 'refused: a script made it');
+              assert.deepStrictEqual(page.passes, [], 'a refused click tells the server nothing');
+              now = 1000;
+              assert.strictEqual(page.click(), true);
+              assert.strictEqual(page.click(page.proof), true);
+              assert.deepStrictEqual(page.passes, [[true, false], [true, true]], 'one pass per click, v2 proved it visible');
+
+              now = 0;
+              const v1 = makeGuard({ v2: false });
+              v1.seen({ isIntersecting: true, intersectionRatio: 1 });
+              now = 500;
+              assert.strictEqual(v1.click(), false);
+              assert.deepStrictEqual(v1.passes, [], 'nothing until the step-up');
+              await new Promise((resolve) => setImmediate(resolve));
+              assert.deepStrictEqual(v1.passes, [[false, false]], 'after it, for the one repeat of the click');
+              assert.strictEqual(v1.clicked.length, 1);
+              assert.strictEqual(v1.click(v1.proof), true);
+              assert.deepStrictEqual(v1.passes[1], [false, true], 'spared the step-up, and the server is told so');
+
+              now = 0;
+              const dead = makeGuard({ bridge: false });
+              dead.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+              now = 500;
+              assert.strictEqual(dead.click(), false, 'no live page to take the pass: the click waits');
+              assert.strictEqual(dead.note().textContent, 'Try again in a moment');
+              // A proof form posted as plain HTML to its own endpoint (/signin/setup, /secure-account) has no circuit to
+              // tell; its endpoint checks the code or token it carries. A form Blazor handles still needs the live page.
+              const blazorForm = { getAttribute: (name) => (name === 'method' ? null : null) };
+              dead.proof.form = blazorForm;
+              assert.strictEqual(dead.click(dead.proof), false, 'a Blazor form: waits for the live page');
+              dead.proof.form = { getAttribute: (name) => ({ method: 'post', action: '/signin/setup' })[name] || null };
+              now = 1000;
+              assert.strictEqual(dead.click(dead.proof), true, 'a plain post form with its own proof goes through');
+              assert.deepStrictEqual(dead.passes, [], 'and nothing is sent to a circuit');
+              dead.button.form = dead.proof.form;
+              now = 1500;
+              assert.strictEqual(dead.click(), false, 'a button without its own proof in such a form still waits');
+              console.log('passed');
+            })().catch((error) => { console.error(error); process.exit(1); });
+            """, reportsItself: true);
+    }
+
+    [Fact]
+    public void The_guard_watches_the_button_with_the_words_that_explain_it_and_no_guarded_button_is_a_default_or_autofocused()
+    {
+        RunInNode(GuardPage + """
+            now = 0;
+            // A card: a heading saying who, a sentence saying what, and the button.
+            const build = (Element, cardHeight) => {
+              const card = new Element(false);
+              const heading = new Element(false);
+              const button = new Element(true, { guard: 'reset' });
+              const cancel = new Element(false);
+              heading.textContent = 'Alex Smith';
+              button.textContent = 'Reset password';
+              cancel.textContent = 'Cancel';
+              card.textContent = 'Alex Smith Reset password Cancel';
+              card.buttons = [button, cancel];
+              card.box = [0, 0, 600, cardHeight];
+              heading.parentElement = card;
+              button.parentElement = card;
+              cancel.parentElement = card;
+              button.previousElementSibling = heading;
+              button.box = [20, cardHeight - 50, 120, 36];
+              heading.box = [20, cardHeight - 100, 200, 24];
+              return { card, heading, button };
+            };
+
+            const small = makeGuard({ guards: [] });
+            const fitting = build(small.Element, 200);
+            small.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [fitting.button] : [];
+            small.click(fitting.button);
+            assert.deepStrictEqual(small.observers[0].targets, [fitting.button, fitting.card], 'the button, and the card and words, not the button alone');
+            small.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            now = 500;
+            assert.strictEqual(small.click(fitting.button), true);
+            small.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 0.9 });
+            now = 2000;
+            let scrolled = null;
+            fitting.card.scrollIntoView = (options) => { scrolled = options; };
+            assert.strictEqual(small.click(fitting.button), false, 'the explanation clipped away, the button still in view');
+            assert.strictEqual(JSON.stringify(scrolled), '{"block":"nearest","inline":"nearest","behavior":"instant"}', 'a held click brings the whole card into view');
+            const shown = small.note();
+            assert.ok(parseInt(shown.style.top, 10) >= 200 + 24 || parseInt(shown.style.top, 10) + 32 <= -24,
+              `the note (top ${shown.style.top}) stays off the card, or the browser would count the card as covered`);
+            small.listeners['doc:scroll'].forEach((handler) => handler());
+            assert.strictEqual(shown.hidden, false, 'the scroll that brought the card into view leaves the note up');
+            now = 2400;
+            small.listeners['doc:scroll'].forEach((handler) => handler());
+            assert.strictEqual(shown.hidden, true, 'a later scroll takes it away');
+
+            // A wrapper with no box (a dialog's focus trap, display: contents) holds the words but is never in view: the card.
+            const wrapped = makeGuard({ guards: [] });
+            const dialog = build(wrapped.Element, 200);
+            const trap = new wrapped.Element(false);
+            trap.textContent = dialog.card.textContent;
+            trap.buttons = dialog.card.buttons;
+            trap.box = [0, 0, 0, 0];
+            trap.parentElement = dialog.card;
+            dialog.button.parentElement = trap;
+            wrapped.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [dialog.button] : [];
+            wrapped.click(dialog.button);
+            assert.deepStrictEqual(wrapped.observers[0].targets, [dialog.button, dialog.card], 'past the boxless wrapper to the card');
+
+            // A card taller than the frame can never be wholly in view: the button and the nearest words before it.
+            now = 0;
+            const tall = makeGuard({ guards: [], height: 460 });
+            const big = build(tall.Element, 900);
+            tall.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [big.button] : [];
+            tall.click(big.button);
+            assert.deepStrictEqual(tall.observers[0].targets, [big.button, big.heading]);
+            tall.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 }, [big.button]);
+            tall.seen({ isVisible: false, isIntersecting: true, intersectionRatio: 1 }, [big.heading]);
+            now = 500;
+            assert.strictEqual(tall.click(big.button), false, 'the words are covered');
+            tall.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 }, [big.heading]);
+            now = 999;
+            assert.strictEqual(tall.click(big.button), false, 'and only just uncovered');
+            now = 1000;
+            assert.strictEqual(tall.click(big.button), true);
+
+            // Security questions in a short frame (SecurityQuestionsCard qPage): Save's nearest sibling is Cancel, which
+            // explains nothing. The words are the last answer's help above the buttons, never the Cancel button.
+            now = 0;
+            const qPage = makeGuard({ guards: [], height: 460 });
+            const E = qPage.Element;
+            const questionsForm = new E(false);
+            const qHelp = new E(false);
+            const qActions = new E(false);
+            const qCancel = new E(false);
+            const qSave = new E(true, { guard: 'questions' });
+            qCancel.tagName = 'BUTTON';
+            qSave.tagName = 'BUTTON';
+            qHelp.textContent = 'At least 4 characters';
+            qCancel.textContent = 'Cancel';
+            qSave.textContent = 'Save questions';
+            qActions.textContent = 'Cancel Save questions';
+            qActions.buttons = [qCancel, qSave];
+            questionsForm.textContent = 'Choose 3 questions At least 4 characters Cancel Save questions';
+            questionsForm.buttons = [qCancel, qSave];
+            questionsForm.box = [0, 0, 600, 660];
+            [qCancel, qSave].forEach((button) => { button.parentElement = qActions; });
+            qSave.previousElementSibling = qCancel;
+            qActions.parentElement = questionsForm;
+            qHelp.parentElement = questionsForm;
+            qActions.previousElementSibling = qHelp;
+            qSave.box = [400, 620, 140, 36];
+            qHelp.box = [20, 560, 300, 20];
+            qPage.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [qSave] : [];
+            qPage.click(qSave);
+            assert.deepStrictEqual(qPage.observers[0].targets, [qSave, qHelp], 'Save and the help above it, not Cancel');
+
+            // The real layout of SecurityQuestionsCard in a short frame: the form holds a stack of three questions, then the
+            // actions row (Cancel, Save). The whole stack can't be in view with Save; the last question, nearest Save, can.
+            now = 0;
+            const real = makeGuard({ guards: [], height: 460 });
+            const R = real.Element;
+            const realNode = (text, box, children = []) => {
+              const element = new R(false);
+              element.textContent = text;
+              element.box = box;
+              element.children = children;
+              children.forEach((child) => { child.parentElement = element; });
+              children.forEach((child, index) => { child.previousElementSibling = children[index - 1] || null; });
+              return element;
+            };
+            const realQuestion = (n, top) => realNode(`Question ${n} What was the name of your first pet? Answer ${n} At least 4 characters`, [40, top, 560, 190], [
+              realNode(`Question ${n} What was the name of your first pet?`, [40, top, 560, 56]),
+              realNode(`Answer ${n} At least 4 characters`, [40, top + 76, 560, 80]),
+            ]);
+            const realQuestions = [realQuestion(1, -200), realQuestion(2, 10), realQuestion(3, 220)];
+            const realStack = realNode(realQuestions.map((q) => q.textContent).join(' '), [40, -200, 560, 610], realQuestions);
+            const realCancel = new R(false);
+            const realSave = new R(true, { guard: 'realQuestions' });
+            realCancel.tagName = 'BUTTON';
+            realSave.tagName = 'BUTTON';
+            realCancel.textContent = 'Cancel';
+            realSave.textContent = 'Save realQuestions';
+            realCancel.box = [320, 430, 80, 36];
+            realSave.box = [420, 430, 140, 36];
+            const realRow = realNode('Cancel Save realQuestions', [40, 430, 560, 36], [realCancel, realSave]);
+            realRow.buttons = [realCancel, realSave];
+            const realForm = realNode(`${realStack.textContent} Cancel Save realQuestions`, [40, -200, 560, 666], [realStack, realRow]);
+            realForm.buttons = [realCancel, realSave];
+            real.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [realSave] : [];
+            real.click(realSave);
+            assert.deepStrictEqual(real.observers[0].targets, [realSave, realQuestions[2]], 'Save and the last question, not the whole stack');
+            real.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            now = 500;
+            assert.strictEqual(real.click(realSave), true, 'so it can go through in a short frame');
+
+            // A button and card gone from the page are dropped and forgotten: put back, they start their half second over.
+            now = 0;
+            const removed = makeGuard({ guards: [] });
+            const goneCard = build(removed.Element, 200);
+            removed.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [goneCard.button] : [];
+            removed.click(goneCard.button);
+            removed.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            goneCard.button.isConnected = false;
+            goneCard.card.isConnected = false;
+            removed.document.querySelectorAll = () => [];
+            removed.mutate();
+            assert.strictEqual(removed.observers[0].targets.length, 0, 'unobserved');
+            goneCard.button.isConnected = true;
+            goneCard.card.isConnected = true;
+            removed.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [goneCard.button] : [];
+            now = 2000;
+            assert.strictEqual(removed.click(goneCard.button), false, 'back in the page: not seen yet');
+            assert.strictEqual(removed.observers[0].targets.length, 2);
+
+            // A card that names who it acts on, in a frame too small for even the button and that line: held, pointing to
+            // SHIP's own window, never some other words instead.
+            now = 0;
+            const tiny = makeGuard({ guards: [], height: 120 });
+            const crampedCard = build(tiny.Element, 900);
+            const farName = new tiny.Element(false);
+            farName.textContent = 'alex.smith@example.com';
+            farName.parentElement = crampedCard.card;
+            farName.box = [20, 20, 240, 20];
+            crampedCard.card.dataset.guardRegion = '';
+            crampedCard.card.querySelector = (selector) => selector === '[data-guard-identity]' ? farName : null;
+            tiny.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [crampedCard.button] : [];
+            tiny.click(crampedCard.button);
+            tiny.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            now = 5000;
+            assert.strictEqual(tiny.click(crampedCard.button), false, 'held however long');
+            assert.ok(tiny.note().textContent.includes('its own window'));
+
+            // The frame grows until the whole card fits: no longer held, but the card has its own half second from then.
+            tiny.window.innerHeight = 1200;
+            now = 6000;
+            assert.strictEqual(tiny.click(crampedCard.button), false, 'the card has only just become the region');
+            assert.ok(tiny.observers[0].targets.includes(crampedCard.card));
+            tiny.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 }, [crampedCard.card]);
+            now = 6499;
+            assert.strictEqual(tiny.click(crampedCard.button), false, 'in view for less than half a second');
+            now = 6500;
+            assert.strictEqual(tiny.click(crampedCard.button), true, 'fits now, and seen long enough');
+
+            // A row of only actions (buttons and a link, as MudButton with Href renders) explains nothing: the card around it.
+            now = 0;
+            const actionsOnly = makeGuard({ guards: [] });
+            const lockout = build(actionsOnly.Element, 200);
+            const actionRow = new actionsOnly.Element(false);
+            const findLink = new actionsOnly.Element(false);
+            findLink.tagName = 'A';
+            findLink.textContent = 'Find where the lockouts come from';
+            actionRow.textContent = '  Reset password   Find where the lockouts come from  ';
+            actionRow.buttons = [lockout.button, findLink];
+            actionRow.box = [0, 140, 600, 40];
+            actionRow.parentElement = lockout.card;
+            lockout.button.parentElement = actionRow;
+            findLink.parentElement = actionRow;
+            actionsOnly.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [lockout.button] : [];
+            actionsOnly.click(lockout.button);
+            assert.deepStrictEqual(actionsOnly.observers[0].targets, [lockout.button, lockout.card], 'not the row of actions');
+
+            // A button rendered into a card that's been in view a while needs its own half second, a touch included.
+            now = 0;
+            const grown = makeGuard({ guards: [] });
+            const seenCard = build(grown.Element, 200);
+            grown.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [seenCard.button] : [];
+            grown.click(seenCard.button);
+            grown.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            now = 1000;
+            const lateButton = new grown.Element(true, { guard: 'account' });
+            lateButton.tagName = 'BUTTON';
+            lateButton.textContent = 'Unlock';
+            lateButton.parentElement = seenCard.card;
+            lateButton.box = [160, 150, 100, 36];
+            seenCard.card.buttons = [lateButton, ...seenCard.card.buttons];
+            grown.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [seenCard.button, lateButton] : [];
+            assert.strictEqual(grown.click(lateButton, true, 'touch'), false, 'just rendered');
+            grown.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 }, [lateButton]);
+            now = 1499;
+            assert.strictEqual(grown.click(lateButton, true, 'touch'), false, 'in view for less than half a second');
+            now = 1500;
+            assert.strictEqual(grown.click(lateButton, true, 'touch'), true, 'its own half second');
+
+            // A region the page marks wins when it fits in the frame.
+            now = 0;
+            const marked = makeGuard({ guards: [] });
+            const row = build(marked.Element, 300);
+            row.card.dataset.guardRegion = '';
+            marked.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [row.button] : [];
+            marked.click(row.button);
+            assert.deepStrictEqual(marked.observers[0].targets, [row.button, row.card]);
+
+            // In a frame shorter than the card: the button with the card's sign-in name line, so it can still go through.
+            now = 0;
+            const shortFrame = makeGuard({ guards: [] });
+            const tallCard = build(shortFrame.Element, 900);
+            const nameLine = new shortFrame.Element(false);
+            nameLine.textContent = 'alex.smith@example.com';
+            nameLine.parentElement = tallCard.card;
+            nameLine.box = [20, 760, 240, 20];
+            tallCard.card.dataset.guardRegion = '';
+            tallCard.card.querySelector = (selector) => selector === '[data-guard-identity]' ? nameLine : null;
+            shortFrame.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [tallCard.button] : [];
+            shortFrame.click(tallCard.button);
+            assert.strictEqual(JSON.stringify(shortFrame.observers[0].targets.map((target) => target.textContent)), JSON.stringify(['Reset password', 'alex.smith@example.com']));
+            shortFrame.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            now = 500;
+            assert.strictEqual(shortFrame.click(tallCard.button), true, 'not held for good in a short frame');
+
+            // A guarded submit button: a disabled one comes first, so Enter in the form submits nothing; never autofocused.
+            now = 0;
+            const forms = makeGuard({ guards: [] });
+            const form = { id: '' };
+            const save = new forms.Element(true, { guard: 'settings' });
+            save.type = 'submit';
+            save.form = form;
+            save.autofocus = true;
+            forms.document.activeElement = save;
+            forms.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [save] : [];
+            forms.click(save);
+            assert.strictEqual(form.id, 'ship-guarded-form-1');
+            assert.strictEqual(forms.prepended.length, 1);
+            const blocker = forms.prepended[0];
+            assert.strictEqual(blocker.type, 'submit');
+            assert.strictEqual(blocker.disabled, true);
+            assert.strictEqual(blocker.hidden, true);
+            assert.strictEqual(blocker.attributes.form, 'ship-guarded-form-1');
+            assert.strictEqual(save.autofocus, false);
+            assert.strictEqual(forms.document.activeElement, null, 'the focus it had at load is taken away');
+            forms.listeners['doc:visibilitychange'].forEach((handler) => handler());
+            forms.click(save);
+            assert.strictEqual(forms.prepended.length, 1, 'once per form');
             """);
     }
 
@@ -1295,6 +1731,179 @@ public class DockScriptTests
             tick(1000);
             groupPage.send({ dock: 1, type: 'dock:context', surface: 'admin.group', subject: { kind: 'group', id: '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11' } });
             assert.deepStrictEqual(groups, [null, '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11']);
+            """);
+    }
+
+    [Fact]
+    public void A_dialog_in_a_short_card_asks_for_its_full_height_and_puts_the_cursor_in_its_field()
+    {
+        RunInNode(Page + """
+            const content = { getBoundingClientRect: () => ({ height: 180 }) };
+            const surfaceHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['surfaces'] }]);
+            const page = makePage({ pathname: '/dock/surface/admin-user', elements: { '[data-ship-surface-content]': content },
+              dataset: { shipDockHosts: surfaceHosts, shipSurface: 'admin.user', shipConsoleOrigins: '[]', shipApp: '{}' } });
+            page.window.innerHeight = 236;
+            tick(0);
+            page.send(welcome(['surfaces']));
+            tick(10);
+
+            // "Confirm it's you" in a 236 px card (SH-29): held to 200 px, with 350 px of it scrolled out of view.
+            let frame = 236;
+            const focused = [];
+            const scrolled = [];
+            const field = { focus: (options) => focused.push(options), scrollIntoView: (options) => scrolled.push(options) };
+            const body = { scrollHeight: 550, get clientHeight() { return Math.min(550, frame - 36 - 40); } };
+            const dialog = {
+              getBoundingClientRect: () => ({ height: Math.min(590, frame - 36) }),
+              scrollHeight: 0, clientHeight: 0,
+              querySelectorAll: (selector) => selector === '.mud-dialog-content' ? [body] : [],
+              querySelector: () => field,
+              contains: () => false,
+            };
+            page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [dialog] : [];
+            page.changed();
+            tick(100);
+            const asked = ofType(page, 'dock:resize').at(-1).data.height;
+            assert.strictEqual(asked, 236 + 390, 'the frame as it is now and what is out of view');
+
+            // The page changes again before the host applies that: the same layout asks the same, never more each time.
+            const sentBefore = ofType(page, 'dock:resize').length;
+            for (let change = 0; change < 4; change += 1) {
+              page.changed();
+              tick(150);
+            }
+            const later = ofType(page, 'dock:resize').slice(sentBefore).map((m) => m.data.height);
+            assert.ok(later.every((h) => h === asked), `no growth while the frame stays 236 px: ${later}`);
+            assert.strictEqual(ofType(page, 'dock:resize').at(-1).data.height, asked);
+
+            // The host gives the room each time; the frame and margins take more than allowed for, so a little is still
+            // hidden at first, and the ask grows past it until nothing is, then stays.
+            for (let round = 0; round < 5; round += 1) {
+              frame = ofType(page, 'dock:resize').at(-1).data.height;
+              page.window.innerHeight = frame;
+              page.changed();
+              tick(100);
+            }
+            const settled = ofType(page, 'dock:resize').at(-1).data.height;
+            assert.strictEqual(body.scrollHeight - body.clientHeight, 0, 'nothing of it is hidden');
+            assert.strictEqual(frame, settled, 'it settles');
+            assert.ok(settled <= 590 + 40, 'no more than it needs');
+            tick(300);
+            assert.strictEqual(focused.length, 1, 'the cursor goes to its field once');
+            assert.strictEqual(JSON.stringify(focused[0]), JSON.stringify({ preventScroll: true }));
+            assert.strictEqual(scrolled.length, 1);
+
+            // A second dialog opened while the person is already in one of its controls (the "With the reset" checkbox):
+            // neither the cursor nor the view moves to its first field.
+            const moved = [];
+            const checkbox = { matches: (selector) => selector.includes('input') };
+            const second = Object.assign({}, dialog, {
+              querySelector: () => ({ focus: () => moved.push('focus'), scrollIntoView: () => moved.push('scroll') }),
+              contains: (element) => element === checkbox,
+            });
+            page.document.activeElement = checkbox;
+            page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [dialog, second] : [];
+            page.changed();
+            tick(500);
+            assert.strictEqual(moved.length, 0, 'someone already in a control stays where they are');
+            // Not in a control: a new dialog gets both.
+            const third = Object.assign({}, second, { contains: () => false });
+            page.document.activeElement = null;
+            page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [dialog, second, third] : [];
+            page.changed();
+            tick(500);
+            assert.strictEqual(moved.join(','), 'focus,scroll');
+
+            // All dialogs closed: the card goes back to its content's height.
+            page.document.querySelectorAll = () => [];
+            page.changed();
+            tick(500);
+            assert.strictEqual(ofType(page, 'dock:resize').at(-1).data.height, 180, 'no floor left once the dialogs close');
+            """);
+    }
+
+    [Fact]
+    public void A_dialog_gets_the_cursor_once_the_host_gives_it_room_however_late_or_after_a_second_without()
+    {
+        RunInNode(Page + """
+            const content = { getBoundingClientRect: () => ({ height: 180 }) };
+            const surfaceHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['surfaces'] }]);
+            const open = (frameOf) => {
+              const page = makePage({ pathname: '/dock/surface/admin-user', elements: { '[data-ship-surface-content]': content },
+                dataset: { shipDockHosts: surfaceHosts, shipSurface: 'admin.user', shipConsoleOrigins: '[]', shipApp: '{}' } });
+              page.window.innerHeight = 236;
+              tick(0);
+              page.send(welcome(['surfaces']));
+              tick(10);
+              const moved = [];
+              const body = { scrollHeight: 550, get clientHeight() { return Math.min(550, frameOf() - 76); } };
+              const dialog = {
+                getBoundingClientRect: () => ({ height: Math.min(590, frameOf() - 36) }),
+                scrollHeight: 0, clientHeight: 0,
+                querySelectorAll: (selector) => selector === '.mud-dialog-content' ? [body] : [],
+                querySelector: () => ({ focus: () => moved.push('focus'), scrollIntoView: () => moved.push('scroll') }),
+                contains: () => false,
+              };
+              page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [dialog] : [];
+              page.changed();
+              tick(100);
+              return { page, moved };
+            };
+
+            // A slow host: still clipped after 600 ms, so nothing moves yet; the resize that clears it brings the cursor.
+            let frame = 236;
+            const slow = open(() => frame);
+            tick(500);
+            assert.strictEqual(slow.moved.length, 0, 'not while the field may be cut off');
+            frame = 640;
+            slow.page.window.innerHeight = frame;
+            slow.page.changed();
+            tick(100);
+            assert.strictEqual(slow.moved.join(','), 'focus,scroll', 'once nothing is hidden');
+            tick(2000);
+            assert.strictEqual(slow.moved.length, 2, 'and only once');
+
+            // A host that never resizes: the cursor still goes to the field after a second.
+            const stuck = open(() => 236);
+            tick(500);
+            assert.strictEqual(stuck.moved.length, 0);
+            tick(600);
+            assert.strictEqual(stuck.moved.join(','), 'focus,scroll');
+
+            // A clipped Reset password waiting on that second, then "Confirm it's you" opens over it and its code field
+            // has the cursor: the one underneath takes nothing when its time comes, and gets it once it's on top again.
+            const covered = open(() => 236);
+            const lower = covered.page.document.querySelectorAll('.mud-dialog')[0];
+            const code = { matches: () => true };
+            const upper = { getBoundingClientRect: () => ({ height: 200 }), scrollHeight: 0, clientHeight: 0, querySelectorAll: () => [],
+              querySelector: () => ({ focus: () => covered.moved.push('upper'), scrollIntoView: () => {} }), contains: (element) => element === code };
+            covered.page.document.activeElement = code;
+            covered.page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [lower, upper] : [];
+            covered.page.changed();
+            tick(1500);
+            assert.strictEqual(covered.moved.length, 0, 'nothing pulled out from under the code field');
+            covered.page.document.activeElement = null;
+            covered.page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [lower] : [];
+            covered.page.changed();
+            tick(1500);
+            assert.strictEqual(covered.moved.join(','), 'focus,scroll', 'on top again, it gets them');
+            """);
+    }
+
+    [Fact]
+    public void A_surface_passes_the_welcome_tab_on_too()
+    {
+        RunInNode(Page + """
+            const content = { getBoundingClientRect: () => ({ height: 180 }) };
+            const surfaceHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['theme', 'surfaces'] }]);
+            const page = makePage({ pathname: '/dock/surface/account-profile', elements: { '[data-ship-surface-content]': content },
+              dataset: { shipDockHosts: surfaceHosts, shipSurface: 'account.profile', shipConsoleOrigins: '[]', shipApp: '{}' } });
+            tick(0);
+            page.send(welcome(['surfaces', 'theme'], { host: { name: 'HomePort', tab: '/tab/Ship2' } }));
+            const told = [];
+            page.window.shipFrame.connect({ invokeMethodAsync: (method, origin, tab) => {
+              if (method === 'HostWelcomed') { told.push([origin, tab]); } return Promise.resolve(); } });
+            assert.deepStrictEqual(told, [['https://homepage.example.com', '/tab/Ship2']]);
             """);
     }
 

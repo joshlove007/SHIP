@@ -1017,6 +1017,7 @@ public partial class HelpdeskTests
     [InlineData(HelpdeskOperations.Unlock)]
     [InlineData(HelpdeskOperations.ClearQuestions)]
     [InlineData(HelpdeskOperations.ResetAuthenticator)]
+    [InlineData(HelpdeskOperations.RemovePasskeys)]
     public async Task Helpdesk_changes_wait_for_other_directory_changes(string operation)
     {
         // Another change holds the lock, and this request may wait no time at all for it.

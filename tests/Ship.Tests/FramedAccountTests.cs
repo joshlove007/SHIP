@@ -123,7 +123,7 @@ public class FramedAccountTests
         Assert.All(sections, key => Assert.True(
             FramePaths.TrustSettings.Contains(key, StringComparer.OrdinalIgnoreCase) ^ FramePaths.FramableSettings.Contains(key, StringComparer.OrdinalIgnoreCase), key));
         // The panels that change trust, by name, so one can't slip off the list unnoticed.
-        Assert.Equal(["Dock", "Admin", "EntraSignIn", "OidcClients", "Authenticator", "AuditForwarding", "AdminAlerts", "general", "Notifications", "broker", "DirectLdap", "import", "transfer", "Backup"], FramePaths.TrustSettings);
+        Assert.Equal(["Dock", "Admin", "EntraSignIn", "OidcClients", "Authenticator", "Passkeys", "AuditForwarding", "AdminAlerts", "general", "Notifications", "broker", "DirectLdap", "import", "transfer", "Backup", "BrokerUpdates"], FramePaths.TrustSettings);
     }
 
     [Theory]
@@ -528,10 +528,10 @@ public class FramedAccountTests
         Assert.DoesNotContain("ship-cap-navigate", page, StringComparison.Ordinal);
         Assert.Matches("<li data-ship-requires=\"ship-console\" hidden", page);
         Assert.Matches("<li data-ship-requires=\"ship-account\" hidden", page);
-        // Each line names every box it needs, as the answer does: a console editor needs the console, directory search needs search.
+        // Each line names every box it needs, as the answer does: a console editor needs the console, directory search needs search and the console.
         Assert.Contains("data-ship-requires=\"ship-cap-surfaces ship-surface-admin-user ship-console\"", page, StringComparison.Ordinal);
         Assert.Contains("data-ship-requires=\"ship-cap-surfaces ship-surface-account-profile\"", page, StringComparison.Ordinal);
-        Assert.Contains("data-ship-requires=\"ship-cap-search ship-cap-directory\"", page, StringComparison.Ordinal);
+        Assert.Contains("data-ship-requires=\"ship-cap-search ship-cap-directory ship-console\"", page, StringComparison.Ordinal);
         // The portal's permissions ride along in the form, so a trip back to the page keeps them.
         Assert.Contains("name=\"permissions\" value=\"clipboard-write\"", page, StringComparison.Ordinal);
     }
@@ -641,10 +641,16 @@ public class FramedAccountTests
 
         var withPages = await pairing.UnpairAsync(user, Account, Ct);
         var again = await pairing.UnpairAsync(user, Account, Ct);
+        // Each change to the portals SHIP trusts has a new step-up of its own (Dock 1.6 §12.2).
+        var refused = await pairing.UnpairAsync(user, Console, Ct);
+        // Tickets keep the sign-in time to the second: a sign-in in the same second would look like the proof already used.
+        await Task.Delay(TimeSpan.FromSeconds(1.1), Ct);
+        user = await DockPortalTests.SignedInUserAsync(portal, scope);
         var withoutPages = await pairing.UnpairAsync(user, Console, Ct);
 
         Assert.Equal((true, true, true), (withPages.Saved, withPages.Removed, withPages.RemovedAccountPages));
         Assert.Equal((true, false, false), (again.Saved, again.Removed, again.RemovedAccountPages));
+        Assert.False(refused.Saved);
         Assert.Equal((true, true, false), (withoutPages.Saved, withoutPages.Removed, withoutPages.RemovedAccountPages));
     }
 

@@ -17,6 +17,7 @@ public sealed partial class SignInSecondStep(
     SessionTicketService tickets,
     TimeProvider timeProvider,
     InviteEnrollments invited,
+    Passkeys.Passkeys passkeys,
     ILogger<SignInSecondStep> logger)
 {
     public const string UnavailableMessage =
@@ -117,20 +118,23 @@ public sealed partial class SignInSecondStep(
         }
 
         var setup = stored.Record is null;
-        if (challenges.Issue(account, portalSessionId, method, signedInAt, setup, trustedMfa) is not { } challenge)
+        // A passkey stands in for the code only where there's a code to stand in for (so recovery codes exist too).
+        var passkey = !setup && await passkeys.ForSignInAsync(account, cancellationToken) is { Usable.Count: > 0 };
+        if (challenges.Issue(account, portalSessionId, method, signedInAt, setup, trustedMfa, passkey) is not { } challenge)
         {
             LogRefused(logger, account.SamAccountName, "too many sign-ins are waiting for a code");
             return (BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "Too many sign-ins are in progress. Try again in a moment."), false);
         }
 
         LogWaiting(logger, account.SamAccountName, setup ? "set up an authenticator app, which the policy requires" : "enter a code from their authenticator app");
-        return (BrokerResponse.Ok(request.Id, new SignInResult(string.Empty, challenge.ExpiresAt, account.ToSummary(), new AuthenticatorChallenge(challenge.Token, challenge.ExpiresAt, setup))), false);
+        return (BrokerResponse.Ok(request.Id, new SignInResult(string.Empty, challenge.ExpiresAt, account.ToSummary(), new AuthenticatorChallenge(challenge.Token, challenge.ExpiresAt, setup, passkey))), false);
     }
 
     /// <summary>The finished sign-in's ticket, with any recovery codes of an authenticator just set up.</summary>
     /// <param name="provenMfa">The first proof included a second factor the policy trusts (Entra's MFA), proven at <paramref name="signedInAt"/>.</param>
     /// <param name="authenticatorConfirmed">A code from the account's authenticator (stored, or just set up) checked out, just now.</param>
     /// <param name="justProven">The first proof was made for this sign-in (<see cref="SignInChallenges.Pending.JustProven"/>), so the code finishes it.</param>
+    /// <param name="passkeyKey">A passkey checked out, just now, instead of a code: what's known about its key (<c>swk</c> or <c>hwk</c>).</param>
     public BrokerResponse Ticket(
         BrokerRequest request,
         DirectoryAccount account,
@@ -140,15 +144,17 @@ public sealed partial class SignInSecondStep(
         bool provenMfa,
         IReadOnlyList<string>? recoveryCodes = null,
         bool authenticatorConfirmed = false,
-        bool justProven = false)
+        bool justProven = false,
+        string? passkeyKey = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(account);
         var secondFactor = authenticatorConfirmed ? new SecondFactorProof(OneTimeCode: true, timeProvider.GetUtcNow())
+            : passkeyKey is not null ? new SecondFactorProof(OneTimeCode: false, timeProvider.GetUtcNow(), passkeyKey)
             : provenMfa ? new SecondFactorProof(OneTimeCode: false, signedInAt)
             : null;
         var (ticket, expiresAt, session) = tickets.Issue(
-            account, portalSessionId, method, signedInAt, secondFactor, authenticatorConfirmed && justProven ? timeProvider.GetUtcNow() : null);
+            account, portalSessionId, method, signedInAt, secondFactor, (authenticatorConfirmed || passkeyKey is not null) && justProven ? timeProvider.GetUtcNow() : null);
         return BrokerResponse.Ok(request.Id, new SignInResult(
             ticket, expiresAt, account.ToSummary(), RecoveryCodes: recoveryCodes, AuthenticatorConfirmed: authenticatorConfirmed,
             Amr: session.Amr, ObjectGuid: session.ObjectGuid, MfaAt: session.MfaAt));

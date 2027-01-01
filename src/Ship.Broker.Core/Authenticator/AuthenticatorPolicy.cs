@@ -40,6 +40,12 @@ public sealed class AuthenticatorPolicy : IValidatableObject, IEveryTimeAge
     public AuthenticatorSignIn SignIn { get; set; } = AuthenticatorSignIn.Optional;
 
     /// <summary>
+    /// Whether signing in offers a second factor at all: apps on, and asked for at sign-in. Passkeys are a second step only
+    /// where sign-in asks for a code (SignInSecondStep), so they're covered by the same test.
+    /// </summary>
+    public bool OffersSecondFactor => Enabled && SignIn != AuthenticatorSignIn.Off;
+
+    /// <summary>
     /// When an authenticator is required: until the end of this day (UTC, written yyyy-MM-dd), people who haven't set one up
     /// still sign in with their password alone and are reminded to set one up. From then on they set it up while signing
     /// in. Default: none, so they set it up at their next sign-in.
@@ -54,7 +60,7 @@ public sealed class AuthenticatorPolicy : IValidatableObject, IEveryTimeAge
     public bool TrustEntraMfa { get; set; } = true;
 
     /// <summary>Setting up, removing, and new recovery codes need a sign-in at most this old. Default: 15 minutes.</summary>
-    [Display(Name = "Recent sign-in needed for changes", GroupName = "Signing in", Order = 13)]
+    [Display(Name = "Recent sign-in needed for changes", Description = "Setting up, removing and new recovery codes need a confirm at most this old. Only matters while its group is set to Every time, and only below 5 minutes: a confirm then counts for one action, or for 5 minutes if unused, whichever is shorter.", GroupName = "Signing in", Order = 13)]
     [Range(typeof(TimeSpan), "00:01:00", "1.00:00:00")]
     public TimeSpan SaveMaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
 

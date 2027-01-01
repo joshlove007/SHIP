@@ -13,8 +13,13 @@ internal class SessionStore(string path)
 {
     public const string FileName = "sessions.json";
 
-    /// <summary>Far more than <see cref="SessionActivity.MaxSessions"/> sessions ever take; a bigger file isn't one SHIP wrote.</summary>
-    private const long MaxFileBytes = 8 * 1024 * 1024;
+    /// <summary>
+    /// The largest list read back, and written. Everything in it is bounded (<see cref="SessionActivity.MaxSessions"/> sessions
+    /// of at most <see cref="SessionActivity.MaxOidcClients"/> apps each, and at most <see cref="SessionActivity.MaxEndedMarks"/>
+    /// of each kind of mark), and the fullest list SHIP can write is well under it, so no app a session signed in to is ever
+    /// dropped to make it fit.
+    /// </summary>
+    internal const long MaxFileBytes = 32 * 1024 * 1024;
 
     /// <summary>
     /// How long to wait before each further try of a save. Something else holding the file for a moment (an antivirus scan, a
@@ -73,6 +78,13 @@ internal class SessionStore(string path)
     {
         var content = JsonSerializer.SerializeToUtf8Bytes(new StoredSessions(
             1, [.. sessions], new Dictionary<string, DateTimeOffset>(ended), everythingEnded, new Dictionary<string, DateTimeOffset>(needClick)));
+        // Never one that Load would refuse, which would sign everyone out at the next start: a failed save (the caller marks
+        // the list as not current) says so instead.
+        if (content.Length > MaxFileBytes)
+        {
+            throw new IOException($"The session list would be {content.Length} bytes, more than the {MaxFileBytes} it can be read back with.");
+        }
+
         for (var attempt = 0; ; attempt++)
         {
             try
@@ -113,8 +125,13 @@ internal class SessionStore(string path)
 /// <param name="Device">The browser and system, simplified from the User-Agent (<see cref="UserAgentText"/>).</param>
 /// <param name="Address">The browser's address at sign-in, when known.</param>
 /// <param name="Method">How the user signed in (<see cref="SignInMethods"/>).</param>
+/// <param name="OidcClients">
+/// The apps this session signed in to with "Sign in with SHIP", by client ID, so they can be told when it ends (back-channel
+/// logout). Null for none.
+/// </param>
 public sealed record SessionRecord(
-    string Id, string Sid, string Account, string Device, string? Address, string Method, DateTimeOffset SignedInAt, DateTimeOffset LastSeen, DateTimeOffset ExpiresAt);
+    string Id, string Sid, string Account, string Device, string? Address, string Method, DateTimeOffset SignedInAt, DateTimeOffset LastSeen, DateTimeOffset ExpiresAt,
+    IReadOnlyList<string>? OidcClients = null);
 
 /// <summary>What the portal learns about a session when it signs in.</summary>
 /// <param name="ProvedAt">When the sign-in's first step started; null skips the check against ended sessions (tests only).</param>

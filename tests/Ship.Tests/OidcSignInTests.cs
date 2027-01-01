@@ -832,6 +832,15 @@ public class OidcSignInTests
     private static Action<IServiceCollection> WithFeedSource => services => services.AddSingleton<Ship.Broker.Core.DirectoryFeed.IDirectoryFeedSource>(new FeedSource());
 
     [Fact]
+    public void A_non_person_in_the_directory_feed_says_its_kind()
+    {
+        var json = Ship.Portal.Oidc.DirectoryFeedEndpoints.Item(new Ship.Channel.DirectoryFeedItem(
+            Ship.Channel.DirectoryFeedTypes.User, FeedAnn, Username: "svc-backup", Enabled: true, Locked: false, Kind: Ship.Channel.DirectoryFeedKinds.Service));
+
+        Assert.Equal("service", json["kind"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task The_directory_feed_gives_what_the_app_sees_in_the_contracts_shapes_and_only_to_its_own_token()
     {
         await using var portal = await StartAsync(extraPolicy: FeedOn, brokerServices: WithFeedSource);
@@ -860,6 +869,8 @@ public class OidcSignInTests
         Assert.True(ann["enabled"]!.GetValue<bool>());
         Assert.False(ann["locked"]!.GetValue<bool>());
         Assert.Matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$", ann["changedAt"]!.GetValue<string>());
+        // C24 1.1: a person has no kind on the wire.
+        Assert.False(ann.ContainsKey("kind"));
         var bob = items[FeedBob.ToString("D")];
         Assert.Null(bob["email"]);
         Assert.False(bob["enabled"]!.GetValue<bool>());

@@ -56,6 +56,7 @@ internal sealed class ProfileEditingClient(BrokerClient broker, DockChanges chan
         {
             BrokerErrorCodes.Unavailable => Components.Common.ShipText.UnavailableForEveryone,
             BrokerErrorCodes.UnknownOperation => Components.Common.ShipText.NeedsUpdateForEveryone,
+            Embedding.FrameGuard.Refused or Embedding.FrameGuard.HostLost or Embedding.ConfirmOnRefusal.Cancelled => Components.Common.ShipText.Describe(result.ErrorCode),
             BrokerErrorCodes.Denied or ProfileErrorCodes.NotEditable or ProfileErrorCodes.InvalidValue or ProfileErrorCodes.InvalidPhoto or ProfileErrorCodes.PhotoDisabled or
                 ProfileErrorCodes.PartlySaved or ProfileErrorCodes.VerificationRequired or BrokerErrorCodes.Throttled or ContactVerificationErrorCodes.InvalidCode or
                 ContactVerificationErrorCodes.Unavailable or ContactVerificationErrorCodes.SendFailed

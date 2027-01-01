@@ -589,13 +589,15 @@ public class OidcUserInfoTests
         using var other = await SignedInAsync(portal);
         using var mismatch = await other.GetAsync(new Uri(SignOutRequest(hint), UriKind.Relative), Ct);
 
-        Assert.Contains("still signed in", await unhinted.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        // Asked, never signed out on a GET without a hint (OidcBackchannelLogoutTests has the Yes).
+        Assert.Contains("Sign out of SHIP?", await unhinted.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, notAPage.StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, nobody.StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, mismatch.StatusCode);
-        Assert.Contains("didn't sign you out", await mismatch.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        // Asked, by name, never signed out on a GET (OidcBackchannelLogoutTests has the Yes).
+        Assert.Equal(HttpStatusCode.OK, mismatch.StatusCode);
+        Assert.Contains("someone else is signed in", await mismatch.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.True(await IsSignedInAsync(other));
     }
 }

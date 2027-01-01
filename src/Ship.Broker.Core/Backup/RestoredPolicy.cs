@@ -6,6 +6,7 @@ using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Family;
 using Ship.Broker.Core.Helpdesk;
+using Ship.Broker.Core.Passkeys;
 using Ship.Broker.Core.Profile;
 using Ship.Broker.Core.PushChannels;
 using Ship.Broker.Core.Questions;
@@ -50,6 +51,7 @@ public static class RestoredPolicy
         (AuthenticatorPolicy.SectionName, () => new AuthenticatorPolicy()),
         (FamilyPolicy.SectionName, () => new FamilyPolicy()),
         (HelpdeskPolicy.SectionName, () => new HelpdeskPolicy()),
+        (PasskeyPolicy.SectionName, () => new PasskeyPolicy()),
         (ProfilePolicy.SectionName, () => new ProfilePolicy()),
         (PushChannelsPolicy.SectionName, () => new PushChannelsPolicy()),
         (SecurityQuestionsPolicy.SectionName, () => new SecurityQuestionsPolicy()),

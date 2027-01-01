@@ -86,6 +86,11 @@ else
                 <MudButton data-guard="authenticator" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Autorenew"
                            Disabled="@(!CanAct || _busy)" OnClick="ResetAuthenticatorAsync">Reset authenticator app</MudButton>
             }
+            @if (user.PasskeyCount is > 0 or -1)
+            {
+                <MudButton data-guard="authenticator" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Key"
+                           Disabled="@(!CanAct || _busy)" OnClick="RemovePasskeysAsync">Remove passkeys</MudButton>
+            }
             @if (Full)
             {
                 <MudButton data-guard="account" Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.GppMaybe"
@@ -363,6 +368,42 @@ else
                         <MudItem xs="12">
                             <SignInActivityCard TargetId="user.Summary.Id" LockedOut="user.Summary.LockedOut" AskedAgain="RefreshAsync" Plain="!Full" />
                         </MudItem>
+                    }
+
+                    @if (Capabilities?.PersonKindsOffered == true)
+                    {
+                    <MudItem xs="12">
+                        <MudPaper Class="pa-6 ship-card" Outlined="true" id="person-kind">
+                            <MudText Typo="Typo.h6" HtmlTag="h2">Person or not, for other apps</MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                                @(user.PersonOverride switch
+                                {
+                                    true => "An admin chose \"This is a person\".",
+                                    false => "An admin chose \"Not a person\".",
+                                    _ => "No admin choice: SHIP decides. Built-in, service and no-reply accounts count as not a person.",
+                                })
+                                Built-in accounts (except the built-in Administrator) and the account SHIP signs in to mail with are always sent as not a person, whatever is chosen here.
+                                Apps like HomePort may tuck non-person accounts away in their lists. It never changes access or sign-in.
+                            </MudText>
+                            <div class="d-flex flex-wrap gap-2">
+                                @if (user.PersonOverride != false)
+                                {
+                                    <MudButton data-guard="account" Variant="Variant.Outlined" Size="Size.Small" Disabled="@(!CanAct || _busy)"
+                                               OnClick="() => SetPersonKindAsync(false)">Not a person</MudButton>
+                                }
+                                @if (user.PersonOverride != true)
+                                {
+                                    <MudButton data-guard="account" Variant="Variant.Outlined" Size="Size.Small" Disabled="@(!CanAct || _busy)"
+                                               OnClick="() => SetPersonKindAsync(true)">This is a person</MudButton>
+                                }
+                                @if (user.PersonOverride is not null)
+                                {
+                                    <MudButton data-guard="account" Variant="Variant.Text" Size="Size.Small" Disabled="@(!CanAct || _busy)"
+                                               OnClick="() => SetPersonKindAsync(null)">Let SHIP decide</MudButton>
+                                }
+                            </div>
+                        </MudPaper>
+                    </MudItem>
                     }
 
                     <MudItem xs="12">
@@ -842,6 +883,25 @@ else
         await RunAsync(user.Summary.Id, principal => RunUserCommandAsync(principal, user.Summary.Id, command), UserCommandDone(user.Summary.DisplayName, command));
     }
 
+    private async Task SetPersonKindAsync(bool? person)
+    {
+        // The same checks as the other account actions: a fresh sign-in for a protected account, and inside a frame the live
+        // console check and the step-up right before the change is sent. No confirmation: it's one click to undo.
+        if (User is not { } user || !await EnsureRecentSignInAsync(required: user.Summary.IsProtected) ||
+            !await ConfirmAgainAsync(stepUp: user.Summary.IsProtected))
+        {
+            return;
+        }
+
+        var (done, action) = person switch
+        {
+            true => ($"Saved \"This is a person\" for {user.Summary.DisplayName}. A built-in account other than Administrator, or SHIP's mail account, is still sent as not a person.", $"chose \"This is a person\" for {user.Summary.SamAccountName}"),
+            false => ($"Saved \"Not a person\" for {user.Summary.DisplayName}.", $"chose \"Not a person\" for {user.Summary.SamAccountName}"),
+            null => ($"Saved: SHIP decides again whether {user.Summary.DisplayName} is a person.", $"let SHIP decide whether {user.Summary.SamAccountName} is a person"),
+        };
+        await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.SetPersonKindAsync(principal, user.Summary.Id, person, CancellationToken.None), action), done);
+    }
+
     private async Task ClearQuestionsAsync()
     {
         if (User is not { } user || !await EnsureRecentSignInAsync(required: true) ||
@@ -872,6 +932,21 @@ else
 
         await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.ResetAuthenticatorAsync(principal, user.Summary.Id, CancellationToken.None), $"reset the authenticator app of {user.Summary.SamAccountName}"),
             $"{user.Summary.DisplayName}'s authenticator app was reset.");
+    }
+
+    private async Task RemovePasskeysAsync()
+    {
+        if (User is not { } user || !await EnsureRecentSignInAsync(required: true) ||
+            !await GuardedConfirmDialog.AskAsync(Dialogs,
+                "Remove passkeys?",
+                $"All of {user.Summary.DisplayName}'s passkeys will stop working, for example after a lost phone or security key. They can add new ones in My profile.",
+                "Remove", "authenticator") || !await ConfirmAgainAsync(stepUp: true))
+        {
+            return;
+        }
+
+        await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.RemovePasskeysAsync(principal, user.Summary.Id, CancellationToken.None), $"removed the passkeys of {user.Summary.SamAccountName}"),
+            $"{user.Summary.DisplayName}'s passkeys were removed.");
     }
 
     private async Task OffboardAsync(bool lockDown)

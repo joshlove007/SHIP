@@ -210,11 +210,12 @@ public class ContactVerificationTests
         var remaining = ContactCodeThrottle.PerAccount - ContactCodeThrottle.PerAddress;
         for (var i = 0; i < remaining; i++)
         {
-            Assert.True((await SendProfileCodeAsync(session, $"jordan{i}@new.example")).Success);
+            // Another address is another change, which asks again under "Every time": sign in again for it.
+            Assert.True((await SendProfileCodeAsync(await Broker.SignInAsync(_time), $"jordan{i}@new.example")).Success);
             _time.Advance(OneTimeCodeService.ResendCooldown);
         }
 
-        Assert.Equal(BrokerErrorCodes.Throttled, (await SendProfileCodeAsync(session, "jordan.last@new.example")).ErrorCode);
+        Assert.Equal(BrokerErrorCodes.Throttled, (await SendProfileCodeAsync(await Broker.SignInAsync(_time), "jordan.last@new.example")).ErrorCode);
         _time.Advance(ContactCodeThrottle.Window);
         // The hour is longer than a sign-in stays recent.
         Assert.True((await SendProfileCodeAsync(await Broker.SignInAsync(_time), "jordan.last@new.example")).Success);

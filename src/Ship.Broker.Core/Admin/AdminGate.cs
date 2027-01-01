@@ -163,6 +163,28 @@ public sealed partial class AdminGate(
     public bool HasStrictRecentSignIn(AdminSession admin, ConfirmGroup group = ConfirmGroup.ProtectedAccounts) => HasRecentSignIn(admin, group);
 
     /// <summary>
+    /// This request's new step-up, whatever "Confirm it's you" says, for the changes that need one each time: which portals
+    /// may show SHIP or what they may do there (Dock 1.6 §12.2), and asking less often to confirm. Call it first, before
+    /// other checks use the proof; the function it returns uses the step-up up once, where the change is made (under the
+    /// settings' write lock, after the version check), and says false when there's none or another change had it.
+    /// </summary>
+    public Func<bool> NewStepUp(AdminSession admin)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        var ticket = admin.Ticket;
+        var maxAge = Policy.ProtectedActionMaxSignInAge;
+        var fresh = ticket.HasNewStepUp(maxAge, timeProvider.GetUtcNow());
+        return () => fresh && ticket.TakeStepUp(maxAge, timeProvider.GetUtcNow());
+    }
+
+    /// <summary>Until when the admin has a new step-up (<see cref="NewStepUp"/>) for a portal-trust change, or null.</summary>
+    public DateTimeOffset? NewStepUpUntil(SessionTicket ticket)
+    {
+        ArgumentNullException.ThrowIfNull(ticket);
+        return ticket.NewStepUpUntil(Policy.ProtectedActionMaxSignInAge) is { } until && until > timeProvider.GetUtcNow() ? until : null;
+    }
+
+    /// <summary>
     /// Whether the admin really proved who they are just now, whatever the choices say: only for making them weaker.
     /// </summary>
     public bool HasProofNow(AdminSession admin)

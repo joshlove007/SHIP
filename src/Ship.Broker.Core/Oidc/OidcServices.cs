@@ -31,6 +31,7 @@ internal static class OidcServices
         services.AddSingleton<IBrokerOperation, OidcClientSecretOperation>();
         services.AddOidcUserInfoOperations();
         services.AddSingleton<IBrokerOperation, OidcIdTokenOperation>();
+        services.AddSingleton<IBrokerOperation, OidcLogoutTokenOperation>();
         services.AddSingleton<IBrokerOperation, OidcAuthorizeCheckOperation>();
         services.AddSingleton<IBrokerOperation, OidcClientAuthenticateOperation>();
         services.AddSingleton<Ship.Broker.Core.DirectoryFeed.DirectoryFeedProofs>();

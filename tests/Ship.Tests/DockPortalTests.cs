@@ -173,6 +173,13 @@ public class DockPortalTests
             section!.AsObject().Remove("icon");
         }
 
+        // SHIP has no Home section (framed, Home goes on to another page) and adds My family; the example still shows the
+        // older list.
+        var sections = example["sections"]!.AsArray();
+        sections.Remove(sections.Single(section => section!["id"]!.GetValue<string>() == "home"));
+        var me = sections.IndexOf(sections.Single(section => section!["id"]!.GetValue<string>() == "me"));
+        sections.Insert(me + 1, manifest["sections"]!.AsArray().Single(section => section!["id"]!.GetValue<string>() == "family")!.DeepClone());
+
         Assert.Equal("/admin/apps/connect", manifest["manage"]!["apps/connect"]!.GetValue<string>());
 
         example["capabilities"] = new JsonArray([.. example["capabilities"]!.AsArray().Select(c => c!.GetValue<string>()).Where(c => !planned.Contains(c)).Select(c => (JsonNode?)c)]);
@@ -422,6 +429,14 @@ public class DockPortalTests
         return browser;
     }
 
+    // Each change to which portals may show SHIP needs a new step-up of its own (Dock 1.6 §12.2): signing in again is one.
+    // Tickets keep the sign-in time to the second, so one in the same second would look like the proof already used.
+    internal static async Task StepUpAgainAsync(HttpClient browser)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(1.1), Ct);
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
+    }
+
     internal static async Task<HttpResponseMessage> AnswerAsync(HttpClient browser, string page, string decision, params string[] approve)
     {
         var html = await browser.GetStringAsync(new Uri(page, UriKind.Relative), Ct);
@@ -449,6 +464,33 @@ public class DockPortalTests
             : new(DockRoutes.ApproveField, token)));
         using var content = new FormUrlEncodedContent(form);
         return await browser.PostAsync(new Uri(DockRoutes.PairingAnswerPath, UriKind.Relative), content, Ct);
+    }
+
+    [Theory]
+    [InlineData(false, "All")]
+    [InlineData(true, "SelfService")]
+    public async Task Directory_search_is_promised_and_kept_only_with_the_console_where_it_can_show(bool console, string scope)
+    {
+        // The portal's search covers the directory only with the console in its frames, so without that it's neither
+        // promised on the page nor stored to start working later.
+        var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file, factory: new PortalFactory(("Ship:Hosting:FrameScope", scope)));
+        using var browser = await SignInAsync(portal);
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(PairingQuery(), UriKind.Relative), Ct));
+        using var answer = await AnswerAsync(browser, PairingQuery(), DockRoutes.Allow, console ? ["search", "+directory", "+console"] : ["search", "+directory"]);
+
+        Assert.Equal(HttpStatusCode.SeeOther, answer.StatusCode);
+        var host = Assert.Single(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray())!;
+        Assert.NotEqual("PagesAndDirectory", (string?)host["Search"]);
+        if (scope == "All")
+        {
+            Assert.Contains("data-ship-requires=\"ship-cap-search ship-cap-directory ship-console\"", page, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.DoesNotContain("ship-cap-directory", page, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -564,21 +606,25 @@ public class DockPortalTests
         Assert.Equal(["account.profile", "admin.user"], grant.Surfaces);
 
         // Asked again: what's approved now starts ticked, the rest unticked.
+        await StepUpAgainAsync(browser);
         var again = await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct);
         Assert.Matches("id=\"ship-surface-account-profile\" name=\"surface\" value=\"account.profile\"\\s+checked", again);
         Assert.Matches("id=\"ship-surface-admin-user\" name=\"surface\" value=\"admin.user\"\\s+checked", again);
         Assert.DoesNotMatch("id=\"ship-surface-account-security\" name=\"surface\" value=\"account.security\"\\s+checked", again);
 
         // Without the surfaces capability approved no surface is, and the return still says so.
+        await StepUpAgainAsync(browser);
         using var narrower = await AnswerAsync(browser, query, DockRoutes.Allow, "theme", "surface:account.profile");
         Assert.EndsWith("&capabilities=theme&surfaces=&fullApp=0", narrower.Headers.Location?.OriginalString, StringComparison.Ordinal);
         Assert.Equal("[]", Assert.Single(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray())!["Surfaces"]!.ToJsonString());
 
         // admin.user only with the admin console allowed too.
+        await StepUpAgainAsync(browser);
         using var noConsole = await AnswerAsync(browser, query, DockRoutes.Allow, "surfaces", "surface:account.security", "surface:admin.user");
         Assert.EndsWith("&capabilities=surfaces&surfaces=account.security&fullApp=0", noConsole.Headers.Location?.OriginalString, StringComparison.Ordinal);
 
         // A host that doesn't ask for surfaces gets no surfaces parameter back.
+        await StepUpAgainAsync(browser);
         using var plain = await AnswerAsync(browser, PairingQuery(capabilities: "theme"), DockRoutes.Allow, "theme");
         Assert.EndsWith("&capabilities=theme&fullApp=0", plain.Headers.Location?.OriginalString, StringComparison.Ordinal);
     }
@@ -639,7 +685,7 @@ public class DockPortalTests
         using var content = new FormUrlEncodedContent(form);
         using var answer = await browser.PostAsync(new Uri(DockRoutes.PairingAnswerPath, UriKind.Relative), content, Ct);
 
-        Assert.Contains("connecting a home portal needs a recent sign-in", stale, StringComparison.Ordinal);
+        Assert.Contains("connecting a home portal needs a fresh sign-in each time", stale, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Redirect, answer.StatusCode);
         Assert.StartsWith(DockRoutes.PairingPath, answer.Headers.Location?.OriginalString, StringComparison.Ordinal);
         Assert.DoesNotContain("Dock", file.Read(), StringComparison.Ordinal);
@@ -1032,6 +1078,106 @@ public class DockPortalTests
         Assert.False(user["mustChangePassword"]!.GetValue<bool>());
         Assert.Matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$", user["passwordExpiresAt"]!.GetValue<string>());
         Assert.Matches("^\\d{4}-\\d{2}-\\d{2}$", user["lastSignIn"]!.GetValue<string>());
+    }
+
+    // C12 mfaAvailable: true with a second factor at sign-in, false with none, left out when the settings can't be used.
+    [Theory]
+    [InlineData("", false)]
+    [InlineData(""", "Authenticator": { "Enabled": true }""", true)]
+    [InlineData(""", "Authenticator": { "Enabled": true, "SignIn": "RequiredForAdmins", "EnrollmentDeadline": "2099-01-01" }""", true)]
+    [InlineData(""", "Authenticator": { "Enabled": true, "SignIn": "Off" }""", false)]
+    public async Task Status_says_whether_SHIP_offers_a_second_factor_at_all(string authenticator, bool expected)
+    {
+        var (portal, _, browser) = await SignedInWithAuthenticatorAsync(authenticator);
+        await using var running = portal;
+        using var signedIn = browser;
+
+        Assert.Equal(expected, (await StatusAnswerAsync(browser))["mfaAvailable"]?.GetValue<bool>());
+    }
+
+    // A broker from before the field (or one that can't tell) sends none, and the portal then leaves it out: unknown.
+    [Fact]
+    public async Task Status_leaves_mfaAvailable_out_when_the_broker_doesnt_know()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: new InMemoryPolicyFile(StatusPolicy(""", "Authenticator": { "Enabled": true }""")),
+            brokerServices: services =>
+            {
+                services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorStore>(new FakeAuthenticatorFiles());
+                services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorKey>(new FixedAuthenticatorKey(7));
+            },
+            wrapBroker: inner => new WithoutMfaAvailable(inner));
+        using var browser = await SignInAsync(portal);
+
+        var answer = await StatusAnswerAsync(browser);
+
+        Assert.False(answer.ContainsKey("mfaAvailable"));
+        Assert.Single(answer["users"]!.AsArray());
+    }
+
+    private sealed class WithoutMfaAvailable(Ship.Channel.IBrokerRequestHandler inner) : Ship.Channel.IBrokerRequestHandler
+    {
+        public async Task<Ship.Channel.BrokerResponse> HandleAsync(Ship.Channel.BrokerRequest request, CancellationToken cancellationToken)
+        {
+            var response = await inner.HandleAsync(request, cancellationToken);
+            return request.Operation == Ship.Channel.DockOperations.Status && response.PayloadAs<Ship.Channel.DockStatusResult>() is { } result
+                ? Ship.Channel.BrokerResponse.Ok(request.Id, new Ship.Channel.DockStatusResult(result.Users))
+                : response;
+        }
+    }
+
+    private static string StatusPolicy(string authenticator) => $$"""
+        { "Admin": { "Group": "SHIP Admins" },
+          "Dock": { "Hosts": [ { "Origin": "{{Host}}", "Capabilities": [ "status" ] } ] }{{authenticator}} }
+        """;
+
+    private static async Task<(PortalWithBroker Portal, InMemoryPolicyFile File, HttpClient Browser)> SignedInWithAuthenticatorAsync(string authenticator)
+    {
+        var file = new InMemoryPolicyFile(StatusPolicy(authenticator));
+        var portal = await PortalWithBroker.StartAsync(policyFile: file, brokerServices: services =>
+        {
+            services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorStore>(new FakeAuthenticatorFiles());
+            services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorKey>(new FixedAuthenticatorKey(7));
+        });
+        return (portal, file, await SignInAsync(portal));
+    }
+
+    private static async Task<JsonObject> StatusAnswerAsync(HttpClient browser)
+    {
+        using var response = await StatusAsync(browser, Host, "ids=self");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var answer = JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!.AsObject();
+        Assert.All(answer.Select(field => field.Key), key => Assert.True(key is "users" or "mfaAvailable", key));
+        return answer;
+    }
+
+    // The Suite's vectors (OwnWaters docs/suite/dock-status-mfa-vectors.json, pinned): SHIP writes the field as each case has it.
+    [Fact]
+    public void Status_writes_mfaAvailable_as_the_suite_vectors_have_it()
+    {
+        var file = JsonNode.Parse(File.ReadAllText(InRepository("tests/Ship.Tests/TestData/OwnWaters/dock-status-mfa-vectors.json")))!;
+        var cases = file["cases"]!.AsArray();
+
+        Assert.Equal("c12-status-mfa-available", file["profile"]!.GetValue<string>());
+        Assert.Equal(3, cases.Count);
+        foreach (var vector in cases)
+        {
+            var expected = vector!["expect"]!["mfaAvailable"]?.GetValue<bool>();
+            var written = DockStatusEndpoints.ToJson(new Ship.Channel.DockStatusResult([]) { MfaAvailable = expected });
+
+            Assert.Equal(vector["status"]!.AsObject().ContainsKey("mfaAvailable"), written.ContainsKey("mfaAvailable"));
+            Assert.Equal(vector["status"]!["mfaAvailable"]?.GetValue<bool>(), written["mfaAvailable"]?.GetValue<bool>());
+        }
+    }
+
+    private static string InRepository(string path)
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(directory!.FullName, "Ship.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return Path.Combine(directory.FullName, path);
     }
 
     [Theory]

@@ -217,9 +217,11 @@
   const HINT = 'ship-frame-host';
 
   // The live page's .NET side learns the host a Dock welcome proved, for the audit trail of what's done in this frame.
+  // The tab the welcoming host says is SHIP's (welcome.host.tab), as it came; null when it gave none.
+  let hostTab = null;
   const tellHost = () => {
     if (bridge && hostOrigin) {
-      Promise.resolve(bridge.invokeMethodAsync('HostWelcomed', hostOrigin)).catch(() => {});
+      Promise.resolve(bridge.invokeMethodAsync('HostWelcomed', hostOrigin, hostTab)).catch(() => {});
     }
   };
 
@@ -597,8 +599,9 @@
 
     // A Dock host welcomed the page: a console page may be cleared for it, and when it shows SHIP's sections itself the
     // slim row hides (the account essentials move to the footer). Without sections granted, the row stays (§7).
-    setHost: (origin, showsSections) => {
+    setHost: (origin, showsSections, tab) => {
       hostOrigin = typeof origin === 'string' ? origin : null;
+      hostTab = hostOrigin && typeof tab === 'string' ? tab : null;
       delete root.dataset.shipDockPending;
       if (hostOrigin && showsSections) {
         root.dataset.shipHost = '1';
@@ -626,6 +629,17 @@
     // For a guarded click in a browser that can't say whether the button was in sight (click-guard.js): the live page asks
     // the person to confirm (a code from their authenticator app, or their current password). Resolves true when they did,
     // false when not, and null when there's no live page to ask yet.
+    // The click guard let a click through (click-guard.js): tells the live page's server, which sends a framed sensitive change
+    // only with that pass (FrameGuard). Sent before Blazor sees the click, on the same connection. False with no live page yet.
+    guardPassed: (visible, spared) => {
+      if (!bridge) {
+        return false;
+      }
+
+      Promise.resolve(bridge.invokeMethodAsync('GuardPassed', visible === true, spared === true)).catch(() => {});
+      return true;
+    },
+
     stepUp: () => (bridge
       ? Promise.resolve(bridge.invokeMethodAsync('StepUpForGuard')).then((confirmed) => confirmed === true, () => false)
       : Promise.resolve(null)),
@@ -645,12 +659,19 @@
     },
 
     // Docked for someone other than the person signed in here (Dock A18): the page shows "You're signed in as" with
-    // "Switch account" instead (CSS on html[data-ship-other-person]).
-    setOtherPerson: (other) => {
+    // "Switch account" instead (CSS on html[data-ship-other-person]). Docked for the same person (both known), the footer
+    // leaves out its own "Signed in as" (html[data-ship-same-person]).
+    setOtherPerson: (other, same) => {
       if (other) {
         root.dataset.shipOtherPerson = '1';
       } else {
         delete root.dataset.shipOtherPerson;
+      }
+
+      if (same === true) {
+        root.dataset.shipSamePerson = '1';
+      } else {
+        delete root.dataset.shipSamePerson;
       }
     },
 

@@ -28,7 +28,7 @@ public partial class IntegrationContractTests : IDisposable
     [
         "`/forgot`", "`/forgot-username`", "`/password`", "`/register`", "`/me`", "`/signin`", "`/healthz`", "`/healthz/ready`",
         "`ship_broker_connected`", "`ship_active_sessions`", "`ship_sign_ins_total`", "`ship_recoveries_total`", "`ship_recovery_resets_total`",
-        "`/.well-known/dock-app.json`", "`/connect/dock`", "Dock protocol 1, revision 1.5.0",
+        "`/.well-known/dock-app.json`", "`/connect/dock`", "Dock protocol 1, revision 1.6.0",
         "`/.well-known/openid-configuration`", "`/oidc/jwks`", "`/api/directory/v1/snapshot`", "`/api/directory/v1/changes`",
     ];
 
@@ -92,8 +92,8 @@ public partial class IntegrationContractTests : IDisposable
         Assert.Equal(["openid", "profile", "email", "groups"], Strings("scopes_supported"));
         Assert.Equal(["mfa", "pwd"], Strings("acr_values_supported"));
         Assert.Subset(Strings("claims_supported").ToHashSet(), new HashSet<string> { "sub", "auth_time", "acr", "amr", "groups", "_ship_groups_truncated", "email_verified", "ship_roles" });
-        Assert.False(document["backchannel_logout_supported"]!.GetValue<bool>());
-        Assert.False(document["backchannel_logout_session_supported"]!.GetValue<bool>());
+        Assert.True(document["backchannel_logout_supported"]!.GetValue<bool>());
+        Assert.True(document["backchannel_logout_session_supported"]!.GetValue<bool>());
     }
 
     [Fact]

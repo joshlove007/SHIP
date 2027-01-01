@@ -4,6 +4,9 @@ The Suite chat signed off on this contract. It is version 4 of the [integration 
 paths. Not built yet: `lockedUntil` in the people items (`locked` itself is right without it, below), the Logbook event when an app
 gains or loses the scope (Logbook sending isn't built), and HomePort's side.
 
+**Revision 1.1** (additive, signed off by Suite; the text is in OwnWaters `docs/suite/directory-feed-kind.md`) adds an optional
+`kind` on people, below. Nothing was removed or renamed, and an app that ignores it sees the feed exactly as before.
+
 A read-only copy of the directory's people and groups, for an app that keeps its own user and group tables (HomePort first),
 so it can show who's who and end sessions when someone is disabled or locked. It sits next to
 [integration-contract.md](integration-contract.md) (C9) and [oidc-provider.md](oidc-provider.md) (C11), and follows the same
@@ -71,7 +74,7 @@ The Suite chat agreed to this: the consumer's existing SHIP sign-in client, with
 
 ### People
 
-`{ "type": "user", "id", "username", "displayName", "email", "enabled", "locked", "lockedUntil"?, "changedAt" }`
+`{ "type": "user", "id", "username", "displayName", "email", "enabled", "locked", "lockedUntil"?, "kind"?, "changedAt" }`
 
 | Field | Meaning |
 |---|---|
@@ -82,6 +85,7 @@ The Suite chat agreed to this: the consumer's existing SHIP sign-in client, with
 | `enabled` | The account isn't disabled. An account that has only expired is still `enabled` |
 | `locked` | Locked out now. It turns `false` by itself when a lockout times out: SHIP reads the domain controller's computed lockout flag, so the next `changes` after the lockout duration has passed has the person as unlocked |
 | `lockedUntil` | Reserved: when the lockout ends by itself (RFC 3339 UTC). **Not sent yet.** When it is, it's optional and absent for "until an admin unlocks it" and when unknown |
+| `kind` | Revision 1.1: `service` or `system` for an account that isn't a person; **left out for a person**, so missing means person. An app treats a value it doesn't know as not a person. Display only (see [Kind](#kind)) |
 | `changedAt` | When SHIP last saw the entry change (RFC 3339 UTC), for display. Ordering is by the cursor |
 
 Never in the feed: passwords or hashes, security answers, authenticator or recovery details, phone numbers, addresses, photos,
@@ -91,13 +95,45 @@ the groups a person is in beyond the groups below, or any attribute beyond this 
 every person account in the domain (user objects; never computers or managed service accounts). Either way:
 
 - **Disabled people stay in the feed**, with `"enabled": false`. Disabling someone is never a removal.
-- **"Everyone" includes service accounts** that are ordinary user accounts.
+- **"Everyone" includes service accounts** that are ordinary user accounts, with a `kind` (below).
 - **Never in it:** the built-in `Administrator` and `Guest` (known by `objectSid`: the domain's SID with RID 500 or 501, whatever
   they're called, in Active Directory and Samba alike), `krbtgt`, and the app accounts "Connect an app" makes (the SHIP Apps OU and SHIP App Readers group). Those are
   an app's way to read the directory over LDAP, not people, and SHIP signs none of these in.
 
 A person who stops qualifying (removed from the allowed groups) is sent as a removal, like a deletion, with
 `"reason": "out-of-scope"`.
+
+### Kind
+
+So an app can tuck system and service accounts away in its lists without a filter of its own. SHIP decides it for each account,
+first match wins:
+
+1. `system`: `isCriticalSystemObject` is TRUE, a `krbtgt_` name (read-only DCs' accounts), or the domain's RID 500 to 504
+   (Administrator, Guest, krbtgt, DefaultAccount, WDAGUtilityAccount) for directories that don't set the attribute.
+2. `service`: the account SHIP signs in to SMTP with (the broker's `Mail:Username`). A `name@domain` login matches an
+   account's whole `mail` or UPN, never a same-named account; `DOMAIN\name` or a bare name matches `sAMAccountName`. The From
+   address is not a rule (a no-reply From is caught by rule 4, and an admin sending as their own address stays a person).
+3. An admin's choice on the user's page in SHIP (Shown to other apps as: **Not a person** gives `service`, **This is a person**
+   gives a person). Each choice is audited like any admin change (events 7001 and 7002, with the admin and the account), needs a
+   fresh sign-in for a protected account, and is kept in `person-kinds.json` in the broker's data folder. The switch shows only
+   when the broker has a feed (not in direct LDAP mode); a damaged file is refused with a clear message and left as it is. It can't make a rule 1
+   or 2 account a person, except the built-in Administrator (RID 500), which "This is a person" may override. If both
+   choices are somehow recorded, "This is a person" wins.
+4. `service`: Entra Connect's connector account (`MSOL_` or `AAD_` and 12 hexadecimal digits, or the description Entra Connect
+   writes), an account with a `servicePrincipalName`, or a no-reply name (`noreply`, `no-reply`, `donotreply`, `do-not-reply`,
+   `postmaster`, `mailer-daemon`) as the account name or the part of its mail address before the `@`.
+5. Otherwise a person. An account with no first or last name is deliberately not a rule: real people often have only a display
+   name.
+
+A kind change (a new rule match, an admin's choice, the mail account changing, an upgrade with new rules) goes out only as
+ordinary upserts of the users whose kind changed. It never ends cursors or asks for a resync.
+
+What an app must do with it (the contract's MUSTs): kind **never** changes access, sign-in, sync or the group filter; an account
+with any access level, or any Admin or Co-Admin, is never hidden, only labelled; where non-persons are hidden, the list says how
+many with a one-click Show; a kind change on an account with access is shown to the app's admins; an app never starts a full
+resync because an account's kind changed, and applies the change as the upsert it is; and any list that previews or confirms
+a change of access (who becomes Admin, who joins when following starts, who loses access) shows every account it affects,
+whatever its kind, with no hidden count and no Show button standing in for them.
 
 ### Groups
 

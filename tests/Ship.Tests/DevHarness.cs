@@ -80,6 +80,9 @@ public class DevHarness
             // Authenticator apps: admins (jordan.langley, dana.admin) set one up while signing in; ann.example may in My profile.
             ["Authenticator:Enabled"] = "true",
             ["Authenticator:SignIn"] = "RequiredForAdmins",
+            // Passkeys: add one in My profile (open the harness as http://localhost, which browsers treat as secure).
+            ["Passkeys:Enabled"] = "true",
+            ["Passkeys:SiteAddress"] = $"http://localhost:{port}",
             // Settings: every section has something to look at; mail "sends" to the file below.
             ["Mail:Host"] = "mail.example.test",
             ["Mail:From"] = "ship@example.test",
@@ -195,6 +198,22 @@ public class DevHarness
             policy["Dock:Hosts:0:Search"] = "PagesAndDirectory";
             policy["Dock:Hosts:0:AllowConsole"] = "true";
             policy["Dock:Hosts:0:AccountPages"] = "true";
+            // SHIP_DEV_DOCK_FULLAPP=1: everything works in that host's frame (Dock 1.3), to click through framed changes.
+            if (Environment.GetEnvironmentVariable("SHIP_DEV_DOCK_FULLAPP") == "1")
+            {
+                policy["Dock:Hosts:0:FullApp"] = "true";
+                policy["Dock:Hosts:0:SecurityPhrase"] = "blue harbor lantern";
+            }
+        }
+
+        // SHIP_DEV_CONFIRM_OFF=1: "Confirm it's you" off and every group following it, so nothing asks after sign-in.
+        if (Environment.GetEnvironmentVariable("SHIP_DEV_CONFIRM_OFF") == "1")
+        {
+            policy["Admin:ConfirmItsYou"] = "false";
+            foreach (var group in new[] { "ProtectedAccounts", "TrustSettings", "TakeoverSettings", "Secrets", "AppSecrets", "AccountSecurity" })
+            {
+                policy[$"Admin:Confirm{group}"] = "Follow";
+            }
         }
 
         using var push = new FakePush
@@ -228,6 +247,13 @@ public class DevHarness
                 _ = provider.GetRequiredService<Ship.Broker.Core.Notifications.NotificationWorker>().RunAsync(TestContext.Current.CancellationToken);
                 cleanup = provider.GetRequiredService<Ship.Broker.Core.Hygiene.CleanupRuns>();
                 _ = provider.GetRequiredService<Ship.Broker.Core.Family.FamilyWorker>().RunAsync(TestContext.Current.CancellationToken);
+                // SHIP_DEV_SECURE_LINK=1: a "Wasn't me" link for Jordan in the mail file, to click through /secure-account.
+                if (Environment.GetEnvironmentVariable("SHIP_DEV_SECURE_LINK") == "1")
+                {
+                    var token = provider.GetRequiredService<Ship.Broker.Core.SecureAccount.SecureAccountLinks>().CreateToken(FakeDirectory.Jordan, TimeSpan.FromDays(1));
+                    File.AppendAllText(Path.Combine(Path.GetTempPath(), "ship-dev-mail.txt"),
+                        $"--- {DateTime.Now:T} Wasn't me link for jordan.langley\nhttp://127.0.0.1:{port}/secure-account?t={Uri.EscapeDataString(token)}\n");
+                }
             });
         // Groups, computers and OUs come with the fake directory; one big group shows ranged membership and paging.
         portal.Directory.AddBigGroup(2500);
@@ -300,6 +326,8 @@ public class DevHarness
         }
 
         await cleanup!.RunAsync(Ship.Channel.AdminCleanupTrigger.Schedule, TestContext.Current.CancellationToken);
+        // Passkeys are kept by objectGUID.
+        portal.Directory.Replace(FakeDirectory.Jordan with { ObjectGuid = Guid.NewGuid() });
         await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
     }
 

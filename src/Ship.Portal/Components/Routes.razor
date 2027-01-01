@@ -1,3 +1,4 @@
+@inject Ship.Portal.Embedding.FrameGuard Guard
 <CascadingValue Value="new ThemeStart(DarkMode, ThemeChosen)" IsFixed="true">
     <CascadingValue Value="new EmbedStart(Framed, ConsoleAllowed, AccountAllowed, AccountConsoleAllowed, HostOrigin, FullAppAllowed)" IsFixed="true">
         <CascadingValue Value="new Layout.LayoutStart(Sidebar)" IsFixed="true">
@@ -16,6 +17,9 @@
 </CascadingValue>
 
 @code {
+    // Before any click can arrive: whether this circuit's page is in a frame, as the request said.
+    protected override void OnInitialized() => Guard.Start(Framed);
+
     /// <summary>The theme the browser remembers (see <see cref="ThemePreference"/>), read when the page was requested.</summary>
     [Parameter]
     public bool DarkMode { get; set; }

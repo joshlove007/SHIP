@@ -188,7 +188,7 @@ public class DockFullAppTests
     }
 
     [Fact]
-    public async Task Refused_actions_work_after_a_welcome_from_a_host_where_everything_works_and_dangerous_ones_ask_first()
+    public async Task Refused_actions_work_after_a_welcome_from_a_host_where_everything_works_and_dangerous_ones_ask_no_more_than_at_the_top()
     {
         var file = new InMemoryPolicyFile(Policy);
         await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
@@ -215,10 +215,10 @@ public class DockFullAppTests
         Assert.True(host.Welcomed(Full));
         Assert.False(await OwnWindowDialog.RefuseInFrameAsync(framed, new DialogService(), null!, host));
         Assert.True(await stepUp.ConfirmDangerousAsync(user, new EmbedStart(false), new DialogService()));
-        // Without an authenticator app the password is asked for: a dangerous change never goes ahead unasked in a frame.
-        var (password, asked) = await AskAsync(dialogs => stepUp.ConfirmDangerousAsync(user, framed, dialogs));
-        Assert.False(password.IsCompleted);
-        Assert.Contains("enter your current password", asked, StringComparison.Ordinal);
+        // Since Dock 1.6 the frame asks what the top level asks: SHIP's own setting, decided by the broker. Nothing more here.
+        var (none, asked) = await AskAsync(dialogs => stepUp.ConfirmDangerousAsync(user, framed, dialogs));
+        Assert.True(await none.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+        Assert.DoesNotContain("Enter your password.", asked, StringComparison.Ordinal);
 
         // The host loses it while the page is open: the change doesn't go ahead.
         file.Edit(Policy.Replace("\"AccountPages\": true, \"FullApp\": true }", "\"AccountPages\": true }", StringComparison.Ordinal));
@@ -376,6 +376,7 @@ public class DockFullAppTests
 
         var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
         using var answer = await DockPortalTests.AnswerAsync(browser, query, DockRoutes.Allow, ticked);
+        await DockPortalTests.StepUpAgainAsync(browser);
         var again = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
 
         Assert.Contains("Everything works inside", page, StringComparison.Ordinal);
@@ -547,17 +548,14 @@ public class DockFullAppTests
             await renderer.Dispatcher.InvokeAsync(() => dialog.Close(DialogResult.Ok(true)));
         }
 
-        // The admin loses the right while the password dialog is open: authorization is asked only afterwards, and refuses.
-        var asked = await StartAsync();
-        Assert.Equal(0, authorized);
+        // No confirm of the frame's own any more (Dock 1.6): the broker authorizes, and refuses an admin who lost the right.
         admin = false;
-        await AnswerNextAsync();
+        var asked = await StartAsync();
         Assert.False(await asked.WaitAsync(TimeSpan.FromSeconds(10), Ct));
         Assert.Equal(1, authorized);
 
         admin = true;
         asked = await StartAsync();
-        await AnswerNextAsync();
         Assert.True(await asked.WaitAsync(TimeSpan.FromSeconds(10), Ct));
 
         // The host loses everything while the broker answers: the change still doesn't go ahead.
@@ -571,7 +569,6 @@ public class DockFullAppTests
             }
         };
         asked = await StartAsync();
-        await AnswerNextAsync();
         // "This portal can't do this any more".
         await AnswerNextAsync();
         Assert.False(await asked.WaitAsync(TimeSpan.FromSeconds(10), Ct));

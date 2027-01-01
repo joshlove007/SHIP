@@ -88,7 +88,7 @@ public sealed class AdminPolicy : IValidatableObject
     [Display(Name = "Family actions", GroupName = ByGroup, Order = 21)]
     public ConfirmChoice ConfirmFamily { get; set; }
 
-    [Display(Name = "People's own account security", Description = "Changing your own authenticator app, security questions, push channel, recovery email or mobile number.", GroupName = ByGroup, Order = 22)]
+    [Display(Name = "People's own account security", Description = "Changing your own authenticator app, passkeys, security questions, push channel, recovery email or mobile number.", GroupName = ByGroup, Order = 22)]
     public ConfirmChoice ConfirmAccountSecurity { get; set; } = ConfirmChoice.EveryTime;
 
     public ConfirmChoice ChoiceFor(ConfirmGroup group) => group switch
@@ -170,7 +170,7 @@ public sealed class AdminPolicy : IValidatableObject
     /// Password resets, and any action on a protected account (adminCount=1), need a session that signed in at most this
     /// long ago. Older sessions are sent back through sign-in first. Default: 15 minutes.
     /// </summary>
-    [Display(Name = "How recent counts as every time", Description = "A group set to Every time needs a sign-in at most this old.", Order = 23)]
+    [Display(Name = "How recent counts as every time", Description = "A group set to Every time needs a confirm at most this old. Only matters below 5 minutes: a confirm then counts for one action, or for 5 minutes if unused, whichever is shorter.", Order = 23)]
     [Range(typeof(TimeSpan), "00:01:00", "08:00:00", ErrorMessage = "Choose between 1 minute and 8 hours.")]
     public TimeSpan ProtectedActionMaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
 
@@ -240,7 +240,7 @@ public sealed class AdminPolicy : IValidatableObject
     public bool AllowBitLockerReveal { get; set; } = true;
 
     /// <summary>Showing a LAPS password or a BitLocker recovery key needs a sign-in at most this old. Default: 15 minutes.</summary>
-    [Display(Name = "How recent counts as every time", Description = "While LAPS passwords and BitLocker keys ask every time, showing one needs a sign-in at most this old.", GroupName = "LAPS and BitLocker", Order = 90)]
+    [Display(Name = "How recent counts as every time", Description = "While LAPS passwords and BitLocker keys ask every time, showing one needs a confirm at most this old. Only matters below 5 minutes: each reveal asks anew, and a confirm not yet used counts for 5 minutes at most.", GroupName = "LAPS and BitLocker", Order = 90)]
     [Range(typeof(TimeSpan), "00:01:00", "08:00:00", ErrorMessage = "Choose between 1 minute and 8 hours.")]
     public TimeSpan RevealMaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
 

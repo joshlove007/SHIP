@@ -45,17 +45,28 @@ internal sealed class AdminClient(
     /// <summary>
     /// Asks the broker now, bypassing the cache, for decisions the portal makes itself (portal settings, unpairing): only a
     /// current admin who signed in recently passes. With <paramref name="alwaysAsks"/>, for changes to who SHIP trusts (the
-    /// directory connection, the paired broker, portals), the "who SHIP trusts" group of "Confirm it's you" decides. With
-    /// <paramref name="fresh"/> (approving a portal), the sign-in itself must also be fresh whatever "Confirm it's you" says:
-    /// the broker's <see cref="AdminCapabilities.ProofUntil"/>, never looser than the other; a broker without it asks.
+    /// directory connection, the paired broker, portals), the "who SHIP trusts" group of "Confirm it's you" decides. From a
+    /// click in a frame it also takes that click's guard pass, refusing with <see cref="Embedding.FrameGuard.Refused"/> without one.
+    /// With <paramref name="hostTrust"/>, for changes to which portals may show SHIP, only a new step-up passes (Dock 1.6 §12.2),
+    /// whatever the choices say. With <paramref name="fresh"/> (approving a portal), a broker without new step-ups needs its
+    /// <see cref="AdminCapabilities.ProofUntil"/>: the sign-in itself, never looser than the other. A broker with neither
+    /// refuses with <see cref="BrokerTooOld"/>, and a Microsoft sign-in without its time with <see cref="SignInTimeMissing"/>,
+    /// since signing in again helps with neither.
     /// </summary>
     public async Task<(bool Allowed, string? ErrorCode)> AuthorizeChangeAsync(ClaimsPrincipal user, CancellationToken cancellationToken, bool alwaysAsks = false,
-        bool fresh = false)
+        bool fresh = false, bool hostTrust = false)
     {
         var key = user.FindFirstValue(ShipClaims.PortalSession);
         if (user.Identity?.IsAuthenticated != true || string.IsNullOrEmpty(key))
         {
             return (false, BrokerErrorCodes.InvalidSession);
+        }
+
+        // A change the portal makes itself never reaches the broker as a change, so BrokerClient can't ask for the click
+        // guard's pass: from a click in a frame, it's asked for here (Dock 1.6 §12.2). Reading capabilities needs none.
+        if (Embedding.FrameGuard.Of is { Framed: true } guard && !await guard.TakeAsync())
+        {
+            return (false, Embedding.FrameGuard.Refused);
         }
 
         // Straight to the broker, never through the cache: forgetting first isn't enough, since a request running meanwhile
@@ -66,10 +77,36 @@ internal sealed class AdminClient(
             null => (false, result.ErrorCode),
             { OutsideAllowedNetworks: true } => (false, AdminErrorCodes.OutsideAllowedNetworks),
             { IsAdmin: false } => (false, AdminErrorCodes.NotAdmin),
-            { } value when RecentUntil(value, alwaysAsks, fresh) is { } until && until > timeProvider.GetUtcNow() => (true, null),
-            _ => (false, AdminErrorCodes.ReauthenticationRequired),
+            { } value => Decide(value, alwaysAsks, fresh, hostTrust, timeProvider.GetUtcNow()),
         };
     }
+
+    // The answer for an admin on an allowed network: whether this sign-in is recent enough for the change.
+    internal static (bool Allowed, string? ErrorCode) Decide(AdminCapabilities value, bool alwaysAsks, bool fresh, bool hostTrust, DateTimeOffset now)
+    {
+        // Which portals may show SHIP: a new step-up for each change, whatever the choices say (Dock 1.6 §12.2). The broker
+        // checks it again, and uses it up, when the change is saved. It's at least as strict as a fresh sign-in.
+        if (hostTrust && value.NewStepUpOffered)
+        {
+            return value.NewStepUpUntil is { } step && step > now ? (true, null)
+                : (false, fresh && value.MicrosoftSignInTimeMissing ? SignInTimeMissing : AdminErrorCodes.ReauthenticationRequired);
+        }
+
+        // Approving a portal needs the sign-in itself to be fresh; a broker that can't say so is refused, with why, since
+        // signing in again wouldn't help.
+        if (fresh && value.ProofUntil is null)
+        {
+            return (false, value.MicrosoftSignInTimeMissing ? SignInTimeMissing : BrokerTooOld);
+        }
+
+        return RecentUntil(value, alwaysAsks, fresh) is { } until && until > now ? (true, null) : (false, AdminErrorCodes.ReauthenticationRequired);
+    }
+
+    /// <summary>The broker is older than the portal and can't tell a fresh sign-in apart: signing in again won't help.</summary>
+    public const string BrokerTooOld = "portal.broker_too_old";
+
+    /// <summary>Microsoft doesn't send the sign-in time, so no sign-in counts as fresh: signing in again won't help.</summary>
+    public const string SignInTimeMissing = "portal.signin_time_missing";
 
     // Until when the session counts as recently signed in for this change (null: not at all).
     internal static DateTimeOffset? RecentUntil(AdminCapabilities value, bool alwaysAsks, bool fresh)
@@ -167,6 +204,10 @@ internal sealed class AdminClient(
     public Task<BrokerResult<AdminUserDetails>> UnlockAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         Saved(broker.CallAsync<AdminUserDetails>(AdminOperations.Unlock, new AdminUserRequest(Session(user), Target(id)), cancellationToken), _ => changes.User(id));
 
+    /// <summary>"This is a person" (true), "Not a person" (false) or SHIP's own rules (null), for what the directory feed tells apps.</summary>
+    public Task<BrokerResult<AdminUserDetails>> SetPersonKindAsync(ClaimsPrincipal user, Guid id, bool? person, CancellationToken cancellationToken) =>
+        Saved(broker.CallAsync<AdminUserDetails>(AdminOperations.SetPersonKind, new AdminPersonKindRequest(Session(user), Target(id), person), cancellationToken), _ => changes.User(id));
+
     public Task<BrokerResult<AdminUserDetails>> SetEnabledAsync(ClaimsPrincipal user, Guid id, bool enabled, CancellationToken cancellationToken) =>
         Saved(broker.CallAsync<AdminUserDetails>(AdminOperations.SetEnabled, new AdminSetEnabledRequest(Session(user), Target(id), enabled), cancellationToken), _ => changes.User(id));
 
@@ -263,6 +304,17 @@ internal sealed class AdminClient(
             enrolled.Removed(details.Summary.Sid);
         }
 
+        if (Committed(result))
+        {
+            changes.User(id);
+        }
+
+        return result;
+    }
+
+    public async Task<BrokerResult<AdminUserDetails>> RemovePasskeysAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken)
+    {
+        var result = await broker.CallAsync<AdminUserDetails>(AdminOperations.RemovePasskeys, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
         if (Committed(result))
         {
             changes.User(id);

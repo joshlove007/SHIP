@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Ship.Channel;
+using Ship.Portal.Embedding;
 using Ship.Portal.Auth;
 
 namespace Ship.Portal.Broker;
@@ -73,15 +74,52 @@ internal sealed class BrokerClient(BrokerHub hub, Profile.EnrolledAuthenticators
     public Task<BrokerResult<SecureAccountResult>> SecureAccountAsync(string token, CancellationToken cancellationToken) =>
         CallAsync<SecureAccountResult>(SessionOperations.SecureAccount, new SecureAccountRequest(token), cancellationToken);
 
+    // A chunk of a run the broker holds as a plan: later chunks of it go on the plan, not the click's 2 minute pass.
+    private static Guid? PlanOf(object? payload) => payload switch
+    {
+        AdminBulkApplyRequest bulk => bulk.PlanId,
+        AdminImportApplyRequest import => import.PlanId,
+        _ => null,
+    };
+
     /// <summary>For feature clients (registration, admin, ...) that wrap their own operations.</summary>
     /// <param name="timeout">How long to wait for the answer, for operations that wait on something slow (such as a mail server).</param>
     /// <param name="clientAddress">The browser's IP address (<see cref="ClientAddress"/>), for changes the account's owner is told about.</param>
     internal async Task<BrokerResult<T>> CallAsync<T>(string operation, object? payload, CancellationToken cancellationToken, TimeSpan? timeout = null, string? clientAddress = null)
         where T : class
     {
+        // In a Dock host's frame, a sensitive change goes only with the page's own click guard having passed for it.
+        if (Embedding.FrameGuard.Of is { Framed: true } guard && Embedding.FramedOperations.IsSensitive(operation) &&
+            !await (PlanOf(payload) is { } plan ? guard.TakeForPlanAsync(plan) : guard.TakeAsync()))
+        {
+            return new BrokerResult<T>(null, Embedding.FrameGuard.Refused, Embedding.FrameGuard.RefusedMessage);
+        }
+
         try
         {
-            return BrokerResult<T>.From(await hub.SendAsync(operation, payload, cancellationToken, timeout, clientAddress));
+            var response = await hub.SendAsync(operation, payload, cancellationToken, timeout, clientAddress);
+            // Refused for want of a confirm: nothing was done, so ask on the page and send the same request again.
+            if (!response.Success && ConfirmOnRefusal.IsRefusal(response.ErrorCode) && ConfirmOnRefusal.Current is { } circuit)
+            {
+                switch (await circuit.AskAsync())
+                {
+                    case InlineConfirmResult.Confirmed:
+                        // The dialog may have stayed open a while: in a frame, the click's pass and what the host is allowed
+                        // are checked again before the change goes.
+                        if (Embedding.FrameGuard.Of is { Framed: true } framed && Embedding.FramedOperations.IsSensitive(operation) &&
+                            !await framed.StillAllowedAsync(PlanOf(payload)))
+                        {
+                            return new BrokerResult<T>(null, Embedding.FrameGuard.HostLost, Embedding.FrameGuard.HostLostMessage);
+                        }
+
+                        response = await hub.SendAsync(operation, payload, cancellationToken, timeout, clientAddress);
+                        break;
+                    case InlineConfirmResult.Cancelled:
+                        return new BrokerResult<T>(null, ConfirmOnRefusal.Cancelled, ConfirmOnRefusal.CancelledMessage);
+                }
+            }
+
+            return BrokerResult<T>.From(response);
         }
         catch (BrokerUnavailableException ex)
         {

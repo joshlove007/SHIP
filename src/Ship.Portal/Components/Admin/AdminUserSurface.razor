@@ -1,8 +1,10 @@
 @inherits AdminPageBase
+@implements IDisposable
 @using Ship.Core.Dock
 @inject Ship.Portal.Profile.EnrolledAuthenticators EnrolledAuthenticators
 @inject FrameAncestors Ancestors
 @inject DockSurfaceContext Context
+@inject SurfaceUserRead UserRead
 
 @* The admin.user surface (Dock 1.1 §8.3): one user's status and actions inside a home portal's user editor. The user is
    the host's dock:context subject, a hint: it's read as the signed-in admin (S4U), through the same admin read as
@@ -21,9 +23,11 @@ else if (User is not { } user || user.Summary.Id != Id)
 }
 else
 {
-    <div class="ship-surface-user">
-        <MudText Typo="Typo.subtitle1" HtmlTag="h1">@user.Summary.DisplayName</MudText>
-        <MudText Typo="Typo.body2" Class="mud-text-secondary">@user.Summary.UserPrincipalName</MudText>
+    @* The click guard's region is the whole card (Dock 1.6 §12.2): a sensitive button is in view with the sign-in name line,
+       so the person sees who it acts on. The host's card title shows the name, kept here for screen readers only. *@
+    <div class="ship-surface-user" data-ship-surface-ready data-guard-region>
+        <MudText Typo="Typo.subtitle1" HtmlTag="h1" Class="ship-sr-only">@user.Summary.DisplayName</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary" data-guard-identity>@user.Summary.UserPrincipalName</MudText>
         <UserStatusChips Summary="user.Summary" Details="user" AuthenticatorLost="@AuthenticatorLost(user)" />
         <dl class="ship-details mt-2">
             <dt>Password expires</dt>
@@ -74,6 +78,11 @@ else
                     <MudButton data-guard="authenticator" Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Autorenew"
                                Disabled="_busy" OnClick="ResetAuthenticatorAsync">Reset authenticator app</MudButton>
                 }
+                @if (user.PasskeyCount is > 0 or -1)
+                {
+                    <MudButton data-guard="authenticator" Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Key"
+                               Disabled="_busy" OnClick="RemovePasskeysAsync">Remove passkeys</MudButton>
+                }
                 @* Opens SHIP's docked tab at the user's groups (dock:open). *@
                 <MudButton Href="@($"{PagePath(user)}?tab=groups")" Variant="Variant.Text" Color="Color.Primary" Size="Size.Small"
                            StartIcon="@Icons.Material.Outlined.Groups">Groups</MudButton>
@@ -117,6 +126,18 @@ else
         _ => "Unknown",
     };
 
+    // The dialogs opened on this surface (confirmations, step-up, reset password): each is about the user it was opened on.
+    private readonly List<IDialogReference> _dialogs = [];
+
+    protected override void OnInitialized() => Dialogs.DialogInstanceAddedAsync += TrackDialog;
+
+    private Task TrackDialog(IDialogReference dialog)
+    {
+        _dialogs.RemoveAll(open => open.Result.IsCompleted);
+        _dialogs.Add(dialog);
+        return Task.CompletedTask;
+    }
+
     protected override async Task OnParametersSetAsync()
     {
         // Once per subject, whatever the read found: re-renders never read the directory again.
@@ -125,12 +146,21 @@ else
             return;
         }
 
+        // Another user now (the host's new dock:context): nothing opened for the last one stays on screen over this one. A
+        // dialog closed this way is canceled, so its action never runs (and each also checks the subject again before it does).
+        foreach (var dialog in _dialogs.ToArray())
+        {
+            dialog.Close(DialogResult.Cancel());
+        }
+
+        _dialogs.Clear();
         var id = Id;
         _readId = id;
         _loading = true;
         User = null;
         var principal = await GetUserAsync();
-        var result = await Admin.GetUserAsync(principal, id, CancellationToken.None);
+        // Started when the host named them, while the admin check ran (SH-26).
+        var result = await UserRead.TakeOrRead(principal, id);
         if (id != Id)
         {
             // The host moved on to another user meanwhile.
@@ -212,6 +242,21 @@ else
             $"{user.Summary.DisplayName}'s authenticator app was reset.");
     }
 
+    private async Task RemovePasskeysAsync()
+    {
+        if (User is not { } user || !CanAct(user) || !await StartAsync(user, async () => await EnsureRecentSignInAsync(required: true) &&
+            await GuardedConfirmDialog.AskAsync(Dialogs,
+                "Remove passkeys?",
+                $"All of {user.Summary.DisplayName}'s passkeys will stop working, for example after a lost phone or security key. They can add new ones in My profile.",
+                "Remove", "authenticator") && await ConfirmAgainAsync(stepUp: true)))
+        {
+            return;
+        }
+
+        await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.RemovePasskeysAsync(principal, user.Summary.Id, CancellationToken.None), $"removed the passkeys of {user.Summary.SamAccountName}"),
+            $"{user.Summary.DisplayName}'s passkeys were removed.");
+    }
+
     // Runs an action's confirmations for the user on screen; false when they were declined or the user changed meanwhile.
     private async Task<bool> StartAsync(AdminUserDetails user, Func<Task<bool>> confirm)
     {
@@ -264,4 +309,6 @@ else
             Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
         }
     }
+
+    public void Dispose() => Dialogs.DialogInstanceAddedAsync -= TrackDialog;
 }

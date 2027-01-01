@@ -215,4 +215,28 @@ public class PairingConfirmTests
         Assert.Equal(Soon, Ship.Portal.Broker.AdminClient.RecentUntil(strictTrust, alwaysAsks: true, fresh: true));
         Assert.Null(Ship.Portal.Broker.AdminClient.RecentUntil(oldBroker, alwaysAsks: true, fresh: true));
     }
+
+    [Fact]
+    public void A_broker_too_old_to_tell_a_fresh_sign_in_is_named_not_answered_with_another_sign_in()
+    {
+        var now = new DateTimeOffset(2027, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        var oldBroker = new Ship.Channel.AdminCapabilities(true, true, Later, false, StrictRecentSignInUntil: Later) { ByGroup = true, TrustRecentSignInUntil = Later };
+        var noSignInTime = oldBroker with { MicrosoftSignInTimeMissing = true };
+        var stepUps = oldBroker with { NewStepUpOffered = true };
+
+        static (bool, string?) Decide(Ship.Channel.AdminCapabilities value, DateTimeOffset now) =>
+            Ship.Portal.Broker.AdminClient.Decide(value, alwaysAsks: true, fresh: true, hostTrust: true, now);
+
+        // Signing in again can't help either of these, so each gets its own words instead of the sign-in loop.
+        Assert.Equal((false, Ship.Portal.Broker.AdminClient.BrokerTooOld), Decide(oldBroker, now));
+        Assert.Equal((false, Ship.Portal.Broker.AdminClient.SignInTimeMissing), Decide(noSignInTime, now));
+        Assert.Equal((false, Ship.Portal.Broker.AdminClient.SignInTimeMissing), Decide(stepUps with { MicrosoftSignInTimeMissing = true }, now));
+        // A broker with new step-ups goes by them (Dock 1.6), with or without ProofUntil: they're stricter.
+        Assert.Equal((false, Ship.Channel.AdminErrorCodes.ReauthenticationRequired), Decide(stepUps, now));
+        Assert.Equal((true, (string?)null), Decide(stepUps with { NewStepUpUntil = Soon }, now));
+        Assert.Equal((false, Ship.Channel.AdminErrorCodes.ReauthenticationRequired), Decide(stepUps with { NewStepUpUntil = now }, now));
+        // A current broker without step-ups asked for (not host trust) still goes by the sign-in itself.
+        Assert.Equal((true, (string?)null), Ship.Portal.Broker.AdminClient.Decide(oldBroker with { ProofUntil = Soon }, true, true, false, now));
+        Assert.Equal((false, Ship.Channel.AdminErrorCodes.ReauthenticationRequired), Ship.Portal.Broker.AdminClient.Decide(oldBroker with { ProofUntil = Past }, true, true, false, now));
+    }
 }

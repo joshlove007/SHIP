@@ -1,6 +1,7 @@
 @attribute [Route(DockRoutes.PairingPath)]
 @attribute [ExcludeFromInteractiveRouting]
 @using Ship.Core.Dock
+@inject Ship.Portal.Embedding.HostTabs HostTabs
 @inject AdminClient Admin
 @inject FrameAncestors Ancestors
 @inject NavigationManager Navigation
@@ -118,9 +119,10 @@
                         @foreach (var token in request.Capabilities)
                         {
                             <li data-ship-requires="@Requires($"ship-cap-{token}")" hidden="@(!AllTicked($"ship-cap-{token}"))">@Describe(token, request.DisplayName).Label</li>
-                            @if (token == DockProtocol.Capabilities.Search)
+                            @* The portal's search covers the directory only with the console in its frames (FramedBar.Search). *@
+                            @if (token == DockProtocol.Capabilities.Search && Ancestors.Scope == FrameScope.All)
                             {
-                                <li data-ship-requires="@Requires("ship-cap-search", "ship-cap-directory")" hidden="@(!AllTicked("ship-cap-search", "ship-cap-directory"))">Search the directory too</li>
+                                <li data-ship-requires="@Requires("ship-cap-search", "ship-cap-directory", "ship-console")" hidden="@(!AllTicked("ship-cap-search", "ship-cap-directory", "ship-console"))">Search the directory too</li>
                             }
                             @if (token == DockProtocol.Capabilities.Surfaces)
                             {
@@ -188,7 +190,7 @@
                                     <span class="ship-auth-muted">@shares</span>
                                 </span>
                             </label>
-                            @if (token == DockProtocol.Capabilities.Search)
+                            @if (token == DockProtocol.Capabilities.Search && Ancestors.Scope == FrameScope.All)
                             {
                                 <label class="ship-connect-cap ship-connect-sub" for="ship-cap-directory">
                                     <input type="checkbox" id="ship-cap-directory" name="@DockRoutes.DirectoryField" checked="@(_current?.DirectorySearch == true)" />
@@ -284,8 +286,12 @@
                     <label class="ship-connect-cap-label" for="ship-tab">SHIP's tab in @request.DisplayName</label>
                     <span class="ship-auth-muted" id="ship-tab-hint">
                         The tab's path on @request.DisplayName, like /tab/SHIP. If your address bar shows /#SHIP, that's the same tab.
+                        @if (FromWelcome(request.Origin) is { } sent)
+                        {
+                            <span> Filled in from what @request.Origin said when an admin last opened SHIP there: @(request.Origin + sent)</span>
+                        }
                     </span>
-                    <input type="text" id="ship-tab" name="@DockRoutes.TabField" value="@(_current?.Tab ?? DockTab.Default)" aria-describedby="ship-tab-hint"
+                    <input type="text" id="ship-tab" name="@DockRoutes.TabField" value="@TabValue(request.Origin)" aria-describedby="ship-tab-hint"
                            maxlength="@DockTab.MaxLength" pattern="@DockTab.HtmlPattern" spellcheck="false" autocomplete="off" />
                     <p class="ship-connect-tab-error" id="ship-tab-error" role="alert" hidden>@DockTab.Problem</p>
                 </div>
@@ -302,6 +308,13 @@
 </AuthShell>
 
 @code {
+    // SHIP's tab: one the admin chose stays; otherwise the tab this paired host's welcome gave (Dock §9.1), else the default.
+    private string TabValue(string origin) => _current is { } stored && stored.Tab != DockTab.Default
+        ? stored.Tab
+        : HostTabs.Find(origin) ?? _current?.Tab ?? DockTab.Default;
+
+    private string? FromWelcome(string origin) => _current is { } stored && stored.Tab != DockTab.Default ? null : HostTabs.Find(origin);
+
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 
@@ -434,18 +447,20 @@
             return;
         }
 
-        // The broker answers now (never a cached answer): an admin, signed in freshly whatever "Confirm it's you" says, from a
-        // network allowed for admin work.
-        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(user, CancellationToken.None, alwaysAsks: true, fresh: true);
+        // The broker answers now (never a cached answer): an admin, with a new step-up for this change, from a network allowed
+        // for admin work.
+        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(user, CancellationToken.None, alwaysAsks: true, fresh: true, hostTrust: true);
         if (!allowed)
         {
             _signInAgain = errorCode is AdminErrorCodes.ReauthenticationRequired or BrokerErrorCodes.InvalidSession;
             _refusal = errorCode switch
             {
-                AdminErrorCodes.ReauthenticationRequired => "For your security, connecting a home portal needs a recent sign-in. Sign in again to continue.",
+                AdminErrorCodes.ReauthenticationRequired => "For your security, connecting a home portal needs a fresh sign-in each time. Sign in again to continue.",
                 BrokerErrorCodes.InvalidSession => "Your session has ended. Sign in again to continue.",
                 AdminErrorCodes.NotAdmin => "Only SHIP admins can connect a home portal. Ask one of them to open this link.",
                 AdminErrorCodes.OutsideAllowedNetworks => ShipText.OutsideAllowedNetworks,
+                AdminClient.BrokerTooOld => "SHIP's broker needs updating before it can connect a home portal: it's older than this portal and can't tell whether you've just signed in. Signing in again won't help. Update the broker, then open this link again.",
+                AdminClient.SignInTimeMissing => "Connecting a home portal needs a fresh sign-in, and SHIP can't tell when you signed in, so signing in again won't help yet. Microsoft isn't sending it: add the auth_time optional claim to SHIP's app registration in Entra, then sign in again.",
                 _ => ShipText.Describe(errorCode),
             };
             return;

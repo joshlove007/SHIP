@@ -21,6 +21,8 @@
 @inject FramedAuditor FramedAudit
 @inject FramedStepUp StepUp
 @inject FrameHost FrameHost
+@inject IJSRuntime JS
+@inject InlineConfirm Inline
 
 <ShipPageTitle Text="@(CurrentTitle is { } title ? $"{title} · Settings" : "Settings")" />
 
@@ -191,7 +193,7 @@
                         </MudAlert>
                     }
 
-                    @if (!HasRecentSignIn)
+                    @if (NeedsSignIn)
                     {
                         <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4"
                                   ContentAlignment="HorizontalAlignment.Start">
@@ -210,13 +212,13 @@
 
                     @if (details.CanSave)
                     {
-                        <form @onsubmit="SubmitAsync">
+                        <form @ref="_form" @onsubmit="SubmitAsync">
                             <CascadingValue Value="_state" IsFixed="true">
                                 <CascadingValue Name="ShipRowWarnings" Value="details.RowWarnings">
                                     <MudPaper Class="pa-6" Outlined="true">
                                         @if (IsMailTemplates(details))
                                         {
-                                            <MailTemplatesEditor Section="details" Values="_draft" HasUnsavedChanges="IsDirty" NeedsSignIn="!HasRecentSignIn"
+                                            <MailTemplatesEditor Section="details" Values="_draft" HasUnsavedChanges="IsDirty" NeedsSignIn="NeedsSignIn"
                                                                  SendTest="@(mail => RunBrokerActionAsync(details.Key, Ship.Core.Mail.MailTemplates.TestActionKey, mail, CancellationToken.None))" />
                                         }
                                         else
@@ -248,7 +250,7 @@
 
                     @foreach (var panel in _panels)
                     {
-                        <SettingsPanelView Content="panel" Context="PanelContext" HasUnsavedChanges="IsDirty" NeedsSignIn="!HasRecentSignIn"
+                        <SettingsPanelView Content="panel" Context="PanelContext" HasUnsavedChanges="IsDirty" NeedsSignIn="NeedsSignIn"
                                            Trust="Embedding.FramePaths.IsTrustSetting(details.Key)" />
                     }
                 }
@@ -511,7 +513,21 @@
     private bool HasRecentSignIn => View?.RecentSignInUntil is { } until && until > Time.GetUtcNow();
 
     /// <summary>Editors are read-only without a recent sign-in, while policy.json has a problem, and while a change is saved.</summary>
-    private bool EditorsLocked => _saving || !HasRecentSignIn || View?.Problem is not null;
+    private bool EditorsLocked => _saving || NeedsSignIn || View?.Problem is not null;
+
+    // Only where confirming would leave the page is anything locked until it's done; elsewhere saving asks.
+    private bool NeedsSignIn => !HasRecentSignIn && !Inline.CanAsk;
+
+    private async Task<bool> ConfirmAsync(string detail)
+    {
+        var result = await Inline.AskAsync(_user, Dialogs, Embed);
+        if (result == InlineConfirmResult.Unavailable)
+        {
+            await AskToSignInAgainAsync(detail);
+        }
+
+        return result == InlineConfirmResult.Confirmed;
+    }
 
     private bool IsDirty => _draft is not null && _original is not null && (!JsonNode.DeepEquals(_draft, _original) || _state.Secrets.Count > 0);
 
@@ -541,9 +557,32 @@
 
     private bool IsBrokerSection => !IsCurrent(GeneralKey) && !IsCurrent(BrokerKey) && !IsCurrent(ImportKey) && !IsCurrent(TransferKey);
 
+    // Set when a save found problems: once they're on the page, it scrolls to the first one and puts the cursor in it.
+    private ElementReference _form;
+    private bool _revealError;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_revealError)
+        {
+            return;
+        }
+
+        _revealError = false;
+        try
+        {
+            await JS.InvokeVoidAsync("ship.revealFirstError", _form);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The snackbar has already said so; the field shows its problem either way.
+        }
+    }
+
     protected override async Task OnInitializedAsync()
     {
         _user = (await AuthenticationState).User;
+        await Inline.CanAskAsync(_user, Embed);
         _state = new SettingsEditState { SearchAsync = SearchDirectoryAsync };
         _state.Changed += OnChanged;
         Address.Reconnected += OnReconnected;
@@ -784,12 +823,12 @@
         if (problems.Count > 0)
         {
             Snackbar.Add("Some settings need attention before you can save.", Severity.Warning);
+            _revealError = true;
             return;
         }
 
-        if (!HasRecentSignIn)
+        if (!HasRecentSignIn && !await ConfirmAsync("Your changes here will be lost, so you can make them again after signing in."))
         {
-            await AskToSignInAgainAsync("Your changes here will be lost, so you can make them again after signing in.");
             return;
         }
 
@@ -855,6 +894,7 @@
 
                     var general = errors.Where(error => error.Field.Length == 0).Select(error => error.Message).ToList();
                     Snackbar.Add(general.Count > 0 ? string.Join(" ", general) : "Some settings need attention. Nothing was saved.", Severity.Warning);
+                    _revealError = true;
                     break;
                 default:
                     if (result.ErrorCode == SettingsErrorCodes.Conflict)
@@ -939,9 +979,8 @@
             return;
         }
 
-        if (!HasRecentSignIn)
+        if (!HasRecentSignIn && !await ConfirmAsync("Nothing has been reset yet."))
         {
-            await AskToSignInAgainAsync("Nothing has been reset yet.");
             return;
         }
 

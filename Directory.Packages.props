@@ -10,6 +10,7 @@
     <PackageVersion Include="Microsoft.Extensions.Hosting.Systemd" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Configuration" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="11.0.1" />
+    <PackageVersion Include="Fido2" Version="4.3.3" />
     <PackageVersion Include="JsonSchema.Net" Version="9.7.3" />
     <PackageVersion Include="MailKit" Version="5.2.0" />
     <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />

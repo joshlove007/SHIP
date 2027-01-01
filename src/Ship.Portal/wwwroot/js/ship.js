@@ -178,6 +178,30 @@ window.ship = {
   // Submits a form the way its own submit button would (the phone account menu's Sign out posts the antiforgery form).
   submitForm: (form) => form.requestSubmit(),
 
+  // After a save that found problems: scrolls to the first setting that shows one (the innermost, when a group holds it)
+  // and puts the cursor in it, so the admin doesn't have to hunt for it. False when nothing shows a problem.
+  revealFirstError: (container) => {
+    const root = container && typeof container.querySelector === 'function' ? container : document;
+    let bad = root.querySelector('.ship-setting.has-error') || root.querySelector('[aria-invalid="true"]');
+    if (!bad) {
+      return false;
+    }
+
+    for (let inner = bad.querySelector('.ship-setting.has-error'); inner; inner = inner.querySelector('.ship-setting.has-error')) {
+      bad = inner;
+    }
+
+    const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    bad.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+    const focusable = 'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])';
+    const target = bad.matches(focusable) ? bad : bad.querySelector(focusable);
+    if (target) {
+      target.focus({ preventScroll: true });
+    }
+
+    return true;
+  },
+
   // Whether a media query matches now, for layouts that change behaviour on a phone (the logon hours grid turns sideways).
   matchesMedia: (query) => window.matchMedia(query).matches,
 

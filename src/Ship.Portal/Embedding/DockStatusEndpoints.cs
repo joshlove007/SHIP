@@ -135,7 +135,7 @@ internal static partial class DockStatusEndpoints
         return ids.Contains(Guid.Empty) ? null : (false, ids);
     }
 
-    /// <summary>The answer (§8.4): only these fields, and only those known.</summary>
+    /// <summary>The answer (§8.4): only these fields, and only those known, with <c>mfaAvailable</c> beside the users.</summary>
     internal static JsonObject ToJson(DockStatusResult result)
     {
         static string Time(DateTimeOffset value) => value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
@@ -179,7 +179,14 @@ internal static partial class DockStatusEndpoints
             users.Add(user);
         }
 
-        return new JsonObject { ["users"] = users };
+        var answer = new JsonObject { ["users"] = users };
+        // C12 (additive): whether SHIP offers a second factor at sign-in at all; left out when unknown.
+        if (result.MfaAvailable is { } available)
+        {
+            answer["mfaAvailable"] = available;
+        }
+
+        return answer;
     }
 
     // The paired host sending this request, when it's exactly a paired origin granted status.

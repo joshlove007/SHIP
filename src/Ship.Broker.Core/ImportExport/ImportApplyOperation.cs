@@ -42,6 +42,9 @@ internal sealed partial class ImportApplyOperation(
             return BrokerRequests.InvalidRequest(request);
         }
 
+        // One confirm for the whole action, however many parts it takes.
+        Sessions.ConfirmFlow.Join($"plan:{input.PlanId:N}");
+
         var (admin, policy, refusal) = await access.EnterAsync(request, input.Session, ImportExportAccess.Need.Import, cancellationToken);
         if (refusal is not null)
         {

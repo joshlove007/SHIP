@@ -1,17 +1,18 @@
 @inject SignInRedirect Redirect
 
 @* The account essentials of a framed page once the home portal shows SHIP's sections in its own bar (the slim row is
-   hidden then): who's signed in, Sign out, "Open in a new tab", and the theme unless the home portal sets it. Hidden
-   until then (CSS on html[data-ship-host]), so a page never shows both. In a portal allowed the account pages
-   (html[data-ship-docked]) SHIP is part of the portal: no "Open in a new tab", and Sign out lives on My profile. *@
+   hidden then): who's signed in, Sign out, and the theme unless the home portal sets it. Hidden until then (CSS on
+   html[data-ship-host]), so a page never shows both. No "Open in a new tab": a Dock host always offers its own "Open in a
+   new window" (Dock H11), and pages that need SHIP's own window say so themselves. "Signed in as" goes when the host named
+   this same person (html[data-ship-same-person]) or SHIP is part of the portal (html[data-ship-docked]), where Sign out also
+   lives on My profile. *@
 
 <footer class="ship-framed-foot" aria-label="Your SHIP account">
     <AuthorizeView>
         <Authorized>
-            <span class="ship-framed-foot-name">Signed in as <b>@ShipClaims.DisplayNameOf(context.User)</b></span>
+            <span class="ship-framed-foot-name" data-ship-docked-hide>Signed in as <b>@ShipClaims.DisplayNameOf(context.User)</b></span>
         </Authorized>
     </AuthorizeView>
-    <a href="@CurrentPath" target="_blank" rel="noopener" class="ship-link" data-ship-docked-hide>Open in a new tab</a>
     @if (ShowTheme)
     {
         <span class="ship-framed-theme"><ThemeMenu Choice="@ThemeChoice" OnChoose="OnChooseTheme" ReturnUrl="@CurrentPath" /></span>

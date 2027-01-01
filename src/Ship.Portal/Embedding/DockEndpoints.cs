@@ -27,13 +27,28 @@ internal static partial class DockEndpoints
     public static void AddShipDock(this WebApplicationBuilder builder, PortalHostingOptions hosting)
     {
         builder.Services.AddSingleton<DockHosts>();
+        builder.Services.AddSingleton<HostTabs>();
+        builder.Services.AddScoped<WelcomeTab>();
+        builder.Services.AddHostedService<DockHostsKeeper>();
         builder.Services.AddSingleton(services => new FrameAncestors(hosting, services.GetRequiredService<DockHosts>()));
         builder.Services.AddScoped<DockPairing>();
         builder.Services.AddSingleton<DockStatusLimiter>();
         builder.Services.AddScoped<FrameHost>();
         builder.Services.AddScoped<FramedStepUp>();
+        builder.Services.AddSingleton<FramedConfirmations>();
+        builder.Services.AddScoped<InlineConfirm>();
+        builder.Services.AddScoped<ConfirmOnRefusal>();
+        builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler>(services => services.GetRequiredService<ConfirmOnRefusal>());
+        builder.Services.AddScoped(services =>
+        {
+            var host = services.GetRequiredService<FrameHost>();
+            return new FrameGuard(
+                services.GetRequiredService<TimeProvider>(), host.StillAsync, services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>());
+        });
+        builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler>(services => services.GetRequiredService<FrameGuard>());
         builder.Services.AddScoped<FramedAuditor>();
         builder.Services.AddScoped<DockSurfaceContext>();
+        builder.Services.AddScoped<SurfaceUserRead>();
         builder.Services.AddScoped<ISettingsPanel, DockSettingsPanel>();
     }
 
@@ -107,8 +122,8 @@ internal static partial class DockEndpoints
         };
         manifest["capabilities"] = Strings(DockProtocol.Capabilities.All);
         manifest["sections"] = new JsonArray(
-            Section("home", "Home", "/", DockProtocol.Requires.SignedIn),
             Section("me", "My profile", "/me", DockProtocol.Requires.SignedIn),
+            Section("family", "My family", "/family", DockProtocol.Requires.SignedIn),
             Section("people", "People", "/people", DockProtocol.Requires.SignedIn),
             Section("helpdesk", "Helpdesk", "/helpdesk", DockProtocol.Requires.Helpdesk),
             Section("admin", "Admin", "/admin", DockProtocol.Requires.Admin),
@@ -233,7 +248,8 @@ internal static partial class DockEndpoints
             ? [.. request.Surfaces.Where(tickedSurfaces.Contains)
                 .Where(surface => (allowConsole && ancestors.Scope == FrameScope.All) || !DockProtocol.SurfaceNames.NeedsConsole(surface))]
             : [];
-        var directorySearch = directory == "on" && approved.Contains(DockProtocol.Capabilities.Search);
+        // The directory only with the console where it can show (FramedBar.Search), so nothing is stored that the page didn't promise.
+        var directorySearch = directory == "on" && approved.Contains(DockProtocol.Capabilities.Search) && allowConsole && ancestors.Scope == FrameScope.All;
         var accountPages = accountField == "on";
         bool? fullApp = fullAppOffered == "on" ? fullAppField == "on" : null;
         var openInside = openInsideField == "on";
@@ -249,9 +265,9 @@ internal static partial class DockEndpoints
             tab = DockTab.Default;
         }
 
-        // Asked of the broker now, never from a cache: an admin, signed in freshly whatever "Confirm it's you" says, from an
+        // Asked of the broker now, never from a cache: an admin, with a new step-up for this change (Dock 1.6 §12.2), from an
         // allowed network. The page says why when it isn't (and offers to sign in again when that's what's missing).
-        var (allowed, errorCode) = await admin.AuthorizeChangeAsync(context.User, context.RequestAborted, alwaysAsks: true, fresh: true);
+        var (allowed, errorCode) = await admin.AuthorizeChangeAsync(context.User, context.RequestAborted, alwaysAsks: true, fresh: true, hostTrust: true);
         if (!allowed)
         {
             LogRefused(logger, request.Origin, account, errorCode ?? BrokerErrorCodes.BrokerError);

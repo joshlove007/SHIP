@@ -34,6 +34,9 @@ internal sealed class FrameHost(DockHosts hosts, FrameAncestors ancestors)
     /// <summary>Raised when a Dock welcome named the host.</summary>
     public event Action? Changed;
 
+    /// <summary>The host the page's CSP named, checked by the server (never what the browser said), or null.</summary>
+    public string? CheckedOrigin => _checked;
+
     /// <summary>The host's origin as far as it's known (the CSP's, else the welcome's), for the audit trail.</summary>
     public string? Origin => _checked ?? _welcomed;
 

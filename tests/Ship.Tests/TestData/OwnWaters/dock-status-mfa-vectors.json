@@ -1,0 +1,22 @@
+{
+  "profile": "c12-status-mfa-available",
+  "version": "1",
+  "notes": "See dock-status-mfa.md. 'perPersonWarnings' is whether the consumer may show its per-person No MFA warnings; 'overallWarning' is whether it must show the single 'SHIP doesn't offer a second factor' warning.",
+  "cases": [
+    {
+      "name": "true: second factor offered",
+      "status": { "users": [ { "id": "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9", "mfaEnrolled": false } ], "mfaAvailable": true },
+      "expect": { "mfaAvailable": true, "perPersonWarnings": true, "overallWarning": false }
+    },
+    {
+      "name": "false: no second factor offered",
+      "status": { "users": [ { "id": "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9", "mfaEnrolled": false } ], "mfaAvailable": false },
+      "expect": { "mfaAvailable": false, "perPersonWarnings": "may be replaced", "overallWarning": true }
+    },
+    {
+      "name": "missing: unknown, behave as today",
+      "status": { "users": [ { "id": "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9", "mfaEnrolled": false } ] },
+      "expect": { "mfaAvailable": null, "perPersonWarnings": true, "overallWarning": false }
+    }
+  ]
+}

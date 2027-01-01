@@ -48,6 +48,17 @@ public static class DirectoryFeedTypes
     public const string Group = "group";
 }
 
+/// <summary>
+/// What <see cref="DirectoryFeedItem.Kind"/> can be (C24 revision 1.1). A user sent without one is a person; it's a display
+/// hint for apps, never a reason to give or take access.
+/// </summary>
+public static class DirectoryFeedKinds
+{
+    public const string Person = "person";
+    public const string Service = "service";
+    public const string System = "system";
+}
+
 /// <summary>Why something is sent as a removal.</summary>
 public static class DirectoryFeedReasons
 {
@@ -65,6 +76,7 @@ public static class DirectoryFeedReasons
 /// <param name="MemberGroups">A group's direct nested groups.</param>
 /// <param name="Hidden">A nested group the app's group filter doesn't list, sent for structure only.</param>
 /// <param name="ChangedAt">When SHIP saw the entry change.</param>
+/// <param name="Kind">A user's <see cref="DirectoryFeedKinds"/> when it isn't a person; left out for a person (C24 1.1).</param>
 public sealed record DirectoryFeedItem(
     string Type,
     Guid Id,
@@ -80,7 +92,8 @@ public sealed record DirectoryFeedItem(
     IReadOnlyList<Guid>? Members = null,
     IReadOnlyList<Guid>? MemberGroups = null,
     bool? Hidden = null,
-    DateTimeOffset? ChangedAt = null);
+    DateTimeOffset? ChangedAt = null,
+    string? Kind = null);
 
 /// <summary>One page of the feed, from a snapshot or from changes.</summary>
 /// <param name="Next">A snapshot's token for its next page; null on the last one (and always for changes).</param>

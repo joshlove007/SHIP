@@ -3,7 +3,7 @@
 The Dock protocol now lives in its own repository, part of OwnWaters:
 **[joshlove007/OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock)**.
 
-SHIP implements **Dock protocol 1, revision 1.5.0** (wire version 1) as an app. See
+SHIP implements **Dock protocol 1, revision 1.6.0** (wire version 1) as an app. See
 [integration-contract.md](../integration-contract.md#docking-contract-version-2) for what SHIP offers and what it
 doesn't do yet. The revision SHIP was built against is
 [e35adb0](https://github.com/joshlove007/OwnWaters-Dock/tree/e35adb01e19ed88b1ede352e5024ceb2ebcd3c06):

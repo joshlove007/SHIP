@@ -48,7 +48,7 @@
         <div class="ship-admin-actions mt-3">
             <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.RestartAlt" Disabled="@(State.Disabled || Item(Selected.Kind) is null)"
                        OnClick="ResetSelected">Reset to default</MudButton>
-            <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Send"
+            <MudButton data-guard="settings" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Send"
                        Disabled="@(_testing || NeedsSignIn || HasUnsavedChanges)" OnClick="SendTestAsync">
                 @(_testing ? "Sending…" : "Send me a test")
             </MudButton>

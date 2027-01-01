@@ -33,7 +33,7 @@ else
             @if (_editing)
             {
                 <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="Cancel">Cancel</MudButton>
-                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || HasErrors)">
+                <MudButton data-guard="account" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || HasErrors)">
                     @(_busy ? "Saving…" : "Review and save")
                 </MudButton>
             }

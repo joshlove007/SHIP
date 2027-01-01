@@ -4,7 +4,9 @@
 @implements IAsyncDisposable
 @inject Ship.Portal.Embedding.DockChanges Changes
 @inject AdminClient Admin
+@inject Ship.Portal.Embedding.WelcomeTab WelcomeTab
 @inject HelpdeskClient Helpdesk
+@inject FamilyClient Family
 @inject PeopleClient People
 @inject BrokerClient Broker
 @inject QuestionsClient Questions
@@ -16,6 +18,7 @@
 @inject IJSRuntime Browser
 @inject FrameHost FrameHost
 @inject FramedStepUp StepUp
+@inject FrameGuard Guard
 @inject IDialogService Dialogs
 
 @* SHIP's one slim row inside a portal's frame, instead of the top bar: SHIP's sections, search, "Open in a new tab", the
@@ -98,6 +101,7 @@
     private IReadOnlyList<FramedSection> _sections = [];
     private bool _isAdmin;
     private bool _isHelpdesk;
+    private bool _isParent;
     private bool _peopleEnabled;
     private string? _current;
     private FramedBadge? _badge;
@@ -124,7 +128,9 @@
             var admin = Admin.GetCapabilitiesAsync(user, CancellationToken.None);
             var helpdesk = Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None);
             var people = People.GetOptionsAsync(user, CancellationToken.None);
+            var family = Family.GetCapabilitiesAsync(user, CancellationToken.None);
             _isAdmin = (await admin).Value?.IsAdmin == true;
+            _isParent = (await family).Value?.IsParent == true;
             _isHelpdesk = (await helpdesk).Value?.IsHelpdesk == true;
             _peopleEnabled = (await people).Value?.Enabled == true;
             BuildSections();
@@ -142,7 +148,7 @@
     }
 
     private void BuildSections() => _sections = FramedSections.Build(
-        true, _isAdmin, _isHelpdesk, _peopleEnabled, Ancestors.ConsoleOrigins.Count > 0, FrameHost.FullApp);
+        true, _isAdmin, _isHelpdesk, _peopleEnabled, Ancestors.ConsoleOrigins.Count > 0, FrameHost.FullApp, _isParent);
 
     private void OnHostChanged() => _ = InvokeAsync(() =>
     {
@@ -238,8 +244,19 @@
     /// A paired host welcomed this page (frame.js passes the welcome's <c>event.origin</c>, which the browser sets). Only a
     /// paired host is taken; it names the host in the audit trail and lets pages it may show load here (the CSP still checks).
     /// </summary>
+    /// <remarks>
+    /// The welcome's tab (Dock §9.1) counts only for the host the page's CSP named and the welcome matched, and only from an
+    /// admin (<see cref="Ship.Portal.Embedding.WelcomeTab"/>). It's never used to decide anything.
+    /// </remarks>
     [JSInvokable]
-    public void HostWelcomed(string? hostOrigin) => FrameHost.Welcomed(hostOrigin);
+    public Task HostWelcomed(string? hostOrigin, string? tab = null) =>
+        WelcomeTab.WelcomedAsync(hostOrigin, tab, async () => (await AuthenticationState).User);
+
+    /// <summary>
+    /// The click guard let a click through (click-guard.js): the pass a framed sensitive change needs (<see cref="FrameGuard"/>).
+    /// </summary>
+    [JSInvokable]
+    public void GuardPassed(bool visible, bool spared) => Guard.Passed(visible, spared);
 
     /// <summary>
     /// A guarded button was clicked in a browser that can't say whether it was really in sight (no IntersectionObserver v2):

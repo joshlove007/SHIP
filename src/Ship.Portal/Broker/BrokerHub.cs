@@ -34,8 +34,10 @@ public sealed class BrokerUnavailableException : Exception
 /// <see cref="SendAsync"/> calls into requests, matching responses by id. In direct LDAP mode it hands requests to the
 /// broker logic running in this process instead (<see cref="AttachLocal"/>), the same requests with the same checks.
 /// </summary>
-internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<BrokerHub> logger, Metrics.PortalMetrics? metrics = null)
+internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<BrokerHub> logger, Metrics.PortalMetrics? metrics = null, ILoggerFactory? loggers = null)
 {
+    private readonly ILogger timing = (loggers ?? Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance).CreateLogger(Hosting.ShipTiming.Category);
+
     public static readonly TimeSpan HelloTimeout = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromSeconds(30);
 
@@ -239,12 +241,24 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
         {
             var response = await SendCoreAsync(operation, payload, timeout, clientAddress, cancellationToken);
             metrics?.BrokerCall(operation, payload, response, timeProvider.GetElapsedTime(started));
+            Timed(operation, started, response.Success ? "ok" : "refused");
             return response;
         }
         catch (BrokerUnavailableException)
         {
             metrics?.BrokerCall(operation, payload, null, timeProvider.GetElapsedTime(started));
+            Timed(operation, started, "unavailable");
             throw;
+        }
+    }
+
+    // The operation is one of the broker's fixed names, never anything from a request.
+    private void Timed(string operation, long started, string outcome)
+    {
+        if (timing.IsEnabled(LogLevel.Debug))
+        {
+            var milliseconds = (long)timeProvider.GetElapsedTime(started).TotalMilliseconds;
+            Hosting.ShipTiming.BrokerCall(timing, operation, milliseconds, outcome);
         }
     }
 

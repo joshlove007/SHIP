@@ -316,7 +316,48 @@ key session tickets are signed with is kept in `ticket-key.bin` (see [Sessions](
 nobody is signed out by an upgrade or a restart. The one exception is the upgrade to the first version that keeps it:
 that version makes the key when it starts, so everyone signs in again once (event 5230).
 
-So the usual order is: update the portal container, then paste the update command on the DC. To go back, stop the service,
+### Updating from the portal
+
+From SHIP 1.6, a broker can update itself when an admin selects **Update now** on the banner. The portal only asks for the
+version it was released with; the broker decides the rest:
+
+1. It refuses unless the admin is allowed the console from where they are and confirmed it's them within
+   `Admin:ProtectedActionMaxSignInAge` (15 minutes by default), whatever **Confirm it's you** is set to. Not from a frame,
+   not more than three times an hour, and one update at a time.
+2. It downloads `broker-manifest.json`, `broker-manifest.sig` and `ship-broker.exe` from
+   `https://github.com/joshlove007/SHIP/releases/download/v<version>/` only (redirects only to GitHub's own hosts, over
+   HTTPS), through the system proxy if there is one, in at most 10 minutes. A DC that can't reach github.com gets a clear
+   refusal; paste the command instead.
+3. It checks the manifest's signature against the release keys compiled into the broker, that it's for this product,
+   repository and version, that the version is newer than the running one (never older, and a prerelease only for a broker
+   that runs one), and the file's SHA-256 (events 3111 or 3112).
+4. It puts the release in `C:\Program Files\SHIP Broker.update`, copies itself to `SHIP Broker.updater` and starts the
+   one-off scheduled task **SHIP Broker update** (SYSTEM), which runs that copy with `apply-update`. All these folders get
+   the install folder's locked permissions, and an update refuses to start while any of them exists and can't be trusted.
+5. The updater checks the staged files again, stops the service, renames `SHIP Broker` to `SHIP Broker.previous` and
+   `SHIP Broker.update` to `SHIP Broker`, and starts the service (3113). Sign-ins and changes pause for about a minute.
+6. When the portal accepts the new broker (it sends a request, or keeps the connection open for 15 seconds after the
+   hello), the broker writes `connected.json`; seeing it within five minutes means success (3114). A broker the portal turns
+   away at once doesn't count. Otherwise the updater renames the new folder to `SHIP Broker.failed`, puts
+   `SHIP Broker.previous` back and starts it (3115). If the portal itself doesn't answer, it waits up to 30 minutes longer
+   before deciding; "answers" means it accepts a TCP connection on the channel port, which is enough to tell "the portal is
+   down" from "the new broker is broken" without a second HTTP client and certificate check in the updater. After a reboot
+   mid-wait, the new broker gets a fresh five minutes.
+7. Where it is lives in `C:\ProgramData\SHIP Broker\update.json`, so after a crash or a reboot the task (it also runs at
+   startup) finishes the update or rolls it back. If neither version can be put back, it logs 3116 with what is on disk:
+   install again with the pasted command. The task deletes itself at the end, and the next service start removes
+   `SHIP Broker.updater`. Installing by hand with the pasted command also deletes a leftover task and an unfinished
+   `update.json`, so an update the install replaced can't carry on after the next reboot.
+
+The pasted command keeps working and stays under **Or do it by hand**. Brokers older than 1.6 can't update themselves, so
+each one is upgraded once more by pasting the command. Until SHIP's release keys are set up (see "Release signing keys" in
+[development.md](development.md)), brokers say they can't update themselves and the banner shows only the command.
+
+The `BrokerUpdates` settings section turns it off (`AllowFromPortal`) and can have the broker check GitHub once a day and
+report a newer release (`CheckDaily`, off by default, event 3117). The daily check never installs anything.
+
+So the usual order is: update the portal container, then update the broker from the banner or paste the update command on
+the DC. To go back, stop the service,
 rename `C:\Program Files\SHIP Broker` to something else, rename `SHIP Broker.previous` to `SHIP Broker` and start the
 service again. Going back to a version without `ticket-key.bin` signs everyone out, and such a version refuses a
 `policy.json` with a `Sessions` section (an unknown section), so remove that section first if you added one.
@@ -331,7 +372,8 @@ PowerShell opened with **Run as administrator**:
 ```
 
 It stops and deletes the service, removes the *SHIP Broker channel* certificate and its key from `LocalMachine\My`, and
-deletes `C:\Program Files\SHIP Broker` and the `SHIP Broker.previous` folders earlier upgrades left behind. It leaves any
+deletes `C:\Program Files\SHIP Broker`, the `SHIP Broker.previous` folders earlier upgrades left behind, and an update's
+`SHIP Broker.update`, `.updater` and `.failed` folders and its **SHIP Broker update** scheduled task. It leaves any
 `SHIP Broker.untrusted-<date and time>` folder (and an install folder that can't be trusted) for you to look at and delete,
 and lists them. It keeps `C:\ProgramData\SHIP Broker` (`policy.json` and the mail password) for a
 later reinstall; add `-RemoveData` to delete that too. A reinstalled broker has to be paired again. To pair a different
@@ -471,6 +513,10 @@ Here is a complete example with every section. Copy the parts you need:
     "SignIn": "RequiredForAdmins",
     "EnrollmentDeadline": "2027-03-31",
     "Storage": "BrokerFiles"
+  },
+  "Passkeys": {
+    "Enabled": true,
+    "SiteAddress": "https://id.example.com"
   },
   "ProofOfWork": {
     "Enabled": true,
@@ -1195,6 +1241,54 @@ access to `pwmOtpSecret` so PWM can save it as them: remove it, and if PWM keeps
 with its proxy account instead. To see who can write it, check the attribute's permissions on your user OUs (for example
 `dsacls "OU=People,DC=example,DC=com"` and look for `pwmOtpSecret`).
 
+### Passkeys: passkeys
+
+People add passkeys (WebAuthn: a phone, computer or security key that checks who's holding it) in **My profile**, name
+them and remove them. At sign-in, after the password, one can stand in for the code from the authenticator app.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Lets people add passkeys |
+| `SiteAddress` | none | The address people open SHIP at, such as `https://id.example.com`. `https` with a host name (not an IP address) and nothing after it; `http://localhost` works for development |
+| `ChangeMaxSignInAge` | `00:15:00` | While **Confirm it's you** asks every time for people's own account security (the default), adding and removing a passkey need a sign-in at most this old |
+
+- **The host name is part of every passkey.** Changing it later makes existing passkeys stop working: My profile says so,
+  and people have to add them again.
+- The broker makes each challenge (used once, five minutes, tied to the browser session), checks the answer against
+  `SiteAddress` (never against anything the request says) and keeps only the public key. The device must check who's
+  holding it (PIN, fingerprint or face). No attestation is asked for.
+- Passkeys are kept by the account's objectGUID in `passkeys` in the broker's data folder (the portal's key folder in
+  direct LDAP mode), one encrypted file per person, at most 10 each. Nothing goes into the directory.
+- **An account that already has a second factor** (an authenticator app or a passkey) can only add one from a sign-in
+  that proved a second factor, such as the code from the app. An account with none yet can add its first. Each passkey
+  records whether it was added that way. Until passkeys work at sign-in, someone with no authenticator app can add just one.
+- Passkeys are added and removed only in SHIP's own window. Inside a home portal's frame the list is read-only, with
+  **Open in SHIP**.
+- The owner gets a security notice when one is added or removed (`Notifications:AuthenticatorChanged`).
+- **At sign-in.** When a sign-in waits for the authenticator code, the code page also offers **Use a passkey** if the
+  account has one that counts. The broker makes the request (used once, tied to that waiting sign-in), checks the answer
+  against `SiteAddress` and the stored public key, and refuses a counter that went backwards. The ticket's `amr` is
+  `pwd`, `swk`, `mfa` (suite sign-in profile 1.3): never `hwk`, since no attestation is asked for. Wrong answers count
+  with wrong codes: the same `Authenticator:MaxWrongCodes` pause for the account, and the same 5 tries per waiting sign-in.
+  Inside a home portal's frame the page links to SHIP's own window instead, since browsers don't let a framed page use
+  a passkey unless the host allows it.
+- **Which passkeys count at sign-in:** only those added from a session that proved a second factor (an authenticator
+  code, a recovery code, a passkey, or Microsoft's MFA where it's trusted). One added with just a password, as an
+  account's first, never counts: whoever had only the password could have added it. My profile says which ones don't,
+  and how to fix it (sign in with the code, remove it and add it again).
+- **A passkey stands in for the code, it doesn't replace the app yet.** Passkeys are offered only where the sign-in asks
+  for a code, so the account always has its recovery codes as well. An account with only passkeys signs in as it did
+  before (with just the password, unless the policy requires an app).
+- **Removing a passkey that counts at sign-in** needs a session that proved a second factor, besides the recent sign-in,
+  so someone with only the password can't swap it for their own. Others can be removed with just the recent sign-in.
+- **Admins and the helpdesk** can remove all of someone's passkeys from their page (**Remove passkeys**), for a lost phone
+  or security key; the page shows how many they have. It needs a recent sign-in and Confirm it's you, like resetting an
+  authenticator app. The helpdesk may do it where `Helpdesk:AllowResetAuthenticator` is on, after checking the caller as
+  `ResetAuthenticatorVerification` says, and only where Active Directory lets the helpdesk user write `pwdLastSet` on the
+  user (passkeys are always in SHIP's files). In direct LDAP mode an admin may only remove them inside
+  `DirectLdap:AdminOus`. It works with passkeys turned off too, so stored ones can't come back, and it clears a file that
+  can't be read. The owner gets a security notice. **Offboard** and **Lock down** remove them too.
+
 ### ProofOfWork: the bot check on public forms
 
 SHIP's own bot check, with no CAPTCHA service and no puzzles: before **Create an account** and **Forgot password** go to the
@@ -1575,8 +1669,9 @@ upgrade. Later upgrades and restarts keep everyone signed in.
 
 **What a ticket records.** Besides the account, when it was issued and when the user last proved who they are, a ticket
 records the account's objectGUID and how the user signed in as an ordered `amr` list (as in RFC 8176): `pwd` for the
-password or Microsoft sign-in, `otp` for a code from the authenticator app (or a recovery code), and `mfa` last when a
-second factor was proven, with when it was (`mfaAt`): a password and an authenticator code is `pwd otp mfa`, and a
+password or Microsoft sign-in, `otp` for a code from the authenticator app (or a recovery code), `swk` for a passkey used
+instead of that code, and `mfa` last when a second factor was proven, with when it was (`mfaAt`): a password and an
+authenticator code is `pwd otp mfa`, a password and a passkey `pwd swk mfa`, and a
 Microsoft sign-in that asked for MFA is `pwd mfa`, proven at its `auth_time`, as long as `Authenticator:TrustEntraMfa` trusts it (otherwise it's just `pwd`).
 The portal keeps these with the session for later features (step-up for framed pages, an OIDC provider's `amr`, `acr` and
 `auth_time`). When a code from the authenticator app finishes a sign-in whose password (or Microsoft authentication) was
@@ -1609,16 +1704,22 @@ has a named member.
 
 #### Confirm it's you
 
-One switch (Settings, Directory admin) and one choice for each group of sensitive actions. SHIP has no confirm dialog yet:
-confirming means signing in again, and the sign-in itself counts.
+One switch (Settings, Directory admin) and one choice for each group of sensitive actions.
+
+SHIP asks on the page: **Confirm it's you**, with a code from the person's authenticator app (or a recovery code), or their
+password when they have no authenticator app. The broker checks it and records it for that session only; the same limits as
+signing in apply. The window starts at a confirm, or at a sign-in where a second factor was entered. A sign-in without one
+counts for five minutes only. A right password that has expired or must be changed counts as confirmed. When the broker
+refuses a save because a confirm is due, the dialog opens and the save carries on once you confirm. Someone who signs in with Microsoft confirms by signing in there again, and that sign-in starts
+the window. After the broker restarts, people are asked again.
 
 | Choice | What it does |
 |---|---|
-| Follow the setting | On: asks once `ConfirmEveryHours` have passed since the person signed in, never past the session's end. Off: doesn't ask |
-| Every time | Needs a sign-in at most `ProtectedActionMaxSignInAge` old (LAPS and BitLocker: `RevealMaxSignInAge`; helpdesk and family actions: their `MaxSignInAge`; your own account security: the section's `SaveMaxSignInAge`) |
+| Follow the setting | On: asks once `ConfirmEveryHours` have passed since the window started, never past the session's end. Off: doesn't ask |
+| Every time | One confirm per action: a confirm (or a sign-in) waits at most five minutes, the first action uses it up, and it then covers only the next 60 seconds (the requests of one save). Showing a LAPS password or a BitLocker key gets no 60 seconds: each one asks. Only reads on a fixed list (previews, lists, searches) never use a confirm up; nothing that shows a secret is on it. A bulk action, an import, or sending a code and entering it asks once. A confirm or sign-in must also be at most `ProtectedActionMaxSignInAge` old (LAPS and BitLocker: `RevealMaxSignInAge`; helpdesk and family actions: their `MaxSignInAge`; your own account security: the section's `SaveMaxSignInAge`) |
 | Don't ask | Never asks |
 
-Those `...MaxSignInAge` settings only matter for a group set to Every time.
+Those `...MaxSignInAge` settings only matter for a group set to Every time, and only below five minutes, since an unused confirm never waits longer than that.
 
 | Group | What's in it |
 |---|---|
@@ -1635,7 +1736,7 @@ Those `...MaxSignInAge` settings only matter for a group set to Every time.
 - **Upgrading.** Every install starts with the switch on, 8 hours, and each group at its default, whatever it had before
   (the old `RequireFreshSignIn` setting is no longer read). Groups that follow the switch now go 8 hours instead of 15
   minutes. The groups that always asked still do. To turn asking off, use **Turn off for everything**.
-- **Weakening** the switch, the hours, a group or an age limit needs a real sign-in at most `ProtectedActionMaxSignInAge` old,
+- **Weakening** the switch, the hours, a group or an age limit needs a confirm or sign-in at most `ProtectedActionMaxSignInAge` old,
   whatever the choices say, and is recorded as a settings change (event 8001). Resetting the section to defaults counts too.
   The age limits are those of the Directory admin section and of Helpdesk, Family, Profile editing, Authenticator app, Security
   questions and Push channels. A settings or PWM import keeps what's stronger here (switch, hours, each group, each age limit),
@@ -1644,7 +1745,8 @@ Those `...MaxSignInAge` settings only matter for a group set to Every time.
   (which needs your current one).
 - **What it doesn't change:** the second factor at sign-in, the audit log, and what apps that sign in with SHIP ask for with
   `max_age` or `prompt=login`.
-- **In a home portal's frame** SHIP's own extra confirms (the Dock's step-up and click guard) work as before in every setting.
+- **In a home portal's frame** SHIP's own extra confirms (the Dock's step-up and click guard) work as before in every setting,
+  and SHIP's dialog isn't used there yet: when a confirm is due, the person signs in again.
 
 Being in the group only opens the console (and Settings). Every search, read and change runs as the signed-in admin, so each admin can do
 exactly what Active Directory lets them do in ADUC. SHIP never changes `krbtgt`. Events in the 7000 range record every
@@ -2500,12 +2602,12 @@ set-password links it sends work from anywhere.
 | `ProfileFields` | `title`, `department`, `mail`, `telephoneNumber` | What the user card shows, in order. Only `title`, `department`, `company`, `physicalDeliveryOfficeName`, `mail`, `telephoneNumber`, `mobile` and `description` can be chosen; anything else is refused. Search results and cards carry the email, and a search matches the `mail` attribute, only when `mail` is in the list. The sign-in name (`userPrincipalName`) is always searched, so where it's the same as the email address a search by that address still finds the account |
 | `MaxSignInAge` | `00:15:00` | Password resets, clearing security questions and resetting authenticator apps need a sign-in at most this old (1 minute to 8 hours). Unlocking doesn't |
 | `AllowDirectLdap` | `false` | In direct LDAP mode the helpdesk can't act as the helpdesk user: changes use the service account's rights, only for accounts in `DirectLdap:AdminOus`. The helpdesk is only offered there when this is on |
-| `AllowPasswordReset`, `AllowUnlock`, `AllowClearQuestions`, `AllowResetAuthenticator` | `true` | What the helpdesk may do. At least one has to stay on while the helpdesk is |
+| `AllowPasswordReset`, `AllowUnlock`, `AllowClearQuestions`, `AllowResetAuthenticator` | `true` | What the helpdesk may do. At least one has to stay on while the helpdesk is. `AllowResetAuthenticator` also covers removing someone's passkeys |
 | `VerifyByEmailCode` | `true` | Check callers with a code SHIP emails to their recovery email, which they read back. The code only works for the helpdesk user who sent it |
 | `VerifyByAuthenticator` | `true` | Check callers with a current code from their authenticator app (recovery codes aren't taken). Wrong codes count against the account's recovery budget |
 | `VerifyBySecurityQuestions` | `true` | Check callers with their security questions: the helpdesk sees the questions (the same ones password recovery asks) and types the answers; all of them must be right. Wrong answers count against the account's own limit, shared with recovery |
 | `PasswordResetVerification`, `UnlockVerification` | `AnyMethod` | How the caller must be checked first: `AnyMethod` (any check that's on) or `CodeOrAuthenticator` (a code by email or from the app; answers alone aren't enough). Unlocking alone may also be `NotNeeded`, leaving it to Active Directory's delegation; every other action is refused without a check |
-| `ClearQuestionsVerification`, `ResetAuthenticatorVerification` | `CodeOrAuthenticator` | The same, for clearing security questions and resetting an authenticator app. An action needing a check that's turned off is refused when saving |
+| `ClearQuestionsVerification`, `ResetAuthenticatorVerification` | `CodeOrAuthenticator` | The same, for clearing security questions and resetting an authenticator app (or removing passkeys). An action needing a check that's turned off is refused when saving |
 | `VerificationLifetime` | `00:10:00` | How long a passed check counts (1 minute to 1 hour), only for the helpdesk user who did it and only for that caller's account |
 | `AllowSetPasswordLink` | `true` | The helpdesk may email a set-password link. Links point to [`Notifications:PortalAddress`](#notifications-security-notices-and-password-expiry-reminders), the address every email uses; without one there are no links (and a save where links are the only way to reset is refused). `false` also stops links already sent from working |
 | `SetPasswordLinkAddress` | none | **Obsolete.** Links use `Notifications:PortalAddress`. When this is set (`https://`, plain `http://` only for this machine), links point here instead, so older settings keep working. It no longer turns links on or off: `AllowSetPasswordLink` does |
@@ -3334,7 +3436,7 @@ The files go to `C:\ProgramData\SHIP Broker\backups`, or a local folder you name
 pair and set the public key as described for the [Linux broker](linux-broker.md#backups).
 
 In a backup: `policy.json`, the authenticator key, the security answer pepper, the saved SMTP password and push tokens, per-user
-authenticators, answers and push destinations, and the queries, reminders, cleanup, family, offboarding, admin alert and invite files. The secrets are unsealed
+authenticators, passkeys, answers and push destinations, and the queries, reminders, cleanup, family, offboarding, admin alert and invite files. The secrets are unsealed
 from DPAPI into the encrypted file and sealed again by whichever DC restores it. Not in it: the "Sign in with SHIP" signing keys,
 the pairing with the portal, the session and "Wasn't me" keys and used-link lists. Active Directory itself is backed up your
 usual way.
@@ -3434,6 +3536,7 @@ an object's history or activity doesn't name it as a target.
 | 2004 | Warning | Unexpected message from the portal, ignored |
 | 2005 | Warning | Request rejected because it was expired or replayed |
 | 2006 | Error | A request failed with an error, including the exception (also when a `policy.json` setting can't be read). Written with the request's actor and targets, and the object a bulk action was working on when it failed, so the activity log finds it |
+| 2007 | Warning | The portal accepted the broker but it couldn't write `connected.json`, so an update waiting for it will roll back |
 | **3000s** | | **Service** (3100s: the installer) |
 | 3001 | Error | The settings folder could be changed by other users, so its contents were discarded. Pair again |
 | 3002 | Warning | Not paired with a portal yet |
@@ -3449,6 +3552,16 @@ an object's history or activity doesn't name it as a target.
 | 3104 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose GitHub attestation didn't verify |
 | 3105 | Information | `install-broker.ps1` uninstalled the broker, and whether its settings were kept |
 | 3106 | Warning | `install-broker.ps1` found an install folder it can't trust (owned by or writable for someone other than SYSTEM and Administrators, or it couldn't be checked) and moved it aside, or couldn't move it and installed nothing; or a failed install left the service stopped and disabled because the folder it would run from isn't known to be trusted |
+| 3110 | Information | An admin asked the broker to update itself: who, from where, and both versions |
+| 3111 | Information | A release was downloaded and verified: version, SHA-256 and which release key signed it |
+| 3112 | Warning | An update was refused and nothing was changed: not an admin, no recent confirm, not a newer version, a bad signature or hash, a folder that can't be trusted, too many requests, a download that failed |
+| 3113 | Information | The updater started replacing the broker |
+| 3114 | Information | The update succeeded and the new broker connected |
+| 3115 | Error | The new broker didn't work, so the old one was put back, with why |
+| 3116 | Error | The update failed and so did putting the old broker back, with what is on disk |
+| 3117 | Information | The daily check found a newer signed release |
+| 3118 | Warning | The updater couldn't start the service or tidy up after an update |
+| 3119 | Warning | The daily update check couldn't reach GitHub; it tries again in an hour |
 | **3200s** | | **Direct LDAP mode** (in the portal's container log; see [ldap.md](ldap.md)) |
 | 3201 | Information | Direct LDAP mode started: the kind of directory, server, port, encryption, service account and password file |
 | 3202 | Error | Direct LDAP mode can't start: its settings can't be used, or a broker is paired too |
@@ -3819,6 +3932,19 @@ an object's history or activity doesn't name it as a target.
 | 7684 | Warning | An import row was skipped or failed when applying it, with why (it changed since the preview, a password that isn't the one the preview checked, Active Directory refused it) |
 | 7685 | Information | An import plan ended (applied, stopped, replaced by a newer preview, expired, or still open when the broker stopped), with how many rows were done, already that way, skipped, failed and not applied |
 | 7687 | Error | An import step failed with an error, including the exception; the other rows went on |
+| **7800s** | | **Passkeys** |
+| 7800 | Information | A user added a passkey: its name, and whether it can be synced to other devices |
+| 7801 | Information | A user removed a passkey, with its name |
+| 7802 | Warning | Adding or removing a passkey was refused, with the reason (turned off, sign in again, the answer didn't check out, too many) |
+| 7803 | Error | A passkey change for a user failed, with why: their own passkeys couldn't be read or saved, or another account's couldn't be read (then see 7811), including the exception |
+| 7804 | Information | An admin removed a user's passkeys, with how many (-1 for a file that couldn't be read). The console's own event (7001) records the action as well |
+| 7805 | Information | The helpdesk removed a user's passkeys, with how many (-1 for a file that couldn't be read). The helpdesk's own event records the action and how the caller was checked |
+| 7806 | Information | A sign-in was finished with a passkey instead of the authenticator code: its name and `amr` key value |
+| 7807 | Warning | A sign-in with a passkey was refused, with the reason (the answer didn't check out, its counter went backwards, the request was already used, paused after too many wrong tries) |
+| 7808 | Warning | A passkey was asked for at sign-in, but the account has none that may be used now |
+| 7809 | Warning | Second steps (codes and passkeys) for an account are paused after too many wrong ones, from a wrong passkey |
+| 7810 | Warning | A sign-in with a passkey worked, but its counter and last use couldn't be saved |
+| 7811 | Error | An account's stored passkeys can't be read or decrypted, so no one can add a passkey until they are: names that account's objectGUID and its file. Resetting its passkeys (Admin console or helpdesk) puts it right |
 | 7900 | Information | A backup was written, with the file, its size, the public key's fingerprint and whether it was scheduled |
 | 7901 | Error | A backup failed, including the exception |
 | 7902 | Warning | An old backup couldn't be deleted |
@@ -3904,6 +4030,7 @@ an object's history or activity doesn't name it as a target.
 | 8426 | Warning | The claims of an account couldn't be read (the profile, a role or group), so nothing was sent to the app |
 | 8427 | Warning | Recovery readiness or authenticator enrolment couldn't be read, so the app isn't told it |
 | 8428 | Warning | An ID token was too long to come back as `id_token_hint`, so the groups (and if need be the profile and email claims) were left out of it; userinfo has them |
+| 8429 | Information | The broker signed a back-channel logout token for an app (one session, or all of a person's), with where it goes and the key's `kid` |
 | 8450 | Warning | The directory feed couldn't read the directory (cut short or unreadable), so it has no answer |
 | 8451 | Warning | An admin turned an app's directory feed on or off (naming the admin and the app) |
 | 8452 | Information | An app was given a token for the directory feed |
@@ -3912,8 +4039,18 @@ an object's history or activity doesn't name it as a target.
 | 8455 | Information | An app read the directory feed (a snapshot page or changes, how many items, never what was in them) |
 | 8456 | Warning | A directory feed read was refused: no live proof from the app's token, or an admin turned the feed off |
 | 8457 | Warning | The directory feed has no answer because a group in the app's settings doesn't resolve to exactly one group (naming it): renamed, deleted or never there |
+| 8430 | Warning | (Portal) `oidc-apps.json`, which apps accounts signed in to lately, couldn't be read; an account-wide sign-out then only reaches apps through sessions still open |
+| 8431 | Warning | (Portal) `oidc-apps.json` couldn't be saved |
 | 8440 | Warning | (Portal) The signing keys couldn't be read from the broker, with why; the last key set read is served for at most an hour. Once per outage |
 | 8441 | Warning | (Portal) The provider (discovery, key set, sign-in, userinfo, sign-out) answers 404, with why (`Ship__Hosting__PublicUrl` not set or not a valid issuer, or the broker's issuer differs from it). Once per reason |
+| 8442 | Information | (Portal) An app was told that someone signed out of SHIP (back-channel logout) |
+| 8443 | Warning | (Portal) An app refused a back-channel logout (its status code); it isn't sent again |
+| 8444 | Information | (Portal) A back-channel logout try failed (busy, a server error, no answer in time); it's tried again shortly |
+| 8445 | Warning | (Portal) An app couldn't be told about a sign-out after four tries, so the person may still be signed in there |
+| 8446 | Warning | (Portal) The broker didn't sign a back-channel logout token; it's tried again shortly |
+| 8447 | Warning | (Portal) Too many back-channel logouts were waiting, so one wasn't sent |
+| 8448 | Error | (Portal) A back-channel logout failed unexpectedly |
+| 8449 | Information | (Portal) Someone signed out of SHIP with Yes on **Sign out of SHIP?** after signing out of an app |
 | **9000s** | | **People search** |
 | 9001 | Debug | Someone searched for people, with how many they found (never the search text). Not written to the Application log, which only gets Information and above |
 | 9002 | Information | Someone opened a person's card, naming the person by objectGUID |

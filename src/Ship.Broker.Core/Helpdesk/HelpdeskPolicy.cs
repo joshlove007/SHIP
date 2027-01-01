@@ -76,7 +76,7 @@ public sealed class HelpdeskPolicy : IValidatableObject, IEveryTimeAge
     public IReadOnlyList<string> ProfileFields { get; set; } = ["title", "department", "mail", "telephoneNumber"];
 
     /// <summary>Password resets, clearing security questions and resetting authenticator apps need a sign-in at most this old. Default: 15 minutes.</summary>
-    [Display(Name = "Recent sign-in for sensitive actions", Description = "Password resets, clearing security questions and resetting authenticator apps need a sign-in at most this old. Unlocking doesn't.", GroupName = "General", Order = 50)]
+    [Display(Name = "Recent sign-in for sensitive actions", Description = "Password resets, clearing security questions and resetting authenticator apps need a confirm at most this old. Unlocking doesn't. Only matters while its group is set to Every time, and only below 5 minutes: a confirm then counts for one action, or for 5 minutes if unused, whichever is shorter.", GroupName = "General", Order = 50)]
     [Range(typeof(TimeSpan), "00:01:00", "08:00:00", ErrorMessage = "Choose between 1 minute and 8 hours.")]
     public TimeSpan MaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
 
@@ -101,8 +101,8 @@ public sealed class HelpdeskPolicy : IValidatableObject, IEveryTimeAge
     [Display(Name = "Clear security questions", Description = "For someone who forgot their answers; they set new ones in My profile.", GroupName = "What the helpdesk may do", Order = 120)]
     public bool AllowClearQuestions { get; set; } = true;
 
-    /// <summary>Lets the helpdesk remove a user's authenticator app, for example after a lost phone. Default: on.</summary>
-    [Display(Name = "Reset authenticator apps", Description = "For someone who lost their phone; they set up a new app in My profile or while signing in.", GroupName = "What the helpdesk may do", Order = 130)]
+    /// <summary>Lets the helpdesk remove a user's authenticator app or passkeys, for example after a lost phone. Default: on.</summary>
+    [Display(Name = "Reset authenticator apps and passkeys", Description = "For someone who lost their phone or security key; they set up a new app in My profile or while signing in, and add passkeys again in My profile.", GroupName = "What the helpdesk may do", Order = 130)]
     public bool AllowResetAuthenticator { get; set; } = true;
 
     /// <summary>Lets the helpdesk check callers with a code sent to their recovery email, which the caller reads back. Default: on.</summary>
@@ -129,8 +129,8 @@ public sealed class HelpdeskPolicy : IValidatableObject, IEveryTimeAge
     [Display(Name = "Before clearing security questions", GroupName = "Checking the caller", Order = 250)]
     public HelpdeskVerificationRule ClearQuestionsVerification { get; set; } = HelpdeskVerificationRule.CodeOrAuthenticator;
 
-    /// <summary>How the caller must be checked before removing their authenticator app. Default: <see cref="HelpdeskVerificationRule.CodeOrAuthenticator"/>.</summary>
-    [Display(Name = "Before resetting an authenticator app", GroupName = "Checking the caller", Order = 260)]
+    /// <summary>How the caller must be checked before removing their authenticator app or passkeys. Default: <see cref="HelpdeskVerificationRule.CodeOrAuthenticator"/>.</summary>
+    [Display(Name = "Before resetting an authenticator app or passkeys", GroupName = "Checking the caller", Order = 260)]
     public HelpdeskVerificationRule ResetAuthenticatorVerification { get; set; } = HelpdeskVerificationRule.CodeOrAuthenticator;
 
     /// <summary>How long a passed check counts, for the helpdesk user who did it and that caller's account only. Default: 10 minutes.</summary>
@@ -201,7 +201,7 @@ public sealed class HelpdeskPolicy : IValidatableObject, IEveryTimeAge
         HelpdeskAction.ResetPassword => AllowPasswordReset,
         HelpdeskAction.Unlock => AllowUnlock,
         HelpdeskAction.ClearQuestions => AllowClearQuestions,
-        HelpdeskAction.ResetAuthenticator => AllowResetAuthenticator,
+        HelpdeskAction.ResetAuthenticator or HelpdeskAction.RemovePasskeys => AllowResetAuthenticator,
         _ => false,
     };
 
@@ -263,7 +263,7 @@ public sealed class HelpdeskPolicy : IValidatableObject, IEveryTimeAge
             yield return new ValidationResult("Remove the empty field.", [nameof(ProfileFields)]);
         }
 
-        foreach (var action in Enum.GetValues<HelpdeskAction>().Where(action => action != HelpdeskAction.Unlock && VerificationSettingValue(action) == HelpdeskVerificationRule.NotNeeded))
+        foreach (var action in OwnSettings.Where(action => action != HelpdeskAction.Unlock && VerificationSettingValue(action) == HelpdeskVerificationRule.NotNeeded))
         {
             yield return new ValidationResult("Only unlocking can be done without checking the caller.", [VerificationSetting(action)]);
         }
@@ -294,7 +294,7 @@ public sealed class HelpdeskPolicy : IValidatableObject, IEveryTimeAge
             yield return new ValidationResult("Allow at least one action.", [nameof(AllowPasswordReset)]);
         }
 
-        foreach (var action in Enum.GetValues<HelpdeskAction>().Where(action => Allows(action) && RuleFor(action) != HelpdeskVerificationRule.NotNeeded && AcceptedFor(action).Count == 0))
+        foreach (var action in OwnSettings.Where(action => Allows(action) && RuleFor(action) != HelpdeskVerificationRule.NotNeeded && AcceptedFor(action).Count == 0))
         {
             yield return new ValidationResult(
                 RuleFor(action) == HelpdeskVerificationRule.CodeOrAuthenticator
@@ -309,6 +309,9 @@ public sealed class HelpdeskPolicy : IValidatableObject, IEveryTimeAge
                 "Password resets need a way to reach the user: set-password links, generated passwords or typed passwords.", [nameof(AllowGeneratedPassword)]);
         }
     }
+
+    // Removing passkeys goes by the authenticator reset's settings, so it's checked (and reported) once, as that.
+    private static IEnumerable<HelpdeskAction> OwnSettings => Enum.GetValues<HelpdeskAction>().Where(action => action != HelpdeskAction.RemovePasskeys);
 
     private HelpdeskVerificationRule VerificationSettingValue(HelpdeskAction action) => action switch
     {
