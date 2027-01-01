@@ -4,6 +4,7 @@
 @implements IAsyncDisposable
 @inject Ship.Portal.Embedding.DockChanges Changes
 @inject AdminClient Admin
+@inject Ship.Portal.Embedding.WelcomeTab WelcomeTab
 @inject HelpdeskClient Helpdesk
 @inject FamilyClient Family
 @inject PeopleClient People
@@ -243,8 +244,13 @@
     /// A paired host welcomed this page (frame.js passes the welcome's <c>event.origin</c>, which the browser sets). Only a
     /// paired host is taken; it names the host in the audit trail and lets pages it may show load here (the CSP still checks).
     /// </summary>
+    /// <remarks>
+    /// The welcome's tab (Dock §9.1) counts only for the host the page's CSP named and the welcome matched, and only from an
+    /// admin (<see cref="Ship.Portal.Embedding.WelcomeTab"/>). It's never used to decide anything.
+    /// </remarks>
     [JSInvokable]
-    public void HostWelcomed(string? hostOrigin) => FrameHost.Welcomed(hostOrigin);
+    public Task HostWelcomed(string? hostOrigin, string? tab = null) =>
+        WelcomeTab.WelcomedAsync(hostOrigin, tab, async () => (await AuthenticationState).User);
 
     /// <summary>
     /// The click guard let a click through (click-guard.js): the pass a framed sensitive change needs (<see cref="FrameGuard"/>).

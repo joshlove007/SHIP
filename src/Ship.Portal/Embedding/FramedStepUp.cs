@@ -24,8 +24,15 @@ namespace Ship.Portal.Embedding;
 /// skip all of this. A change the portal makes itself, which the broker doesn't authorize, uses
 /// <see cref="ConfirmPortalChangeAsync"/>.
 /// </summary>
-internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerClient broker, ClientAddress client, FrameHost host, FrameGuard guard)
+internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerClient broker, ClientAddress client, FrameHost host, FrameGuard guard,
+    TimeProvider time, FramedConfirmations confirmations)
 {
+    /// <summary>How long a code given in a host's frame is on record for that host's pages (<see cref="FramedConfirmations"/>).</summary>
+    public static readonly TimeSpan Window = TimeSpan.FromMinutes(5);
+
+    // For a host nobody has named yet (several origins may frame the page, no welcome yet): this page's own record.
+    private DateTimeOffset _until = DateTimeOffset.MinValue;
+
     /// <summary>
     /// True when the change may go ahead: not framed, or the host still has <paramref name="grant"/>. False when the host lost
     /// it: the caller stops, and the person was told why. For changes the broker authorizes.
@@ -64,8 +71,27 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
             return false;
         }
 
+        Record(user, time.GetUtcNow());
         guard.SteppedUp();
         return true;
+    }
+
+    /// <summary>When the last code given in this host's frame stops being on record for <paramref name="user"/> (for tests).</summary>
+    internal DateTimeOffset UntilFor(ClaimsPrincipal user)
+    {
+        var shared = confirmations.Until(user.FindFirstValue(ShipClaims.PortalSession), host.Origin);
+        return shared > _until ? shared : _until;
+    }
+
+    /// <summary>
+    /// A checked code: on record in this page, and in the host's other pages when the session and host are known (SH-30). Since
+    /// Dock 1.6 it spares nothing in a frame: the guard fallback asks every time (§12.2), and everything else follows SHIP's own
+    /// setting, which the broker keeps per session across every page and card.
+    /// </summary>
+    internal void Record(ClaimsPrincipal user, DateTimeOffset now)
+    {
+        _until = now + Window;
+        confirmations.Confirmed(user.FindFirstValue(ShipClaims.PortalSession), host.Origin, _until);
     }
 
     /// <summary>

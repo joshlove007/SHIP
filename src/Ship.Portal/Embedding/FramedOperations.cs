@@ -21,7 +21,7 @@ internal static class FramedOperations
         RecycleBinOperations.Restore, AdminRegistrationOperations.Decide, AdminAccountOperations.Change, AdminOperations.ClearQuestions,
         AdminLifecycleOperations.CopyUser, AdminInviteOperations.Create, AdminInviteOperations.Cancel, AdminOffboardOperations.Apply,
         AdminOffboardOperations.Restore, AdminAccountOperations.ChangeOrganization, AdminOperations.ResetAuthenticator, AdminOperations.ResetPassword,
-        AdminOperations.SetEnabled, AdminOperations.SignOutSessions, AdminOperations.Unlock, AdminOperations.RemovePasskeys,
+        AdminOperations.SetEnabled, AdminOperations.SetPersonKind, AdminOperations.SignOutSessions, AdminOperations.Unlock, AdminOperations.RemovePasskeys,
         HelpdeskOperations.RemovePasskeys, BrokerUpdateOperations.Update,
         AuthenticatorOperations.NewRecoveryCodes, AuthenticatorOperations.Remove, AuthenticatorOperations.ConfirmSetup,
         ContactVerificationOperations.ConfirmProfile,

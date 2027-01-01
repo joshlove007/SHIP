@@ -11,7 +11,8 @@ namespace Ship.Broker.Core.Admin;
 /// rules, the change itself, and one audit event for the outcome.
 /// </summary>
 public sealed partial class AdminActions(
-    AdminGate gate, IAdminDirectory directory, SecurityQuestions questions, Authenticators authenticators, Passkeys.Passkeys passkeys, ILogger<AdminActions> logger)
+    AdminGate gate, IAdminDirectory directory, SecurityQuestions questions, Authenticators authenticators, Passkeys.Passkeys passkeys, ILogger<AdminActions> logger,
+    DirectoryFeed.PersonKinds? kinds = null)
 {
     public delegate (string Code, string Message, string Reason)? Check(AdminSession admin, AdminUserDetails user);
 
@@ -188,7 +189,11 @@ public sealed partial class AdminActions(
         }
 
         AuditScope.AddTarget(user.Summary.Id, user.Summary.Sid);
-        user = user with { IsCritical = AdminDirectoryText.IsCriticalAccount(user.Summary.Sid, user.Summary.SamAccountName) };
+        user = user with
+        {
+            IsCritical = AdminDirectoryText.IsCriticalAccount(user.Summary.Sid, user.Summary.SamAccountName),
+            PersonOverride = kinds?.Choice(user.Summary.Id),
+        };
         // Extras on the details page: an Authenticator or SecurityQuestions section that can't be used mustn't stop it loading.
         if (authenticators.PolicyOrNull is { Enabled: true })
         {

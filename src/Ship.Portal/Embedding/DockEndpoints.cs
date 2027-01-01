@@ -27,12 +27,15 @@ internal static partial class DockEndpoints
     public static void AddShipDock(this WebApplicationBuilder builder, PortalHostingOptions hosting)
     {
         builder.Services.AddSingleton<DockHosts>();
+        builder.Services.AddSingleton<HostTabs>();
+        builder.Services.AddScoped<WelcomeTab>();
         builder.Services.AddHostedService<DockHostsKeeper>();
         builder.Services.AddSingleton(services => new FrameAncestors(hosting, services.GetRequiredService<DockHosts>()));
         builder.Services.AddScoped<DockPairing>();
         builder.Services.AddSingleton<DockStatusLimiter>();
         builder.Services.AddScoped<FrameHost>();
         builder.Services.AddScoped<FramedStepUp>();
+        builder.Services.AddSingleton<FramedConfirmations>();
         builder.Services.AddScoped<InlineConfirm>();
         builder.Services.AddScoped<ConfirmOnRefusal>();
         builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler>(services => services.GetRequiredService<ConfirmOnRefusal>());
@@ -44,6 +47,7 @@ internal static partial class DockEndpoints
         builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler>(services => services.GetRequiredService<FrameGuard>());
         builder.Services.AddScoped<FramedAuditor>();
         builder.Services.AddScoped<DockSurfaceContext>();
+        builder.Services.AddScoped<SurfaceUserRead>();
         builder.Services.AddScoped<ISettingsPanel, DockSettingsPanel>();
     }
 

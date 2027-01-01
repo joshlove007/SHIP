@@ -34,7 +34,7 @@
         <div class="ship-setting-add" @onkeydown="OnKeyDown">
             @if (PickerKind is { } kind)
             {
-                <DirectoryPicker @key="_pickerVersion" Kind="kind" Label="Add" ClearAfterPick="true" ValueChanged="Add" TextChanged="text => _newItem = text" />
+                <DirectoryPicker @key="_pickerVersion" Kind="kind" Label="Add" ClearAfterPick="true" ValueChanged="Add" EnterTyped="Add" TextChanged="text => _newItem = text" />
                 <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add" OnClick="() => Add(_newItem)"
                            Disabled="string.IsNullOrWhiteSpace(_newItem)">Add</MudButton>
             }
@@ -110,10 +110,11 @@
 
     private Task Publish(IEnumerable<string> values) => ItemsChanged.InvokeAsync(new JsonArray([.. values.Select(value => (JsonNode)JsonValue.Create(value))]));
 
-    // Enter adds the typed value instead of saving the whole form.
+    // Enter adds the typed value instead of saving the whole form. A directory picker handles its own Enter: it picks the
+    // suggestion on show, or adds what was typed (EnterTyped).
     private async Task OnKeyDown(KeyboardEventArgs e)
     {
-        if (e.Key != "Enter")
+        if (e.Key is not ("Enter" or "NumpadEnter"))
         {
             return;
         }

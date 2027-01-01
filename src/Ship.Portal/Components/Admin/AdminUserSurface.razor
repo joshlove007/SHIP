@@ -4,6 +4,7 @@
 @inject Ship.Portal.Profile.EnrolledAuthenticators EnrolledAuthenticators
 @inject FrameAncestors Ancestors
 @inject DockSurfaceContext Context
+@inject SurfaceUserRead UserRead
 
 @* The admin.user surface (Dock 1.1 §8.3): one user's status and actions inside a home portal's user editor. The user is
    the host's dock:context subject, a hint: it's read as the signed-in admin (S4U), through the same admin read as
@@ -156,7 +157,8 @@ else
         _loading = true;
         User = null;
         var principal = await GetUserAsync();
-        var result = await Admin.GetUserAsync(principal, id, CancellationToken.None);
+        // Started when the host named them, while the admin check ran (SH-26).
+        var result = await UserRead.TakeOrRead(principal, id);
         if (id != Id)
         {
             // The host moved on to another user meanwhile.

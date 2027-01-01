@@ -27,8 +27,28 @@ public sealed class BrokerUpdateOperationTests : IDisposable
     public void Dispose()
     {
         _key.Dispose();
+        // A held download (a test that failed before letting it go) mustn't keep the run waiting.
+        _github.Release();
+        // A test may end with an update still running (it only checks the answer), and that run works in and tidies the
+        // staging folder under the root. Let it finish before the root goes, so the two never race.
+        try
+        {
+            _updates?.Running?.Wait(TimeSpan.FromSeconds(30));
+        }
+        catch (AggregateException)
+        {
+            // How the run ended is each test's business; here it only has to be over.
+        }
+
         _updates?.Dispose();
-        Directory.Delete(_root, recursive: true);
+        try
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // Already gone (or a folder under it was, while it was being deleted): nothing left to tidy.
+        }
     }
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policyFile: _file,
@@ -61,12 +81,17 @@ public sealed class BrokerUpdateOperationTests : IDisposable
     {
         Publish("1.6.0");
         var session = await Broker.SignInAsync(_time);
+        // The download waits until it's let go, so the answer and the status are seen while it's still downloading.
+        _github.Hold();
 
         var response = await UpdateAsync(session, "1.6.0");
+        var during = await StatusAsync(session);
+        _github.Release();
         await _updates!.Running!;
 
         Assert.True(response.Success, response.ErrorMessage);
         Assert.Equal(BrokerUpdateStep.Downloading, response.PayloadAs<BrokerUpdateStatus>()!.Step);
+        Assert.Equal(BrokerUpdateStep.Downloading, during.Step);
         Assert.Equal("1.6.0", _installer.HandedOff!.Version);
         Assert.Equal(UpdateStep.Staged, _state.Current!.Step);
         Assert.Equal("1.5.3", _state.Current.From);
