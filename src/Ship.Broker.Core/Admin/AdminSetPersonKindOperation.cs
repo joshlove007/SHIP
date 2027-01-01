@@ -29,14 +29,8 @@ public sealed class AdminSetPersonKindOperation(AdminActions actions, PersonKind
         return actions.RunAsync(request, input.Session, input.Target, action, alwaysNeedsRecentSignIn: false, check: null,
             (_, user, _) =>
             {
-                try
-                {
-                    kinds.SetChoice(user.Summary.Id, input.Person);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or System.Text.Json.JsonException)
-                {
-                    return Task.FromResult(AdminChangeOutcome.Failed);
-                }
+                // A file that can't be read or written throws: AdminActions audits the refusal and the broker logs the error.
+                kinds.SetChoice(user.Summary.Id, input.Person);
 
                 // Apps' next feed call reads again, so the change goes out in their next changes.
                 feed.Expire();

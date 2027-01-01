@@ -18,6 +18,10 @@ public class PersonKindTests
     [InlineData("no-reply", DirectoryFeedKinds.Service)]
     [InlineData("postmaster", DirectoryFeedKinds.Service)]
     [InlineData("noreplyfan", null)]
+    [InlineData("donotreply", DirectoryFeedKinds.Service)]
+    [InlineData("do-not-reply", DirectoryFeedKinds.Service)]
+    [InlineData("do-notreply", null)]
+    [InlineData("donot-reply", null)]
     public void Names_decide_only_what_they_clearly_say(string sam, string? kind) => Assert.Equal(kind, PersonKinds.Classify(User(sam), null, null, null));
 
     [Theory]
@@ -49,6 +53,55 @@ public class PersonKindTests
         Assert.Equal(DirectoryFeedKinds.System, PersonKinds.Classify(User("krbtgt_9"), true, null, null));
         Assert.Equal(DirectoryFeedKinds.System, PersonKinds.Classify(User("defaultaccount", critical: true), true, null, null));
         Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("shipmail"), true, "shipmail", null));
+    }
+
+    [Fact]
+    public void A_mail_section_that_cant_be_used_is_no_mail_account_and_the_other_rules_still_apply()
+    {
+        var kinds = new PersonKinds(new InMemoryPersonKindStore(), new BrokenMail());
+        var rules = kinds.Rules();
+
+        Assert.Null(rules(User("shipmail")));
+        Assert.Equal(DirectoryFeedKinds.Service, rules(User("sql", spn: true)));
+    }
+
+    [Fact]
+    public void A_file_damaged_after_it_was_read_is_noticed_and_never_saved_over()
+    {
+        var store = new InMemoryPersonKindStore();
+        var kinds = new PersonKinds(store);
+        var ann = Guid.NewGuid();
+        kinds.SetChoice(ann, false);
+        Assert.Equal(DirectoryFeedKinds.Service, kinds.Rules()(User("ann") with { Id = ann }));
+
+        store.Write("{ damaged");
+
+        Assert.Null(kinds.Rules()(User("ann") with { Id = ann }));
+        Assert.ThrowsAny<Exception>(() => kinds.SetChoice(Guid.NewGuid(), true));
+        Assert.Equal("{ damaged", store.Read());
+    }
+
+    [Theory]
+    [InlineData("{ \"people\": [] }")]
+    [InlineData("{ \"version\": \"2\", \"people\": [] }")]
+    public void A_file_without_a_version_this_ship_knows_is_kept(string text)
+    {
+        var store = new InMemoryPersonKindStore();
+        store.Write(text);
+        var kinds = new PersonKinds(store);
+
+        Assert.Null(kinds.Choice(Guid.NewGuid()));
+        Assert.ThrowsAny<Exception>(() => kinds.SetChoice(Guid.NewGuid(), false));
+        Assert.Equal(text, store.Read());
+    }
+
+    private sealed class BrokenMail : Microsoft.Extensions.Options.IOptionsMonitor<Ship.Broker.Core.Mail.MailPolicy>
+    {
+        public Ship.Broker.Core.Mail.MailPolicy CurrentValue => throw new InvalidOperationException("The Mail section breaks its rules.");
+
+        public Ship.Broker.Core.Mail.MailPolicy Get(string? name) => CurrentValue;
+
+        public IDisposable? OnChange(Action<Ship.Broker.Core.Mail.MailPolicy, string?> listener) => null;
     }
 
     [Fact]

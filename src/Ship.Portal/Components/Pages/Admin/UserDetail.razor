@@ -372,14 +372,15 @@ else
 
                     <MudItem xs="12">
                         <MudPaper Class="pa-6 ship-card" Outlined="true" id="person-kind">
-                            <MudText Typo="Typo.h6" HtmlTag="h2">Shown to other apps as</MudText>
+                            <MudText Typo="Typo.h6" HtmlTag="h2">Person or not, for other apps</MudText>
                             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
                                 @(user.PersonOverride switch
                                 {
-                                    true => "A person, because an admin said so.",
-                                    false => "Not a person (a service account), because an admin said so.",
-                                    _ => "Decided by SHIP: built-in, service and no-reply accounts are marked as not a person.",
+                                    true => "An admin chose \"This is a person\".",
+                                    false => "An admin chose \"Not a person\".",
+                                    _ => "No admin choice: SHIP decides. Built-in, service and no-reply accounts count as not a person.",
                                 })
+                                Built-in accounts and the account SHIP sends mail with are always sent as not a person, whatever is chosen here.
                                 Apps like HomePort may tuck non-person accounts away in their lists. It never changes access or sign-in.
                             </MudText>
                             <div class="d-flex flex-wrap gap-2">
@@ -881,16 +882,19 @@ else
 
     private async Task SetPersonKindAsync(bool? person)
     {
-        if (User is not { } user)
+        // The same checks as the other account actions: a fresh sign-in for a protected account, and inside a frame the live
+        // console check and the step-up right before the change is sent. No confirmation: it's one click to undo.
+        if (User is not { } user || !await EnsureRecentSignInAsync(required: user.Summary.IsProtected) ||
+            !await ConfirmAgainAsync(stepUp: user.Summary.IsProtected))
         {
             return;
         }
 
         var (done, action) = person switch
         {
-            true => ($"{user.Summary.DisplayName} is shown to other apps as a person.", $"marked {user.Summary.SamAccountName} as a person for other apps"),
-            false => ($"{user.Summary.DisplayName} is shown to other apps as not a person.", $"marked {user.Summary.SamAccountName} as not a person for other apps"),
-            null => ($"SHIP decides again whether {user.Summary.DisplayName} is a person.", $"let SHIP decide whether {user.Summary.SamAccountName} is a person"),
+            true => ($"Saved \"This is a person\" for {user.Summary.DisplayName}. A built-in account or SHIP's mail account is still sent as not a person.", $"chose \"This is a person\" for {user.Summary.SamAccountName}"),
+            false => ($"Saved \"Not a person\" for {user.Summary.DisplayName}.", $"chose \"Not a person\" for {user.Summary.SamAccountName}"),
+            null => ($"Saved: SHIP decides again whether {user.Summary.DisplayName} is a person.", $"let SHIP decide whether {user.Summary.SamAccountName} is a person"),
         };
         await RunAsync(user.Summary.Id, principal => RecordedAsync(Admin.SetPersonKindAsync(principal, user.Summary.Id, person, CancellationToken.None), action), done);
     }

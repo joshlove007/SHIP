@@ -67,12 +67,11 @@ public sealed partial class PersonKinds(IPersonKindStore store, IOptionsMonitor<
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     private readonly Lock _gate = new();
-    private Dictionary<Guid, bool>? _choices;
 
     [GeneratedRegex("^(MSOL|AAD)_[0-9a-f]{12}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EntraConnectName();
 
-    [GeneratedRegex("^(no-?reply|do-?not-?reply|postmaster|mailer-daemon)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex("^(noreply|no-reply|donotreply|do-not-reply|postmaster|mailer-daemon)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NoReplyName();
 
     // The text Entra Connect (and DirSync before it) writes on the account it makes.
@@ -125,7 +124,6 @@ public sealed partial class PersonKinds(IPersonKindStore store, IOptionsMonitor<
             var file = new ChoicesFile(FileVersion, [.. choices.Where(pair => pair.Value).Select(pair => pair.Key).Order()],
                 [.. choices.Where(pair => !pair.Value).Select(pair => pair.Key).Order()]);
             store.Write(JsonSerializer.Serialize(file, Json));
-            _choices = choices;
         }
     }
 
@@ -196,10 +194,13 @@ public sealed partial class PersonKinds(IPersonKindStore store, IOptionsMonitor<
 
     private static string? LocalPart(string? mail) => mail?.IndexOf('@', StringComparison.Ordinal) is > 0 and var at ? mail[..at] : null;
 
+    // A Mail section that can't be used is no mail account: the other rules still apply, and the feed still refreshes.
+    private MailPolicy? MailSettings() => mail?.CurrentOrNull();
+
     // The SMTP username as an account name: DOMAIN\name, name@domain and name alike.
     private string? MailAccount()
     {
-        var username = mail?.CurrentValue.Username?.Trim();
+        var username = MailSettings()?.Username?.Trim();
         if (string.IsNullOrEmpty(username))
         {
             return null;
@@ -212,7 +213,7 @@ public sealed partial class PersonKinds(IPersonKindStore store, IOptionsMonitor<
 
     private string? MailFrom()
     {
-        var from = mail?.CurrentValue.From?.Trim();
+        var from = MailSettings()?.From?.Trim();
         if (string.IsNullOrEmpty(from))
         {
             return null;
@@ -223,22 +224,23 @@ public sealed partial class PersonKinds(IPersonKindStore store, IOptionsMonitor<
         return open >= 0 && from.EndsWith('>') ? from[(open + 1)..^1].Trim() : from;
     }
 
-    // Called under the lock. A file that can't be read counts as no choices for the feed (a person stays a person), and is
-    // never overwritten by a later save until it can be read again.
+    // Called under the lock, and read from the store every time (once per rules snapshot, once per save), so a file that was
+    // damaged or replaced meanwhile is noticed. One that can't be read, or has a version this SHIP doesn't know, throws: the
+    // feed then counts no choices (a person stays a person) and a save is refused, so the file is never overwritten.
     private Dictionary<Guid, bool> Load()
     {
-        if (_choices is not null)
-        {
-            return _choices;
-        }
-
         var text = store.Read();
         if (text is null)
         {
-            return _choices = [];
+            return [];
         }
 
         var file = JsonSerializer.Deserialize<ChoicesFile>(text, Json) ?? throw new InvalidDataException("person-kinds.json is empty.");
+        if (file.Version != FileVersion)
+        {
+            throw new InvalidDataException($"person-kinds.json has version {file.Version ?? "(none)"}, not {FileVersion}.");
+        }
+
         var choices = new Dictionary<Guid, bool>();
         foreach (var id in file.NotPeople ?? [])
         {
@@ -250,8 +252,8 @@ public sealed partial class PersonKinds(IPersonKindStore store, IOptionsMonitor<
             choices[id] = true;
         }
 
-        return _choices = choices;
+        return choices;
     }
 
-    private sealed record ChoicesFile(string Version, IReadOnlyList<Guid>? People, IReadOnlyList<Guid>? NotPeople);
+    private sealed record ChoicesFile(string? Version, IReadOnlyList<Guid>? People, IReadOnlyList<Guid>? NotPeople);
 }
