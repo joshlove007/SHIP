@@ -30,7 +30,8 @@ internal static partial class OverviewChanges
 
         // Passkey events are a person adding, using or removing their own passkey; only an admin's or the helpdesk's
         // removal of someone else's passkeys is a change for the Overview.
-        if (entry.EventId is >= 7800 and <= 7811 and not (7804 or 7805))
+        // Bulk and import summaries and a bulk preview: the rows that changed are their own events (7361, 7683).
+        if (entry.EventId is >= 7800 and <= 7811 and not (7804 or 7805) or 7360 or 7364 or 7685)
         {
             return null;
         }
@@ -213,22 +214,46 @@ internal static partial class OverviewChanges
         return -1;
     }
 
+    // How deep in brackets, or in a quoted name ("Stale: 90 days"), the text is just before <paramref name="end"/>.
     private static int Depth(string text, int end)
     {
         var depth = 0;
+        var quoted = false;
         for (var i = 0; i < end; i++)
         {
-            depth += text[i] == '(' ? 1 : text[i] == ')' && depth > 0 ? -1 : 0;
+            if (text[i] == '"')
+            {
+                quoted = Quote(text, i, quoted);
+            }
+            else if (!quoted)
+            {
+                depth += text[i] == '(' ? 1 : text[i] == ')' && depth > 0 ? -1 : 0;
+            }
         }
 
-        return depth;
+        return depth + (quoted ? 1 : 0);
     }
+
+    // A quote closes an open one, or opens one when another follows: a stray quote quotes nothing.
+    private static bool Quote(string text, int at, bool quoted) => !quoted && text.IndexOf('"', at + 1) > at;
 
     private static int OutsideBrackets(string text, string marks)
     {
         var depth = 0;
+        var quoted = false;
         for (var i = 0; i < text.Length - 1; i++)
         {
+            if (text[i] == '"')
+            {
+                quoted = Quote(text, i, quoted);
+                continue;
+            }
+
+            if (quoted)
+            {
+                continue;
+            }
+
             switch (text[i])
             {
                 case '(':
