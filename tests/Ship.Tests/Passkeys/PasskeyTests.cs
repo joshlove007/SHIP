@@ -953,6 +953,45 @@ public sealed class PasskeyTests
         }
     }
 
+    [Fact]
+    public async Task Without_a_folder_a_reset_removal_or_counter_touches_no_file_even_if_the_folder_appears_later()
+    {
+        var parent = TempFolder();
+        var folder = Path.Combine(parent, "passkeys");
+        try
+        {
+            var (loads, saves) = (0, 0);
+            var ann = Guid.NewGuid();
+            var phone = Stored([8, 9]);
+            var store = new FilePasskeyStore(folder, path =>
+            {
+                loads++;
+                return File.Exists(path) ? File.ReadAllBytes(path) : null;
+            }, (path, bytes) =>
+            {
+                saves++;
+                File.WriteAllBytes(path, bytes);
+            });
+            Directory.CreateDirectory(parent);
+
+            await store.WriteAsync(ann, [], CancellationToken.None);
+            Assert.Empty(await store.RemoveAsync(ann, phone, CancellationToken.None));
+            Assert.False(await store.RecordUseAsync(ann, phone with { SignCount = 4 }, CancellationToken.None));
+            Assert.Equal((0, 0), (loads, saves));
+            Assert.False(Directory.Exists(folder));
+
+            // Another broker makes the folder and adds the passkey: the same calls now lock, read and save as usual.
+            await PlainFiles(folder).WriteAsync(ann, [phone], CancellationToken.None);
+            Assert.True(await store.RecordUseAsync(ann, phone with { SignCount = 4 }, CancellationToken.None));
+            Assert.Equal(4u, Assert.Single(await PlainFiles(folder).ReadAsync(ann, CancellationToken.None)).SignCount);
+            Assert.Equal(1, saves);
+        }
+        finally
+        {
+            DeleteFolder(parent);
+        }
+    }
+
     public static TheoryData<string> Stores => ["memory", "files"];
 
     private static IPasskeyStore StoreFor(string kind, string folder) => kind == "memory" ? new InMemoryPasskeyStore() : PlainFiles(folder);

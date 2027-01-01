@@ -72,6 +72,12 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
                 // one step for every process, not only this one.
                 // A reset with no folder has nothing to remove, so it never makes one.
                 using var across = LockAcrossProcesses(create: passkeys.Count > 0, cancellationToken);
+                if (across is null)
+                {
+                    // No folder, so nothing to remove; and without the lock the file is never touched.
+                    return;
+                }
+
                 // Removing them all (a reset) never reads the file first: it only has to go.
                 var had = passkeys.Count == 0 ? [] : Usable(user).Select(passkey => passkey.Id).ToHashSet(StringComparer.Ordinal);
                 var adds = passkeys.Select(passkey => passkey.Id).Where(id => !had.Contains(id)).ToList();
@@ -175,6 +181,12 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
                 cancellationToken.ThrowIfCancellationRequested();
                 // No folder means no list, so nothing to change and nothing to make.
                 using var across = LockAcrossProcesses(create: false, cancellationToken);
+                if (across is null)
+                {
+                    // No folder, so no list; and without the lock the file is never touched.
+                    return [];
+                }
+
                 var own = Read(user);
                 if (change(own) is not { } changed || (changed.Count == own.Count && changed.SequenceEqual(own)))
                 {
@@ -337,17 +349,12 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
     internal static readonly TimeSpan CrossProcessWait = TimeSpan.FromSeconds(2);
 
     // An exclusive lock file in the folder. .NET takes FileShare.None as an OS lock on Windows and Linux alike, so a second
-    // process's store waits for it, briefly. With no folder yet, a save makes it first (the host's way, with its permissions);
-    // anything else has nothing to lock, and gets null.
+    // process's store waits for it, briefly. With no folder yet, a save makes it first (the host's way, with its permissions).
+    // Anything else opens the lock as it is and gets null only when the folder isn't there; the caller then stops.
     private FileStream? LockAcrossProcesses(bool create, CancellationToken cancellationToken)
     {
-        if (!Directory.Exists(folder))
+        if (create && !Directory.Exists(folder))
         {
-            if (!create)
-            {
-                return null;
-            }
-
             (createFolder ?? (() => Directory.CreateDirectory(folder)))();
         }
 
@@ -358,6 +365,10 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
             try
             {
                 return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.None);
+            }
+            catch (DirectoryNotFoundException) when (!create)
+            {
+                return null;
             }
             catch (IOException ex) when (ex is not (DirectoryNotFoundException or FileNotFoundException) && Environment.TickCount64 < until)
             {
