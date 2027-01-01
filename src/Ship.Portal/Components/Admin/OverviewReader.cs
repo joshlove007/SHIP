@@ -49,6 +49,13 @@ internal sealed class OverviewReader(
             // counting who hasn't set one up warns about every person for something none of them can do: one warning for
             // the admin instead.
             var offered = await authenticators.GetMineAsync(user, CancellationToken.None);
+            // Only a broker too old to know the operation falls back to counting people; any other failure means this
+            // can't be checked, rather than a per-person warning that may not apply.
+            if (offered.Value is null && offered.ErrorCode != BrokerErrorCodes.UnknownOperation)
+            {
+                return Failed(offered.ErrorCode, offered.ErrorMessage);
+            }
+
             if (offered.Value is { Enabled: false })
             {
                 return NoSecondFactor;

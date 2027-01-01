@@ -108,6 +108,30 @@ public class AdminOverviewTests
         }
     }
 
+    [Theory]
+    [InlineData(BrokerErrorCodes.UnknownOperation, false)]
+    [InlineData(BrokerErrorCodes.BrokerError, true)]
+    public async Task When_the_second_factor_check_fails_only_an_old_broker_counts_people(string errorCode, bool failed)
+    {
+        const string Session = "portal-session-overview-mine-01";
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy, wrapBroker: inner => new Failing(inner, request =>
+            request.Operation == AuthenticatorOperations.Mine, errorCode));
+        var ct = TestContext.Current.CancellationToken;
+        var jordan = (await portal.Factory.Services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, Session, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ShipClaims.Ticket, jordan.Ticket), new Claim(ShipClaims.PortalSession, Session), new Claim(ClaimTypes.PrimarySid, FakeDirectory.Jordan.Sid)], "test"));
+        using var scope = portal.Factory.Services.CreateScope();
+
+        var value = await scope.ServiceProvider.GetRequiredService<OverviewReader>().NoAuthenticatorAsync(principal, false);
+
+        Assert.Equal(failed, value.Error is not null);
+        // An old broker: the enrollment report decides (apps are off here, so it's the one warning, not a count).
+        if (!failed)
+        {
+            Assert.Equal(OverviewReader.NoSecondFactor.Figure, value.Figure);
+        }
+    }
+
     [Fact]
     public async Task When_a_later_page_of_activity_fails_recent_changes_keep_what_the_first_found()
     {
@@ -140,10 +164,10 @@ public class AdminOverviewTests
         Assert.Contains(value.Lines!, line => line.Text.EndsWith("jordan.langley changed the Docking settings.", StringComparison.Ordinal));
     }
 
-    private sealed class Failing(IBrokerRequestHandler inner, Func<BrokerRequest, bool> fails) : IBrokerRequestHandler
+    private sealed class Failing(IBrokerRequestHandler inner, Func<BrokerRequest, bool> fails, string errorCode = BrokerErrorCodes.BrokerError) : IBrokerRequestHandler
     {
         public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken) =>
-            fails(request) ? Task.FromResult(BrokerResponse.Fail(request.Id, "unavailable", "The log can't be read.")) : inner.HandleAsync(request, cancellationToken);
+            fails(request) ? Task.FromResult(BrokerResponse.Fail(request.Id, errorCode, "That can't be read right now.")) : inner.HandleAsync(request, cancellationToken);
     }
 
     [Fact]
