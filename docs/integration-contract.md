@@ -63,7 +63,7 @@ Counters start again at 0 when the portal restarts.
 
 ## Docking (contract version 2)
 
-SHIP implements **Dock protocol 1, revision 1.5.0** (wire version 1) as an app: a home portal that implements the
+SHIP implements **Dock protocol 1, revision 1.6.0** (wire version 1) as an app: a home portal that implements the
 protocol (a Dock host, for example HomePort) can show SHIP as one of its tabs. The protocol, the manifest schema and an
 illustrative example based on SHIP's manifest live in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock); [dock/](dock/README.md)
 says which commit SHIP was built against.
@@ -198,12 +198,24 @@ What a host may rely on besides the protocol itself:
   password, carry a link's token (`set-password`, "Wasn't me"), pairing, `/auth`, `/oidc` and setup give their path alone;
   other pages keep only listed query values (search, tab, page and filters), so `code`, `state`, `id_token_hint`,
   `ship_reauth`, tokens and anything added later are withheld. Fragments are never sent.
-- **Inside a frame** sensitive buttons only take a click a person made, with the frame focused and the button in plain
-  sight for at least 500 ms (IntersectionObserver v2 where the browser has it). A host must not cover, fade, filter or
-  transform SHIP's frame (or what holds it) while it's in use: the browser then reports the buttons as not visible and they
-  keep asking to click again. Without IntersectionObserver v2 (Firefox, Safari) every guarded click also asks for an
-  authenticator code, or the current password when the person has no authenticator app. Sensitive changes made in a frame
-  ask for an authenticator code when the person has one.
+- **Inside a frame** (Dock 1.6 §12.2, A26) sensitive buttons only take a click a person made, with the frame focused, and
+  the button together with the words that say what it does and to whom (the nearest element around it with words of its
+  own, or one marked `data-guard-region`; for a card taller than the frame, the button and the nearest words before it)
+  wholly in sight for at least 500 ms (IntersectionObserver v2 where the browser has it). A pointer click also needs the
+  pointer over the button for 500 ms, and a keyboard press 500 ms of focus on it; a touch tap can't show that, which stays a
+  residual risk. No sensitive button is a form's default button (Enter in a field submits nothing) or autofocused. A host
+  must not cover, fade, filter or transform SHIP's frame (or what holds it) while it's in use: the browser then reports the
+  buttons as not visible and they keep asking to click again.
+- **The server checks the guard:** when the guard lets a click through, the page's own script tells SHIP's server, and in a
+  frame SHIP sends a sensitive change only with that pass, one per click. A change without one (a missing report, an old
+  one, a second change on the same click's pass) isn't sent: "Nothing was changed". Which operations are sensitive is an
+  explicit list, and anything not known to be harmless counts as sensitive.
+- **Confirm it's you in a frame** follows SHIP's own setting exactly as at the top level (the suite standard): with it Off,
+  a frame asks nothing more than SHIP's own window would, and groups set to Every time still ask every time. The confirm
+  runs inline, in the frame, and counts like one at the top level. A password is only typed into the frame of a host
+  allowed the account and password pages. Without IntersectionObserver v2 (Firefox, Safari) every guarded click asks anew
+  for an authenticator code, or the current password when the person has no authenticator app, whatever the setting: an
+  earlier confirm doesn't count, and this one isn't recorded as a confirm.
 - **The welcome decides (Dock 1.1 §12.2):** on pages several hosts may frame, setting someone else's password runs in the
   frame only once a `dock:welcome` came from a host allowed both the console and the account and password pages, checked
   against the pairings as they are now. Before that, or for any other host, SHIP opens it in its own window. The actions

@@ -208,23 +208,17 @@ internal sealed partial class DockPairing(SettingsClient settings, DockHosts hos
             return false;
         }
 
-        var adopted = false;
-        var outcome = await ChangeAsync(user, list =>
+        // Its own operation, which can only set a default tab: a Dock settings save would need a click pass in a frame and a
+        // new step-up each time (Dock 1.6 §12.2), and this happens by itself.
+        var saved = await settings.AdoptDockTabAsync(user, origin, tab, cancellationToken);
+        var adopted = saved.Value is { Section: not null, Errors.Count: 0 };
+        if (adopted)
         {
-            adopted = list.FirstOrDefault(host => IsOrigin(host, origin)) is { } host && TabOf(host) == DockTab.Default;
-            if (adopted)
-            {
-                list.First(host => IsOrigin(host, origin))["Tab"] = tab;
-            }
-
-            return adopted;
-        }, cancellationToken);
-        if (outcome.Saved && adopted)
-        {
+            await hosts.RefreshNowAsync();
             LogWelcomeTabAdopted(logger, user.Identity?.Name ?? "someone", origin, tab);
         }
 
-        return outcome.Saved && adopted;
+        return adopted;
     }
 
     [LoggerMessage(EventId = 8029, Level = LogLevel.Information,

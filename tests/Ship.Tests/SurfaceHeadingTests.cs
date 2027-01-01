@@ -21,7 +21,7 @@ public class SurfaceHeadingTests
     {
         var card = File.ReadAllText(Path.Combine(RepoRoot(), "src", "Ship.Portal", "Components", "Admin", "AdminUserSurface.razor"));
 
-        Assert.Contains("<MudText Typo=\"Typo.body2\" Class=\"mud-text-secondary\">@user.Summary.UserPrincipalName</MudText>", card, StringComparison.Ordinal);
+        Assert.Contains("<MudText Typo=\"Typo.body2\" Class=\"mud-text-secondary\" data-guard-identity>@user.Summary.UserPrincipalName</MudText>", card, StringComparison.Ordinal);
         Assert.Contains("ConfirmUserCommandAsync(user.Summary,", card, StringComparison.Ordinal);
     }
 

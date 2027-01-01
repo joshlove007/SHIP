@@ -25,6 +25,9 @@ public sealed class SettingsUpdateOperation(AdminGate gate, SettingsService sett
             return refusal!;
         }
 
+        // Asked first, before the checks below use the proof; used up where the change is made (Dock 1.6 §12.2).
+        var newStepUp = gate.NewStepUp(admin);
+
         // Sections in the sensitive groups are checked by the save itself, which lets a change that only asks more often through.
         var group = ConfirmGroups.ForSection(input.Section);
         if (group == ConfirmGroup.Accounts && !gate.HasRecentSignIn(admin))
@@ -33,6 +36,6 @@ public sealed class SettingsUpdateOperation(AdminGate gate, SettingsService sett
             return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Changing settings needs a recent sign-in. Sign in again to continue.");
         }
 
-        return await settings.UpdateAsync(request, admin, input, gate.HasRecentSignIn(admin, group), gate.HasProofNow(admin), cancellationToken);
+        return await settings.UpdateAsync(request, admin, input, gate.HasRecentSignIn(admin, group), newStepUp, cancellationToken);
     }
 }

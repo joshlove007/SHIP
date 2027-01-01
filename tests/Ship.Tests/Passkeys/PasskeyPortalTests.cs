@@ -49,7 +49,7 @@ public sealed class PasskeySignInPortalTests
         var site = PasskeySite.TryParse(Origin)!;
         var registration = PasskeyRegistration.Begin(site, "SHIP", user, "jordan.langley", "Jordan", []);
         using var credential = Register(registration.OptionsJson);
-        var stored = await PasskeyRegistration.CompleteAsync(site, "SHIP", registration, credential.Answer, "Phone", DateTimeOffset.UtcNow, ct);
+        var stored = await PasskeyRegistration.CompleteAsync(site, "SHIP", registration, credential.Answer, "Phone", DateTimeOffset.UtcNow, (_, _) => Task.FromResult(false), ct);
         await _store.WriteAsync(user, [stored with { AddedWithSecondFactor = true }], ct);
 
         await using var portal = await PortalWithBroker.StartAsync(

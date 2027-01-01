@@ -150,6 +150,7 @@ else
             default:
                 // Without the broker nobody can confirm it's an admin asking, so it can't be unpaired from here.
                 _error = errorCode == AdminErrorCodes.OutsideAllowedNetworks ? ShipText.OutsideAllowedNetworks
+                    : errorCode == Ship.Portal.Embedding.FrameGuard.Refused ? Ship.Portal.Embedding.FrameGuard.RefusedMessage
                     : errorCode == AdminErrorCodes.NotAdmin
                     ? "Your account can no longer change settings."
                     : "SHIP can't reach the broker to confirm it's you. To unpair anyway, delete broker.json from the portal's config folder and restart the container.";

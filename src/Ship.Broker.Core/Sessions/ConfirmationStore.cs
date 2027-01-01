@@ -88,6 +88,7 @@ public sealed class ConfirmationStore(TimeProvider timeProvider)
         public DateTimeOffset Touched;
         public DateTimeOffset? Confirmed;
         public DateTimeOffset? UsedProof;
+        public DateTimeOffset? SteppedUp;
         public DateTimeOffset UsedAt;
         public string? Flow;
         public bool Spent;
@@ -156,6 +157,39 @@ public sealed class ProofUse
                 _entry.Flow = string.Empty;
             }
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="proof"/> was already one change's new step-up (<see cref="TakeStepUp"/>). Other uses don't count:
+    /// a request that checked the proof and then lost a conflict retries with it.
+    /// </summary>
+    public bool SteppedUp(DateTimeOffset proof)
+    {
+        lock (_entry)
+        {
+            // Proofs only move forward: one at or before the latest used up is never new again (tickets A, B, then A).
+            return _entry.Spent || proof <= _entry.SteppedUp;
+        }
+    }
+
+    /// <summary>
+    /// Uses <paramref name="proof"/> as the new step-up of one change (Dock 1.6 §12.2: which portals may show SHIP, or
+    /// asking less often), once: false when one already had it, so two changes racing can't share it.
+    /// </summary>
+    public bool TakeStepUp(DateTimeOffset proof)
+    {
+        lock (_entry)
+        {
+            if (_entry.Spent || proof <= _entry.SteppedUp)
+            {
+                return false;
+            }
+
+            _entry.SteppedUp = proof;
+        }
+
+        Use(proof);
+        return true;
     }
 
     public void Use(DateTimeOffset proof)

@@ -133,7 +133,10 @@ internal static partial class AppIconEndpoints
         AdminErrorCodes.ReauthenticationRequired => "Changing settings needs a recent sign-in. Sign in again to continue.",
         BrokerErrorCodes.Unavailable => "SHIP can't reach the domain controller to check your access. Try again shortly.",
         AdminErrorCodes.OutsideAllowedNetworks => Components.Common.ShipText.OutsideAllowedNetworks,
-        _ => "Only SHIP admins can change app tiles.",
+        Embedding.FrameGuard.Refused => Embedding.FrameGuard.RefusedMessage,
+        Embedding.FrameGuard.HostLost => Embedding.FrameGuard.HostLostMessage,
+        AdminErrorCodes.NotAdmin => "Only SHIP admins can change app tiles.",
+        _ => Components.Common.ShipText.Describe(errorCode, "Only SHIP admins can change app tiles."),
     };
 
     private static int StatusOf(string? errorCode) => errorCode switch

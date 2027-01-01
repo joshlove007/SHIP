@@ -39,6 +39,13 @@ internal static partial class DockEndpoints
         builder.Services.AddScoped<InlineConfirm>();
         builder.Services.AddScoped<ConfirmOnRefusal>();
         builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler>(services => services.GetRequiredService<ConfirmOnRefusal>());
+        builder.Services.AddScoped(services =>
+        {
+            var host = services.GetRequiredService<FrameHost>();
+            return new FrameGuard(
+                services.GetRequiredService<TimeProvider>(), host.StillAsync, services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>());
+        });
+        builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler>(services => services.GetRequiredService<FrameGuard>());
         builder.Services.AddScoped<FramedAuditor>();
         builder.Services.AddScoped<DockSurfaceContext>();
         builder.Services.AddScoped<SurfaceUserRead>();
@@ -256,7 +263,7 @@ internal static partial class DockEndpoints
 
         // Asked of the broker now, never from a cache: an admin, signed in recently, from an allowed network. The page says
         // why when it isn't (and offers to sign in again when that's what's missing).
-        var (allowed, errorCode) = await admin.AuthorizeChangeAsync(context.User, context.RequestAborted, alwaysAsks: true);
+        var (allowed, errorCode) = await admin.AuthorizeChangeAsync(context.User, context.RequestAborted, alwaysAsks: true, hostTrust: true);
         if (!allowed)
         {
             LogRefused(logger, request.Origin, account, errorCode ?? BrokerErrorCodes.BrokerError);

@@ -12,17 +12,18 @@ internal static class SoftwareAuthenticator
 {
     private static readonly string[] Transports = ["internal"];
 
-    public static string Register(string optionsJson, string origin, bool userVerified = true, bool backupEligible = false, string? challenge = null) =>
-        Register(optionsJson, origin, out var credential, userVerified, backupEligible, challenge).Also(credential.Dispose);
+    public static string Register(string optionsJson, string origin, bool userVerified = true, bool backupEligible = false, string? challenge = null, byte[]? credentialId = null) =>
+        Register(optionsJson, origin, out var credential, userVerified, backupEligible, challenge, credentialId).Also(credential.Dispose);
 
     /// <summary>Registers, keeping the key so the test can sign in with it (<see cref="SoftwareCredential.Assert"/>).</summary>
     public static string Register(
-        string optionsJson, string origin, out SoftwareCredential credential, bool userVerified = true, bool backupEligible = false, string? challenge = null)
+        string optionsJson, string origin, out SoftwareCredential credential, bool userVerified = true, bool backupEligible = false, string? challenge = null,
+        byte[]? credentialId = null)
     {
         using var options = JsonDocument.Parse(optionsJson);
         var rpId = options.RootElement.GetProperty("rp").GetProperty("id").GetString()!;
         challenge ??= options.RootElement.GetProperty("challenge").GetString()!;
-        var credentialId = RandomNumberGenerator.GetBytes(32);
+        credentialId ??= RandomNumberGenerator.GetBytes(32);
 
         var clientData = JsonSerializer.SerializeToUtf8Bytes(new { type = "webauthn.create", challenge, origin, crossOrigin = false });
 

@@ -406,6 +406,14 @@ public class DockPortalTests
         return browser;
     }
 
+    // Each change to which portals may show SHIP needs a new step-up of its own (Dock 1.6 §12.2): signing in again is one.
+    // Tickets keep the sign-in time to the second, so one in the same second would look like the proof already used.
+    internal static async Task StepUpAgainAsync(HttpClient browser)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(1.1), Ct);
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
+    }
+
     internal static async Task<HttpResponseMessage> AnswerAsync(HttpClient browser, string page, string decision, params string[] approve)
     {
         var html = await browser.GetStringAsync(new Uri(page, UriKind.Relative), Ct);
@@ -547,21 +555,25 @@ public class DockPortalTests
         Assert.Equal(["account.profile", "admin.user"], grant.Surfaces);
 
         // Asked again: what's approved now starts ticked, the rest unticked.
+        await StepUpAgainAsync(browser);
         var again = await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct);
         Assert.Matches("id=\"ship-surface-account-profile\" name=\"surface\" value=\"account.profile\"\\s+checked", again);
         Assert.Matches("id=\"ship-surface-admin-user\" name=\"surface\" value=\"admin.user\"\\s+checked", again);
         Assert.DoesNotMatch("id=\"ship-surface-account-security\" name=\"surface\" value=\"account.security\"\\s+checked", again);
 
         // Without the surfaces capability approved no surface is, and the return still says so.
+        await StepUpAgainAsync(browser);
         using var narrower = await AnswerAsync(browser, query, DockRoutes.Allow, "theme", "surface:account.profile");
         Assert.EndsWith("&capabilities=theme&surfaces=&fullApp=0", narrower.Headers.Location?.OriginalString, StringComparison.Ordinal);
         Assert.Equal("[]", Assert.Single(JsonNode.Parse(file.Read()!)!["Dock"]!["Hosts"]!.AsArray())!["Surfaces"]!.ToJsonString());
 
         // admin.user only with the admin console allowed too.
+        await StepUpAgainAsync(browser);
         using var noConsole = await AnswerAsync(browser, query, DockRoutes.Allow, "surfaces", "surface:account.security", "surface:admin.user");
         Assert.EndsWith("&capabilities=surfaces&surfaces=account.security&fullApp=0", noConsole.Headers.Location?.OriginalString, StringComparison.Ordinal);
 
         // A host that doesn't ask for surfaces gets no surfaces parameter back.
+        await StepUpAgainAsync(browser);
         using var plain = await AnswerAsync(browser, PairingQuery(capabilities: "theme"), DockRoutes.Allow, "theme");
         Assert.EndsWith("&capabilities=theme&fullApp=0", plain.Headers.Location?.OriginalString, StringComparison.Ordinal);
     }
@@ -622,7 +634,7 @@ public class DockPortalTests
         using var content = new FormUrlEncodedContent(form);
         using var answer = await browser.PostAsync(new Uri(DockRoutes.PairingAnswerPath, UriKind.Relative), content, Ct);
 
-        Assert.Contains("connecting a home portal needs a recent sign-in", stale, StringComparison.Ordinal);
+        Assert.Contains("connecting a home portal needs a fresh sign-in each time", stale, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Redirect, answer.StatusCode);
         Assert.StartsWith(DockRoutes.PairingPath, answer.Headers.Location?.OriginalString, StringComparison.Ordinal);
         Assert.DoesNotContain("Dock", file.Read(), StringComparison.Ordinal);

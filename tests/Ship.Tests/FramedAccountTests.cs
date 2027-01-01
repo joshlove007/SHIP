@@ -603,10 +603,16 @@ public class FramedAccountTests
 
         var withPages = await pairing.UnpairAsync(user, Account, Ct);
         var again = await pairing.UnpairAsync(user, Account, Ct);
+        // Each change to the portals SHIP trusts has a new step-up of its own (Dock 1.6 §12.2).
+        var refused = await pairing.UnpairAsync(user, Console, Ct);
+        // Tickets keep the sign-in time to the second: a sign-in in the same second would look like the proof already used.
+        await Task.Delay(TimeSpan.FromSeconds(1.1), Ct);
+        user = await DockPortalTests.SignedInUserAsync(portal, scope);
         var withoutPages = await pairing.UnpairAsync(user, Console, Ct);
 
         Assert.Equal((true, true, true), (withPages.Saved, withPages.Removed, withPages.RemovedAccountPages));
         Assert.Equal((true, false, false), (again.Saved, again.Removed, again.RemovedAccountPages));
+        Assert.False(refused.Saved);
         Assert.Equal((true, true, false), (withoutPages.Saved, withoutPages.Removed, withoutPages.RemovedAccountPages));
     }
 

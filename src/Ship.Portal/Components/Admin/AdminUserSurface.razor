@@ -23,10 +23,11 @@ else if (User is not { } user || user.Summary.Id != Id)
 }
 else
 {
-    <div class="ship-surface-user" data-ship-surface-ready>
-        @* The host's card title already shows the name: kept for screen readers as the card's heading, not shown twice. *@
+    @* The click guard's region is the whole card (Dock 1.6 §12.2): a sensitive button is in view with the sign-in name line,
+       so the person sees who it acts on. The host's card title shows the name, kept here for screen readers only. *@
+    <div class="ship-surface-user" data-ship-surface-ready data-guard-region>
         <MudText Typo="Typo.subtitle1" HtmlTag="h1" Class="ship-sr-only">@user.Summary.DisplayName</MudText>
-        <MudText Typo="Typo.body2" Class="mud-text-secondary">@user.Summary.UserPrincipalName</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary" data-guard-identity>@user.Summary.UserPrincipalName</MudText>
         <UserStatusChips Summary="user.Summary" Details="user" AuthenticatorLost="@AuthenticatorLost(user)" />
         <dl class="ship-details mt-2">
             <dt>Password expires</dt>

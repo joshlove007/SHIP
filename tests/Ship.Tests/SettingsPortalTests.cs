@@ -511,6 +511,40 @@ public class SettingsPortalTests
     }
 
     [Fact]
+    public async Task A_portal_change_from_a_click_in_a_frame_needs_the_click_guards_pass_and_reading_capabilities_does_not()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var scope = portal.Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var ct = TestContext.Current.CancellationToken;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
+        var admin = services.GetRequiredService<AdminClient>();
+        var guard = services.GetRequiredService<Ship.Portal.Embedding.FrameGuard>();
+        guard.Start(framed: true);
+
+        // A click the page's guard didn't report: the capabilities read fine, the change (General settings, the logo,
+        // unpairing, direct LDAP off, the mode) is refused.
+        using (guard.Enter())
+        {
+            Assert.True((await admin.GetCapabilitiesAsync(user, ct)).Value?.IsAdmin);
+            Assert.Equal((false, Ship.Portal.Embedding.FrameGuard.Refused), await admin.AuthorizeChangeAsync(user, ct));
+        }
+
+        // A click it reported: allowed, once.
+        guard.Passed(visible: true, spared: false);
+        using (guard.Enter())
+        {
+            Assert.True((await admin.AuthorizeChangeAsync(user, ct)).Allowed);
+        }
+
+        using (guard.Enter())
+        {
+            Assert.Equal(Ship.Portal.Embedding.FrameGuard.Refused, (await admin.AuthorizeChangeAsync(user, ct)).ErrorCode);
+        }
+    }
+
+    [Fact]
     public async Task Sign_in_with_Microsoft_shows_what_the_app_registration_needs()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);

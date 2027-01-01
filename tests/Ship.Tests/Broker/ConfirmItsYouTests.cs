@@ -33,6 +33,96 @@ public class ConfirmItsYouTests
             new SettingsUpdateRequest(session, "Admin", section.Version, System.Text.Json.JsonSerializer.SerializeToElement(values)) { Imported = imported });
     }
 
+    private async Task<BrokerResponse> SaveDockAsync(SessionRequest session)
+    {
+        var section = (await Broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, "Dock")))
+            .PayloadAs<SettingsOverview>()!.Details.Single();
+        return await Broker.SendAsync(_time, SettingsOperations.Update,
+            new SettingsUpdateRequest(session, "Dock", section.Version, System.Text.Json.JsonSerializer.SerializeToElement(new { Hosts = Array.Empty<object>() })));
+    }
+
+    [Fact]
+    public async Task One_confirm_is_one_change_to_the_portals_or_one_weakening_never_both()
+    {
+        var session = await Broker.SignInAsync(_time);
+        _time.Advance(TimeSpan.FromSeconds(10));
+        await ConfirmAsync(session);
+        Assert.True((await SaveDockAsync(session)).Success);
+
+        // The same confirm can't then make "Confirm it's you" ask less often. (A reset goes through the same check, right
+        // before its write; Admin's defaults can't be saved at all, having no admin group.)
+        var weaker = await SaveAsync(session, new() { ["ConfirmTrustSettings"] = "DontAsk" });
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, weaker.ErrorCode);
+
+        // A confirm of its own does it.
+        _time.Advance(TimeSpan.FromSeconds(10));
+        await ConfirmAsync(session);
+        Assert.True((await SaveAsync(session, new() { ["ConfirmTrustSettings"] = "DontAsk" })).Success);
+    }
+
+    [Fact]
+    public async Task A_change_to_the_portals_that_isnt_valid_keeps_its_confirm()
+    {
+        var session = await Broker.SignInAsync(_time);
+        _time.Advance(TimeSpan.FromSeconds(10));
+        await ConfirmAsync(session);
+        var section = (await Broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, "Dock"))).PayloadAs<SettingsOverview>()!.Details.Single();
+
+        var invalid = await Broker.SendAsync(_time, SettingsOperations.Update, new SettingsUpdateRequest(session, "Dock", section.Version,
+            System.Text.Json.JsonSerializer.SerializeToElement(new { Hosts = new[] { new { Origin = "not an address" } } })));
+
+        Assert.True(invalid.Success);
+        Assert.NotEmpty(invalid.PayloadAs<SettingsUpdateResult>()!.Errors);
+        Assert.NotNull((await CapabilitiesAsync(session)).NewStepUpUntil);
+        Assert.True((await SaveDockAsync(session)).Success);
+    }
+
+    [Fact]
+    public async Task A_change_to_the_portals_that_lost_a_conflict_keeps_its_confirm_for_the_retry()
+    {
+        var session = await Broker.SignInAsync(_time);
+        _time.Advance(TimeSpan.FromSeconds(10));
+        await ConfirmAsync(session);
+
+        var stale = await Broker.SendAsync(_time, SettingsOperations.Update,
+            new SettingsUpdateRequest(session, "Dock", "not-the-version", System.Text.Json.JsonSerializer.SerializeToElement(new { Hosts = Array.Empty<object>() })));
+
+        Assert.Equal(SettingsErrorCodes.Conflict, stale.ErrorCode);
+        Assert.True((await SaveDockAsync(session)).Success);
+    }
+
+    [Theory]
+    [InlineData("\"ConfirmTrustSettings\": \"DontAsk\"")]
+    [InlineData("\"ConfirmItsYou\": false")]
+    [InlineData("\"ConfirmTrustSettings\": \"Follow\", \"ConfirmEveryHours\": 8")]
+    public async Task Which_portals_may_show_SHIP_needs_a_new_step_up_for_each_change_whatever_the_choices_say(string settings)
+    {
+        Admin(settings);
+        var session = await Broker.SignInAsync(_time);
+        await ConfirmAsync(session);
+        Assert.NotNull((await CapabilitiesAsync(session)).NewStepUpUntil);
+        Assert.True((await CapabilitiesAsync(session)).NewStepUpOffered);
+
+        // The confirm just now is this change's; the next change needs its own, even within the window the choices give.
+        var first = await SaveDockAsync(session);
+        Assert.True(first.Success, first.ErrorCode + ": " + first.ErrorMessage);
+        Assert.Null((await CapabilitiesAsync(session)).NewStepUpUntil);
+        var again = await SaveDockAsync(session);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, again.ErrorCode);
+
+        _time.Advance(TimeSpan.FromSeconds(10));
+        await ConfirmAsync(session);
+        Assert.True((await SaveDockAsync(session)).Success);
+
+        // An unused confirm goes stale after a few minutes, as a step-up is new only for so long.
+        _time.Advance(TimeSpan.FromSeconds(10));
+        await ConfirmAsync(session);
+        _time.Advance(Ship.Broker.Core.Sessions.SessionTicket.JustSignedIn + TimeSpan.FromSeconds(1));
+        Assert.Null((await CapabilitiesAsync(session)).NewStepUpUntil);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, (await SaveDockAsync(session)).ErrorCode);
+
+    }
+
     [Fact]
     public async Task By_default_ordinary_changes_count_for_eight_hours_and_the_sensitive_groups_ask_every_time()
     {

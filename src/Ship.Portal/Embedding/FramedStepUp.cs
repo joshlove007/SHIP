@@ -9,42 +9,35 @@ using Ship.Portal.Profile;
 namespace Ship.Portal.Embedding;
 
 /// <summary>
-/// Step-up inside a home portal's frame: before a sensitive change made there (a password reset for someone else, a change
-/// that needs a recent sign-in, removing an authenticator, new recovery codes), a person with an authenticator app also
-/// enters a current code from it, on top of the checks SHIP's own window makes. Before a dangerous change in a host where
-/// everything works, everyone confirms: a code, or their password without an authenticator app
-/// (<see cref="ConfirmDangerousAsync"/>). Where the browser can't say whether a
-/// guarded button is really in sight (no IntersectionObserver v2), every guarded click asks first: a code, or the current
-/// password for someone without an authenticator app (<see cref="ConfirmGuardedAsync"/>). Whether the page is framed comes
-/// from how it was requested (Sec-Fetch-Dest, carried into the live page by the server), never from the browser later. A
-/// confirmation counts for <see cref="Window"/> in every page of this session in the same host (<see cref="FramedConfirmations"/>),
-/// except where a fresh one is asked for. Pages outside a frame
-/// skip all of this.
-/// <para>
-/// The order matters: dialogs can stay open for as long as the person likes, so what the host is allowed
-/// (<see cref="FramedGrant"/>) is checked after the last of them, and the caller sends the change next. A change the broker
-/// makes is authorized by the broker as it arrives; a change the portal makes itself must use
-/// <see cref="ConfirmPortalChangeAsync"/>, which asks the broker to authorize it after the dialogs too.
-/// </para>
+/// What a sensitive change made in a Dock host's frame needs beyond what it needs at the top level (Dock 1.6 §12.2). Since
+/// Dock 1.6 that's no extra confirm: SHIP's own "Confirm it's you" setting decides there exactly as at the top level (the
+/// broker refuses, and the page asks inline, <see cref="InlineConfirm"/>). What's left here:
+/// <list type="bullet">
+/// <item>the host is still allowed the change, read again after the last dialog (<see cref="ConfirmAsync"/>,
+/// <see cref="ConfirmDangerousAsync"/>);</item>
+/// <item>the visibility fallback: where the browser can't say whether a guarded button is really in sight (no
+/// IntersectionObserver v2), every guarded click asks anew, whatever the setting, and an earlier confirm doesn't count
+/// (<see cref="ConfirmGuardedAsync"/>). That's a clickjacking protection, not a time limit, and it records no confirm.</item>
+/// </list>
+/// The click guard itself runs in the page (click-guard.js) and is enforced on the server by <see cref="FrameGuard"/>. Whether
+/// the page is framed comes from how it was requested (Sec-Fetch-Dest), never from the browser later. Pages outside a frame
+/// skip all of this. A change the portal makes itself, which the broker doesn't authorize, uses
+/// <see cref="ConfirmPortalChangeAsync"/>.
 /// </summary>
-internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerClient broker, ClientAddress client, FrameHost host, TimeProvider time,
-    FramedConfirmations confirmations)
+internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerClient broker, ClientAddress client, FrameHost host, FrameGuard guard,
+    TimeProvider time, FramedConfirmations confirmations)
 {
+    /// <summary>How long a code given in a host's frame is on record for that host's pages (<see cref="FramedConfirmations"/>).</summary>
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(5);
 
-    /// <summary>How long a guarded click's confirmation also counts as the fresh one the change behind it asks for.</summary>
-    public static readonly TimeSpan GuardedFresh = TimeSpan.FromSeconds(30);
-
-    // For a host nobody has named yet (several origins may frame the page, no welcome yet): this page's own window, as before.
+    // For a host nobody has named yet (several origins may frame the page, no welcome yet): this page's own record.
     private DateTimeOffset _until = DateTimeOffset.MinValue;
-    private DateTimeOffset _guarded = DateTimeOffset.MinValue;
 
     /// <summary>
-    /// True when the change may go ahead: not framed, no authenticator to ask for, or a code from it checked out (now, or
-    /// within <see cref="Window"/> unless <paramref name="fresh"/>; a fresh one may be the code just given for the click
-    /// that started this), and the host still has <paramref name="grant"/> afterwards. False when it was cancelled, can't be
-    /// checked, or the host lost it: the caller stops, and the person was told why. For changes the broker authorizes.
+    /// True when the change may go ahead: not framed, or the host still has <paramref name="grant"/>. False when the host lost
+    /// it: the caller stops, and the person was told why. For changes the broker authorizes.
     /// </summary>
+    /// <param name="fresh">Kept for callers; a frame asks exactly what the top level does now.</param>
     public async Task<bool> ConfirmAsync(ClaimsPrincipal user, EmbedStart? embed, IDialogService dialogs, FramedGrant grant, bool fresh = false)
     {
         ArgumentNullException.ThrowIfNull(user);
@@ -54,36 +47,15 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
             return true;
         }
 
-        return await StepUpAsync(user, dialogs, fresh) && await StillGrantedAsync(grant, dialogs);
-    }
-
-    private async Task<bool> StepUpAsync(ClaimsPrincipal user, IDialogService dialogs, bool fresh)
-    {
-        var now = time.GetUtcNow();
-        if (fresh ? now - _guarded < GuardedFresh : now < Until(user) || SignedInWithMfa(user, now))
-        {
-            // A guarded click's confirmation is used up by the one change it started.
-            _guarded = DateTimeOffset.MinValue;
-            return true;
-        }
-
-        if (await ProofFor(user, dialogs) is not { } proof)
-        {
-            return false;
-        }
-
-        if (proof == StepUpProof.Password)
-        {
-            // No authenticator app: nothing more to ask for than SHIP's own window does.
-            return true;
-        }
-
-        return await AskAsync(user, dialogs, proof, guarded: false);
+        // Checked again if "Confirm it's you" opens before the change goes (FrameGuard.StillAllowedAsync).
+        guard.Require(grant);
+        return await StillGrantedAsync(grant, dialogs);
     }
 
     /// <summary>
     /// For a guarded click where the browser can't prove the button was in sight: a code from the person's authenticator app,
-    /// or their current password when they have none. True when it checked out.
+    /// or their current password when they have none, every time. True when it checked out; the server then takes the click's
+    /// guard pass (<see cref="FrameGuard.SteppedUp"/>).
     /// </summary>
     public async Task<bool> ConfirmGuardedAsync(ClaimsPrincipal user, EmbedStart? embed, IDialogService dialogs)
     {
@@ -94,21 +66,40 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
             return true;
         }
 
-        if (await ProofFor(user, dialogs) is not { } proof)
+        if (await ProofFor(user, dialogs) is not { } proof || !await AskForAsync(user, dialogs, proof))
         {
             return false;
         }
 
-        return await AskForAsync(user, dialogs, proof, guarded: true);
+        Record(user, time.GetUtcNow());
+        guard.SteppedUp();
+        return true;
+    }
+
+    /// <summary>When the last code given in this host's frame stops being on record for <paramref name="user"/> (for tests).</summary>
+    internal DateTimeOffset UntilFor(ClaimsPrincipal user)
+    {
+        var shared = confirmations.Until(user.FindFirstValue(ShipClaims.PortalSession), host.Origin);
+        return shared > _until ? shared : _until;
+    }
+
+    /// <summary>
+    /// A checked code: on record in this page, and in the host's other pages when the session and host are known (SH-30). Since
+    /// Dock 1.6 it spares nothing in a frame: the guard fallback asks every time (§12.2), and everything else follows SHIP's own
+    /// setting, which the broker keeps per session across every page and card.
+    /// </summary>
+    internal void Record(ClaimsPrincipal user, DateTimeOffset now)
+    {
+        _until = now + Window;
+        confirmations.Confirmed(user.FindFirstValue(ShipClaims.PortalSession), host.Origin, _until);
     }
 
     /// <summary>
     /// Right before a dangerous change made in the frame of a host where everything works (trust settings, delegation, secrets,
-    /// deleting, bulk changes, imports): the host still does everything, the person proves it's them again (a code from their
-    /// authenticator app, or their current password when they have none), and the host is checked once more. A code or
-    /// password given for the guarded click that started it counts. With <paramref name="fresh"/> false, one given within
-    /// <see cref="Window"/> (or at sign-in) counts too. Always true outside a frame. For changes the broker authorizes.
+    /// deleting, bulk changes, imports): the host still does everything. Always true outside a frame. For changes the broker
+    /// authorizes, which asks under SHIP's own setting.
     /// </summary>
+    /// <param name="fresh">Kept for callers; a frame asks exactly what the top level does now.</param>
     public async Task<bool> ConfirmDangerousAsync(ClaimsPrincipal user, EmbedStart? embed, IDialogService dialogs, bool fresh = true)
     {
         ArgumentNullException.ThrowIfNull(user);
@@ -118,23 +109,8 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
             return true;
         }
 
-        // Nothing is asked for when the host can't do it anyway.
-        if (!host.FullApp)
-        {
-            return await RefuseAsync(dialogs);
-        }
-
-        var now = time.GetUtcNow();
-        if (fresh ? now - _guarded < GuardedFresh : now < Until(user) || SignedInWithMfa(user, now))
-        {
-            _guarded = DateTimeOffset.MinValue;
-        }
-        else if (await ProofFor(user, dialogs) is not { } proof || !await AskForAsync(user, dialogs, proof, guarded: false))
-        {
-            return false;
-        }
-
-        return await StillGrantedAsync(FramedGrant.Everything, dialogs);
+        guard.Require(FramedGrant.Everything);
+        return host.FullApp ? await StillGrantedAsync(FramedGrant.Everything, dialogs) : await RefuseAsync(dialogs);
     }
 
     /// <summary>
@@ -161,42 +137,26 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
         return false;
     }
 
-    private async Task<bool> AskForAsync(ClaimsPrincipal user, IDialogService dialogs, StepUpProof proof, bool guarded)
+    private async Task<bool> AskForAsync(ClaimsPrincipal user, IDialogService dialogs, StepUpProof proof)
     {
         // A password is only ever typed into the frame of a host allowed the account and password pages.
         if (proof == StepUpProof.Password && !host.AccountPages)
         {
-            await dialogs.ShowMessageBoxAsync(
-                "Confirm it's you",
-                "This needs your password, and this portal doesn't take passwords for SHIP. Open SHIP in its own window to do this.",
-                yesText: "OK");
+            await NoPasswordsHereAsync(dialogs);
             return false;
         }
 
-        return await AskAsync(user, dialogs, proof, guarded);
+        var dialog = await dialogs.ShowAsync<Components.Common.StepUpDialog>("Confirm it's you",
+            new DialogParameters<Components.Common.StepUpDialog> { { x => x.User, user }, { x => x.Proof, proof } },
+            new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnEscapeKey = true });
+        return await dialog.Result is { Canceled: false };
     }
 
-    // A second factor proven when signing in (the session's mfa_at) counts like a code given here, within the same window.
-    private static bool SignedInWithMfa(ClaimsPrincipal user, DateTimeOffset now) =>
-        ShipClaims.SignInFactsOf(user).MfaAt is { } mfaAt && mfaAt <= now && now - mfaAt < Window;
-
-    // A code given in this host's frame within the window, on any of its pages for this session (SH-30).
-    /// <summary>When a confirmation stops counting for <paramref name="user"/> in this page (for tests).</summary>
-    internal DateTimeOffset UntilFor(ClaimsPrincipal user) => Until(user);
-
-    /// <summary>A checked code: it counts in this page, and in the host's other pages when the session and host are known.</summary>
-    internal void Record(ClaimsPrincipal user, DateTimeOffset now)
-    {
-        _until = now + Window;
-        confirmations.Confirmed(user.FindFirstValue(ShipClaims.PortalSession), host.Origin, _until);
-    }
-
-    // Shared only under a known session and host; this page's own window always counts too.
-    private DateTimeOffset Until(ClaimsPrincipal user)
-    {
-        var shared = confirmations.Until(user.FindFirstValue(ShipClaims.PortalSession), host.Origin);
-        return shared > _until ? shared : _until;
-    }
+    /// <summary>For a host that doesn't take passwords for SHIP, where only a password would do.</summary>
+    internal static Task NoPasswordsHereAsync(IDialogService dialogs) => dialogs.ShowMessageBoxAsync(
+        "Confirm it's you",
+        "This needs your password, and this portal doesn't take passwords for SHIP. Open SHIP in its own window to do this.",
+        yesText: "OK");
 
     /// <summary>Asks the broker whether the code or password is right for the person signed in.</summary>
     public Task<BrokerResult<AuthenticatorStepUpResult>> VerifyAsync(
@@ -209,8 +169,7 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
             cancellationToken,
             clientAddress: client.Value);
 
-    // A code when the person has an authenticator app, else the password (which only the guard asks for). Null, after
-    // saying so, when that can't be found out.
+    // A code when the person has an authenticator app, else the password. Null, after saying so, when that can't be found out.
     private async Task<StepUpProof?> ProofFor(ClaimsPrincipal user, IDialogService dialogs)
     {
         var mine = await authenticators.GetMineAsync(user, CancellationToken.None);
@@ -225,26 +184,6 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
         }
 
         return status is { Enabled: true, IsSet: true } ? StepUpProof.Code : StepUpProof.Password;
-    }
-
-    private async Task<bool> AskAsync(ClaimsPrincipal user, IDialogService dialogs, StepUpProof proof, bool guarded)
-    {
-        var dialog = await dialogs.ShowAsync<Components.Common.StepUpDialog>("Confirm it's you",
-            new DialogParameters<Components.Common.StepUpDialog> { { x => x.User, user }, { x => x.Proof, proof } },
-            new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnEscapeKey = true });
-        if (await dialog.Result is not { Canceled: false })
-        {
-            return false;
-        }
-
-        var now = time.GetUtcNow();
-        Record(user, now);
-        if (guarded)
-        {
-            _guarded = now;
-        }
-
-        return true;
     }
 }
 

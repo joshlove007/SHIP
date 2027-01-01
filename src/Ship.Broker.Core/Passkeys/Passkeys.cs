@@ -101,7 +101,92 @@ public sealed partial class Passkeys(
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            LogStoreFailed(logger, ex, account);
+            LogStoreFailed(logger, ex, account, OwnFiles);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Adds one passkey to the caller's list as it is now (<see cref="IPasskeyStore.AddAsync"/>): the list afterwards, or null
+    /// (and the reason logged) when it couldn't be saved. A passkey that can't be added throws <see cref="PasskeyIdTakenException"/>.
+    /// </summary>
+    /// <param name="requireEmpty">A session without a second factor may only add the account's first (see <see cref="RequireSecondFactorAsync"/>).</param>
+    public async Task<IReadOnlyList<Passkey>?> AddAsync(PasskeyCaller caller, Passkey passkey, bool requireEmpty, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        try
+        {
+            return await store.AddAsync(caller.User, passkey, MaxPerAccount, requireEmpty, cancellationToken);
+        }
+        catch (Exception ex) when (ex is PasskeyIdTakenException or PasskeyListNotEmptyException)
+        {
+            throw;
+        }
+        catch (PasskeyLookupException ex)
+        {
+            LogStoreFailed(logger, ex, caller.Session.Account.SamAccountName, LookupFailed(ex));
+            return null;
+        }
+        catch (PasskeyFileUnreadableException ex)
+        {
+            // Not this person's: name the account whose file it is, so that's the one an admin resets.
+            LogOtherUnreadable(logger, ex, ex.Owner, ex.File ?? "(unknown)");
+            LogStoreFailed(logger, ex, caller.Session.Account.SamAccountName,
+                $"another account's passkeys (objectGUID {ex.Owner:D}, event 7811) couldn't be read; reset that account's passkeys");
+            return null;
+        }
+#pragma warning disable CA1031 // Any failure to save is reported to the person and logged.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogStoreFailed(logger, ex, caller.Session.Account.SamAccountName, OwnFiles);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Removes one of the caller's passkeys, the one that was checked (<paramref name="checkedOne"/>), from their list as it is
+    /// now: the list afterwards, or null (logged) when it couldn't be. <see cref="PasskeyChangedException"/> when it was added
+    /// again meanwhile, so what was checked isn't what's there.
+    /// </summary>
+    public async Task<IReadOnlyList<Passkey>?> RemoveAsync(PasskeyCaller caller, Passkey checkedOne, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        ArgumentNullException.ThrowIfNull(checkedOne);
+        try
+        {
+            return await store.RemoveAsync(caller.User, checkedOne, cancellationToken);
+        }
+        catch (PasskeyChangedException)
+        {
+            throw;
+        }
+#pragma warning disable CA1031 // Any failure to save is reported to the person and logged.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogStoreFailed(logger, ex, caller.Session.Account.SamAccountName, OwnFiles);
+            return null;
+        }
+    }
+
+    /// <summary>Whether anyone has a passkey with this credential ID, or null (and the reason logged) when that can't be read.</summary>
+    public async Task<bool?> IsTakenAsync(string credentialId, string account, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await store.IsTakenAsync(credentialId, cancellationToken);
+        }
+        catch (PasskeyLookupException ex)
+        {
+            LogStoreFailed(logger, ex, account, LookupFailed(ex));
+            return null;
+        }
+#pragma warning disable CA1031 // A lookup that can't be answered is never taken for "not there".
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogStoreFailed(logger, ex, account, "the check that no one else has this credential ID failed");
             return null;
         }
     }
@@ -143,30 +228,12 @@ public sealed partial class Passkeys(
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            LogStoreFailed(logger, ex, account);
+            LogStoreFailed(logger, ex, account, OwnFiles);
             return null;
         }
         finally
         {
             Gate.Release();
-        }
-    }
-
-    /// <summary>False (and the reason logged) when they couldn't be saved.</summary>
-    public async Task<bool> WriteAsync(PasskeyCaller caller, IReadOnlyList<Passkey> passkeys, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(caller);
-        try
-        {
-            await store.WriteAsync(caller.User, passkeys, cancellationToken);
-            return true;
-        }
-#pragma warning disable CA1031 // Any failure to save is reported to the person and logged.
-        catch (Exception ex) when (ex is not OperationCanceledException)
-#pragma warning restore CA1031
-        {
-            LogStoreFailed(logger, ex, caller.Session.Account.SamAccountName);
-            return false;
         }
     }
 
@@ -196,7 +263,7 @@ public sealed partial class Passkeys(
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            LogStoreFailed(logger, ex, account.SamAccountName);
+            LogStoreFailed(logger, ex, account.SamAccountName, OwnFiles);
             return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, UnavailableMessage);
         }
 
@@ -254,19 +321,14 @@ public sealed partial class Passkeys(
         await Gate.WaitAsync(cancellationToken);
         try
         {
-            if (await ReadAsync(user, account.SamAccountName, cancellationToken) is not { } stored || !stored.Any(passkey => passkey.Id == used.Id))
-            {
-                return false;
-            }
-
-            await store.WriteAsync(user, [.. stored.Select(passkey => passkey.Id == used.Id ? used : passkey)], cancellationToken);
-            return true;
+            // Applied to the list as it is now: a passkey removed meanwhile (here or by another broker) is never brought back.
+            return await store.RecordUseAsync(user, used, cancellationToken);
         }
 #pragma warning disable CA1031 // The sign-in already checked out; a counter that couldn't be saved is logged.
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            LogStoreFailed(logger, ex, account.SamAccountName);
+            LogStoreFailed(logger, ex, account.SamAccountName, OwnFiles);
             return false;
         }
         finally
@@ -292,8 +354,20 @@ public sealed partial class Passkeys(
     [LoggerMessage(EventId = 7802, Level = LogLevel.Warning, Message = "Passkey change ({Change}) refused for {Account}: {Reason}.")]
     private static partial void LogRefused(ILogger logger, string change, string account, string reason);
 
-    [LoggerMessage(EventId = 7803, Level = LogLevel.Error, Message = "The passkeys of {Account} couldn't be read or saved.")]
-    private static partial void LogStoreFailed(ILogger logger, Exception exception, string account);
+    // What 7803 says went wrong when it was the account's own passkeys.
+    private const string OwnFiles = "their passkeys couldn't be read or saved";
+
+    // What 7803 says when the store-wide check of credential IDs couldn't get at a file: not this account's, and nothing known
+    // wrong with its content, so no reset is called for.
+    private static string LookupFailed(PasskeyLookupException ex) =>
+        $"the check that no one else has this credential ID couldn't read {ex.File ?? "the passkey folder"} (locked or access denied)";
+
+    [LoggerMessage(EventId = 7803, Level = LogLevel.Error, Message = "A passkey change for {Account} failed: {Problem}.")]
+    private static partial void LogStoreFailed(ILogger logger, Exception exception, string account, string problem);
+
+    [LoggerMessage(EventId = 7811, Level = LogLevel.Error,
+        Message = "The stored passkeys of the account with objectGUID {Owner} ({File}) can't be read or decrypted, so no one can add a passkey until they're readable again. Reset that account's passkeys (Admin console or helpdesk) to put it right.")]
+    private static partial void LogOtherUnreadable(ILogger logger, Exception exception, Guid owner, string file);
 }
 
 /// <summary>The signed-in person asking about their passkeys.</summary>

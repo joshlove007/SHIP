@@ -183,6 +183,7 @@ else
                 break;
             default:
                 _error = errorCode == AdminErrorCodes.OutsideAllowedNetworks ? ShipText.OutsideAllowedNetworks
+                    : errorCode == Ship.Portal.Embedding.FrameGuard.Refused ? Ship.Portal.Embedding.FrameGuard.RefusedMessage
                     : errorCode == AdminErrorCodes.NotAdmin
                     ? "Your account can no longer change settings."
                     : $"SHIP can't reach the directory to confirm it's you. To stop anyway, delete {LdapModeStore.FileName} from the portal's config folder and restart the container.";

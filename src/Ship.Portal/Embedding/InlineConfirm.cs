@@ -12,15 +12,17 @@ internal enum InlineConfirmResult
     Confirmed,
     Cancelled,
 
-    /// <summary>SHIP can't check anything here (a Microsoft sign-in, or inside a frame): sign in again instead.</summary>
+    /// <summary>SHIP can't check anything here (a Microsoft sign-in): sign in again instead.</summary>
     Unavailable,
 }
 
 /// <summary>
 /// "Confirm it's you" without leaving the page: a code from the person's authenticator app, or their password when they have
-/// none. The broker checks it and records it for the session; nothing decided here unlocks anything.
+/// none. The broker checks it and records it for the session; nothing decided here unlocks anything. The same in a Dock host's
+/// frame (since Dock 1.6, the frame follows SHIP's own setting), except that a password is only typed into the frame of a host
+/// allowed SHIP's account and password pages.
 /// </summary>
-internal sealed class InlineConfirm(AuthenticatorClient authenticators, AdminClient admin, TimeProvider time)
+internal sealed class InlineConfirm(AuthenticatorClient authenticators, AdminClient admin, FrameHost host, TimeProvider time)
 {
     // Long enough that one flow never asks twice while a page still holds the times it read before the confirm.
     private static readonly TimeSpan JustNow = TimeSpan.FromMinutes(1);
@@ -38,12 +40,6 @@ internal sealed class InlineConfirm(AuthenticatorClient authenticators, AdminCli
     public async Task<bool> CanAskAsync(ClaimsPrincipal user, EmbedStart? embed)
     {
         ArgumentNullException.ThrowIfNull(user);
-        // A frame keeps its own confirms (FramedStepUp).
-        if (embed?.Framed == true)
-        {
-            return false;
-        }
-
         if (_canAsk is null && (await authenticators.GetMineAsync(user, CancellationToken.None)).Value is { } status)
         {
             _canAsk = status is { ConfirmHere: true, Unreadable: false };
@@ -69,6 +65,12 @@ internal sealed class InlineConfirm(AuthenticatorClient authenticators, AdminCli
         }
 
         var proof = status is { Enabled: true, IsSet: true } ? StepUpProof.Code : StepUpProof.Password;
+        if (embed?.Framed == true && proof == StepUpProof.Password && !host.AccountPages)
+        {
+            await FramedStepUp.NoPasswordsHereAsync(dialogs);
+            return InlineConfirmResult.Cancelled;
+        }
+
         var dialog = await dialogs.ShowAsync<Components.Common.StepUpDialog>("Confirm it's you",
             new DialogParameters<Components.Common.StepUpDialog> { { x => x.User, user }, { x => x.Proof, proof }, { x => x.Record, true } },
             new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnEscapeKey = true });
