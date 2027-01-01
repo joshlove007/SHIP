@@ -116,6 +116,14 @@ internal static class BrokerServices
         services.AddSingleton<ICleanupStore>(new CleanupStateFile(Path.Combine(BrokerDataDirectory.Path, "cleanup.json"), BrokerDataDirectory.Protect));
 
     /// <summary>
+    /// The admins' "This is a person" and "Not a person" choices for the directory feed, in <c>person-kinds.json</c> in the data
+    /// folder, written in one step and owned like the policy file. Registered before the broker core, which otherwise keeps
+    /// them in memory.
+    /// </summary>
+    public static IServiceCollection AddPersonKindFile(this IServiceCollection services) =>
+        services.AddSingleton<Core.DirectoryFeed.IPersonKindStore>(new Core.DirectoryFeed.PersonKindFile(Path.Combine(BrokerDataDirectory.Path, "person-kinds.json"), BrokerDataDirectory.Protect));
+
+    /// <summary>
     /// What family accounts remember (schedules, extensions to take back, pauses and bedtime), in <c>family.json</c> in the data
     /// folder, written in one step and owned like the policy file. Registered before the broker core, which otherwise keeps it in
     /// memory (and would forget extensions to take back after a restart).

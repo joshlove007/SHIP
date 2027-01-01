@@ -74,6 +74,7 @@ builder.Services.AddReminderStateFile();
 builder.Services.AddOffboardStateFile();
 builder.Services.AddInviteStateFile();
 builder.Services.AddCleanupStateFile();
+builder.Services.AddPersonKindFile();
 builder.Services.AddFamilyStateFile();
 builder.Services.AddSmtpMail();
 builder.Services.AddShipBrokerCore(policy);

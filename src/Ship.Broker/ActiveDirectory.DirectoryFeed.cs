@@ -10,12 +10,17 @@ namespace Ship.Broker;
 // every group with the members it lists. What the feed shows is decided in Ship.Broker.Core (DirectoryFeed), never here.
 internal sealed partial class ActiveDirectory : IDirectoryFeedSource
 {
+    // A ranged answer (servicePrincipalName;range=0-1499, the plain name empty) counts as having values.
+    private static bool HasValues(SearchResultEntry entry, string attribute) =>
+        Core.DirectoryFeed.LdapAttributes.HasValues(
+            entry.Attributes.AttributeNames.Cast<string>().Select(name => (name, entry.Attributes[name].Count)), attribute);
+
     private const int FeedPageSize = 500;
 
     public Task<IReadOnlyList<FeedSourceUser>> ReadUsersAsync(CancellationToken cancellationToken) =>
         Task.Run<IReadOnlyList<FeedSourceUser>>(() => AsBroker(connection =>
         {
-            var request = new SearchRequest(_baseDn.Value, AdminDirectoryText.AllUsersFilter, SearchScope.Subtree, [.. AdminSummaryAttributes, "primaryGroupID", "memberOf"]);
+            var request = new SearchRequest(_baseDn.Value, AdminDirectoryText.AllUsersFilter, SearchScope.Subtree, [.. AdminSummaryAttributes, "primaryGroupID", "memberOf", "isCriticalSystemObject", "servicePrincipalName", "description"]);
             var paging = new PageResultRequestControl(FeedPageSize);
             request.Controls.Add(paging);
             // Read once for the whole list. A record that can't be read would make every account an app's, and the feed would tell
@@ -48,7 +53,10 @@ internal sealed partial class ActiveDirectory : IDirectoryFeedSource
                     }
 
                     users.Add(new FeedSourceUser(new Guid(guid), sam, Text(entry, "displayName") ?? sam, Text(entry, "mail"), (control & AccountDisabled) == 0, IsLockedOut(entry),
-                        $"{domain.Value}-{primaryGroup}", new SecurityIdentifier(sid, 0).Value, isApp(entry.DistinguishedName, Texts(entry, "memberOf"))));
+                        $"{domain.Value}-{primaryGroup}", new SecurityIdentifier(sid, 0).Value, isApp(entry.DistinguishedName, Texts(entry, "memberOf")),
+                        CriticalSystemObject: string.Equals(Text(entry, "isCriticalSystemObject"), "TRUE", StringComparison.OrdinalIgnoreCase),
+                        ServicePrincipal: HasValues(entry, "servicePrincipalName"), Description: Text(entry, "description"),
+                        UserPrincipalName: Text(entry, "userPrincipalName")));
                 }
 
                 if (users.Count > DirectoryFeedLimits.MaxUsers)

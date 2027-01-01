@@ -27,6 +27,8 @@ internal static partial class DockEndpoints
     public static void AddShipDock(this WebApplicationBuilder builder, PortalHostingOptions hosting)
     {
         builder.Services.AddSingleton<DockHosts>();
+        builder.Services.AddSingleton<HostTabs>();
+        builder.Services.AddScoped<WelcomeTab>();
         builder.Services.AddHostedService<DockHostsKeeper>();
         builder.Services.AddSingleton(services => new FrameAncestors(hosting, services.GetRequiredService<DockHosts>()));
         builder.Services.AddScoped<DockPairing>();
