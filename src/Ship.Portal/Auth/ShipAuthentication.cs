@@ -175,7 +175,7 @@ internal static class ShipAuthentication
                 {
                     // Bearer only (C30): a cookie that comes along is ignored, so the answer sets none and no session is touched
                     // but those named in the call.
-                    if (context.Request.Path.Equals(Oidc.SessionActivityEndpoints.Path, StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(context.Request.Path.Value?.TrimEnd('/'), Oidc.SessionActivityEndpoints.Path, StringComparison.OrdinalIgnoreCase))
                     {
                         context.RejectPrincipal();
                         return Task.CompletedTask;

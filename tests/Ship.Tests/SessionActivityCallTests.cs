@@ -163,11 +163,11 @@ public class SessionActivityCallTests
     }.ToJsonString();
 
     private static async Task<HttpResponseMessage> PostAsync(
-        PortalWithBroker portal, string? token, string body, string type = "application/json", HttpClient? from = null)
+        PortalWithBroker portal, string? token, string body, string type = "application/json", HttpClient? from = null, string path = SessionActivityEndpoints.Path)
     {
         using var own = from is null ? portal.Factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { AllowAutoRedirect = false }) : null;
         var app = from ?? own!;
-        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(SessionActivityEndpoints.Path, UriKind.Relative))
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(path, UriKind.Relative))
         {
             Content = new StringContent(body, Encoding.UTF8, type),
         };
@@ -550,6 +550,13 @@ public class SessionActivityCallTests
         using var idle = await PostAsync(portal, token, Body((Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16)), _time.GetUtcNow())), from: browser);
         Assert.Equal(HttpStatusCode.NoContent, idle.StatusCode);
         Assert.False(idle.Headers.Contains("Set-Cookie"));
+
+        // Also with a trailing slash, which routing takes as the same address.
+        token = await ActivityTokenAsync(portal);
+        using var slash = await PostAsync(portal, token, Body((Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16)), _time.GetUtcNow())), from: browser,
+            path: SessionActivityEndpoints.Path + "/");
+        Assert.Equal(HttpStatusCode.NoContent, slash.StatusCode);
+        Assert.False(slash.Headers.Contains("Set-Cookie"));
     }
 
     [Fact]

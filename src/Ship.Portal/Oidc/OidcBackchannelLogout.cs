@@ -84,18 +84,20 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
 
         foreach (var app in entry.Apps)
         {
-            if (!_queue.Writer.TryWrite(new Job(app.ClientId, null, entry.Account, entry.Subject, AccountSid: entry.Sid, AppSequence: app.Sequence)))
-            {
-                LogDropped(_logger, app.ClientId, entry.Account);
-            }
+            Write(new Job(app.ClientId, null, entry.Account, entry.Subject, AccountSid: entry.Sid, AppSequence: app.Sequence));
         }
     }
 
     /// <summary>One app to tell about one ended session (<see cref="Sid"/>), or about a person (<see cref="Subject"/> alone).</summary>
     /// <param name="ClientId">The app.</param>
     /// <param name="AccountSid">For an account-wide end: the account in <see cref="OidcAccountApps"/>, forgotten for this app once it answers.</param>
+    /// <param name="Sids">Several ended sessions for the same app, told one after another (<see cref="Sid"/> is then null).</param>
     internal sealed record Job(
-        string ClientId, string? Sid, string Account, string? Subject = null, string? AccountSid = null, long AppSequence = 0);
+        string ClientId, string? Sid, string Account, string? Subject = null, string? AccountSid = null, long AppSequence = 0,
+        IReadOnlyList<string>? Sids = null)
+    {
+        public int Tokens => Sids?.Count ?? 1;
+    }
 
     public static void AddTo(IServiceCollection services)
     {
@@ -118,7 +120,7 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
         foreach (var session in ended)
         {
             // A session that really ended takes its linked sign-ins with it (C30 §2): every sid of the chain, to each app it was given.
-            var sent = new HashSet<(string Client, string Sid)>();
+            var tell = new List<(string Client, string Sid, string Account)>();
             var chain = _chains.TakeChainOf(session.Id, _sessions.IsLiveRecord, out var goesOn);
             if (goesOn)
             {
@@ -129,10 +131,7 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
             {
                 foreach (var member in chain.Members)
                 {
-                    foreach (var client in member.Clients)
-                    {
-                        sent.Add((client, member.Sid));
-                    }
+                    tell.AddRange(member.Clients.Select(client => (client, member.Sid, session.Account)));
 
                     // An earlier sign-in of the chain still open ends with it: its apps are told here, and nothing may keep it alive.
                     if (member.RecordId != session.Id)
@@ -142,18 +141,8 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
                 }
             }
 
-            foreach (var client in session.OidcClients ?? [])
-            {
-                sent.Add((client, OidcSessionIds.ForSessionRecord(session.Id)));
-            }
-
-            foreach (var (client, sid) in sent)
-            {
-                if (!_queue.Writer.TryWrite(new Job(client, sid, session.Account)))
-                {
-                    LogDropped(_logger, client, session.Account);
-                }
-            }
+            tell.AddRange((session.OidcClients ?? []).Select(client => (client, OidcSessionIds.ForSessionRecord(session.Id), session.Account)));
+            Write(tell);
         }
     }
 
@@ -162,60 +151,119 @@ internal sealed partial class OidcBackchannelLogout : BackgroundService
     // is never ended or named, wherever it was in its chain.
     private void EnqueueKeeping(IReadOnlyList<SessionRecord> ended, SessionActivity.KeptSession kept)
     {
-        var sent = new HashSet<(string Client, string Sid, string Account)>();
+        var tell = new List<(string Client, string Sid, string Account)>();
         foreach (var (member, account) in _chains.TrimAccount(kept.AccountSid, kept.Account, kept.RecordId))
         {
-            foreach (var client in member.Clients)
-            {
-                sent.Add((client, member.Sid, account));
-            }
-
+            tell.AddRange(member.Clients.Select(client => (client, member.Sid, account)));
             _sessions.EndRecord(member.RecordId, tellApps: false);
         }
 
         foreach (var session in ended.Where(session => session.Id != kept.RecordId))
         {
-            foreach (var client in session.OidcClients ?? [])
-            {
-                sent.Add((client, OidcSessionIds.ForSessionRecord(session.Id), session.Account));
-            }
+            tell.AddRange((session.OidcClients ?? []).Select(client => (client, OidcSessionIds.ForSessionRecord(session.Id), session.Account)));
         }
 
-        foreach (var (client, sid, account) in sent)
-        {
-            if (!_queue.Writer.TryWrite(new Job(client, sid, account)))
-            {
-                LogDropped(_logger, client, account);
-            }
-        }
+        Write(tell);
     }
 
     /// <summary>Another person signed in in the chain's browser (C30 §2): every sid of the chain, to each app it was given.</summary>
-    internal void EnqueueChain(SessionChains.Chain chain)
+    internal void EnqueueChain(SessionChains.Chain chain) =>
+        Write([.. chain.Members.SelectMany(member => member.Clients.Select(client => (client, member.Sid, chain.Account)))]);
+
+    // One job per app and account, with all its sids: a chain of any size is a few jobs. What the queue has no room for waits
+    // in memory (the chains it came from are already gone, so dropping it would lose it), never blocking the sign-out.
+    private void Write(IReadOnlyList<(string Client, string Sid, string Account)> tell)
     {
-        foreach (var member in chain.Members)
+        foreach (var batch in tell.Distinct().GroupBy(item => (item.Client, item.Account)))
         {
-            foreach (var client in member.Clients)
+            string[] sids = [.. batch.Select(item => item.Sid)];
+            Write(new Job(batch.Key.Client, sids.Length == 1 ? sids[0] : null, batch.Key.Account, Sids: sids.Length == 1 ? null : sids));
+        }
+    }
+
+    private void Write(Job job)
+    {
+        lock (_waitingGate)
+        {
+            if (_waiting.Count == 0 && _queue.Writer.TryWrite(job))
             {
-                if (!_queue.Writer.TryWrite(new Job(client, member.Sid, chain.Account)))
-                {
-                    LogDropped(_logger, client, chain.Account);
-                }
+                return;
+            }
+
+            // Bounded by what the chains and sessions can hold, so only a flood from elsewhere reaches it.
+            if (_waitingTokens + job.Tokens > MaxWaitingTokens)
+            {
+                LogDropped(_logger, job.ClientId, job.Account);
+                return;
+            }
+
+            _waiting.Enqueue(job);
+            _waitingTokens += job.Tokens;
+            MoveWaiting();
+        }
+    }
+
+    // Under _waitingGate: as much of what waits as the queue has room for, in order.
+    private void MoveWaiting()
+    {
+        while (_waiting.TryPeek(out var next) && _queue.Writer.TryWrite(next))
+        {
+            _waiting.Dequeue();
+            _waitingTokens -= next.Tokens;
+        }
+    }
+
+    /// <summary>Jobs in the queue and waiting for room in it.</summary>
+    internal int Pending
+    {
+        get
+        {
+            lock (_waitingGate)
+            {
+                return _queue.Reader.Count + _waiting.Count;
             }
         }
     }
+
+    internal bool TryTake(out Job job)
+    {
+        var taken = _queue.Reader.TryRead(out job!);
+        lock (_waitingGate)
+        {
+            MoveWaiting();
+        }
+
+        return taken;
+    }
+
+    private const int MaxWaitingTokens = SessionChains.MaxAllMembers + SessionActivity.MaxSessions;
+    private readonly object _waitingGate = new();
+    private readonly Queue<Job> _waiting = new();
+    private int _waitingTokens;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await foreach (var job in _queue.Reader.ReadAllAsync(stoppingToken))
         {
+            lock (_waitingGate)
+            {
+                MoveWaiting();
+            }
+
             // One at a time would let one slow app hold up every other, and all at once would flood them after a mass sign-out.
             await _sending.WaitAsync(stoppingToken);
             _ = Task.Run(async () =>
             {
                 try
                 {
-                    if (await SendAsync(job, stoppingToken) && job is { AccountSid: { } accountSid, ClientId: { } client, Subject: { } subject })
+                    if (job.Sids is { } sids)
+                    {
+                        foreach (var sid in sids)
+                        {
+                            await SendAsync(job with { Sid = sid, Sids = null }, stoppingToken);
+                        }
+                    }
+                    else if (await SendAsync(job, stoppingToken) && job is { AccountSid: { } accountSid, ClientId: { } client, Subject: { } subject })
                     {
                         _accountApps.Forget(accountSid, subject, new OidcAccountApps.App(client, job.AppSequence));
                     }

@@ -55,7 +55,9 @@ internal sealed partial class SessionChains
     /// <summary>One session of a chain: its record id and the apps it was given its <c>sid</c> to.</summary>
     internal sealed record Member(string RecordId, IReadOnlyList<string> Clients)
     {
-        public string Sid => OidcSessionIds.ForSessionRecord(RecordId);
+        // Worked out once (a hash), when the member is made or read; not saved.
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string Sid { get; } = OidcSessionIds.ForSessionRecord(RecordId);
     }
 
     /// <summary>One browser's chain: the hash of its id, whose it is, and its sessions, oldest first.</summary>

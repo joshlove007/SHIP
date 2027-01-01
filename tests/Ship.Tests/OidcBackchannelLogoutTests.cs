@@ -1035,4 +1035,69 @@ public class OidcBackchannelLogoutPartsTests : IDisposable
         var cookie = Assert.Single(context.Response.Headers.SetCookie, value => value!.StartsWith(OidcSignedOutMark.Cookie + "=", StringComparison.Ordinal));
         Assert.Contains("expires=Thu, 01 Jan 1970", cookie, StringComparison.OrdinalIgnoreCase);
     }
+
+    // A sender that isn't running: what it queues stays there to be looked at.
+    private OidcBackchannelLogout Idle(SessionChains chains) => new(
+        new SessionActivity(_time), new OidcAccountApps(null, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OidcAccountApps>.Instance), chains,
+        null!, null!, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OidcBackchannelLogout>.Instance);
+
+    [Fact]
+    public void A_chain_of_more_sign_ins_than_the_queue_holds_is_one_job_per_app_with_every_sid()
+    {
+        var chains = new SessionChains(null, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionChains>.Instance);
+        var browser = chains.Link(null, "member-0", "S-1-5-21-9-1", "jordan.langley").BrowserId;
+        for (var i = 0; i < 1500; i++)
+        {
+            chains.Link(browser, "member-" + i, "S-1-5-21-9-1", "jordan.langley");
+            chains.AddClient("member-" + i, "homeport");
+        }
+
+        chains.AddClient("member-7", "wiki");
+        var sender = Idle(chains);
+        sender.EnqueueChain(chains.TakeChainOf("member-1499", _ => false, out _)!);
+
+        Assert.Equal(2, sender.Pending);
+        var jobs = new List<OidcBackchannelLogout.Job>();
+        while (sender.TryTake(out var job))
+        {
+            jobs.Add(job);
+        }
+
+        var homeport = jobs.Single(job => job.ClientId == "homeport");
+        Assert.Equal(1500, homeport.Sids!.Count);
+        Assert.Equal(Enumerable.Range(0, 1500).Select(i => OidcSessionIds.ForSessionRecord("member-" + i)), homeport.Sids);
+        Assert.Equal(OidcSessionIds.ForSessionRecord("member-7"), jobs.Single(job => job.ClientId == "wiki").Sid);
+    }
+
+    [Fact]
+    public void What_the_full_queue_has_no_room_for_waits_and_goes_in_as_room_comes()
+    {
+        var chains = new SessionChains(null, _time, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionChains>.Instance);
+        var sender = Idle(chains);
+        for (var i = 0; i < 1500; i++)
+        {
+            sender.EnqueueChain(new SessionChains.Chain("key-" + i, "S-1-5-21-9-" + i, "person" + i, [new SessionChains.Member("record-" + i, ["homeport"])], _time.GetUtcNow()));
+        }
+
+        Assert.Equal(1500, sender.Pending);
+        var told = new List<string>();
+        while (sender.TryTake(out var job))
+        {
+            told.Add(job.Account);
+        }
+
+        // None lost, in the order they came.
+        Assert.Equal(Enumerable.Range(0, 1500).Select(i => "person" + i), told);
+        Assert.Equal(0, sender.Pending);
+    }
+
+    [Fact]
+    public void A_members_sid_is_worked_out_once_and_isnt_saved()
+    {
+        var member = new SessionChains.Member("record-a", ["homeport"]);
+        Assert.Same(member.Sid, member.Sid);
+        Assert.Equal(OidcSessionIds.ForSessionRecord("record-a"), (member with { Clients = [] }).Sid);
+        Assert.DoesNotContain("Sid", System.Text.Json.JsonSerializer.Serialize(member), StringComparison.Ordinal);
+        Assert.Equal(member.Sid, System.Text.Json.JsonSerializer.Deserialize<SessionChains.Member>(System.Text.Json.JsonSerializer.Serialize(member))!.Sid);
+    }
 }
