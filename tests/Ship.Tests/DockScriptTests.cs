@@ -1415,6 +1415,56 @@ public class DockScriptTests
     }
 
     [Fact]
+    public void A_dialog_gets_the_cursor_once_the_host_gives_it_room_however_late_or_after_a_second_without()
+    {
+        RunInNode(Page + """
+            const content = { getBoundingClientRect: () => ({ height: 180 }) };
+            const surfaceHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['surfaces'] }]);
+            const open = (frameOf) => {
+              const page = makePage({ pathname: '/dock/surface/admin-user', elements: { '[data-ship-surface-content]': content },
+                dataset: { shipDockHosts: surfaceHosts, shipSurface: 'admin.user', shipConsoleOrigins: '[]', shipApp: '{}' } });
+              page.window.innerHeight = 236;
+              tick(0);
+              page.send(welcome(['surfaces']));
+              tick(10);
+              const moved = [];
+              const body = { scrollHeight: 550, get clientHeight() { return Math.min(550, frameOf() - 76); } };
+              const dialog = {
+                getBoundingClientRect: () => ({ height: Math.min(590, frameOf() - 36) }),
+                scrollHeight: 0, clientHeight: 0,
+                querySelectorAll: (selector) => selector === '.mud-dialog-content' ? [body] : [],
+                querySelector: () => ({ focus: () => moved.push('focus'), scrollIntoView: () => moved.push('scroll') }),
+                contains: () => false,
+              };
+              page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [dialog] : [];
+              page.changed();
+              tick(100);
+              return { page, moved };
+            };
+
+            // A slow host: still clipped after 600 ms, so nothing moves yet; the resize that clears it brings the cursor.
+            let frame = 236;
+            const slow = open(() => frame);
+            tick(500);
+            assert.strictEqual(slow.moved.length, 0, 'not while the field may be cut off');
+            frame = 640;
+            slow.page.window.innerHeight = frame;
+            slow.page.changed();
+            tick(100);
+            assert.strictEqual(slow.moved.join(','), 'focus,scroll', 'once nothing is hidden');
+            tick(2000);
+            assert.strictEqual(slow.moved.length, 2, 'and only once');
+
+            // A host that never resizes: the cursor still goes to the field after a second.
+            const stuck = open(() => 236);
+            tick(500);
+            assert.strictEqual(stuck.moved.length, 0);
+            tick(600);
+            assert.strictEqual(stuck.moved.join(','), 'focus,scroll');
+            """);
+    }
+
+    [Fact]
     public void A_surface_passes_the_welcome_tab_on_too()
     {
         RunInNode(Page + """

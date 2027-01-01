@@ -328,8 +328,42 @@
     });
     return Math.max(0, hidden);
   };
-  // Once a dialog has its room, the field it asks for is put in view and gets the cursor, unless one of its fields has it.
+  // Once a dialog has its room (nothing of it hidden), the field it asks for is put in view and gets the cursor, unless a
+  // control in it has it already. Checked on each resize and layout change, so it runs on the one that clears the clipping,
+  // however long the host takes; a host that never gives the room still gets it after REVEAL_ANYWAY.
+  const REVEAL_ANYWAY = 1000;
   const shown = typeof WeakSet === 'function' ? new WeakSet() : null;
+  const waiting = typeof WeakSet === 'function' ? new WeakSet() : null;
+  const reveal = (dialog) => {
+    if (shown.has(dialog)) {
+      return;
+    }
+
+    shown.add(dialog);
+    const field = typeof dialog.querySelector === 'function'
+      ? dialog.querySelector('input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])')
+      : null;
+    if (!field) {
+      return;
+    }
+
+    // The dialog itself holding focus (MudBlazor's focus trap) doesn't count; a control in it does, and then the person is
+    // already somewhere in the dialog: neither the cursor nor the view moves.
+    const active = document.activeElement;
+    const inControl = active && typeof active.matches === 'function' && active.matches('input, textarea, select, button, [contenteditable="true"]') &&
+      typeof dialog.contains === 'function' && dialog.contains(active);
+    if (inControl) {
+      return;
+    }
+
+    if (typeof field.focus === 'function') {
+      field.focus({ preventScroll: true });
+    }
+
+    if (typeof field.scrollIntoView === 'function') {
+      field.scrollIntoView({ block: 'nearest' });
+    }
+  };
   const revealDialogs = () => {
     if (!shown || typeof document.querySelectorAll !== 'function') {
       return;
@@ -340,32 +374,12 @@
         return;
       }
 
-      shown.add(dialog);
-      setTimeout(() => {
-        const field = typeof dialog.querySelector === 'function'
-          ? dialog.querySelector('input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])')
-          : null;
-        if (!field) {
-          return;
-        }
-
-        // The dialog itself holding focus (MudBlazor's focus trap) doesn't count; a control in it does, and then the person
-        // is already somewhere in the dialog: neither the cursor nor the view moves.
-        const active = document.activeElement;
-        const inControl = active && typeof active.matches === 'function' && active.matches('input, textarea, select, button, [contenteditable="true"]') &&
-          typeof dialog.contains === 'function' && dialog.contains(active);
-        if (inControl) {
-          return;
-        }
-
-        if (typeof field.focus === 'function') {
-          field.focus({ preventScroll: true });
-        }
-
-        if (typeof field.scrollIntoView === 'function') {
-          field.scrollIntoView({ block: 'nearest' });
-        }
-      }, 150);
+      if (overflowOf(dialog) === 0) {
+        reveal(dialog);
+      } else if (!waiting.has(dialog)) {
+        waiting.add(dialog);
+        setTimeout(() => reveal(dialog), REVEAL_ANYWAY);
+      }
     });
   };
   const contentHeight = () => {
