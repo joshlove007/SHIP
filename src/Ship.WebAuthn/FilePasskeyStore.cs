@@ -67,6 +67,9 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
             lock (_folder.Gate)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                // Another process on the same folder (a second broker) takes the same lock file, so the check and the save are
+                // one step for every process, not only this one.
+                using var across = LockAcrossProcesses(cancellationToken);
                 // Removing them all (a reset) never reads the file first: it only has to go.
                 var had = passkeys.Count == 0 ? [] : Usable(user).Select(passkey => passkey.Id).ToHashSet(StringComparer.Ordinal);
                 var adds = passkeys.Select(passkey => passkey.Id).Where(id => !had.Contains(id)).ToList();
@@ -84,9 +87,17 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
                 {
                     save(path, JsonSerializer.SerializeToUtf8Bytes(new Stored(Version, user, passkeys)));
                 }
-                else if (File.Exists(path))
+                else
                 {
-                    File.Delete(path);
+                    try
+                    {
+                        // Deleting a file that isn't there is fine; only a missing folder says so.
+                        File.Delete(path);
+                    }
+                    catch (DirectoryNotFoundException)
+                    {
+                        return;
+                    }
                 }
 
                 Saved(user, path, passkeys);
@@ -100,7 +111,8 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
             lock (_folder.Gate)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                return IndexNow().ContainsKey(credentialId);
+                // A quick answer for registration from the index as built; the save checks every file again and has the last word.
+                return (_folder.Index ?? IndexNow()).ContainsKey(credentialId);
             }
         }, cancellationToken);
 
@@ -215,7 +227,9 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
         var files = new Dictionary<string, Seen>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         try
         {
-            foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*" + Extension))
+            // Only files named for an account: anything else in the folder is never read or hashed.
+            foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*" + Extension)
+                         .Where(file => Guid.TryParseExact(Path.GetFileNameWithoutExtension(file.Name), "D", out _)))
             {
                 files[file.Name] = SeenOf(file);
             }
@@ -226,6 +240,29 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
         }
 
         return files;
+    }
+
+    /// <summary>How long a save waits for another process's save on the same folder before it gives up.</summary>
+    internal static readonly TimeSpan CrossProcessWait = TimeSpan.FromSeconds(2);
+
+    // An exclusive lock file beside the folder (the folder may not exist yet; its parent, the data folder, does). .NET takes
+    // FileShare.None as an OS lock on Windows and Linux alike, so a second process's store waits for it, briefly.
+    private FileStream LockAcrossProcesses(CancellationToken cancellationToken)
+    {
+        var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + ".lock";
+        var until = DateTime.UtcNow + CrossProcessWait;
+        while (true)
+        {
+            try
+            {
+                return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.None);
+            }
+            catch (IOException ex) when (ex is not (DirectoryNotFoundException or FileNotFoundException) && DateTime.UtcNow < until)
+            {
+                cancellationToken.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(50));
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+        }
     }
 
     // A person's passkeys, or none when the file's content is provably unusable. Anything else (I/O, access) is thrown.

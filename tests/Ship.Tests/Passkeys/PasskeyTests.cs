@@ -198,6 +198,8 @@ public sealed class PasskeyTests
         {
             Directory.Delete(folder, recursive: true);
         }
+
+        File.Delete(folder + ".lock");
     }
 
     [Fact]
@@ -252,8 +254,9 @@ public sealed class PasskeyTests
             // A fresh folder index for the reader: the writer's was built for these files already, so give it a change to notice.
             File.SetLastWriteTimeUtc(Path.Combine(folder, locked.ToString("D") + ".bin"), DateTime.UtcNow.AddMinutes(1));
 
-            await Assert.ThrowsAsync<IOException>(() => reader.IsTakenAsync(held.Id, CancellationToken.None));
+            // The save checks every file again and fails; with no index left, a lookup has to read them too, and fails the same.
             await Assert.ThrowsAsync<IOException>(() => reader.WriteAsync(Guid.NewGuid(), [held], CancellationToken.None));
+            await Assert.ThrowsAsync<IOException>(() => reader.IsTakenAsync(held.Id, CancellationToken.None));
 
             fail = false;
             Assert.True(await reader.IsTakenAsync(held.Id, CancellationToken.None));
@@ -301,8 +304,9 @@ public sealed class PasskeyTests
             var restored = Stored([3, 3]);
             await PlainFiles(elsewhere).WriteAsync(ann, [restored], CancellationToken.None);
             File.Copy(Path.Combine(elsewhere, ann.ToString("D") + ".bin"), Path.Combine(folder, ann.ToString("D") + ".bin"));
-            Assert.True(await store.IsTakenAsync(restored.Id, CancellationToken.None));
+            // The save checks every file again, so it sees it; lookups after that use the index it built.
             await Assert.ThrowsAsync<PasskeyIdTakenException>(() => store.WriteAsync(bob, [restored], CancellationToken.None));
+            Assert.True(await store.IsTakenAsync(restored.Id, CancellationToken.None));
         }
         finally
         {
@@ -476,8 +480,8 @@ public sealed class PasskeyTests
             await File.WriteAllBytesAsync(path, bytes, CancellationToken.None);
             File.SetLastWriteTimeUtc(path, written);
 
-            Assert.True(await store.IsTakenAsync(swapped.Id, CancellationToken.None));
             await Assert.ThrowsAsync<PasskeyIdTakenException>(() => store.WriteAsync(bob, [swapped], CancellationToken.None));
+            Assert.True(await store.IsTakenAsync(swapped.Id, CancellationToken.None));
             Assert.False(await store.IsTakenAsync(Stored([1, 1, 1]).Id, CancellationToken.None));
         }
         finally
@@ -511,6 +515,66 @@ public sealed class PasskeyTests
         finally
         {
             DeleteFolder(folder);
+        }
+    }
+
+    [Fact]
+    public async Task A_save_waits_for_another_processs_lock_on_the_folder_and_gives_up_after_a_while()
+    {
+        var folder = TempFolder();
+        try
+        {
+            var store = PlainFiles(folder);
+            var ann = Guid.NewGuid();
+            // What a second broker's store holds while it checks and saves.
+            var other = new FileStream(folder + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            try
+            {
+                var started = DateTime.UtcNow;
+                await Assert.ThrowsAnyAsync<IOException>(() => store.WriteAsync(ann, [Stored([6, 1])], CancellationToken.None));
+                Assert.True(DateTime.UtcNow - started >= TimeSpan.FromSeconds(1.5));
+
+                var waiting = store.WriteAsync(ann, [Stored([6, 1])], CancellationToken.None);
+                await Task.Delay(200, CancellationToken.None);
+                Assert.False(waiting.IsCompleted);
+                await other.DisposeAsync();
+                await waiting;
+            }
+            finally
+            {
+                await other.DisposeAsync();
+            }
+
+            Assert.True(await store.IsTakenAsync(Stored([6, 1]).Id, CancellationToken.None));
+        }
+        finally
+        {
+            DeleteFolder(folder);
+            File.Delete(folder + ".lock");
+        }
+    }
+
+    [Fact]
+    public async Task A_stray_file_in_the_folder_is_never_read_and_a_reset_without_a_folder_is_fine()
+    {
+        var folder = TempFolder();
+        try
+        {
+            var store = PlainFiles(folder);
+            await store.WriteAsync(Guid.NewGuid(), [], CancellationToken.None);
+            Assert.False(Directory.Exists(folder));
+
+            await store.WriteAsync(Guid.NewGuid(), [Stored([7, 1])], CancellationToken.None);
+            // A file not named for an account, held open so any read of it would fail.
+            await using var stray = new FileStream(Path.Combine(folder, "notes.bin"), FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+
+            await store.WriteAsync(Guid.NewGuid(), [Stored([7, 2])], CancellationToken.None);
+            Assert.True(await store.IsTakenAsync(Stored([7, 1]).Id, CancellationToken.None));
+        }
+        finally
+        {
+            DeleteFolder(folder);
+            File.Delete(folder + ".lock");
         }
     }
 
