@@ -504,6 +504,35 @@ public class FramedAccountTests
     }
 
     [Fact]
+    public async Task Docking_only_leaves_every_surface_unticked_and_the_summary_lists_each_grant()
+    {
+        await using var portal = await StartAsync();
+        using var browser = await DockPortalTests.SignInAsync(portal);
+        var origin = "https://alice.gitlab.io";
+        var query = DockPortalTests.PairingQuery(origin: origin, returnUri: origin + "/admin/tabs/dock-return",
+            capabilities: "theme search surfaces", surfaces: "account.profile account.security admin.user") + "&permissions=clipboard-write";
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
+
+        Assert.Contains("Docking only.", page, StringComparison.Ordinal);
+        foreach (var surface in new[] { "account-profile", "account-security", "admin-user" })
+        {
+            Assert.DoesNotMatch($"id=\"ship-surface-{surface}\"[^>]*checked", page);
+            Assert.Matches($"<li data-ship-for=\"ship-surface-{surface}\" hidden", page);
+        }
+
+        // Requested capabilities start ticked and are listed, navigate isn't (not asked for); the console and account lines
+        // start hidden, like their boxes.
+        Assert.Matches("<li data-ship-for=\"ship-cap-theme\">", page);
+        Assert.Matches("<li data-ship-for=\"ship-cap-search\">", page);
+        Assert.DoesNotContain("ship-cap-navigate", page, StringComparison.Ordinal);
+        Assert.Matches("<li data-ship-for=\"ship-console\" hidden", page);
+        Assert.Matches("<li data-ship-for=\"ship-account\" hidden", page);
+        // The portal's permissions ride along in the form, so a trip back to the page keeps them.
+        Assert.Contains("name=\"permissions\" value=\"clipboard-write\"", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Pairing_saves_the_account_pages_choice_and_existing_pairings_without_it_stay_off()
     {
         var file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" }, "Dock": { "Hosts": [ { "Origin": "https://old.example.com", "Capabilities": [ "theme" ] } ] } }""");

@@ -60,6 +60,21 @@ public class ConfirmItsYouTests
     }
 
     [Fact]
+    public async Task The_sign_in_itself_is_told_apart_from_every_confirm_choice()
+    {
+        Admin("\"ConfirmItsYou\": false, \"ConfirmTrustSettings\": \"DontAsk\", \"ConfirmProtectedAccounts\": \"DontAsk\"");
+        var session = await Broker.SignInAsync(_time);
+        var signedIn = _time.GetUtcNow();
+        _time.Advance(TimeSpan.FromHours(3));
+
+        var capabilities = await CapabilitiesAsync(session);
+
+        Assert.True(capabilities.TrustRecentSignInUntil > _time.GetUtcNow());
+        Assert.True(capabilities.StrictRecentSignInUntil > _time.GetUtcNow());
+        Assert.Equal(signedIn + TimeSpan.FromMinutes(15), capabilities.ProofUntil);
+    }
+
+    [Fact]
     public async Task Off_stops_the_groups_that_follow_it_and_not_those_set_to_every_time()
     {
         Admin("\"ConfirmItsYou\": false");

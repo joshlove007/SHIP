@@ -179,6 +179,7 @@ internal static partial class DockEndpoints
         [FromForm(Name = DockProtocol.Pairing.State)] string? state,
         [FromForm(Name = DockProtocol.Pairing.Capabilities)] string? capabilities,
         [FromForm(Name = DockProtocol.Pairing.Surfaces)] string? surfaces,
+        [FromForm(Name = DockRoutes.PermissionsParameter)] string? permissions,
         [FromForm(Name = DockRoutes.DecisionField)] string? decision,
         [FromForm(Name = DockRoutes.ConsoleField)] string? console,
         [FromForm(Name = DockRoutes.AccountField)] string? accountField,
@@ -201,7 +202,8 @@ internal static partial class DockEndpoints
             return Results.BadRequest();
         }
 
-        var request = read.WithSurfaces(surfaces);
+        // The permissions the portal offered only shape the page; carried so a trip back to it (sign in again) keeps them.
+        var request = (read with { Permissions = DockPairingRequest.ReadPermissions(permissions) }).WithSurfaces(surfaces);
 
         if (context.User.Identity?.IsAuthenticated != true)
         {

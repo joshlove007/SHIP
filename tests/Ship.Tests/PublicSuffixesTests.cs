@@ -186,33 +186,33 @@ public class PublicSuffixesTests
 /// <summary>Approving a portal needs a fresh sign-in whatever "Confirm it's you" says (design D1).</summary>
 public class PairingConfirmTests
 {
+    private static readonly DateTimeOffset Past = new(2027, 1, 1, 11, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset Soon = new(2027, 1, 1, 12, 5, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset Later = new(2027, 1, 1, 20, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public void Approving_a_portal_uses_the_strict_window_even_when_the_trust_group_does_not_ask()
+    public void Approving_a_portal_goes_by_the_sign_in_itself_even_with_both_choices_relaxed()
     {
-        var capabilities = new Ship.Channel.AdminCapabilities(true, true, Later, false, StrictRecentSignInUntil: Soon)
+        // "Who SHIP trusts" and "Protected accounts" both relaxed: their windows run far ahead, the sign-in is old.
+        var relaxed = new Ship.Channel.AdminCapabilities(true, true, Later, false, FreshSignInNotAsked: true, StrictRecentSignInUntil: Later)
         {
             ByGroup = true,
             TrustRecentSignInUntil = Later,
+            ProofUntil = Past,
         };
 
-        Assert.Equal(Later, Ship.Portal.Broker.AdminClient.RecentUntil(capabilities, alwaysAsks: true, fresh: false));
-        Assert.Equal(Soon, Ship.Portal.Broker.AdminClient.RecentUntil(capabilities, alwaysAsks: true, fresh: true));
+        Assert.Equal(Later, Ship.Portal.Broker.AdminClient.RecentUntil(relaxed, alwaysAsks: true, fresh: false));
+        Assert.Equal(Past, Ship.Portal.Broker.AdminClient.RecentUntil(relaxed, alwaysAsks: true, fresh: true));
+        Assert.Equal(Soon, Ship.Portal.Broker.AdminClient.RecentUntil(relaxed with { ProofUntil = Soon }, alwaysAsks: true, fresh: true));
     }
 
     [Fact]
-    public void Approving_a_portal_is_never_looser_than_the_trust_group_and_an_old_broker_falls_back_to_its_recent_sign_in()
+    public void Approving_a_portal_is_never_looser_than_the_trust_group_and_an_older_broker_always_asks()
     {
-        var strictLater = new Ship.Channel.AdminCapabilities(true, true, Later, false, StrictRecentSignInUntil: Later)
-        {
-            ByGroup = true,
-            TrustRecentSignInUntil = Soon,
-        };
-        var oldBroker = new Ship.Channel.AdminCapabilities(true, true, Soon, false);
+        var strictTrust = new Ship.Channel.AdminCapabilities(true, true, Later, false) { ByGroup = true, TrustRecentSignInUntil = Soon, ProofUntil = Later };
+        var oldBroker = new Ship.Channel.AdminCapabilities(true, true, Later, false, StrictRecentSignInUntil: Later) { ByGroup = true, TrustRecentSignInUntil = Later };
 
-        Assert.Equal(Soon, Ship.Portal.Broker.AdminClient.RecentUntil(strictLater, alwaysAsks: true, fresh: true));
-        Assert.Equal(Soon, Ship.Portal.Broker.AdminClient.RecentUntil(oldBroker, alwaysAsks: true, fresh: true));
+        Assert.Equal(Soon, Ship.Portal.Broker.AdminClient.RecentUntil(strictTrust, alwaysAsks: true, fresh: true));
+        Assert.Null(Ship.Portal.Broker.AdminClient.RecentUntil(oldBroker, alwaysAsks: true, fresh: true));
     }
 }

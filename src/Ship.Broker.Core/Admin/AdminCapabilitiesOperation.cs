@@ -49,6 +49,7 @@ public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects obje
             ByGroup = true,
             TrustRecentSignInUntil = isAdmin ? gate.RecentSignInUntil(session!.Ticket, ConfirmGroup.TrustSettings) : null,
             PasswordResetSignInUntil = isAdmin ? gate.RecentSignInUntil(session!.Ticket, ConfirmGroup.PasswordResets) : null,
+            ProofUntil = isAdmin ? session!.Ticket.SignedInAt + gate.Policy.ProtectedActionMaxSignInAge : null,
         });
     }
 }

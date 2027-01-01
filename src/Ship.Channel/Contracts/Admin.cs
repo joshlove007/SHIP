@@ -157,6 +157,13 @@ public sealed record AdminCapabilities(
 
     /// <summary>Until when the session may set passwords without confirming.</summary>
     public DateTimeOffset? PasswordResetSignInUntil { get; init; }
+
+    /// <summary>
+    /// When the session signed in plus the protected-action age, whatever any "Confirm it's you" choice says: for the few
+    /// steps that always need a fresh sign-in, such as approving a home portal. Null from a broker without it, or when the
+    /// sign-in time isn't known; then those steps ask for a sign-in.
+    /// </summary>
+    public DateTimeOffset? ProofUntil { get; init; }
 }
 
 /// <summary>Payload of <see cref="AdminOperations.SearchUsers"/>. Pages are zero-based; at most <see cref="MaxPageSize"/> results each.</summary>

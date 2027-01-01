@@ -46,8 +46,8 @@ internal sealed class AdminClient(
     /// Asks the broker now, bypassing the cache, for decisions the portal makes itself (portal settings, unpairing): only a
     /// current admin who signed in recently passes. With <paramref name="alwaysAsks"/>, for changes to who SHIP trusts (the
     /// directory connection, the paired broker, portals), the "who SHIP trusts" group of "Confirm it's you" decides. With
-    /// <paramref name="fresh"/> (approving a portal), the sign-in must also be fresh whatever "Confirm it's you" says: the
-    /// broker's strict window, never looser than the other.
+    /// <paramref name="fresh"/> (approving a portal), the sign-in itself must also be fresh whatever "Confirm it's you" says:
+    /// the broker's <see cref="AdminCapabilities.ProofUntil"/>, never looser than the other; a broker without it asks.
     /// </summary>
     public async Task<(bool Allowed, string? ErrorCode)> AuthorizeChangeAsync(ClaimsPrincipal user, CancellationToken cancellationToken, bool alwaysAsks = false,
         bool fresh = false)
@@ -82,9 +82,8 @@ internal sealed class AdminClient(
             return asked;
         }
 
-        // A broker from before the strict window gives none; its recent sign-in is then the freshest it knows.
-        var strict = value.StrictRecentSignInUntil ?? value.RecentSignInUntil;
-        return asked is { } a && strict is { } b ? (a < b ? a : b) : null;
+        // The sign-in itself, whatever the "Confirm it's you" choices say; a broker that doesn't say asks for a sign-in.
+        return asked is { } a && value.ProofUntil is { } b ? (a < b ? a : b) : null;
     }
 
     /// <summary>Drops the cached capabilities, for example after the broker said the user is no longer an admin.</summary>

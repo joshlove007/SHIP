@@ -5438,8 +5438,7 @@ html[data-ship-frame-deciding] .ship-frame-decide,
   padding-left: 1.25rem;
 }
 
-.ship-connect-form:not(:has(#ship-console:checked)) .ship-connect-if-console,
-.ship-connect-form:not(:has(#ship-account:checked)) .ship-connect-if-account {
+.ship-connect-summary li[hidden] {
   display: none;
 }
 

@@ -802,6 +802,18 @@ window.addEventListener('click', (event) => {
   }
 }, true);
 
+// The pairing page's "SHIP will let it" lines: each follows its box, so the list stays what Allow grants.
+document.addEventListener('change', (event) => {
+  const box = event.target;
+  if (box && box.type === 'checkbox' && box.id && box.closest && box.closest('.ship-connect-form')) {
+    document.querySelectorAll('.ship-connect-summary [data-ship-for]').forEach((line) => {
+      if (line.getAttribute('data-ship-for') === box.id) {
+        line.hidden = !box.checked;
+      }
+    });
+  }
+});
+
 // The pairing page's "SHIP's tab" field: a hash link copied from the portal's address bar becomes the tab's path, and
 // anything else that won't do is explained under the field instead of in the browser's own bubble. The server does the same.
 (() => {
@@ -832,12 +844,17 @@ window.addEventListener('click', (event) => {
       showProblem(input, false);
     }
   });
-  // "invalid" doesn't bubble, so it's caught on the way down.
+  // "invalid" doesn't bubble, so it's caught on the way down. The field may sit in the closed "Change what it may do".
   document.addEventListener('invalid', (event) => {
     const input = field(event);
     if (input) {
       event.preventDefault();
       showProblem(input, true);
+      const more = input.closest('details');
+      if (more && !more.open) {
+        more.open = true;
+      }
+      input.focus();
       input.focus();
     }
   }, true);
