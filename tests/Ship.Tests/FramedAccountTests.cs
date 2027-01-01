@@ -434,7 +434,7 @@ public class FramedAccountTests
     [InlineData("not a uri", "ship.example.com", false)]
     [InlineData("https://ship.example.com", "", false)]
     public void Account_pages_start_ticked_only_for_an_https_dns_name_on_the_same_site(string host, string app, bool ticked) =>
-        Assert.Equal(ticked, ConnectDock.AccountPagesByDefault(host, app));
+        Assert.Equal(ticked, ConnectDock.AccountPagesByDefault(host, app, Ship.Tests.Dock.PublicSuffixesTests.InsideTheList));
 
     [Theory]
     [InlineData("https://home.example.com", "https://ship.example.com/", "example.com")]
@@ -446,7 +446,14 @@ public class FramedAccountTests
     [InlineData("http://home.example.com", "https://ship.example.com/", null)]
     [InlineData("https://192.168.1.10", "https://192.168.1.11/", null)]
     public void The_warning_names_a_parent_only_when_both_sit_under_one(string host, string app, string? parent) =>
-        Assert.Equal(parent, ConnectDock.SharedParent(host, app));
+        Assert.Equal(parent, ConnectDock.SharedParent(host, app, Ship.Tests.Dock.PublicSuffixesTests.InsideTheList));
+
+    [Fact]
+    public void An_outdated_list_never_names_a_shared_suffix_in_the_warning()
+    {
+        Assert.Equal("example.com", ConnectDock.SharedParent("https://home.example.com", "https://ship.example.com/", Ship.Tests.Dock.PublicSuffixesTests.DaysAfterTheList(365)));
+        Assert.Null(ConnectDock.SharedParent("https://home.example.com", "https://ship.example.com/", Ship.Tests.Dock.PublicSuffixesTests.DaysAfterTheList(366)));
+    }
 
     [Theory]
     [InlineData("https://alice.gitlab.io", "bob.gitlab.io", false)]
@@ -473,7 +480,7 @@ public class FramedAccountTests
     [InlineData("not a uri", "ship.example.com", false)]
     [InlineData("https://ship.example.com", "", false)]
     public void The_pairing_warning_says_same_site_by_the_public_suffix_list(string host, string app, bool known) =>
-        Assert.Equal(known, Ship.Core.Dock.DockOrigin.LooksSameSite(host, app));
+        Assert.Equal(known, Ship.Core.Dock.DockOrigin.LooksSameSite(host, app, Ship.Tests.Dock.PublicSuffixesTests.InsideTheList));
 
     [Fact]
     public async Task Pairing_leaves_unknown_sites_unticked_and_explains_the_admin_can_choose()

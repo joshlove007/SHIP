@@ -301,7 +301,7 @@
 
         _appHost = new Uri(Navigation.BaseUri).Host;
         _sameSite = DockOrigin.LooksSameSite(request.Origin, Navigation.BaseUri, Time);
-        _sharedParent = SharedParent(request.Origin, Navigation.BaseUri);
+        _sharedParent = SharedParent(request.Origin, Navigation.BaseUri, Time);
         _accountPagesByDefault = AccountPagesByDefault(request.Origin, Navigation.BaseUri, Time);
         _listAge = PublicSuffixes.Age(Time);
         // A gated request is answered at once, before signing in: nothing is shown or saved, and the pairing stays as it was.
@@ -389,11 +389,12 @@
 
     /// <summary>
     /// The name both sit under, when each is one label below the same name of at least two labels and both use https. Only
-    /// for the wording of the warning: it can be a suffix that many people share, so it decides nothing.
+    /// for the wording of the warning: it can be a suffix that many people share, so it decides nothing. Null while the list is
+    /// outdated (not known), so the page never says a name is on it then; the general "can't confirm" warning shows instead.
     /// </summary>
-    internal static string? SharedParent(string hostOrigin, string appAddress)
+    internal static string? SharedParent(string hostOrigin, string appAddress, TimeProvider? time = null)
     {
-        if (!Uri.TryCreate(hostOrigin, UriKind.Absolute, out var host) || host.Scheme != Uri.UriSchemeHttps ||
+        if (PublicSuffixes.Usable(time ?? TimeProvider.System) is null || !Uri.TryCreate(hostOrigin, UriKind.Absolute, out var host) || host.Scheme != Uri.UriSchemeHttps ||
             !Uri.TryCreate(appAddress, UriKind.Absolute, out var app) || app.Scheme != Uri.UriSchemeHttps ||
             host.HostNameType != UriHostNameType.Dns || app.HostNameType != UriHostNameType.Dns)
         {
