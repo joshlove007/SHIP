@@ -28,15 +28,28 @@ internal static partial class OverviewChanges
             return null;
         }
 
-        var text = ActivityText.Plain(entry.Message).Trim();
-        // Key IDs, thumbprints and the like (24 or more letters and digits in a row, some of them digits) mean nothing to a person.
-        text = Spaces().Replace(KeyIdPhrase().Replace(LongToken().Replace(text, string.Empty), string.Empty), " ").Replace(" ,", ",", StringComparison.Ordinal).Trim();
+        var plain = ActivityText.Plain(entry.Message).Trim();
+        // Key IDs, thumbprints and the like (24 or more letters and digits in a row, some of them digits, or 40 or more of
+        // any) mean nothing to a person.
+        var text = Spaces().Replace(KeyIdPhrase().Replace(LongToken().Replace(plain, string.Empty), string.Empty), " ").Replace(" ,", ",", StringComparison.Ordinal).Trim();
+        // The events that name an app or a portal are read whole, as their own sentence: a name may hold a colon or brackets,
+        // and an app's client ID is how it's known when it has no name.
         var sentence = entry.EventId switch
         {
             8001 when SettingsChanged().Match(text) is { Success: true } match =>
                 $"{match.Groups["admin"].Value} changed the {SectionTitle(match.Groups["section"].Value)} settings.",
-            8021 when Paired().Match(text) is { Success: true } match =>
+            8021 when Paired().Match(plain) is { Success: true } match =>
                 $"{match.Groups["admin"].Value} paired {Either(match.Groups["name"].Value, match.Groups["origin"].Value)} as a home portal.",
+            8410 when AppRegistered().Match(plain) is { Success: true } match =>
+                $"{match.Groups["admin"].Value} registered the app {Either(match.Groups["name"].Value, match.Groups["client"].Value)}.",
+            8411 when AppChanged().Match(plain) is { Success: true } match =>
+                $"{match.Groups["admin"].Value} changed the app {match.Groups["client"].Value}.",
+            8412 when AppRemoved().Match(plain) is { Success: true } match =>
+                $"{match.Groups["admin"].Value} removed the app {Either(match.Groups["name"].Value, match.Groups["client"].Value)}.",
+            8413 when AppSecret().Match(plain) is { Success: true } match =>
+                $"{match.Groups["admin"].Value} made a new client secret for the app {match.Groups["client"].Value}.",
+            8451 when FeedSwitched().Match(plain) is { Success: true } match =>
+                $"{match.Groups["admin"].Value} turned the directory feed {match.Groups["state"].Value} for {Either(match.Groups["name"].Value, match.Groups["client"].Value)}.",
             8401 => $"{entry.Actor} announced the next signing key for apps.",
             8402 => $"{entry.Actor} switched to the next signing key for apps.",
             _ => FirstClause(text),
@@ -56,8 +69,8 @@ internal static partial class OverviewChanges
     // brackets go too.
     private static string FirstClause(string text)
     {
-        var colon = text.IndexOf(": ", StringComparison.Ordinal);
-        var head = Aside().Replace(colon > 0 ? text[..colon] : text, string.Empty);
+        var colon = ColonOutsideBrackets(text);
+        var head = WithoutAsides(colon > 0 ? text[..colon] : text);
         // A clause of a word or two ("Admin x: ...") says too little on its own.
         if (head.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length < 3)
         {
@@ -66,6 +79,63 @@ internal static partial class OverviewChanges
 
         head = head.TrimEnd(' ', '.', ',', ';');
         return head.Length == 0 ? text : head + ".";
+    }
+
+    // The first ": " that isn't inside brackets (a name such as "HomePort: family" keeps its colon), or -1.
+    private static int ColonOutsideBrackets(string text)
+    {
+        var depth = 0;
+        for (var i = 0; i < text.Length - 1; i++)
+        {
+            switch (text[i])
+            {
+                case '(':
+                    depth++;
+                    break;
+                case ')' when depth > 0:
+                    depth--;
+                    break;
+                case ':' when depth == 0 && text[i + 1] == ' ':
+                    return i;
+            }
+        }
+
+        return -1;
+    }
+
+    // Asides in brackets go whole, nested ones too ("Home (beta)"); a bracket that's never closed stays as it is.
+    private static string WithoutAsides(string text)
+    {
+        var kept = new System.Text.StringBuilder(text.Length);
+        var depth = 0;
+        var start = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '(')
+            {
+                if (depth++ == 0)
+                {
+                    start = i;
+                }
+            }
+            else if (text[i] == ')' && depth > 0 && --depth == 0)
+            {
+                // The space before the aside goes with it.
+                while (kept.Length > 0 && kept[^1] == ' ')
+                {
+                    kept.Length--;
+                }
+
+                continue;
+            }
+
+            if (depth == 0)
+            {
+                kept.Append(text[i]);
+            }
+        }
+
+        return depth > 0 ? kept.Append(text, start, text.Length - start).ToString() : kept.ToString();
     }
 
     private static string Either(string name, string origin) => name.Trim().Length > 0 ? name.Trim() : origin;
@@ -82,15 +152,12 @@ internal static partial class OverviewChanges
         return text[..(cut > MaxLength / 2 ? cut : MaxLength - 1)].TrimEnd(' ', ',', ';', ':') + "…";
     }
 
-    [GeneratedRegex(@"(?<=^|[\s(])(?=[A-Za-z_\-+/=]*\d)[A-Za-z0-9_\-+/=]{24,}(?=$|[\s,;:)]|\.(?:\s|$))", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<=^|[\s(])(?:(?=[A-Za-z_\-+/=]*\d)[A-Za-z0-9_\-+/=]{24,}|[A-Za-z0-9_\-+/=]{40,})(?=$|[\s,;:)]|\.(?:\s|$))", RegexOptions.CultureInvariant)]
     private static partial Regex LongToken();
 
     // What's left of ", key ID 1a2b..." once the ID itself is gone.
-    [GeneratedRegex(@"(?:, key ID| with the key| by key ID)\s*(?=[,.;()]|$)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:, key ID|, key| with the key| by key ID)\s*(?=[,.;()]|$)", RegexOptions.CultureInvariant)]
     private static partial Regex KeyIdPhrase();
-
-    [GeneratedRegex(@"\s*\([^()]*\)", RegexOptions.CultureInvariant)]
-    private static partial Regex Aside();
 
     [GeneratedRegex(@"\s{2,}", RegexOptions.CultureInvariant)]
     private static partial Regex Spaces();
@@ -98,6 +165,22 @@ internal static partial class OverviewChanges
     [GeneratedRegex(@"^Settings changed by (?<admin>.+?) in (?<section>[^:]+?):", RegexOptions.CultureInvariant)]
     private static partial Regex SettingsChanged();
 
-    [GeneratedRegex(@"^(?<admin>\S+) paired (?<origin>\S+) \((?<name>[^)]*)\) as a Dock host", RegexOptions.CultureInvariant)]
+    // Up to the last ") as a Dock host", so a name may hold brackets of its own.
+    [GeneratedRegex(@"^(?<admin>\S+) paired (?<origin>\S+) \((?<name>.*)\) as a Dock host:", RegexOptions.CultureInvariant)]
     private static partial Regex Paired();
+
+    [GeneratedRegex(@"^(?<admin>\S+) registered the app (?<client>\S+) \((?<name>.*)\) to sign in with SHIP:", RegexOptions.CultureInvariant)]
+    private static partial Regex AppRegistered();
+
+    [GeneratedRegex(@"^(?<admin>\S+) changed the app (?<client>\S+?):", RegexOptions.CultureInvariant)]
+    private static partial Regex AppChanged();
+
+    [GeneratedRegex(@"^(?<admin>\S+) removed the app (?<client>\S+) \((?<name>.*)\): it can't sign anyone in", RegexOptions.CultureInvariant)]
+    private static partial Regex AppRemoved();
+
+    [GeneratedRegex(@"^(?<admin>\S+) made a new client secret for the app (?<client>\S+?)\.(?:\s|$)", RegexOptions.CultureInvariant)]
+    private static partial Regex AppSecret();
+
+    [GeneratedRegex(@"^(?<admin>\S+) turned the read-only directory feed (?<state>on|off) for the app (?<client>\S+) \((?<name>.*)\)\. It reads", RegexOptions.CultureInvariant)]
+    private static partial Regex FeedSwitched();
 }
