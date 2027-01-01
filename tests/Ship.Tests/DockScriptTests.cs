@@ -340,12 +340,16 @@ public class DockScriptTests
             };
             const shown = (page) => page.document.documentElement.dataset.shipOtherPerson === undefined && ofType(page, 'dock:sections').pop().data.items.length === 1;
 
-            assert.ok(shown(start({ shipPerson: me }, { kind: 'user', id: me })), 'the same person: the page as usual');
+            const same = start({ shipPerson: me }, { kind: 'user', id: me });
+            assert.ok(shown(same), 'the same person: the page as usual');
+            assert.strictEqual(same.document.documentElement.dataset.shipSamePerson, '1', 'and the footer leaves out its own "Signed in as"');
+            assert.strictEqual(start({ shipPerson: me }).document.documentElement.dataset.shipSamePerson, undefined, 'not without a subject');
             assert.strictEqual(start({ shipPerson: me }, { kind: 'user', id: other, name: 'Ann' }).document.documentElement.dataset.shipOtherPerson, '1',
               'fields SHIP doesn\'t know are ignored (§6)');
 
             const someoneElse = start({ shipPerson: me }, { kind: 'user', id: other });
             assert.strictEqual(someoneElse.document.documentElement.dataset.shipOtherPerson, '1');
+            assert.strictEqual(someoneElse.document.documentElement.dataset.shipSamePerson, undefined);
             assert.deepStrictEqual(ofType(someoneElse, 'dock:sections').pop().data.items, [], 'no sections of this account in the host');
             assert.strictEqual(ofType(someoneElse, 'dock:badge').length, 0, 'nor its badge');
             someoneElse.send({ dock: 1, type: 'dock:search', requestId: 'r1', query: 'ann' });

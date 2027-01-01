@@ -292,6 +292,62 @@ public class DockFullAppTests
         Assert.Contains("Turn it off in Settings, Docking", record.Message, StringComparison.Ordinal);
     }
 
+    // SHIP at https://ship.example.com on a clock inside the suffix list's life, signed in as an admin, so the approval page can
+    // tell home.example.com is on its own site.
+    private static async Task<(PortalWithBroker Portal, HttpClient Browser)> OnItsOwnSiteAsync(string policy)
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(
+            new DateTimeOffset(Ship.Core.Dock.PublicSuffixes.List.Date.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero).AddDays(30));
+        var portal = await PortalWithBroker.StartAsync(portalTime: time, policyFile: new InMemoryPolicyFile(policy));
+        await portal.Factory.Services.GetRequiredService<DockHosts>().RefreshNowAsync();
+        var browser = portal.Factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = true,
+            BaseAddress = new Uri("https://ship.example.com"),
+        });
+        (await PortalWithBroker.PostSignInAsync(browser, "jordan.langley", FakeDirectory.Password)).Dispose();
+        return (portal, browser);
+    }
+
+    private static async Task<string> ApprovalPageAsync(HttpClient browser, string origin) =>
+        WebUtility.HtmlDecode(await browser.GetStringAsync(
+            new Uri(DockPortalTests.PairingQuery(origin: origin, returnUri: origin + "/admin/tabs/dock-return", capabilities: "theme"), UriKind.Relative), Ct));
+
+    [Theory]
+    [InlineData("https://home.example.com", true)]
+    [InlineData("https://alice.gitlab.io", false)]
+    public async Task A_first_pairing_starts_with_everything_inside_ticked_only_from_SHIPs_own_site(string origin, bool ticked)
+    {
+        var (portal, browser) = await OnItsOwnSiteAsync("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        await using var _ = portal;
+        using var __ = browser;
+
+        var page = await ApprovalPageAsync(browser, origin);
+
+        Assert.Contains("Everything works inside", page, StringComparison.Ordinal);
+        Assert.Equal(ticked, System.Text.RegularExpressions.Regex.IsMatch(page, "id=\"ship-full\" name=\"full\" checked"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_paired_portal_on_SHIPs_own_site_starts_from_its_stored_everything_inside(bool fullApp)
+    {
+        var policy = $$"""
+            { "Admin": { "Group": "SHIP Admins" },
+              "Dock": { "Hosts": [ { "Origin": "https://home.example.com", "Capabilities": [ "theme" ], "AllowConsole": true, "AccountPages": true, "FullApp": {{(fullApp ? "true" : "false")}} } ] } }
+            """;
+        var (portal, browser) = await OnItsOwnSiteAsync(policy);
+        await using var _ = portal;
+        using var __ = browser;
+
+        var page = await ApprovalPageAsync(browser, "https://home.example.com");
+
+        Assert.Matches("id=\"ship-account\" name=\"account\" checked", page);
+        Assert.Equal(fullApp, System.Text.RegularExpressions.Regex.IsMatch(page, "id=\"ship-full\" name=\"full\" checked"));
+    }
+
     [Theory]
     // Ticked on the approval page: saved only with both grants.
     [InlineData(new[] { "theme", "+console", "+account", "+full" }, true)]

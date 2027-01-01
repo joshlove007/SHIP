@@ -5,6 +5,7 @@
 @inject FrameAncestors Ancestors
 @inject NavigationManager Navigation
 @inject DockPairing Pairing
+@inject TimeProvider Time
 
 @* A home portal (a Dock host) asks to show SHIP inside it (Dock protocol §10). It opens this page top-level: it's never
    framed (frame-ancestors 'none'). A SHIP admin with a recent sign-in sees the portal's address and each capability it
@@ -55,9 +56,30 @@
             @if (!_sameSite)
             {
                 <div class="ship-auth-alert ship-auth-alert-info" role="status">
-                    SHIP can't confirm this portal is on the same site as SHIP (@_appHost). If it's on another site, browsers
-                    keep SHIP's sign-in apart from it, so people would have to sign in every time, or can't at all. Put both
-                    under one domain, for example home.example.com and ship.example.com.
+                    @if (_sharedParent is { } parent)
+                    {
+                        @* Both sit under one name that isn't one site: it's on the Public Suffix List, shared by many people. *@
+                        <text>This portal and SHIP (@_appHost) are both under <b>@parent</b>, which many people share (it's on the
+                        Public Suffix List, like a dynamic DNS service). Browsers treat them as different sites and keep SHIP's
+                        sign-in apart from it, so people would have to sign in every time, or can't at all. Use names under a
+                        domain of your own, for example home.example.com and ship.example.com.</text>
+                    }
+                    else
+                    {
+                        <text>SHIP can't confirm this portal is on the same site as SHIP (@_appHost). If it's on another site, browsers
+                        keep SHIP's sign-in apart from it, so people would have to sign in every time, or can't at all. Put both
+                        under one domain, for example home.example.com and ship.example.com.</text>
+                    }
+                </div>
+            }
+            @if (_listAge != ListAge.Current)
+            {
+                <div class="ship-auth-alert ship-auth-alert-info" role="status">
+                    @PublicSuffixes.AgeWarning
+                    @if (_listAge == ListAge.Outdated)
+                    {
+                        <span> Until then SHIP can't tell which portals are on its own site, so it treats every other name as another site.</span>
+                    }
                 </div>
             }
             @if (request.Origin.StartsWith("http://", StringComparison.Ordinal))
@@ -164,13 +186,13 @@
                     </span>
                 </label>
 
-                @* Offered only when the broker knows it; shown only with both of the above ticked, and never ticked for a portal
-                   that didn't have it. *@
+                @* Offered only when the broker knows it, and shown only with both of the above ticked. A portal already paired keeps
+                   what it had; a new one on SHIP's own site over https starts with it ticked, like the account pages. *@
                 @if (_offersFullApp)
                 {
                     <input type="hidden" name="@DockRoutes.FullAppOfferedField" value="on" />
                     <label class="ship-connect-cap ship-connect-sub ship-connect-full" for="ship-full">
-                        <input type="checkbox" id="ship-full" name="@DockRoutes.FullAppField" checked="@(_current?.FullApp == true)" />
+                        <input type="checkbox" id="ship-full" name="@DockRoutes.FullAppField" checked="@(_current is { } paired ? paired.FullApp : _accountPagesByDefault)" />
                         <span>
                             <span class="ship-connect-cap-label">Everything works inside @request.DisplayName</span>
                             <span class="ship-auth-muted">
@@ -258,6 +280,8 @@
     private string? _refusal;
     private bool _signInAgain;
     private bool _sameSite = true;
+    private ListAge _listAge;
+    private string? _sharedParent;
     private bool _accountPagesByDefault;
 
     // A host already paired: what it may do now, which the form starts from (Dock §10.9). Null for a first pairing.
@@ -276,8 +300,10 @@
         }
 
         _appHost = new Uri(Navigation.BaseUri).Host;
-        _sameSite = DockOrigin.LooksSameSite(request.Origin, Navigation.BaseUri);
-        _accountPagesByDefault = AccountPagesByDefault(request.Origin, Navigation.BaseUri);
+        _sameSite = DockOrigin.LooksSameSite(request.Origin, Navigation.BaseUri, Time);
+        _sharedParent = SharedParent(request.Origin, Navigation.BaseUri, Time);
+        _accountPagesByDefault = AccountPagesByDefault(request.Origin, Navigation.BaseUri, Time);
+        _listAge = PublicSuffixes.Age(Time);
         // A gated request is answered at once, before signing in: nothing is shown or saved, and the pairing stays as it was.
         if (Gated is not null)
         {
@@ -362,11 +388,34 @@
         $"{ShipAuthentication.SignInPath}?error={AdminErrorCodes.ReauthenticationRequired}&returnUrl={Uri.EscapeDataString(request.PagePath)}";
 
     /// <summary>
-    /// Whether "Account and password pages" starts ticked. With no Public Suffix List (including private suffixes), only
-    /// the same DNS name over https is conclusive. Different names, IP addresses and single-label hosts start unticked;
-    /// the admin may still tick it. The app address may be a bare host when its scheme is already known.
+    /// The name both sit under, when each is one label below the same name of at least two labels and both use https. Only
+    /// for the wording of the warning: it can be a suffix that many people share, so it decides nothing. Null while the list is
+    /// outdated (not known), so the page never says a name is on it then; the general "can't confirm" warning shows instead.
     /// </summary>
-    internal static bool AccountPagesByDefault(string hostOrigin, string appHost)
+    internal static string? SharedParent(string hostOrigin, string appAddress, TimeProvider? time = null)
+    {
+        if (PublicSuffixes.Usable(time ?? TimeProvider.System) is null || !Uri.TryCreate(hostOrigin, UriKind.Absolute, out var host) || host.Scheme != Uri.UriSchemeHttps ||
+            !Uri.TryCreate(appAddress, UriKind.Absolute, out var app) || app.Scheme != Uri.UriSchemeHttps ||
+            host.HostNameType != UriHostNameType.Dns || app.HostNameType != UriHostNameType.Dns)
+        {
+            return null;
+        }
+
+        var (left, right) = (host.IdnHost.ToLowerInvariant(), app.IdnHost.ToLowerInvariant());
+        var parent = left[(left.IndexOf('.', StringComparison.Ordinal) + 1)..];
+        return left != right && left.Contains('.', StringComparison.Ordinal) && parent.Contains('.', StringComparison.Ordinal) &&
+            !parent.EndsWith('.') && right[(right.IndexOf('.', StringComparison.Ordinal) + 1)..] == parent
+            ? parent
+            : null;
+    }
+
+    /// <summary>
+    /// Whether "Account and password pages" (and with them "Everything works inside") starts ticked: a DNS name over https on
+    /// SHIP's own site by the Public Suffix List (home.example.com and ship.example.com). Other sites, IP addresses and
+    /// single-label hosts start unticked; the admin may still tick it. The app address may be a bare host when its scheme is
+    /// already known.
+    /// </summary>
+    internal static bool AccountPagesByDefault(string hostOrigin, string appHost, TimeProvider? time = null)
     {
         if (!Uri.TryCreate(hostOrigin, UriKind.Absolute, out var host) || host.Scheme != Uri.UriSchemeHttps ||
             host.HostNameType != UriHostNameType.Dns || !host.IdnHost.TrimEnd('.').Contains('.') ||
@@ -378,6 +427,6 @@
         var app = Uri.TryCreate(appHost, UriKind.Absolute, out var address) &&
             (address.Scheme == Uri.UriSchemeHttps || address.Scheme == Uri.UriSchemeHttp) ? address.Host : appHost;
         return Uri.CheckHostName(app) == UriHostNameType.Dns && !System.Net.IPAddress.TryParse(app.TrimEnd('.'), out _) &&
-            DockOrigin.LooksSameSite(hostOrigin, appHost);
+            DockOrigin.LooksSameSite(hostOrigin, appHost, time);
     }
 }

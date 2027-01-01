@@ -4,7 +4,7 @@ using Ship.Portal.Embedding;
 namespace Ship.Portal.Components.Layout;
 
 /// <summary>One of SHIP's sections in a frame's slim row, and in a Dock host's bar (<c>dock:sections</c>).</summary>
-/// <param name="Id">Stable and short, as in the manifest: <c>home</c>, <c>me</c>, <c>people</c>, <c>helpdesk</c>, <c>admin</c>.</param>
+/// <param name="Id">Stable and short, as in the manifest: <c>me</c>, <c>family</c>, <c>people</c>, <c>helpdesk</c>, <c>admin</c>.</param>
 /// <param name="Svg">MudBlazor's icon, for SHIP's own row only (Dock sections carry no icons).</param>
 /// <param name="Path">A SHIP-local path.</param>
 /// <param name="Console">Part of the admin console or the helpdesk: only for hosts allowed the console.</param>
@@ -19,19 +19,25 @@ internal static class FramedSections
     /// </summary>
     /// <param name="consoleInFrames">Whether any host may show the console at all (FrameScope and the pairings).</param>
     /// <param name="settingsHere">Whether everything works inside this page's host.</param>
+    /// <param name="isParent">A parent with family accounts: My family, which Home would otherwise be the only way to.</param>
     public static IReadOnlyList<FramedSection> Build(bool signedIn, bool isAdmin, bool isHelpdesk, bool peopleEnabled, bool consoleInFrames,
-        bool settingsHere = false)
+        bool settingsHere = false, bool isParent = false)
     {
         if (!signedIn)
         {
             return [];
         }
 
+        // No Home: in a frame it only goes on to the most useful page (Home.FramedStart), which has its own section.
         var sections = new List<FramedSection>
         {
-            new("home", "Home", Icons.Material.Outlined.Home, "/", false),
             new("me", "My profile", Icons.Material.Outlined.AccountCircle, "/me", false),
         };
+        if (isParent)
+        {
+            sections.Add(new("family", "My family", Icons.Material.Outlined.FamilyRestroom, "/family", false));
+        }
+
         if (peopleEnabled)
         {
             sections.Add(new("people", "People", Icons.Material.Outlined.Groups, "/people", false));

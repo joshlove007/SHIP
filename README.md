@@ -242,4 +242,7 @@ requests are reviewed, and the commit style.
 
 ## License
 
-[Apache License 2.0](LICENSE)
+[Apache License 2.0](LICENSE). SHIP includes the [Public Suffix List](https://publicsuffix.org) (MPL 2.0, see
+[NOTICE](NOTICE)), which the pairing page uses to tell whether a home portal is on SHIP's own site. It is checked in, never
+fetched at run time. To update it, replace `src/Ship.Core/Dock/public_suffix_list.dat` with
+https://publicsuffix.org/list/public_suffix_list.dat and change the SHA-256 pinned in `PublicSuffixesTests`.
