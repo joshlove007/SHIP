@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace Ship.WebAuthn;
@@ -8,9 +10,15 @@ namespace Ship.WebAuthn;
 /// private: whoever can write one can add their own passkey to that account.
 /// </summary>
 /// <remarks>
-/// A credential ID is a key across every file: a save that brings in an ID another person's file already has is refused, and
-/// the check and the save happen under one lock, so two saves can't both bring in the same ID. A file that can't be read
-/// doesn't count as holding any ID: its passkeys can't be used to sign in either.
+/// A credential ID is a key across every file. The folder keeps an index of them (credential ID to person), built under the
+/// folder's lock the first time it's needed and updated by every save, and built again when the folder's files changed some
+/// other way (a restore). A save that brings in an ID another person has is refused, checked and saved under that lock, so two
+/// saves can't both bring it in. The lock and the index belong to the folder, not to one store, so a second store opened on the
+/// same folder (settings read again) shares them.
+/// <para>
+/// Building the index skips a file whose content is provably unusable (not valid, or can't be decrypted): none of its passkeys
+/// can be used either. Any other failure to read one (locked, access denied) fails the lookup, so nothing is taken for free.
+/// </para>
 /// </remarks>
 /// <param name="load">The file's content in clear, or null when there's none.</param>
 /// <param name="save">Writes a file in one step, making its folder.</param>
@@ -19,9 +27,24 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
     private const int Version = 1;
     private const string Extension = ".bin";
 
-    private readonly Lock _gate = new();
+    private static readonly ConcurrentDictionary<string, Folder> Folders =
+        new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+    private readonly Folder _folder = Folders.GetOrAdd(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)), _ => new Folder());
 
     private sealed record Stored(int Version, Guid User, IReadOnlyList<Passkey> Passkeys);
+
+    // What one folder's stores share.
+    private sealed class Folder
+    {
+        public Lock Gate { get; } = new();
+
+        /// <summary>Credential ID to person, or null until built.</summary>
+        public Dictionary<string, Guid>? Index { get; set; }
+
+        /// <summary>What the folder's files looked like when the index was last right, to notice changes made some other way.</summary>
+        public string? Stamp { get; set; }
+    }
 
     public Task<IReadOnlyList<Passkey>> ReadAsync(Guid user, CancellationToken cancellationToken) =>
         Task.Run(() => Read(user), cancellationToken);
@@ -32,16 +55,16 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
         return Task.Run(() =>
         {
             var path = FileFor(user);
-            lock (_gate)
+            lock (_folder.Gate)
             {
-                // Only IDs this person doesn't have yet are looked for elsewhere, so a sign-in's count update reads no other file.
-                var own = ReadOrNone(user);
-                var added = passkeys.Select(passkey => passkey.Id).Where(id => !own.Any(passkey => passkey.Id == id)).ToHashSet(StringComparer.Ordinal);
-                if (added.Count > 0 && Others(user).Any(other => other.Any(passkey => added.Contains(passkey.Id))))
+                cancellationToken.ThrowIfCancellationRequested();
+                var index = IndexNow();
+                if (passkeys.Any(passkey => index.TryGetValue(passkey.Id, out var owner) && owner != user))
                 {
                     throw new PasskeyIdTakenException();
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
                 if (passkeys.Count > 0)
                 {
                     save(path, JsonSerializer.SerializeToUtf8Bytes(new Stored(Version, user, passkeys)));
@@ -50,6 +73,18 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
                 {
                     File.Delete(path);
                 }
+
+                foreach (var id in index.Where(entry => entry.Value == user).Select(entry => entry.Key).ToList())
+                {
+                    index.Remove(id);
+                }
+
+                foreach (var passkey in passkeys)
+                {
+                    index[passkey.Id] = user;
+                }
+
+                _folder.Stamp = StampNow();
             }
         }, cancellationToken);
     }
@@ -57,11 +92,50 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
     public Task<bool> IsTakenAsync(string credentialId, CancellationToken cancellationToken) =>
         Task.Run(() =>
         {
-            lock (_gate)
+            lock (_folder.Gate)
             {
-                return Others(Guid.Empty).Any(passkeys => passkeys.Any(passkey => passkey.Id == credentialId));
+                cancellationToken.ThrowIfCancellationRequested();
+                return IndexNow().ContainsKey(credentialId);
             }
         }, cancellationToken);
+
+    // Under the lock. The index as the files are now: kept when nothing changed them since, built again otherwise. Throws,
+    // leaving no index, when a file can't be read for a reason other than its content.
+    private Dictionary<string, Guid> IndexNow()
+    {
+        var stamp = StampNow();
+        if (_folder.Index is { } kept && _folder.Stamp == stamp)
+        {
+            return kept;
+        }
+
+        _folder.Index = null;
+        var index = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        foreach (var user in Users())
+        {
+            foreach (var passkey in Usable(user))
+            {
+                index.TryAdd(passkey.Id, user);
+            }
+        }
+
+        _folder.Index = index;
+        _folder.Stamp = stamp;
+        return index;
+    }
+
+    // A person's passkeys, or none when the file's content is provably unusable. Anything else (I/O, access) is thrown.
+    private IReadOnlyList<Passkey> Usable(Guid user)
+    {
+        try
+        {
+            return Read(user);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or CryptographicException)
+        {
+            return [];
+        }
+    }
 
     private IReadOnlyList<Passkey> Read(Guid user)
     {
@@ -87,35 +161,24 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
             : throw new InvalidDataException("The stored passkeys can't be read.");
     }
 
-    private IReadOnlyList<Passkey> ReadOrNone(Guid user)
-    {
-        try
-        {
-            return Read(user);
-        }
-#pragma warning disable CA1031 // Damaged, or can't be decrypted: none of its passkeys can be used, so it holds no ID.
-        catch (Exception ex) when (ex is not OperationCanceledException)
-#pragma warning restore CA1031
-        {
-            return [];
-        }
-    }
+    private IEnumerable<Guid> Users() =>
+        Directory.Exists(folder)
+            ? Directory.EnumerateFiles(folder, "*" + Extension)
+                .Select(path => Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "D", out var user) ? user : Guid.Empty)
+                .Where(user => user != Guid.Empty)
+            : [];
 
-    // Everyone's passkeys but one person's, file by file.
-    private IEnumerable<IReadOnlyList<Passkey>> Others(Guid except)
+    // Each file's name, size and last write, from the folder listing only (nothing is read or decrypted).
+    private string StampNow()
     {
         if (!Directory.Exists(folder))
         {
-            yield break;
+            return string.Empty;
         }
 
-        foreach (var path in Directory.EnumerateFiles(folder, "*" + Extension))
-        {
-            if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "D", out var user) && user != except)
-            {
-                yield return ReadOrNone(user);
-            }
-        }
+        return string.Join('|', new DirectoryInfo(folder).EnumerateFiles("*" + Extension)
+            .OrderBy(file => file.Name, StringComparer.Ordinal)
+            .Select(file => string.Create(CultureInfo.InvariantCulture, $"{file.Name}:{file.Length}:{file.LastWriteTimeUtc.Ticks}")));
     }
 
     private string FileFor(Guid user) => Path.Combine(folder, user.ToString("D", CultureInfo.InvariantCulture) + Extension);

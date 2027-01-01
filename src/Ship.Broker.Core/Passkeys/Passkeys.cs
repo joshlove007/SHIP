@@ -106,6 +106,22 @@ public sealed partial class Passkeys(
         }
     }
 
+    /// <summary>Whether anyone has a passkey with this credential ID, or null (and the reason logged) when that can't be read.</summary>
+    public async Task<bool?> IsTakenAsync(string credentialId, string account, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await store.IsTakenAsync(credentialId, cancellationToken);
+        }
+#pragma warning disable CA1031 // A lookup that can't be answered is never taken for "not there".
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogStoreFailed(logger, ex, account);
+            return null;
+        }
+    }
+
     /// <summary>Whether passkeys are on: people may add them, and part 2 uses them at sign-in.</summary>
     public bool Enabled => Policy is { Enabled: true };
 

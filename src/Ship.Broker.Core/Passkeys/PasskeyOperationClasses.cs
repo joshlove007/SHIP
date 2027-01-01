@@ -114,10 +114,27 @@ public sealed partial class PasskeyCompleteAddOperation(
             return passkeys.Refuse(request, Change, account.SamAccountName, "no setup was waiting (expired or already used)", PasskeyErrorCodes.NotAccepted, StartAgain);
         }
 
+        // A lookup that can't be answered is the store being unavailable, not an answer that didn't check out.
+        var lookupFailed = false;
+        async Task<bool> IsTakenAsync(string id, CancellationToken token)
+        {
+            if (await passkeys.IsTakenAsync(id, account.SamAccountName, token) is { } taken)
+            {
+                return taken;
+            }
+
+            lookupFailed = true;
+            throw new PasskeyException("The stored passkeys couldn't be read.");
+        }
+
         Passkey added;
         try
         {
-            added = await PasskeyRegistration.CompleteAsync(caller.Site, "SHIP", start, input.ResponseJson, name, passkeys.Now, passkeys.Store.IsTakenAsync, cancellationToken);
+            added = await PasskeyRegistration.CompleteAsync(caller.Site, "SHIP", start, input.ResponseJson, name, passkeys.Now, IsTakenAsync, cancellationToken);
+        }
+        catch (PasskeyException) when (lookupFailed)
+        {
+            return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, Passkeys.UnavailableMessage);
         }
         catch (PasskeyException ex)
         {
