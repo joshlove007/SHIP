@@ -79,7 +79,7 @@ public class DockScriptTests
             window, document, location, navigator: { platform: 'Win32', userAgent: 'test' }, URL, URLSearchParams, JSON, Date: { now: () => now },
             setTimeout: (run, ms) => { const timer = { at: now + (ms || 0), run }; timers.push(timer); return timer; },
             clearTimeout: (timer) => { timers = timers.filter((other) => other !== timer); },
-            BroadcastChannel, MutationObserver, TextEncoder, Element: class {}, Promise, Map, Set, Number, Array, Object, Math, String, decodeURIComponent,
+            BroadcastChannel, MutationObserver, TextEncoder, Element: class {}, Promise, Map, Set, WeakSet, Number, Array, Object, Math, String, decodeURIComponent,
           };
           context.window.location = location;
           vm.createContext(context);
@@ -1299,6 +1299,51 @@ public class DockScriptTests
             tick(1000);
             groupPage.send({ dock: 1, type: 'dock:context', surface: 'admin.group', subject: { kind: 'group', id: '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11' } });
             assert.deepStrictEqual(groups, [null, '6f1c0d9e-6f0c-4a7e-9a59-1f2d6e8c9b11']);
+            """);
+    }
+
+    [Fact]
+    public void A_dialog_in_a_short_card_asks_for_its_full_height_and_puts_the_cursor_in_its_field()
+    {
+        RunInNode(Page + """
+            const content = { getBoundingClientRect: () => ({ height: 180 }) };
+            const surfaceHosts = JSON.stringify([{ origin: 'https://homepage.example.com', capabilities: ['surfaces'] }]);
+            const page = makePage({ pathname: '/dock/surface/admin-user', elements: { '[data-ship-surface-content]': content },
+              dataset: { shipDockHosts: surfaceHosts, shipSurface: 'admin.user', shipConsoleOrigins: '[]', shipApp: '{}' } });
+            page.window.innerHeight = 236;
+            tick(0);
+            page.send(welcome(['surfaces']));
+            tick(10);
+
+            // "Confirm it's you" in a 236 px card (SH-29): held to 200 px, with 350 px of it scrolled out of view.
+            let frame = 236;
+            const focused = [];
+            const scrolled = [];
+            const field = { focus: (options) => focused.push(options), scrollIntoView: (options) => scrolled.push(options) };
+            const body = { scrollHeight: 550, get clientHeight() { return Math.min(550, frame - 36 - 40); } };
+            const dialog = {
+              getBoundingClientRect: () => ({ height: Math.min(590, frame - 36) }),
+              scrollHeight: 0, clientHeight: 0,
+              querySelectorAll: (selector) => selector === '.mud-dialog-content' ? [body] : [],
+              querySelector: () => field,
+              contains: () => false,
+            };
+            page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [dialog] : [];
+            page.changed();
+            tick(100);
+            const asked = ofType(page, 'dock:resize').at(-1).data.height;
+            assert.strictEqual(asked, 200 + 390 + 32, 'its own height, what is out of view and a margin');
+
+            // The host gives the room: nothing is out of view any more, and the height stays.
+            frame = asked;
+            page.window.innerHeight = asked;
+            page.changed();
+            tick(100);
+            assert.strictEqual(ofType(page, 'dock:resize').at(-1).data.height, asked, 'it settles');
+            tick(300);
+            assert.strictEqual(focused.length, 1, 'the cursor goes to its field once');
+            assert.strictEqual(JSON.stringify(focused[0]), JSON.stringify({ preventScroll: true }));
+            assert.strictEqual(scrolled.length, 1);
             """);
     }
 

@@ -312,15 +312,64 @@
   let tall = root.dataset.shipSurfaceSignin === '1';
   let pendingTall = null;
   const heightOf = (element) => (element && typeof element.getBoundingClientRect === 'function' ? element.getBoundingClientRect().height : 0);
+  // How much of a dialog is out of view inside its own scrolling parts (its content, or the dialog itself).
+  const overflowOf = (dialog) => {
+    let hidden = 0;
+    const parts = [dialog].concat(typeof dialog.querySelectorAll === 'function' ? Array.prototype.slice.call(dialog.querySelectorAll('.mud-dialog-content')) : []);
+    parts.forEach((part) => {
+      if (part && typeof part.scrollHeight === 'number' && typeof part.clientHeight === 'number') {
+        hidden = Math.max(hidden, part.scrollHeight - part.clientHeight);
+      }
+    });
+    return Math.max(0, hidden);
+  };
+  // Once a dialog has its room, the field it asks for is put in view and gets the cursor, unless one of its fields has it.
+  const shown = typeof WeakSet === 'function' ? new WeakSet() : null;
+  const revealDialogs = () => {
+    if (!shown || typeof document.querySelectorAll !== 'function') {
+      return;
+    }
+
+    Array.prototype.forEach.call(document.querySelectorAll('.mud-dialog'), (dialog) => {
+      if (shown.has(dialog)) {
+        return;
+      }
+
+      shown.add(dialog);
+      setTimeout(() => {
+        const field = typeof dialog.querySelector === 'function'
+          ? dialog.querySelector('input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])')
+          : null;
+        if (!field) {
+          return;
+        }
+
+        // The dialog itself holding focus (MudBlazor's focus trap) doesn't count: only a field in it does.
+        const active = document.activeElement;
+        const typing = active && typeof active.matches === 'function' && active.matches('input, textarea, select') &&
+          typeof dialog.contains === 'function' && dialog.contains(active);
+        if (!typing && typeof field.focus === 'function') {
+          field.focus({ preventScroll: true });
+        }
+
+        if (typeof field.scrollIntoView === 'function') {
+          field.scrollIntoView({ block: 'nearest' });
+        }
+      }, 150);
+    });
+  };
   const contentHeight = () => {
     let height = heightOf(document.querySelector('[data-ship-surface-content]'));
     const all = (selector) => (typeof document.querySelectorAll === 'function' ? document.querySelectorAll(selector) : []);
     // A dialog fits with a margin; one that already fills the frame (narrow frames make them full-screen) keeps the frame as
     // it is, so its own height never feeds back into a bigger one.
     const viewport = typeof window.innerHeight === 'number' ? window.innerHeight : 0;
+    // A dialog held in by the frame scrolls inside itself, so what it's missing is added (SH-29): that part shrinks as the
+    // frame grows, so this settles at the dialog's full height.
     Array.prototype.forEach.call(all('.mud-dialog'), (dialog) => {
       const own = heightOf(dialog);
-      height = Math.max(height, own >= viewport - 1 ? viewport : own + 32);
+      const hidden = overflowOf(dialog);
+      height = Math.max(height, own >= viewport - 1 ? viewport + hidden : own + hidden + 32);
     });
     // A menu fits down to its bottom edge, wherever it opens.
     Array.prototype.forEach.call(all('.mud-popover-open'), (popover) => {
@@ -374,11 +423,13 @@
     keepHeight();
     const height = contentHeight();
     if (height === lastHeight) {
+      revealDialogs();
       return true;
     }
 
     if (send(T.resize, { height }, resize)) {
       lastHeight = height;
+      revealDialogs();
       if (tall && height >= TALL && pendingTall) {
         const anchor = pendingTall;
         pendingTall = null;
