@@ -48,10 +48,32 @@ public class AdminOverviewTests
     [InlineData(7301, "Admin jordan.langley was shown the BitLocker recovery password of WS-ANN, key ID 1a2b3c4d-5e6f-4a1b-9c2d-3e4f5a6b7c8d (recovery object x).", "Admin jordan.langley was shown the BitLocker recovery password of WS-ANN.")]
     [InlineData(7010, "Admin jordan.langley unlocked ann.example.", "Admin jordan.langley unlocked ann.example.")]
     [InlineData(7020, "Admin jordan.langley offboarded or locked down ann.example: 0 of 5 steps done.", null)]
+    [InlineData(7004, "Admin jordan.langley: reset password for ann.example only partly applied: the password was reset, the rest wasn't.", "Admin jordan.langley: reset password for ann.example, only partly done.")]
+    [InlineData(7571, "Helpdesk sam.help: reset password for ann.example only partly applied: the password was reset, the rest wasn't; by phone.", "Helpdesk sam.help: reset password for ann.example, only partly done.")]
+    [InlineData(7204, "Admin jordan.langley: rename of Staff (group) only partly applied: the display name changed, but the object's name didn't: in use.", "Admin jordan.langley: rename of Staff, only partly done.")]
+    [InlineData(7402, "Admin jordan.langley: account settings for ann.example only partly applied: \"User cannot change password\" was turned off, but the other changes weren't saved.", "Admin jordan.langley: account settings for ann.example, only partly done.")]
+    [InlineData(7453, "Admin jordan.langley: restoring Ann Example only partly applied: 1 of the OUs it was in were restored, then Staff wasn't (gone).", "Admin jordan.langley: restoring Ann Example, only partly done.")]
     [InlineData(7020, "Admin jordan.langley offboarded or locked down ann.example: 3 of 5 steps done.", "Admin jordan.langley offboarded or locked down ann.example.")]
     public void Recent_changes_read_as_news_without_key_ids_or_details(int eventId, string message, string? expected) =>
         Assert.Equal(expected, OverviewChanges.Headline(new AdminActivityEvent(1, DateTimeOffset.UnixEpoch, eventId, AdminActivityFeatures.Of(eventId)?.Key,
             AdminActivityOutcome.Succeeded, null, "jordan.langley", null, [], message)));
+
+    // Outcome comes from the log level: a warning is a refusal, except for the changes logged as warnings and those only
+    // partly applied, which are logged once part of them was done.
+    [Theory]
+    [InlineData(7004, true)]
+    [InlineData(7204, true)]
+    [InlineData(7402, true)]
+    [InlineData(7453, true)]
+    [InlineData(7571, true)]
+    [InlineData(7401, true)]
+    [InlineData(7002, false)]
+    [InlineData(7536, false)]
+    [InlineData(7362, false)]
+    [InlineData(8407, false)]
+    public void A_warning_counts_as_a_change_only_when_something_was_done(int eventId, bool change) =>
+        Assert.Equal(change, OverviewReader.IsChange(new AdminActivityEvent(1, DateTimeOffset.UnixEpoch, eventId, AdminActivityFeatures.Of(eventId)?.Key,
+            AdminActivityOutcome.Refused, null, "jordan.langley", null, [], "x")));
 
     [Fact]
     public void A_long_change_is_cut_at_a_word()

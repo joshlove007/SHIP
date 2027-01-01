@@ -56,6 +56,8 @@ internal static partial class OverviewChanges
                 $"{match.Groups["admin"].Value} made a new client secret for the app {match.Groups["client"].Value}.",
             8451 when FeedSwitched().Match(plain) is { Success: true } match =>
                 $"{match.Groups["admin"].Value} turned the directory feed {match.Groups["state"].Value} for {Either(match.Groups["name"].Value, match.Groups["client"].Value)}.",
+            7004 or 7204 or 7402 or 7453 or 7571 when PartlyApplied().Match(text) is { Success: true } match =>
+                $"{WithoutAsides(match.Groups["head"].Value)}, only partly done.",
             8401 => $"{entry.Actor} announced the next signing key for apps.",
             8402 => $"{entry.Actor} switched to the next signing key for apps.",
             _ => FirstClause(text),
@@ -164,6 +166,9 @@ internal static partial class OverviewChanges
     // What's left of ", key ID 1a2b..." once the ID itself is gone.
     [GeneratedRegex(@"(?:, key ID|, key| with the key| by key ID)\s*(?=[,.;()]|$)", RegexOptions.CultureInvariant)]
     private static partial Regex KeyIdPhrase();
+
+    [GeneratedRegex(@"^(?<head>(?:Admin|Helpdesk) \S+: .+?) only partly applied", RegexOptions.CultureInvariant)]
+    private static partial Regex PartlyApplied();
 
     [GeneratedRegex(@": 0 of \d+ steps done\.?$", RegexOptions.CultureInvariant)]
     private static partial Regex NothingOffboarded();

@@ -169,8 +169,10 @@ internal sealed class OverviewReader(
         (entry.Outcome == AdminActivityOutcome.Succeeded || (entry.Outcome == AdminActivityOutcome.Refused && WarnedChanges.Contains(entry.EventId)));
 
     // Changes made, logged as warnings: offboarding, an invite link, making an account or a password policy easier to
-    // attack, risky permissions, the admin's own account, the directory feed switch.
-    private static readonly HashSet<int> WarnedChanges = [7020, 7022, 7401, 7485, 7534, 7602, 8451];
+    // attack, risky permissions, the admin's own account, the directory feed switch; and changes only partly applied, each
+    // logged only once part of it was done (a password reset whose other steps didn't follow, by an admin or the helpdesk;
+    // a rename that changed some names; account settings partly saved; a restore that brought back some of the OUs).
+    private static readonly HashSet<int> WarnedChanges = [7004, 7020, 7022, 7204, 7401, 7402, 7453, 7485, 7534, 7571, 7602, 8451];
 
     // Wording differs between the modes, so each keeps its own answer.
     private Task<OverviewValue> CachedAsync(ClaimsPrincipal user, string tile, bool fresh, TimeSpan lifetime, Func<Task<OverviewValue>> read) =>
