@@ -645,12 +645,19 @@
     },
 
     // Docked for someone other than the person signed in here (Dock A18): the page shows "You're signed in as" with
-    // "Switch account" instead (CSS on html[data-ship-other-person]).
-    setOtherPerson: (other) => {
+    // "Switch account" instead (CSS on html[data-ship-other-person]). Docked for the same person (both known), the footer
+    // leaves out its own "Signed in as" (html[data-ship-same-person]).
+    setOtherPerson: (other, same) => {
       if (other) {
         root.dataset.shipOtherPerson = '1';
       } else {
         delete root.dataset.shipOtherPerson;
+      }
+
+      if (same === true) {
+        root.dataset.shipSamePerson = '1';
+      } else {
+        delete root.dataset.shipSamePerson;
       }
     },
 
