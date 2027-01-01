@@ -98,6 +98,9 @@ public static class AdminErrorCodes
     /// <summary>The change was saved, but SHIP couldn't read the object back afterwards. The page should reload rather than retry.</summary>
     public const string SavedButUnreadable = "admin_saved_unreadable";
 
+    /// <summary>Something SHIP keeps in the broker's data folder for this change can't be read, so nothing was changed.</summary>
+    public const string StateUnreadable = "admin_state_unreadable";
+
     /// <summary>"Must change at next sign-in" can't apply because the account's password is set never to expire.</summary>
     public const string MustChangeNotPossible = "admin_must_change_not_possible";
 
@@ -161,6 +164,12 @@ public sealed record AdminCapabilities(
     bool FamilyParentIsManager = true,
     bool RegistrationApprovalOn = false)
 {
+    /// <summary>
+    /// The broker offers <see cref="AdminOperations.SetPersonKind"/> and has a directory feed to send it in. False from a broker
+    /// that predates it, and in direct LDAP mode.
+    /// </summary>
+    public bool PersonKindsOffered { get; init; }
+
     /// <summary>The broker knows the "Confirm it's you" groups, so the two times below are its answer (null: never).</summary>
     public bool ByGroup { get; init; }
 

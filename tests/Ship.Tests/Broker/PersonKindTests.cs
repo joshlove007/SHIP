@@ -22,7 +22,7 @@ public class PersonKindTests
     [InlineData("do-not-reply", DirectoryFeedKinds.Service)]
     [InlineData("do-notreply", null)]
     [InlineData("donot-reply", null)]
-    public void Names_decide_only_what_they_clearly_say(string sam, string? kind) => Assert.Equal(kind, PersonKinds.Classify(User(sam), null, null, null));
+    public void Names_decide_only_what_they_clearly_say(string sam, string? kind) => Assert.Equal(kind, PersonKinds.Classify(User(sam), null, null));
 
     [Theory]
     [InlineData("500", DirectoryFeedKinds.System)]
@@ -31,28 +31,46 @@ public class PersonKindTests
     [InlineData("505", null)]
     [InlineData("1500", null)]
     public void The_well_known_accounts_are_system_by_their_rid(string rid, string? kind) =>
-        Assert.Equal(kind, PersonKinds.Classify(User("renamed", rid), null, null, null));
+        Assert.Equal(kind, PersonKinds.Classify(User("renamed", rid), null, null));
 
     [Fact]
     public void Attributes_and_the_mail_settings_mark_service_accounts()
     {
-        Assert.Equal(DirectoryFeedKinds.System, PersonKinds.Classify(User("defaultaccount", critical: true), null, null, null));
-        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("sql", spn: true), null, null, null));
-        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("sync", description: "Account created by Microsoft Azure Active Directory Connect with installation identifier x"), null, null, null));
-        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("shipmail"), null, "shipmail", null));
-        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("sender", mail: "ship@example.test"), null, null, "ship@example.test"));
-        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("alerts", mail: "do-not-reply@example.test"), null, null, null));
-        Assert.Null(PersonKinds.Classify(User("ann", mail: "ann@example.test"), null, "shipmail", "ship@example.test"));
+        Assert.Equal(DirectoryFeedKinds.System, PersonKinds.Classify(User("defaultaccount", critical: true), null, null));
+        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("sql", spn: true), null, null));
+        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("sync", description: "Account created by Microsoft Azure Active Directory Connect with installation identifier x"), null, null));
+        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("shipmail"), null, "shipmail"));
+        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("alerts", mail: "do-not-reply@example.test"), null, null));
+        Assert.Null(PersonKinds.Classify(User("ann", mail: "ann@example.test"), null, "shipmail"));
+    }
+
+    [Theory]
+    [InlineData("EXAMPLE\\shipmail", "shipmail", null, null, true)]
+    [InlineData("shipmail", "shipmail", null, null, true)]
+    [InlineData("shipmail@example.test", "other", "shipmail@example.test", null, true)]
+    [InlineData("shipmail@example.test", "other", null, "shipmail@example.test", true)]
+    // Sending through an outside mail service as ann@example.com never makes the domain's own ann a service account.
+    [InlineData("ann@example.com", "ann", "ann@example.test", "ann@example.test", false)]
+    [InlineData("ann@example.com", "ann", null, null, false)]
+    public void The_smtp_login_matches_the_whole_address_or_the_account_name_never_part_of_one(string login, string sam, string? mail, string? upn, bool service) =>
+        Assert.Equal(service ? DirectoryFeedKinds.Service : null, PersonKinds.Classify(User(sam, mail: mail) with { UserPrincipalName = upn }, null, login));
+
+    [Fact]
+    public void The_from_address_alone_doesnt_make_an_account_a_service()
+    {
+        var kinds = new PersonKinds(new InMemoryPersonKindStore(), new FixedMail(new Ship.Broker.Core.Mail.MailPolicy { Username = "relay@example.com", From = "Ann <ann@example.test>" }));
+
+        Assert.Null(kinds.Rules()(User("ann", mail: "ann@example.test")));
     }
 
     [Fact]
     public void An_admins_choice_overrides_the_guesses_but_never_a_system_account_or_the_mail_account()
     {
-        Assert.Null(PersonKinds.Classify(User("sql", spn: true), true, null, null));
-        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("ann"), false, null, null));
-        Assert.Equal(DirectoryFeedKinds.System, PersonKinds.Classify(User("krbtgt_9"), true, null, null));
-        Assert.Equal(DirectoryFeedKinds.System, PersonKinds.Classify(User("defaultaccount", critical: true), true, null, null));
-        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("shipmail"), true, "shipmail", null));
+        Assert.Null(PersonKinds.Classify(User("sql", spn: true), true, null));
+        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("ann"), false, null));
+        Assert.Equal(DirectoryFeedKinds.System, PersonKinds.Classify(User("krbtgt_9"), true, null));
+        Assert.Equal(DirectoryFeedKinds.System, PersonKinds.Classify(User("defaultaccount", critical: true), true, null));
+        Assert.Equal(DirectoryFeedKinds.Service, PersonKinds.Classify(User("shipmail"), true, "shipmail"));
     }
 
     [Fact]
@@ -93,6 +111,15 @@ public class PersonKindTests
         Assert.Null(kinds.Choice(Guid.NewGuid()));
         Assert.ThrowsAny<Exception>(() => kinds.SetChoice(Guid.NewGuid(), false));
         Assert.Equal(text, store.Read());
+    }
+
+    private sealed class FixedMail(Ship.Broker.Core.Mail.MailPolicy value) : Microsoft.Extensions.Options.IOptionsMonitor<Ship.Broker.Core.Mail.MailPolicy>
+    {
+        public Ship.Broker.Core.Mail.MailPolicy CurrentValue => value;
+
+        public Ship.Broker.Core.Mail.MailPolicy Get(string? name) => value;
+
+        public IDisposable? OnChange(Action<Ship.Broker.Core.Mail.MailPolicy, string?> listener) => null;
     }
 
     private sealed class BrokenMail : Microsoft.Extensions.Options.IOptionsMonitor<Ship.Broker.Core.Mail.MailPolicy>

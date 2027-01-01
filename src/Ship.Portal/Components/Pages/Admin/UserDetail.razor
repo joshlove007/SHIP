@@ -370,6 +370,8 @@ else
                         </MudItem>
                     }
 
+                    @if (Capabilities?.PersonKindsOffered == true)
+                    {
                     <MudItem xs="12">
                         <MudPaper Class="pa-6 ship-card" Outlined="true" id="person-kind">
                             <MudText Typo="Typo.h6" HtmlTag="h2">Person or not, for other apps</MudText>
@@ -402,6 +404,7 @@ else
                             </div>
                         </MudPaper>
                     </MudItem>
+                    }
 
                     <MudItem xs="12">
                         <MudPaper Class="pa-6 ship-card" Outlined="true" id="sessions">

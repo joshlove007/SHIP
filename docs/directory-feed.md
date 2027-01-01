@@ -110,10 +110,13 @@ first match wins:
 
 1. `system`: `isCriticalSystemObject` is TRUE, a `krbtgt_` name (read-only DCs' accounts), or the domain's RID 500 to 504
    (Administrator, Guest, krbtgt, DefaultAccount, WDAGUtilityAccount) for directories that don't set the attribute.
-2. `service`: the account SHIP sends mail with (the broker's `Mail` username or From address).
+2. `service`: the account SHIP signs in to SMTP with (the broker's `Mail:Username`). A `name@domain` login matches an
+   account's whole `mail` or UPN, never a same-named account; `DOMAIN\name` or a bare name matches `sAMAccountName`. The From
+   address is not a rule (a no-reply From is caught by rule 4, and an admin sending as their own address stays a person).
 3. An admin's choice on the user's page in SHIP (Shown to other apps as: **Not a person** gives `service`, **This is a person**
    gives a person). Each choice is audited like any admin change (events 7001 and 7002, with the admin and the account), needs a
-   fresh sign-in for a protected account, and is kept in `person-kinds.json` in the broker's data folder. It can't make a rule 1
+   fresh sign-in for a protected account, and is kept in `person-kinds.json` in the broker's data folder. The switch shows only
+   when the broker has a feed (not in direct LDAP mode); a damaged file is refused with a clear message and left as it is. It can't make a rule 1
    or 2 account a person.
 4. `service`: Entra Connect's connector account (`MSOL_` or `AAD_` and 12 hexadecimal digits, or the description Entra Connect
    writes), an account with a `servicePrincipalName`, or a no-reply name (`noreply`, `no-reply`, `donotreply`, `do-not-reply`,

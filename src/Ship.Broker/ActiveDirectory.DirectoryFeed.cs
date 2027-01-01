@@ -50,7 +50,8 @@ internal sealed partial class ActiveDirectory : IDirectoryFeedSource
                     users.Add(new FeedSourceUser(new Guid(guid), sam, Text(entry, "displayName") ?? sam, Text(entry, "mail"), (control & AccountDisabled) == 0, IsLockedOut(entry),
                         $"{domain.Value}-{primaryGroup}", new SecurityIdentifier(sid, 0).Value, isApp(entry.DistinguishedName, Texts(entry, "memberOf")),
                         CriticalSystemObject: string.Equals(Text(entry, "isCriticalSystemObject"), "TRUE", StringComparison.OrdinalIgnoreCase),
-                        ServicePrincipal: entry.Attributes.Contains("servicePrincipalName"), Description: Text(entry, "description")));
+                        ServicePrincipal: entry.Attributes.Contains("servicePrincipalName"), Description: Text(entry, "description"),
+                        UserPrincipalName: Text(entry, "userPrincipalName")));
                 }
 
                 if (users.Count > DirectoryFeedLimits.MaxUsers)

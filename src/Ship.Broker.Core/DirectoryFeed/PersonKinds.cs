@@ -49,7 +49,8 @@ public sealed class InMemoryPersonKindStore : IPersonKindStore
 /// <list type="number">
 /// <item>system: <c>isCriticalSystemObject</c>, a <c>krbtgt_</c> name, or one of the well-known RIDs 500 to 504 (for directories
 /// that don't set the attribute). An admin's "This is a person" never overrides this.</item>
-/// <item>service: the account SHIP sends mail with (the broker's <c>Mail</c> settings).</item>
+/// <item>service: the account SHIP signs in to SMTP with (the broker's <c>Mail:Username</c>): a name@domain login matches the
+/// account's mail or UPN, DOMAIN\name or a bare name its sAMAccountName. The From address is not a rule.</item>
 /// <item>an admin's choice: "This is a person" or "Not a person" (service).</item>
 /// <item>service: Entra Connect's connector account (<c>MSOL_</c> and 12 hexadecimal digits, or the description it writes),
 /// and the legacy <c>AAD_</c> one the same way.</item>
@@ -81,6 +82,25 @@ public sealed partial class PersonKinds(IPersonKindStore store, IOptionsMonitor<
         "Account created by Microsoft Entra Connect",
         "Account created by the Windows Azure Active Directory Sync tool",
     ];
+
+    /// <summary>Why the saved choices can't be read now, or null when they can. For a clear refusal before a save.</summary>
+    public string? Unreadable()
+    {
+        lock (_gate)
+        {
+            try
+            {
+                Load();
+                return null;
+            }
+#pragma warning disable CA1031 // Said to the admin; the file is left as it is.
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+#pragma warning restore CA1031
+            {
+                return ex.Message;
+            }
+        }
+    }
 
     /// <summary>An admin's choice for the account: true a person, false not a person, null SHIP's rules.</summary>
     public bool? Choice(Guid id)
@@ -148,13 +168,12 @@ public sealed partial class PersonKinds(IPersonKindStore store, IOptionsMonitor<
             }
         }
 
-        var account = MailAccount();
-        var from = MailFrom();
-        return user => Classify(user, choices.TryGetValue(user.Id, out var person) ? person : null, account, from);
+        var login = MailSettings()?.Username;
+        return user => Classify(user, choices.TryGetValue(user.Id, out var person) ? person : null, login);
     }
 
     /// <summary>The rules on their own (see the class), for tests and <see cref="KindOf"/>.</summary>
-    public static string? Classify(FeedSourceUser user, bool? choice, string? mailAccount, string? mailFrom)
+    public static string? Classify(FeedSourceUser user, bool? choice, string? mailLogin)
     {
         ArgumentNullException.ThrowIfNull(user);
         var sam = user.SamAccountName;
@@ -163,8 +182,7 @@ public sealed partial class PersonKinds(IPersonKindStore store, IOptionsMonitor<
             return DirectoryFeedKinds.System;
         }
 
-        if ((mailAccount is { Length: > 0 } && string.Equals(mailAccount, sam, StringComparison.OrdinalIgnoreCase)) ||
-            (mailFrom is { Length: > 0 } && user.Mail is { Length: > 0 } && string.Equals(mailFrom, user.Mail, StringComparison.OrdinalIgnoreCase)))
+        if (IsMailLogin(user, mailLogin))
         {
             return DirectoryFeedKinds.Service;
         }
@@ -189,6 +207,27 @@ public sealed partial class PersonKinds(IPersonKindStore store, IOptionsMonitor<
         return null;
     }
 
+    // The account SHIP signs in to SMTP with. name@domain is a whole address, so it matches the account's mail or UPN, never a
+    // same-named account (sending through Gmail as ann@example.com mustn't make the domain's ann a service). DOMAIN\name and a
+    // bare name match sAMAccountName.
+    private static bool IsMailLogin(FeedSourceUser user, string? login)
+    {
+        if (string.IsNullOrWhiteSpace(login))
+        {
+            return false;
+        }
+
+        login = login.Trim();
+        if (login.Contains('@', StringComparison.Ordinal))
+        {
+            return string.Equals(login, user.Mail, StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(login, user.UserPrincipalName, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var slash = login.LastIndexOf('\\');
+        return string.Equals(slash >= 0 ? login[(slash + 1)..] : login, user.SamAccountName, StringComparison.OrdinalIgnoreCase);
+    }
+
     // The domain's SID with RID 500 to 504: Administrator, Guest, krbtgt, DefaultAccount, WDAGUtilityAccount.
     private static bool IsWellKnownRid(string sid) => sid.Split('-') is ["S", "1", "5", "21", _, _, _, "500" or "501" or "502" or "503" or "504"];
 
@@ -196,33 +235,6 @@ public sealed partial class PersonKinds(IPersonKindStore store, IOptionsMonitor<
 
     // A Mail section that can't be used is no mail account: the other rules still apply, and the feed still refreshes.
     private MailPolicy? MailSettings() => mail?.CurrentOrNull();
-
-    // The SMTP username as an account name: DOMAIN\name, name@domain and name alike.
-    private string? MailAccount()
-    {
-        var username = MailSettings()?.Username?.Trim();
-        if (string.IsNullOrEmpty(username))
-        {
-            return null;
-        }
-
-        var slash = username.LastIndexOf('\\');
-        var name = slash >= 0 ? username[(slash + 1)..] : username;
-        return LocalPart(name) ?? name;
-    }
-
-    private string? MailFrom()
-    {
-        var from = MailSettings()?.From?.Trim();
-        if (string.IsNullOrEmpty(from))
-        {
-            return null;
-        }
-
-        // "SHIP <noreply@example.com>" or a bare address.
-        var open = from.LastIndexOf('<');
-        return open >= 0 && from.EndsWith('>') ? from[(open + 1)..^1].Trim() : from;
-    }
 
     // Called under the lock, and read from the store every time (once per rules snapshot, once per save), so a file that was
     // damaged or replaced meanwhile is noticed. One that can't be read, or has a version this SHIP doesn't know, throws: the
@@ -235,7 +247,21 @@ public sealed partial class PersonKinds(IPersonKindStore store, IOptionsMonitor<
             return [];
         }
 
-        var file = JsonSerializer.Deserialize<ChoicesFile>(text, Json) ?? throw new InvalidDataException("person-kinds.json is empty.");
+        ChoicesFile? file;
+        try
+        {
+            file = JsonSerializer.Deserialize<ChoicesFile>(text, Json);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException("person-kinds.json isn't valid JSON.", ex);
+        }
+
+        if (file is null)
+        {
+            throw new InvalidDataException("person-kinds.json is empty.");
+        }
+
         if (file.Version != FileVersion)
         {
             throw new InvalidDataException($"person-kinds.json has version {file.Version ?? "(none)"}, not {FileVersion}.");

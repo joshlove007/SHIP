@@ -257,6 +257,26 @@ public class AdminTests
     }
 
     [Fact]
+    public async Task A_damaged_choices_file_is_refused_clearly_audited_and_left_as_it_is()
+    {
+        var store = new Ship.Broker.Core.DirectoryFeed.InMemoryPersonKindStore();
+        store.Write("{ damaged");
+        var broker = TestBroker.Create(_directory, _time, policy: _policy, logs: _logs,
+            services: services => services.AddSingleton<Ship.Broker.Core.DirectoryFeed.IPersonKindStore>(store));
+        var session = await broker.SignInAsync(_time);
+
+        var refused = await broker.SendAsync(_time, AdminOperations.SetPersonKind, new AdminPersonKindRequest(session, Id(FakeDirectory.Ann), false));
+        var capabilities = (await broker.SendAsync(_time, AdminOperations.Capabilities, session)).PayloadAs<AdminCapabilities>()!;
+
+        Assert.Equal(AdminErrorCodes.StateUnreadable, refused.ErrorCode);
+        Assert.Contains("person-kinds.json", refused.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal("{ damaged", store.Read());
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7002 && record.Message.Contains("person-kinds.json", StringComparison.Ordinal));
+        // This test broker has no directory feed, so the page doesn't offer the switch.
+        Assert.False(capabilities.PersonKindsOffered);
+    }
+
+    [Fact]
     public async Task Marking_a_protected_account_waits_for_a_fresh_sign_in_like_any_change()
     {
         _policy["Admin:ConfirmItsYou"] = "false";

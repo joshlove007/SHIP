@@ -10,7 +10,7 @@ namespace Ship.Broker.Core.Admin;
 
 /// <summary><see cref="AdminOperations.Capabilities"/>: whether this session may use the console. Non-admins get a "no", not an error.</summary>
 public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects objects, EntraSignInTimeStatus signInTime, FamilyGate family, FamilyKids kids,
-    IOptionsMonitor<Registration.RegistrationPolicy> registration) : IBrokerOperation
+    IOptionsMonitor<Registration.RegistrationPolicy> registration, DirectoryFeed.IDirectoryFeedSource? feedSource = null) : IBrokerOperation
 {
     public string Name => AdminOperations.Capabilities;
 
@@ -47,6 +47,7 @@ public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects obje
             RegistrationApprovalOn: isAdmin && registration.CurrentOrNull() is { Enabled: true, RequireApproval: true })
         {
             ByGroup = true,
+            PersonKindsOffered = isAdmin && feedSource is not null and not DirectoryFeed.NoDirectoryFeedSource,
             TrustRecentSignInUntil = isAdmin ? gate.RecentSignInUntil(session!.Ticket, ConfirmGroup.TrustSettings) : null,
             PasswordResetSignInUntil = isAdmin ? gate.RecentSignInUntil(session!.Ticket, ConfirmGroup.PasswordResets) : null,
         });

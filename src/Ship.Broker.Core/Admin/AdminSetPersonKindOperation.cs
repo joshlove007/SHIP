@@ -27,6 +27,12 @@ public sealed class AdminSetPersonKindOperation(AdminActions actions, PersonKind
             null => "let SHIP decide whether it's a person for other apps",
         };
         return actions.RunAsync(request, input.Session, input.Target, action, alwaysNeedsRecentSignIn: false, check: null,
+            screen: (_, _, _) => Task.FromResult(kinds.Unreadable() is { } problem
+                ? new AdminActions.Refusal(
+                    request => BrokerResponse.Fail(request.Id, AdminErrorCodes.StateUnreadable,
+                        "SHIP's saved person choices (person-kinds.json in the broker's data folder) can't be read, so nothing was changed. Restore the file from a backup, or remove it to start over."),
+                    "person-kinds.json can't be read: " + problem)
+                : null),
             (_, user, _) =>
             {
                 // A file that can't be read or written throws: AdminActions audits the refusal and the broker logs the error.
