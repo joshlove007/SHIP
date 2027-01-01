@@ -35,6 +35,8 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
     /// <summary>How long a guarded click's confirmation also counts as the fresh one the change behind it asks for.</summary>
     public static readonly TimeSpan GuardedFresh = TimeSpan.FromSeconds(30);
 
+    // For a host nobody has named yet (several origins may frame the page, no welcome yet): this page's own window, as before.
+    private DateTimeOffset _until = DateTimeOffset.MinValue;
     private DateTimeOffset _guarded = DateTimeOffset.MinValue;
 
     /// <summary>
@@ -179,7 +181,22 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
         ShipClaims.SignInFactsOf(user).MfaAt is { } mfaAt && mfaAt <= now && now - mfaAt < Window;
 
     // A code given in this host's frame within the window, on any of its pages for this session (SH-30).
-    private DateTimeOffset Until(ClaimsPrincipal user) => confirmations.Until(user.FindFirstValue(ShipClaims.PortalSession), host.Origin);
+    /// <summary>When a confirmation stops counting for <paramref name="user"/> in this page (for tests).</summary>
+    internal DateTimeOffset UntilFor(ClaimsPrincipal user) => Until(user);
+
+    /// <summary>A checked code: it counts in this page, and in the host's other pages when the session and host are known.</summary>
+    internal void Record(ClaimsPrincipal user, DateTimeOffset now)
+    {
+        _until = now + Window;
+        confirmations.Confirmed(user.FindFirstValue(ShipClaims.PortalSession), host.Origin, _until);
+    }
+
+    // Shared only under a known session and host; this page's own window always counts too.
+    private DateTimeOffset Until(ClaimsPrincipal user)
+    {
+        var shared = confirmations.Until(user.FindFirstValue(ShipClaims.PortalSession), host.Origin);
+        return shared > _until ? shared : _until;
+    }
 
     /// <summary>Asks the broker whether the code or password is right for the person signed in.</summary>
     public Task<BrokerResult<AuthenticatorStepUpResult>> VerifyAsync(
@@ -221,7 +238,7 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
         }
 
         var now = time.GetUtcNow();
-        confirmations.Confirmed(user.FindFirstValue(ShipClaims.PortalSession), host.Origin, now + Window);
+        Record(user, now);
         if (guarded)
         {
             _guarded = now;
