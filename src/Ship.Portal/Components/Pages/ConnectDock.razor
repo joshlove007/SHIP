@@ -118,7 +118,16 @@
                         @* data-ship-requires names every box a line needs, the same rule the answer applies; ship.js keeps it in step. *@
                         @foreach (var token in request.Capabilities)
                         {
-                            <li data-ship-requires="@Requires($"ship-cap-{token}")" hidden="@(!AllTicked($"ship-cap-{token}"))">@Describe(token, request.DisplayName).Label</li>
+                            @if (token == DockProtocol.Capabilities.Surfaces)
+                            {
+                                @* Parts of SHIP show only with at least one surface kept, by the answer's rule: any one of these groups. *@
+                                <li data-ship-requires="@Requires($"ship-cap-{token}")" data-ship-requires-any="@SurfaceGroups"
+                                    hidden="@(!AllTicked($"ship-cap-{token}") || !AnySurfaceKept)">@Describe(token, request.DisplayName).Label</li>
+                            }
+                            else
+                            {
+                                <li data-ship-requires="@Requires($"ship-cap-{token}")" hidden="@(!AllTicked($"ship-cap-{token}"))">@Describe(token, request.DisplayName).Label</li>
+                            }
                             @* The portal's search covers the directory only with the console in its frames (FramedBar.Search). *@
                             @if (token == DockProtocol.Capabilities.Search && Ancestors.Scope == FrameScope.All)
                             {
@@ -374,6 +383,12 @@
         : ["ship-cap-surfaces", SurfaceId(surface)];
 
     private static string Requires(params string[] ids) => string.Join(' ', ids);
+
+    // The surfaces the answer would keep as the boxes start, and the same rule for ship.js: groups of box ids, any one wholly
+    // ticked keeps a surface. None offered (none asked for, or only the console's editors under SelfService): never shown.
+    private bool AnySurfaceKept => ShownSurfaces.Any(surface => AllTicked(SurfaceNeeds(surface)));
+
+    private string SurfaceGroups => string.Join(" | ", ShownSurfaces.Select(surface => Requires(SurfaceNeeds(surface))));
 
     private bool AllTicked(params string[] ids) => ids.All(Ticked);
 

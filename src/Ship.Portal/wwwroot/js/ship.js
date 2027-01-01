@@ -831,11 +831,16 @@ window.addEventListener('click', (event) => {
 document.addEventListener('change', (event) => {
   const box = event.target;
   if (box && box.type === 'checkbox' && box.closest && box.closest('.ship-connect-form')) {
+    const ticked = (id) => {
+      const needed = document.getElementById(id);
+      return !!needed && needed.checked;
+    };
+    const allTicked = (ids) => ids.split(' ').filter((id) => id).every(ticked);
     document.querySelectorAll('.ship-connect-summary [data-ship-requires]').forEach((line) => {
-      line.hidden = !line.getAttribute('data-ship-requires').split(' ').every((id) => {
-        const needed = document.getElementById(id);
-        return !!needed && needed.checked;
-      });
+      // data-ship-requires-any: groups split by "|", at least one wholly ticked (a surface the answer would keep). Empty: none.
+      const any = line.getAttribute('data-ship-requires-any');
+      line.hidden = !allTicked(line.getAttribute('data-ship-requires')) ||
+        (any !== null && !any.split('|').some((group) => group.trim() && allTicked(group.trim())));
     });
   }
 });
@@ -880,7 +885,6 @@ document.addEventListener('change', (event) => {
       if (more && !more.open) {
         more.open = true;
       }
-      input.focus();
       input.focus();
     }
   }, true);

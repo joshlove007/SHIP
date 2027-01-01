@@ -504,6 +504,20 @@ public class FramedAccountTests
     }
 
     [Fact]
+    public async Task Parts_of_SHIP_are_never_promised_to_a_portal_that_names_no_surfaces()
+    {
+        await using var portal = await StartAsync();
+        using var browser = await DockPortalTests.SignInAsync(portal);
+        var query = DockPortalTests.PairingQuery(capabilities: "theme surfaces");
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
+
+        // The capability box starts ticked, but with no surface the answer keeps none, so the line is hidden whatever is ticked.
+        Assert.Matches("id=\"ship-cap-surfaces\"[^>]*checked", page);
+        Assert.Matches("<li data-ship-requires=\"ship-cap-surfaces\" data-ship-requires-any=\"\"\\s+hidden", page);
+    }
+
+    [Fact]
     public async Task Docking_only_leaves_every_surface_unticked_and_the_summary_lists_each_grant()
     {
         await using var portal = await StartAsync();
@@ -525,6 +539,8 @@ public class FramedAccountTests
         // start hidden, like their boxes.
         Assert.Matches("<li data-ship-requires=\"ship-cap-theme\">", page);
         Assert.Matches("<li data-ship-requires=\"ship-cap-search\">", page);
+        // Every surface starts unticked, so "Show parts of SHIP" does too: the answer would keep none.
+        Assert.Matches("<li data-ship-requires=\"ship-cap-surfaces\" data-ship-requires-any=\"ship-cap-surfaces ship-surface-account-profile \\| [^\"]+\"\\s+hidden", page);
         Assert.DoesNotContain("ship-cap-navigate", page, StringComparison.Ordinal);
         Assert.Matches("<li data-ship-requires=\"ship-console\" hidden", page);
         Assert.Matches("<li data-ship-requires=\"ship-account\" hidden", page);
