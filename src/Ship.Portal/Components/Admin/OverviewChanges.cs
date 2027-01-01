@@ -69,7 +69,7 @@ internal static partial class OverviewChanges
                 $"{match.Groups["admin"].Value} made a new client secret for the app {match.Groups["client"].Value}.",
             8451 when FeedSwitched().Match(plain) is { Success: true } match =>
                 $"{match.Groups["admin"].Value} turned the directory feed {match.Groups["state"].Value} for {Either(match.Groups["name"].Value, match.Groups["client"].Value)}.",
-            7004 or 7204 or 7402 or 7453 or 7571 when WhoFirst(text, entry.Actor) is { } who && Verb(who.Tail) is { Verb: PartlyAppliedVerb } cut =>
+            7004 or 7204 or 7402 or 7453 or 7571 when WhoFirst(text, entry.Actor) is { } who && Verb(who.Tail, [PartlyAppliedVerb]) is { } cut =>
                 $"{who.Head}: {WithoutAsides(who.Tail[..cut.At])}, only partly done.",
             7683 when WhoFirst(text, entry.Actor) is { } who && ImportRow().Match(who.Tail) is { Success: true } match =>
                 $"{who.Head}: import row {match.Groups["line"].Value}, {match.Groups["target"].Value.Trim()}: {match.Groups["state"].Value}.",
@@ -99,7 +99,7 @@ internal static partial class OverviewChanges
         if (WhoFirst(text, actor) is { } who)
         {
             var rest = who.Tail;
-            var end = Verb(rest) is { } cut ? cut.At + (cut.Verb == PartlyAppliedVerb ? 0 : cut.Verb.Length)
+            var end = Verb(rest, Verbs) is { } cut ? cut.At + (cut.Verb == PartlyAppliedVerb ? 0 : cut.Verb.Length)
                 : AfterAside(rest) is var aside and > 0 ? (OutsideBrackets(rest[aside..], ":;") is var mark and >= 0 ? aside + mark : rest.Length)
                 : LastBreak(rest) is var last and > 0 ? last
                 : rest.Length;
@@ -148,21 +148,29 @@ internal static partial class OverviewChanges
         return null;
     }
 
-    // The outcome, where the event text puts it: the last outcome verb outside brackets that ends the sentence or comes
-    // before the details (".", ":", ";" or the end), and where it starts. A name may hold the same word ("Jobs failed Team").
-    private static (int At, string Verb)? Verb(string rest)
+    // The outcome, where the event text puts it: the first of <paramref name="verbs"/> (lowercase, matched as written)
+    // outside brackets that ends the sentence or comes before the details (".", ":", ";" or the end), and where it starts.
+    // A name may hold the same word ("Jobs failed Team", "Refused: West"), so when the target has an aside in brackets the
+    // outcome is looked for after it; an aside that's only in the details has none after it, and then it's from the start.
+    private static (int At, string Verb)? Verb(string rest, string[] verbs)
     {
-        (int At, string Verb)? last = null;
-        foreach (var verb in Verbs)
+        var aside = AfterAside(rest);
+        return (aside > 0 ? VerbFrom(rest, aside, verbs) : null) ?? VerbFrom(rest, 0, verbs);
+    }
+
+    private static (int At, string Verb)? VerbFrom(string rest, int start, string[] verbs)
+    {
+        (int At, string Verb)? first = null;
+        foreach (var verb in verbs)
         {
-            for (var at = rest.LastIndexOf(verb, StringComparison.Ordinal); at >= 0; at = at == 0 ? -1 : rest.LastIndexOf(verb, at - 1, StringComparison.Ordinal))
+            for (var at = rest.IndexOf(verb, start, StringComparison.Ordinal); at >= 0; at = rest.IndexOf(verb, at + 1, StringComparison.Ordinal))
             {
                 var after = at + verb.Length;
                 if ((after == rest.Length || rest[after] is '.' or ':' or ';') && Depth(rest, at) == 0)
                 {
-                    if (last is null || at > last.Value.At)
+                    if (first is null || at < first.Value.At)
                     {
-                        last = (at, verb);
+                        first = (at, verb);
                     }
 
                     break;
@@ -170,7 +178,7 @@ internal static partial class OverviewChanges
             }
         }
 
-        return last;
+        return first;
     }
 
     // The last ": " or "; " outside brackets, or -1.
