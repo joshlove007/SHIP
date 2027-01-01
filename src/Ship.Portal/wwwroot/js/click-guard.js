@@ -114,12 +114,45 @@
     const rect = element.getBoundingClientRect();
     return rect.height <= window.innerHeight * REGION_SHARE && rect.width <= window.innerWidth;
   };
-  // The nearest words before the button in the page: a heading, a label, a sentence.
+  // Whether the element and the button fit in the frame together.
+  const fitsWith = (element, button) => {
+    if (!hasBox(element) || typeof button.getBoundingClientRect !== 'function') {
+      return false;
+    }
+
+    const a = element.getBoundingClientRect();
+    const b = button.getBoundingClientRect();
+    return Math.max(a.bottom, b.bottom) - Math.min(a.top, b.top) <= window.innerHeight * REGION_SHARE &&
+      Math.max(a.right, b.right) - Math.min(a.left, b.left) <= window.innerWidth;
+  };
+  // In words before the button that are too much to watch with it (a whole stack of questions above the Save), the last part
+  // that still fits with it: the nearest words, like the last question and its hint.
+  const fittingWords = (element, button, depth = 0) => {
+    if (!ownWords(element)) {
+      return null;
+    }
+
+    if (fitsWith(element, button)) {
+      return element;
+    }
+
+    const children = element.children ? [...element.children] : [];
+    for (let index = children.length - 1; index >= 0 && depth < REGION_DEPTH; index--) {
+      const found = fittingWords(children[index], button, depth + 1);
+      if (found) {
+        return found;
+      }
+    }
+
+    return null;
+  };
+  // The nearest words before the button in the page that fit in the frame with it: a heading, a label, a sentence.
   const wordsBefore = (button) => {
     for (let node = button; node && node !== document.body; node = node.parentElement) {
       for (let sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
-        if (ownWords(sibling)) {
-          return sibling;
+        const found = fittingWords(sibling, button);
+        if (found) {
+          return found;
         }
       }
     }

@@ -36,7 +36,11 @@ internal static partial class DockEndpoints
         builder.Services.AddScoped<InlineConfirm>();
         builder.Services.AddScoped<ConfirmOnRefusal>();
         builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler>(services => services.GetRequiredService<ConfirmOnRefusal>());
-        builder.Services.AddScoped<FrameGuard>();
+        builder.Services.AddScoped(services =>
+        {
+            var host = services.GetRequiredService<FrameHost>();
+            return new FrameGuard(services.GetRequiredService<TimeProvider>(), host.StillAsync);
+        });
         builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler>(services => services.GetRequiredService<FrameGuard>());
         builder.Services.AddScoped<FramedAuditor>();
         builder.Services.AddScoped<DockSurfaceContext>();

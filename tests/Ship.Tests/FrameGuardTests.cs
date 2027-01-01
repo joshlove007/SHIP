@@ -32,6 +32,83 @@ public partial class FrameGuardTests
         }
     }
 
+    // Refuses the first request of each operation for want of a confirm, then does what it's asked.
+    private sealed class AsksFirst : IBrokerRequestHandler
+    {
+        public List<string> Sent { get; } = [];
+
+        public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+        {
+            lock (Sent)
+            {
+                Sent.Add(request.Operation!);
+                return Task.FromResult(Sent.Count == 1
+                    ? BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Confirm it's you.")
+                    : BrokerResponse.Ok(request.Id, new AuthenticatorStepUpResult(DateTimeOffset.UnixEpoch)));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task After_confirm_its_you_the_host_and_the_pass_are_checked_again_before_the_change_is_sent_again()
+    {
+        async Task<(string? Error, int Sent)> RunAsync(Func<FrameGuard, Task> whileTheDialogIsOpen, Func<FramedGrant, bool> allowed, FramedGrant? required = null)
+        {
+            var broker = new AsksFirst();
+            var hub = new BrokerHub(TimeProvider.System, NullLogger<BrokerHub>.Instance);
+            hub.AttachLocal(broker, new BrokerHello(ChannelProtocol.Version, "1.0.0", "DC1", "example.com"));
+            var client = new BrokerClient(hub, null!, null!);
+            FramedGrant? asked = null;
+            var guard = new FrameGuard(_time, grant =>
+            {
+                asked = grant;
+                return Task.FromResult(allowed(grant));
+            });
+            guard.Start(framed: true);
+            var confirm = new ConfirmOnRefusal();
+            confirm.Ask = async () =>
+            {
+                await whileTheDialogIsOpen(guard);
+                return InlineConfirmResult.Confirmed;
+            };
+            guard.Passed(visible: true, spared: false);
+            using (confirm.Enter())
+            using (guard.Enter())
+            {
+                if (required is { } grant)
+                {
+                    guard.Require(grant);
+                }
+
+                var result = await SendAsync(client, AdminOperations.ResetPassword);
+                Assert.Equal(required ?? FramedGrant.Framing, asked ?? required ?? FramedGrant.Framing);
+                return (result.ErrorCode, broker.Sent.Count);
+            }
+        }
+
+        // The grant taken away while the dialog was open: not sent again.
+        var revoked = true;
+        Assert.Equal((FrameGuard.HostLost, 1), await RunAsync(_ => Task.CompletedTask, grant => !revoked, FramedGrant.Console));
+        revoked = false;
+        Assert.Equal(((string?)null, 2), await RunAsync(_ => Task.CompletedTask, grant => !revoked, FramedGrant.Console));
+
+        // A dangerous change asks for everything again, not just framing.
+        Assert.Equal((FrameGuard.HostLost, 1), await RunAsync(_ => Task.CompletedTask, grant => grant != FramedGrant.Everything, FramedGrant.Everything));
+
+        // A dialog left open past the pass's lifetime: not sent, unless its own guarded Confirm gave a new pass.
+        Assert.Equal((FrameGuard.HostLost, 1), await RunAsync(_ =>
+        {
+            _time.Advance(FrameGuard.Lifetime + TimeSpan.FromSeconds(1));
+            return Task.CompletedTask;
+        }, _ => true));
+        Assert.Equal(((string?)null, 2), await RunAsync(guard =>
+        {
+            _time.Advance(FrameGuard.Lifetime + TimeSpan.FromSeconds(1));
+            guard.Passed(visible: true, spared: true);
+            return Task.CompletedTask;
+        }, _ => true));
+    }
+
     private static (BrokerClient Client, Counts Broker) Client()
     {
         var broker = new Counts();

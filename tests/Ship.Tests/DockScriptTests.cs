@@ -1294,6 +1294,7 @@ public class DockScriptTests
               cancel.parentElement = card;
               button.previousElementSibling = heading;
               button.box = [20, cardHeight - 50, 120, 36];
+              heading.box = [20, cardHeight - 100, 200, 24];
               return { card, heading, button };
             };
 
@@ -1376,9 +1377,49 @@ public class DockScriptTests
             qHelp.parentElement = questionsForm;
             qActions.previousElementSibling = qHelp;
             qSave.box = [400, 620, 140, 36];
+            qHelp.box = [20, 560, 300, 20];
             qPage.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [qSave] : [];
             qPage.click(qSave);
             assert.deepStrictEqual(qPage.observers[0].targets, [qSave, qHelp], 'Save and the help above it, not Cancel');
+
+            // The real layout of SecurityQuestionsCard in a short frame: the form holds a stack of three questions, then the
+            // actions row (Cancel, Save). The whole stack can't be in view with Save; the last question, nearest Save, can.
+            now = 0;
+            const real = makeGuard({ guards: [], height: 460 });
+            const R = real.Element;
+            const realNode = (text, box, children = []) => {
+              const element = new R(false);
+              element.textContent = text;
+              element.box = box;
+              element.children = children;
+              children.forEach((child) => { child.parentElement = element; });
+              children.forEach((child, index) => { child.previousElementSibling = children[index - 1] || null; });
+              return element;
+            };
+            const realQuestion = (n, top) => realNode(`Question ${n} What was the name of your first pet? Answer ${n} At least 4 characters`, [40, top, 560, 190], [
+              realNode(`Question ${n} What was the name of your first pet?`, [40, top, 560, 56]),
+              realNode(`Answer ${n} At least 4 characters`, [40, top + 76, 560, 80]),
+            ]);
+            const realQuestions = [realQuestion(1, -200), realQuestion(2, 10), realQuestion(3, 220)];
+            const realStack = realNode(realQuestions.map((q) => q.textContent).join(' '), [40, -200, 560, 610], realQuestions);
+            const realCancel = new R(false);
+            const realSave = new R(true, { guard: 'realQuestions' });
+            realCancel.tagName = 'BUTTON';
+            realSave.tagName = 'BUTTON';
+            realCancel.textContent = 'Cancel';
+            realSave.textContent = 'Save realQuestions';
+            realCancel.box = [320, 430, 80, 36];
+            realSave.box = [420, 430, 140, 36];
+            const realRow = realNode('Cancel Save realQuestions', [40, 430, 560, 36], [realCancel, realSave]);
+            realRow.buttons = [realCancel, realSave];
+            const realForm = realNode(`${realStack.textContent} Cancel Save realQuestions`, [40, -200, 560, 666], [realStack, realRow]);
+            realForm.buttons = [realCancel, realSave];
+            real.document.querySelectorAll = (selector) => selector === '[data-guard]' ? [realSave] : [];
+            real.click(realSave);
+            assert.deepStrictEqual(real.observers[0].targets, [realSave, realQuestions[2]], 'Save and the last question, not the whole stack');
+            real.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 });
+            now = 500;
+            assert.strictEqual(real.click(realSave), true, 'so it can go through in a short frame');
 
             // A region the page marks wins.
             now = 0;

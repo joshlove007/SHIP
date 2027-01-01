@@ -95,6 +95,14 @@ internal sealed class BrokerClient(BrokerHub hub, Profile.EnrolledAuthenticators
                 switch (await circuit.AskAsync())
                 {
                     case InlineConfirmResult.Confirmed:
+                        // The dialog may have stayed open a while: in a frame, the click's pass and what the host is allowed
+                        // are checked again before the change goes.
+                        if (Embedding.FrameGuard.Of is { Framed: true } framed && Embedding.FramedOperations.IsSensitive(operation) &&
+                            !await framed.StillAllowedAsync())
+                        {
+                            return new BrokerResult<T>(null, Embedding.FrameGuard.HostLost, Embedding.FrameGuard.HostLostMessage);
+                        }
+
                         response = await hub.SendAsync(operation, payload, cancellationToken, timeout, clientAddress);
                         break;
                     case InlineConfirmResult.Cancelled:

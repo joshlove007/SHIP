@@ -10,12 +10,22 @@ namespace Ship.Portal.Embedding;
 /// make up that one action share it), and a missing or old one means the change isn't sent. Whether the page is framed
 /// comes from how it was requested (Sec-Fetch-Dest, <see cref="Components.Layout.EmbedStart"/>), never from the browser later.
 /// </summary>
-internal sealed class FrameGuard(TimeProvider time) : CircuitHandler
+/// <param name="time">The clock.</param>
+/// <param name="still">
+/// Whether the host still has a grant, with the pairings read again (<see cref="FrameHost.StillAsync"/>); null where there's
+/// no host to ask (tests of the pass alone).
+/// </param>
+internal sealed class FrameGuard(TimeProvider time, Func<FramedGrant, Task<bool>>? still = null) : CircuitHandler
 {
     /// <summary>The error a page gets when a framed change came without the guard's pass.</summary>
     public const string Refused = "frame_guard_refused";
 
     public const string RefusedMessage = "Nothing was changed. Point at the button, or tab to it, for a moment, then click it again.";
+
+    /// <summary>The error a page gets when the host lost what the change needs while "Confirm it's you" was open.</summary>
+    public const string HostLost = "frame_host_lost";
+
+    public const string HostLostMessage = "Nothing was changed: this portal can't do this any more. Open SHIP in its own window to do this.";
 
     /// <summary>
     /// How long a pass waits for the change it was given for. Long enough for a confirmation the click opens and the person
@@ -109,7 +119,7 @@ internal sealed class FrameGuard(TimeProvider time) : CircuitHandler
 
         if (TryTake())
         {
-            return activity.HasPass = true;
+            return Bind(activity);
         }
 
         Task arrived;
@@ -128,7 +138,51 @@ internal sealed class FrameGuard(TimeProvider time) : CircuitHandler
             // No pass came: refused below.
         }
 
-        return activity.HasPass = TryTake();
+        return TryTake() && Bind(activity);
+    }
+
+    private bool Bind(Activity activity)
+    {
+        activity.PassAt = time.GetUtcNow();
+        return activity.HasPass = true;
+    }
+
+    /// <summary>
+    /// What this click's change needs of the host (<see cref="FramedStepUp"/> says, when it checks it): the strongest asked
+    /// for, checked again by <see cref="StillAllowedAsync"/>. A change nothing said anything about needs the host to still
+    /// frame SHIP at all.
+    /// </summary>
+    public void Require(FramedGrant grant)
+    {
+        if (Framed && Current.Value is { } activity && grant > activity.Grant)
+        {
+            activity.Grant = grant;
+        }
+    }
+
+    /// <summary>
+    /// Right before a change is sent again after "Confirm it's you" (the broker refused it for want of one, and the person
+    /// confirmed in a dialog that may have stayed open a while): the click still has a pass no older than <see cref="Lifetime"/>
+    /// (the dialog's own guarded Confirm renews it), and the host still has what the change needs.
+    /// </summary>
+    public async Task<bool> StillAllowedAsync()
+    {
+        if (Current.Value is not { } activity)
+        {
+            return false;
+        }
+
+        if (TryTake())
+        {
+            Bind(activity);
+        }
+
+        if (!activity.HasPass || time.GetUtcNow() - activity.PassAt > Lifetime)
+        {
+            return false;
+        }
+
+        return still is null || await still(activity.Grant);
     }
 
     private bool TryTake()
@@ -166,6 +220,8 @@ internal sealed class FrameGuard(TimeProvider time) : CircuitHandler
     private sealed class Activity
     {
         public bool HasPass;
+        public DateTimeOffset PassAt;
+        public FramedGrant Grant = FramedGrant.Framing;
     }
 
     private sealed class Leave(FrameGuard? circuit, Activity? activity) : IDisposable

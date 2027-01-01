@@ -35,7 +35,14 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
     {
         ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(dialogs);
-        return embed?.Framed != true || await StillGrantedAsync(grant, dialogs);
+        if (embed?.Framed != true)
+        {
+            return true;
+        }
+
+        // Checked again if "Confirm it's you" opens before the change goes (FrameGuard.StillAllowedAsync).
+        guard.Require(grant);
+        return await StillGrantedAsync(grant, dialogs);
     }
 
     /// <summary>
@@ -76,6 +83,7 @@ internal sealed class FramedStepUp(AuthenticatorClient authenticators, BrokerCli
             return true;
         }
 
+        guard.Require(FramedGrant.Everything);
         return host.FullApp ? await StillGrantedAsync(FramedGrant.Everything, dialogs) : await RefuseAsync(dialogs);
     }
 

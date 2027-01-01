@@ -36,6 +36,7 @@ internal static class ShipText
         AdminErrorCodes.OutsideAllowedNetworks => OutsideAllowedNetworks,
         Embedding.ConfirmOnRefusal.Cancelled => Embedding.ConfirmOnRefusal.CancelledMessage,
         Embedding.FrameGuard.Refused => Embedding.FrameGuard.RefusedMessage,
+        Embedding.FrameGuard.HostLost => Embedding.FrameGuard.HostLostMessage,
         _ => string.IsNullOrWhiteSpace(fallback) ? SomethingWentWrong : fallback,
     };
 
