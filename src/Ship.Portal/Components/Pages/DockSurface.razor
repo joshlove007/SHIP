@@ -10,6 +10,7 @@
 @inject FrameAncestors Ancestors
 @inject DockHosts Hosts
 @inject DockSurfaceContext Context
+@inject SurfaceUserRead UserRead
 @inject AdminClient Admin
 @inject BrandingStore Branding
 
@@ -168,13 +169,16 @@
             return;
         }
 
-        _signedIn = (await AuthenticationState).User.Identity?.IsAuthenticated == true;
+        _principal = (await AuthenticationState).User;
+        _signedIn = _principal.Identity?.IsAuthenticated == true;
         FrameHost.Changed += OnChanged;
         Hosts.Changed += OnChanged;
         Context.Changed += OnChanged;
+        Context.Changed += ReadSubjectSoon;
         if (_signedIn && _surface is { } surface && DockProtocol.SurfaceNames.NeedsConsole(surface) && RendererInfo.IsInteractive)
         {
-            _capabilities = (await Admin.GetCapabilitiesAsync((await AuthenticationState).User, CancellationToken.None)).Value;
+            ReadSubjectSoon();
+            _capabilities = (await Admin.GetCapabilitiesAsync(_principal, CancellationToken.None)).Value;
             _capabilitiesRead = true;
         }
     }
@@ -201,6 +205,17 @@
     // A host that loses this surface while it's open: the page loads again, which also ends any dialog or step-up still
     // open on it, so nothing it started can go on (the reloaded page shows "Not available here").
     private bool _wasGranted;
+
+    private System.Security.Claims.ClaimsPrincipal _principal = new();
+
+    // The admin.user card's read starts as soon as the host names someone, alongside the admin check (SH-26).
+    private void ReadSubjectSoon() => _ = InvokeAsync(() =>
+    {
+        if (_signedIn && RendererInfo.IsInteractive && _surface == DockProtocol.SurfaceNames.AdminUser && Context.Subject is { } id)
+        {
+            UserRead.Start(_principal, id);
+        }
+    });
 
     private void OnChanged() => _ = InvokeAsync(() =>
     {
@@ -238,5 +253,6 @@
         FrameHost.Changed -= OnChanged;
         Hosts.Changed -= OnChanged;
         Context.Changed -= OnChanged;
+        Context.Changed -= ReadSubjectSoon;
     }
 }

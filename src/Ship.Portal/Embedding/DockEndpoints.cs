@@ -38,6 +38,7 @@ internal static partial class DockEndpoints
         builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler>(services => services.GetRequiredService<ConfirmOnRefusal>());
         builder.Services.AddScoped<FramedAuditor>();
         builder.Services.AddScoped<DockSurfaceContext>();
+        builder.Services.AddScoped<SurfaceUserRead>();
         builder.Services.AddScoped<ISettingsPanel, DockSettingsPanel>();
     }
 
