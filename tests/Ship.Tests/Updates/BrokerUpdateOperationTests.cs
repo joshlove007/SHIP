@@ -61,12 +61,17 @@ public sealed class BrokerUpdateOperationTests : IDisposable
     {
         Publish("1.6.0");
         var session = await Broker.SignInAsync(_time);
+        // The download waits until it's let go, so the answer and the status are seen while it's still downloading.
+        _github.Hold();
 
         var response = await UpdateAsync(session, "1.6.0");
+        var during = await StatusAsync(session);
+        _github.Release();
         await _updates!.Running!;
 
         Assert.True(response.Success, response.ErrorMessage);
         Assert.Equal(BrokerUpdateStep.Downloading, response.PayloadAs<BrokerUpdateStatus>()!.Step);
+        Assert.Equal(BrokerUpdateStep.Downloading, during.Step);
         Assert.Equal("1.6.0", _installer.HandedOff!.Version);
         Assert.Equal(UpdateStep.Staged, _state.Current!.Step);
         Assert.Equal("1.5.3", _state.Current.From);
