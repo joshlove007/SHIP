@@ -106,6 +106,30 @@ public sealed partial class Passkeys(
         }
     }
 
+    /// <summary>
+    /// Adds one passkey to the caller's list as it is now (<see cref="IPasskeyStore.AddAsync"/>): the list afterwards, or null
+    /// (and the reason logged) when it couldn't be saved. A passkey that can't be added throws <see cref="PasskeyIdTakenException"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<Passkey>?> AddAsync(PasskeyCaller caller, Passkey passkey, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        try
+        {
+            return await store.AddAsync(caller.User, passkey, MaxPerAccount, cancellationToken);
+        }
+        catch (PasskeyIdTakenException)
+        {
+            throw;
+        }
+#pragma warning disable CA1031 // Any failure to save is reported to the person and logged.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogStoreFailed(logger, ex, caller.Session.Account.SamAccountName);
+            return null;
+        }
+    }
+
     /// <summary>Whether anyone has a passkey with this credential ID, or null (and the reason logged) when that can't be read.</summary>
     public async Task<bool?> IsTakenAsync(string credentialId, string account, CancellationToken cancellationToken)
     {

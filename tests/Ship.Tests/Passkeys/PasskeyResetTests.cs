@@ -120,6 +120,12 @@ public sealed class PasskeyResetTests
         }
 
         public Task<bool> IsTakenAsync(string credentialId, CancellationToken cancellationToken) => Task.FromResult(false);
+
+        public Task<IReadOnlyList<Passkey>> AddAsync(Guid user, Passkey passkey, int maxPerAccount, CancellationToken cancellationToken)
+        {
+            _broken = false;
+            return Task.FromResult<IReadOnlyList<Passkey>>([passkey]);
+        }
     }
 
     [Fact]

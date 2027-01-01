@@ -164,17 +164,20 @@ public sealed partial class PasskeyCompleteAddOperation(
             // Recorded now because it can't be worked out later: what counts at sign-in can go by it.
             var ticket = caller.Session.Ticket;
             added = added with { AddedWithSecondFactor = ticket.HasMfa, AddedAmr = [.. ticket.Amr] };
-            IReadOnlyList<Passkey> all = [.. stored, added];
+            // Added to the list as it is in the store now, not the one read above: another broker may have added one meanwhile.
+            IReadOnlyList<Passkey> all;
             try
             {
-                if (!await passkeys.WriteAsync(caller, all, cancellationToken))
+                if (await passkeys.AddAsync(caller, added, cancellationToken) is not { } saved)
                 {
                     return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, Passkeys.UnavailableMessage);
                 }
+
+                all = saved;
             }
             catch (PasskeyIdTakenException)
             {
-                return passkeys.Refuse(request, Change, account.SamAccountName, "its credential ID is already registered", PasskeyErrorCodes.NotAccepted, StartAgain);
+                return passkeys.Refuse(request, Change, account.SamAccountName, "its credential ID is already registered, or the account has the most it may", PasskeyErrorCodes.NotAccepted, StartAgain);
             }
 
             LogAdded(logger, account.SamAccountName, name, added.BackupEligible);

@@ -12,6 +12,13 @@ public interface IPasskeyStore
     /// </summary>
     Task WriteAsync(Guid user, IReadOnlyList<Passkey> passkeys, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Adds one passkey to the person's list as it is at that moment, in one step with the check: refused with
+    /// <see cref="PasskeyIdTakenException"/> when anyone (this person included) has its credential ID, or the person already has
+    /// <paramref name="maxPerAccount"/>. The person's list afterwards.
+    /// </summary>
+    Task<IReadOnlyList<Passkey>> AddAsync(Guid user, Passkey passkey, int maxPerAccount, CancellationToken cancellationToken);
+
     /// <summary>Whether anyone, this person included, already has a passkey with this credential ID.</summary>
     Task<bool> IsTakenAsync(string credentialId, CancellationToken cancellationToken);
 }
@@ -70,6 +77,23 @@ public sealed class InMemoryPasskeyStore : IPasskeyStore
         }
 
         return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<Passkey>> AddAsync(Guid user, Passkey passkey, int maxPerAccount, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(passkey);
+        lock (_gate)
+        {
+            var own = _users.TryGetValue(user, out var passkeys) ? passkeys : [];
+            if (own.Count >= maxPerAccount || _users.Values.Any(list => list.Any(existing => existing.Id == passkey.Id)))
+            {
+                throw new PasskeyIdTakenException();
+            }
+
+            IReadOnlyList<Passkey> all = [.. own, passkey];
+            _users[user] = all;
+            return Task.FromResult(all);
+        }
     }
 
     public Task<bool> IsTakenAsync(string credentialId, CancellationToken cancellationToken)

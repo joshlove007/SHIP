@@ -105,6 +105,32 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
         }, cancellationToken);
     }
 
+    public Task<IReadOnlyList<Passkey>> AddAsync(Guid user, Passkey passkey, int maxPerAccount, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(passkey);
+        return Task.Run<IReadOnlyList<Passkey>>(() =>
+        {
+            var path = FileFor(user);
+            lock (_folder.Gate)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                using var across = LockAcrossProcesses(cancellationToken);
+                // The account's list as it is now, under both locks: another process may have added to it since it was read.
+                var own = Read(user);
+                if (own.Count >= maxPerAccount || own.Any(existing => existing.Id == passkey.Id) || IndexNow().ContainsKey(passkey.Id))
+                {
+                    throw new PasskeyIdTakenException();
+                }
+
+                IReadOnlyList<Passkey> all = [.. own, passkey];
+                cancellationToken.ThrowIfCancellationRequested();
+                save(path, JsonSerializer.SerializeToUtf8Bytes(new Stored(Version, user, all)));
+                Saved(user, path, all);
+                return all;
+            }
+        }, cancellationToken);
+    }
+
     public Task<bool> IsTakenAsync(string credentialId, CancellationToken cancellationToken) =>
         Task.Run(() =>
         {
@@ -118,13 +144,9 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
                     return false;
                 }
 
-                // Taken by the index: read just those people's files again, in case another process removed it meanwhile.
-                foreach (var owner in owners.ToList())
-                {
-                    Resync(owner, Usable(owner));
-                }
-
-                return _folder.Index?.ContainsKey(credentialId) ?? IndexNow().ContainsKey(credentialId);
+                // Taken by the index: read just those people's files again, in case another process removed it meanwhile. Only
+                // the answer changes; the index is left for the save's full check to bring up to date.
+                return owners.ToList().Any(owner => Usable(owner).Any(passkey => passkey.Id == credentialId));
             }
         }, cancellationToken);
 
