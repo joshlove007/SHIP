@@ -47,46 +47,57 @@ public static class DockOrigin
 
     /// <summary>Whether a host on <paramref name="hostOrigin"/> and SHIP on <paramref name="appHost"/> are known to be on the same site.</summary>
     /// <remarks>
-    /// Without the Public Suffix List (including private suffixes), only the same DNS name or IP address is conclusive.
-    /// Different DNS names (including a trailing dot distinction) are unknown, not necessarily different sites. An absolute
-    /// SHIP address also checks the scheme (schemeful sites); a bare host leaves that to the caller. The approval page uses
-    /// this to warn, never to allow anything.
+    /// Dock §13.1: both https, and DNS names with the same registrable domain by the Public Suffix List, ICANN and private
+    /// sections (<see cref="PublicSuffixes"/>), so home.example.com and ship.example.com are one site while one.github.io and
+    /// two.github.io aren't. Never an IP address (itself included), a single-label name, a name ending in a dot, or a name
+    /// that is itself a public suffix. A list past <see cref="PublicSuffixes.OutdatedAfterDays"/> counts as not known, and
+    /// then nothing is. A bare SHIP host leaves its scheme to the caller. The approval page uses this to warn and to pick
+    /// what starts ticked, never to allow anything.
     /// </remarks>
-    public static bool LooksSameSite(string hostOrigin, string appHost)
+    public static bool LooksSameSite(string hostOrigin, string appHost, TimeProvider? time = null) =>
+        LooksSameSiteBy(hostOrigin, appHost, PublicSuffixes.Usable(time ?? TimeProvider.System));
+
+    /// <summary>
+    /// <see cref="LooksSameSite(string, string, TimeProvider?)"/> with the given list; without one (not known), never.
+    /// </summary>
+    public static bool LooksSameSiteBy(string hostOrigin, string appHost, PublicSuffixes.Rules? suffixes)
     {
-        if (!Uri.TryCreate(hostOrigin, UriKind.Absolute, out var host) ||
-            (host.Scheme != Uri.UriSchemeHttps && host.Scheme != Uri.UriSchemeHttp) || string.IsNullOrEmpty(appHost))
+        if (suffixes is null || string.IsNullOrEmpty(appHost) || !Uri.TryCreate(hostOrigin, UriKind.Absolute, out var host) ||
+            host.Scheme != Uri.UriSchemeHttps)
         {
             return false;
         }
 
-        var absoluteApp = Uri.TryCreate(appHost, UriKind.Absolute, out var app) &&
-            (app.Scheme == Uri.UriSchemeHttps || app.Scheme == Uri.UriSchemeHttp);
-        if (absoluteApp && host.Scheme != app!.Scheme)
+        // An absolute SHIP address must be https too (schemeful sites); anything else that parses as one isn't a bare host.
+        string right;
+        if (Uri.TryCreate(appHost, UriKind.Absolute, out var app) && (app.Scheme == Uri.UriSchemeHttps || app.Scheme == Uri.UriSchemeHttp))
         {
-            return false;
-        }
-
-        var right = absoluteApp ? app!.IdnHost : appHost;
-        var left = host.IdnHost;
-        if (IPAddress.TryParse(left.Trim('[', ']'), out var leftIp) ||
-            IPAddress.TryParse(right.Trim('[', ']'), out _))
-        {
-            return leftIp is not null && IPAddress.TryParse(right.Trim('[', ']'), out var rightIp) && leftIp.Equals(rightIp);
-        }
-
-        static string? DnsName(string name)
-        {
-            if (Uri.CheckHostName(name) != UriHostNameType.Dns ||
-                !Uri.TryCreate($"https://{name}/", UriKind.Absolute, out var uri))
+            if (app.Scheme != Uri.UriSchemeHttps)
             {
-                return null;
+                return false;
             }
 
-            return uri.IdnHost.ToLowerInvariant();
+            right = app.IdnHost;
+        }
+        else
+        {
+            right = appHost;
         }
 
-        return DnsName(left) is { } dns && dns == DnsName(right);
+        return SiteOf(host.IdnHost, suffixes) is { } site && site == SiteOf(right, suffixes);
+    }
+
+    // The registrable domain of a DNS name with at least two labels and no trailing dot, or null (never an IP address).
+    private static string? SiteOf(string name, PublicSuffixes.Rules suffixes)
+    {
+        if (name.EndsWith('.') || IPAddress.TryParse(name.Trim('[', ']'), out _) || Uri.CheckHostName(name) != UriHostNameType.Dns ||
+            !Uri.TryCreate($"https://{name}/", UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
+        var dns = uri.IdnHost.ToLowerInvariant();
+        return dns.Contains('.', StringComparison.Ordinal) ? suffixes.RegistrableDomainOf(dns) : null;
     }
 
     private static bool IsLoopbackLiteral(Uri uri) =>
