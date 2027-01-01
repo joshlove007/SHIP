@@ -374,14 +374,15 @@
     // A dialog held in by the frame scrolls inside itself, so what it's missing is added (SH-29): that part shrinks as the
     // frame grows, so this settles at the dialog's full height.
     // The host's frame and the dialog's own margins may take more than the 32 px allowed for, so while part of a dialog is
-    // still hidden the ask grows by at least that much past the last one; once nothing is hidden it doesn't shrink back
+    // still hidden the ask is at least the frame's real height now plus that part (never the last ask, which the host may
+    // not have applied yet: measuring the same layout twice asks the same); once nothing is hidden it doesn't shrink back
     // while a dialog stays open.
     const dialogs = all('.mud-dialog');
     Array.prototype.forEach.call(dialogs, (dialog) => {
       const own = heightOf(dialog);
       const hidden = overflowOf(dialog);
       const fits = own >= viewport - 1 ? viewport : own + 32;
-      height = Math.max(height, hidden > 0 ? Math.max(fits + hidden, (lastHeight || 0) + hidden) : fits);
+      height = Math.max(height, hidden > 0 ? Math.max(fits, viewport) + hidden : fits);
     });
     dialogFloor = dialogs.length > 0 ? Math.max(dialogFloor, height) : 0;
     height = Math.max(height, dialogFloor);

@@ -1332,7 +1332,17 @@ public class DockScriptTests
             page.changed();
             tick(100);
             const asked = ofType(page, 'dock:resize').at(-1).data.height;
-            assert.strictEqual(asked, 200 + 390 + 32, 'its own height, what is out of view and a margin');
+            assert.strictEqual(asked, 236 + 390, 'the frame as it is now and what is out of view');
+
+            // The page changes again before the host applies that: the same layout asks the same, never more each time.
+            const sentBefore = ofType(page, 'dock:resize').length;
+            for (let change = 0; change < 4; change += 1) {
+              page.changed();
+              tick(150);
+            }
+            const later = ofType(page, 'dock:resize').slice(sentBefore).map((m) => m.data.height);
+            assert.ok(later.every((h) => h === asked), `no growth while the frame stays 236 px: ${later}`);
+            assert.strictEqual(ofType(page, 'dock:resize').at(-1).data.height, asked);
 
             // The host gives the room each time; the frame and margins take more than allowed for, so a little is still
             // hidden at first, and the ask grows past it until nothing is, then stays.
@@ -1371,6 +1381,12 @@ public class DockScriptTests
             page.changed();
             tick(500);
             assert.strictEqual(moved.join(','), 'focus,scroll');
+
+            // All dialogs closed: the card goes back to its content's height.
+            page.document.querySelectorAll = () => [];
+            page.changed();
+            tick(500);
+            assert.strictEqual(ofType(page, 'dock:resize').at(-1).data.height, 180, 'no floor left once the dialogs close');
             """);
     }
 
