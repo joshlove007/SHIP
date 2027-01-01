@@ -41,6 +41,17 @@ public class DockedChromeTests
 
         Assert.DoesNotContain(sections, section => section.Id == "home" || section.Path == "/");
         Assert.Equal("me", sections[0].Id);
+        Assert.DoesNotContain(sections, section => section.Id == "family");
+    }
+
+    [Fact]
+    public void A_parent_keeps_a_way_back_to_my_family()
+    {
+        var sections = FramedSections.Build(true, false, false, false, false, isParent: true);
+
+        Assert.Equal(["me", "family"], sections.Select(section => section.Id));
+        Assert.Equal("/family", sections[1].Path);
+        Assert.False(sections[1].Console);
     }
 
     [Fact]

@@ -173,6 +173,13 @@ public class DockPortalTests
             section!.AsObject().Remove("icon");
         }
 
+        // SHIP has no Home section (framed, Home goes on to another page) and adds My family; the example still shows the
+        // older list.
+        var sections = example["sections"]!.AsArray();
+        sections.Remove(sections.Single(section => section!["id"]!.GetValue<string>() == "home"));
+        var me = sections.IndexOf(sections.Single(section => section!["id"]!.GetValue<string>() == "me"));
+        sections.Insert(me + 1, manifest["sections"]!.AsArray().Single(section => section!["id"]!.GetValue<string>() == "family")!.DeepClone());
+
         Assert.Equal("/admin/apps/connect", manifest["manage"]!["apps/connect"]!.GetValue<string>());
 
         example["capabilities"] = new JsonArray([.. example["capabilities"]!.AsArray().Select(c => c!.GetValue<string>()).Where(c => !planned.Contains(c)).Select(c => (JsonNode?)c)]);

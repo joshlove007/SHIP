@@ -109,6 +109,7 @@ internal static partial class DockEndpoints
         manifest["capabilities"] = Strings(DockProtocol.Capabilities.All);
         manifest["sections"] = new JsonArray(
             Section("me", "My profile", "/me", DockProtocol.Requires.SignedIn),
+            Section("family", "My family", "/family", DockProtocol.Requires.SignedIn),
             Section("people", "People", "/people", DockProtocol.Requires.SignedIn),
             Section("helpdesk", "Helpdesk", "/helpdesk", DockProtocol.Requires.Helpdesk),
             Section("admin", "Admin", "/admin", DockProtocol.Requires.Admin),
