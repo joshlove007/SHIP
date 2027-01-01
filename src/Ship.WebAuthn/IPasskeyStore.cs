@@ -24,15 +24,15 @@ public interface IPasskeyStore
 
     /// <summary>
     /// Removes one passkey from the person's list as it is now, in one step, but only the one that was checked: same ID, public
-    /// key, site and second-factor mark as <paramref name="checkedOne"/>. The list afterwards (already gone is fine). When that
+    /// key, site, second-factor mark and time added as <paramref name="checkedOne"/>. The list afterwards (already gone is fine). When that
     /// ID now holds something else (removed and added again meanwhile), nothing changes and <see cref="PasskeyChangedException"/>
     /// is thrown.
     /// </summary>
     Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, Passkey checkedOne, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Records what a sign-in learned about one passkey, in the list as it is now: only for the same one (same ID and public
-    /// key), and only its use (the counter and last use never go back; the backup state from the latest use). False, changing
+    /// Records what a sign-in learned about one passkey, in the list as it is now: only for the same one (same ID, public
+    /// key and time added), and only its use (the counter and last use never go back; the backup state from the latest use). False, changing
     /// nothing, when it's gone or was added again meanwhile: it's never brought back.
     /// </summary>
     Task<bool> RecordUseAsync(Guid user, Passkey used, CancellationToken cancellationToken);
@@ -47,7 +47,8 @@ internal static class PasskeyUse
     /// <summary>The stored passkey with the use added, or null when <paramref name="used"/> isn't that passkey.</summary>
     public static Passkey? Merge(Passkey stored, Passkey used)
     {
-        if (stored.Id != used.Id || !stored.PublicKey.AsSpan().SequenceEqual(used.PublicKey))
+        // The same enrollment too: one registered again since (same ID and key) has its own time.
+        if (stored.Id != used.Id || !stored.PublicKey.AsSpan().SequenceEqual(used.PublicKey) || stored.CreatedAt != used.CreatedAt)
         {
             return null;
         }
@@ -65,7 +66,8 @@ internal static class PasskeyUse
     /// <summary>Whether <paramref name="stored"/> is still the passkey that was checked, in everything a removal's check went by.</summary>
     public static bool SameAsChecked(Passkey stored, Passkey checkedOne) =>
         stored.Id == checkedOne.Id && stored.PublicKey.AsSpan().SequenceEqual(checkedOne.PublicKey) &&
-        stored.AddedWithSecondFactor == checkedOne.AddedWithSecondFactor && stored.SiteId == checkedOne.SiteId;
+        stored.AddedWithSecondFactor == checkedOne.AddedWithSecondFactor && stored.SiteId == checkedOne.SiteId &&
+        stored.CreatedAt == checkedOne.CreatedAt;
 }
 
 /// <summary>

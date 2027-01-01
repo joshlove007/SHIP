@@ -1018,6 +1018,14 @@ public sealed class PasskeyTests
             await Assert.ThrowsAsync<PasskeyChangedException>(() => store.RemoveAsync(ann, again with { SiteId = "other.example.com" }, CancellationToken.None));
             Assert.Single(await store.ReadAsync(ann, CancellationToken.None));
 
+            // Registered again with the very same ID, key, site and mark: its own time added tells it apart.
+            var reRegistered = again with { CreatedAt = again.CreatedAt.AddMinutes(5) };
+            await store.WriteAsync(ann, [reRegistered], CancellationToken.None);
+            await Assert.ThrowsAsync<PasskeyChangedException>(() => store.RemoveAsync(ann, again, CancellationToken.None));
+            Assert.False(await store.RecordUseAsync(ann, again with { SignCount = 3 }, CancellationToken.None));
+            Assert.Equal(0u, Assert.Single(await store.ReadAsync(ann, CancellationToken.None)).SignCount);
+            again = reRegistered;
+
             // The one that was checked goes; already gone is fine.
             Assert.Empty(await store.RemoveAsync(ann, again, CancellationToken.None));
             Assert.Empty(await store.RemoveAsync(ann, again, CancellationToken.None));
