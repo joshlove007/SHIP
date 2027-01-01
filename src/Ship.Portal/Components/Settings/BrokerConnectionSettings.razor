@@ -97,9 +97,9 @@ else
 
     private async Task UnpairAsync()
     {
-        if (await Dialogs.ShowMessageBoxAsync("Unpair the broker?",
+        if (!await Common.GuardedConfirmDialog.AskAsync(Dialogs, "Unpair the broker?",
                 "SHIP stops trusting this broker and nobody can sign in until a broker is paired again from the setup page. You'll get a setup code for that here.",
-                yesText: "Unpair", cancelText: "Cancel") != true)
+                "Unpair", "settings"))
         {
             return;
         }
