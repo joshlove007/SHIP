@@ -1461,6 +1461,24 @@ public class DockScriptTests
             assert.strictEqual(stuck.moved.length, 0);
             tick(600);
             assert.strictEqual(stuck.moved.join(','), 'focus,scroll');
+
+            // A clipped Reset password waiting on that second, then "Confirm it's you" opens over it and its code field
+            // has the cursor: the one underneath takes nothing when its time comes, and gets it once it's on top again.
+            const covered = open(() => 236);
+            const lower = covered.page.document.querySelectorAll('.mud-dialog')[0];
+            const code = { matches: () => true };
+            const upper = { getBoundingClientRect: () => ({ height: 200 }), scrollHeight: 0, clientHeight: 0, querySelectorAll: () => [],
+              querySelector: () => ({ focus: () => covered.moved.push('upper'), scrollIntoView: () => {} }), contains: (element) => element === code };
+            covered.page.document.activeElement = code;
+            covered.page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [lower, upper] : [];
+            covered.page.changed();
+            tick(1500);
+            assert.strictEqual(covered.moved.length, 0, 'nothing pulled out from under the code field');
+            covered.page.document.activeElement = null;
+            covered.page.document.querySelectorAll = (selector) => selector === '.mud-dialog' ? [lower] : [];
+            covered.page.changed();
+            tick(1500);
+            assert.strictEqual(covered.moved.join(','), 'focus,scroll', 'on top again, it gets them');
             """);
     }
 

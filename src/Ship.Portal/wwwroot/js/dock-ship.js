@@ -339,6 +339,14 @@
       return;
     }
 
+    // Only the dialog on top, and one still on the page: one under another ("Confirm it's you" over Reset password) waits,
+    // not marked, so it's revealed once it's on top again.
+    const open = typeof document.querySelectorAll === 'function' ? document.querySelectorAll('.mud-dialog') : [];
+    if (dialog.isConnected === false || open.length === 0 || open[open.length - 1] !== dialog) {
+      waiting.delete(dialog);
+      return;
+    }
+
     shown.add(dialog);
     const field = typeof dialog.querySelector === 'function'
       ? dialog.querySelector('input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])')
