@@ -49,6 +49,40 @@ public class ShipScriptTests
         """;
 
     [Fact]
+    public void A_failed_save_scrolls_to_the_innermost_setting_with_a_problem_and_puts_the_cursor_in_it()
+    {
+        RunInNode(Page + """
+            const element = (name, children = [], focusable = false) => {
+              const node = { name, children, scrolled: null, focused: null };
+              node.matches = () => focusable;
+              node.scrollIntoView = (options) => { node.scrolled = options; };
+              node.focus = (options) => { node.focused = options; };
+              node.querySelector = (selector) => {
+                const wanted = selector.startsWith('.ship-setting.has-error') ? (n) => n.name.startsWith('bad')
+                  : selector.startsWith('[aria-invalid') ? (n) => n.name === 'invalid' : (n) => n.name.startsWith('input');
+                for (const child of node.children) {
+                  if (wanted(child)) { return child; }
+                  const inner = child.querySelector(selector);
+                  if (inner) { return inner; }
+                }
+                return null;
+              };
+              return node;
+            };
+            context.window.matchMedia = () => ({ matches: true });
+            const input = element('input', [], true);
+            const inner = element('bad-inner', [input]);
+            const form = element('form', [element('fine', [element('input-ok', [], true)]), element('bad-group', [inner]),
+              element('bad-later', [element('input-later', [], true)])]);
+
+            assert.strictEqual(context.window.ship.revealFirstError(form), true);
+            assert.strictEqual(JSON.stringify(inner.scrolled), '{"block":"center","behavior":"auto"}', 'the innermost, without motion when reduced');
+            assert.strictEqual(JSON.stringify(input.focused), '{"preventScroll":true}');
+            assert.strictEqual(context.window.ship.revealFirstError(element('form', [element('fine')])), false, 'nothing to show');
+            """);
+    }
+
+    [Fact]
     public void Grid_keys_are_kept_from_scrolling_only_on_cells_so_header_buttons_still_work_with_space()
     {
         RunInNode(Page + """

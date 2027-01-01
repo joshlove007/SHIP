@@ -5,6 +5,7 @@
 @inject FramedStepUp StepUp
 @inject IDialogService Dialogs
 @inject DockSurfaceContext Context
+@inject Ship.Portal.Embedding.WelcomeTab WelcomeTab
 
 @* A surface page's link to frame.js (FramedBar is that link on other framed pages): the host's welcome and context, and
    the click guard's step-up. Renders nothing. *@
@@ -37,9 +38,13 @@
         }
     }
 
-    /// <summary>A paired host welcomed this page (the welcome's <c>event.origin</c>, which the browser sets).</summary>
+    /// <summary>
+    /// A paired host welcomed this page (the welcome's <c>event.origin</c>, which the browser sets), with the tab it gave, if
+    /// any (Dock §9.1; taken as on other framed pages, see <see cref="Ship.Portal.Embedding.WelcomeTab"/>).
+    /// </summary>
     [JSInvokable]
-    public void HostWelcomed(string? hostOrigin) => FrameHost.Welcomed(hostOrigin);
+    public Task HostWelcomed(string? hostOrigin, string? tab = null) =>
+        WelcomeTab.WelcomedAsync(hostOrigin, tab, async () => (await AuthenticationState).User);
 
     /// <summary>The host's <c>dock:context</c>, already checked by dock-ship.js (and again here).</summary>
     [JSInvokable]

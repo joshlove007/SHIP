@@ -217,9 +217,11 @@
   const HINT = 'ship-frame-host';
 
   // The live page's .NET side learns the host a Dock welcome proved, for the audit trail of what's done in this frame.
+  // The tab the welcoming host says is SHIP's (welcome.host.tab), as it came; null when it gave none.
+  let hostTab = null;
   const tellHost = () => {
     if (bridge && hostOrigin) {
-      Promise.resolve(bridge.invokeMethodAsync('HostWelcomed', hostOrigin)).catch(() => {});
+      Promise.resolve(bridge.invokeMethodAsync('HostWelcomed', hostOrigin, hostTab)).catch(() => {});
     }
   };
 
@@ -597,8 +599,9 @@
 
     // A Dock host welcomed the page: a console page may be cleared for it, and when it shows SHIP's sections itself the
     // slim row hides (the account essentials move to the footer). Without sections granted, the row stays (§7).
-    setHost: (origin, showsSections) => {
+    setHost: (origin, showsSections, tab) => {
       hostOrigin = typeof origin === 'string' ? origin : null;
+      hostTab = hostOrigin && typeof tab === 'string' ? tab : null;
       delete root.dataset.shipDockPending;
       if (hostOrigin && showsSections) {
         root.dataset.shipHost = '1';

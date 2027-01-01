@@ -149,6 +149,12 @@ internal static class DirectoryFeedEndpoints
             {
                 json["lockedUntil"] = Time(until);
             }
+
+            // C24 1.1: left out for a person, so an app that predates it reads everyone as a person, as before.
+            if (item.Kind is { } kind)
+            {
+                json["kind"] = kind;
+            }
         }
         else
         {

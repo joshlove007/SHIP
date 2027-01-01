@@ -59,6 +59,7 @@ internal static class LinuxBrokerServices
         services.AddSingleton(new Ship.Broker.Core.Authenticator.InviteEnrollmentStore(new ReminderStateFile(folder.In("invites.json"), PrivateFiles.Secure)));
         services.AddSingleton<ICleanupStore>(new CleanupStateFile(folder.In("cleanup.json"), PrivateFiles.Secure));
         services.AddSingleton<IFamilyStore>(new FamilyStateFile(folder.In("family.json"), PrivateFiles.Secure));
+        services.AddSingleton<Ship.Broker.Core.DirectoryFeed.IPersonKindStore>(new Ship.Broker.Core.DirectoryFeed.PersonKindFile(folder.In("person-kinds.json"), PrivateFiles.Secure));
 
         // Mail over SMTP, with the password (and each push channel's token) sealed in a file of its own, bound to the server it's for.
         services.AddMailPasswordStore(new MailPasswordFile(folder.In("mail-password.bin"), sealer.For("SMTP password")));

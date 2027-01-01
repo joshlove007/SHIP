@@ -1,6 +1,7 @@
 @attribute [Route(DockRoutes.PairingPath)]
 @attribute [ExcludeFromInteractiveRouting]
 @using Ship.Core.Dock
+@inject Ship.Portal.Embedding.HostTabs HostTabs
 @inject AdminClient Admin
 @inject FrameAncestors Ancestors
 @inject NavigationManager Navigation
@@ -228,8 +229,12 @@
                     <label class="ship-connect-cap-label" for="ship-tab">SHIP's tab in @request.DisplayName</label>
                     <span class="ship-auth-muted" id="ship-tab-hint">
                         The tab's path on @request.DisplayName, like /tab/SHIP. If your address bar shows /#SHIP, that's the same tab.
+                        @if (FromWelcome(request.Origin) is { } sent)
+                        {
+                            <span> Filled in from what @request.Origin said when an admin last opened SHIP there: @(request.Origin + sent)</span>
+                        }
                     </span>
-                    <input type="text" id="ship-tab" name="@DockRoutes.TabField" value="@(_current?.Tab ?? DockTab.Default)" aria-describedby="ship-tab-hint"
+                    <input type="text" id="ship-tab" name="@DockRoutes.TabField" value="@TabValue(request.Origin)" aria-describedby="ship-tab-hint"
                            maxlength="@DockTab.MaxLength" pattern="@DockTab.HtmlPattern" spellcheck="false" autocomplete="off" />
                     <p class="ship-connect-tab-error" id="ship-tab-error" role="alert" hidden>@DockTab.Problem</p>
                 </div>
@@ -244,6 +249,13 @@
 </AuthShell>
 
 @code {
+    // SHIP's tab: one the admin chose stays; otherwise the tab this paired host's welcome gave (Dock §9.1), else the default.
+    private string TabValue(string origin) => _current is { } stored && stored.Tab != DockTab.Default
+        ? stored.Tab
+        : HostTabs.Find(origin) ?? _current?.Tab ?? DockTab.Default;
+
+    private string? FromWelcome(string origin) => _current is { } stored && stored.Tab != DockTab.Default ? null : HostTabs.Find(origin);
+
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 

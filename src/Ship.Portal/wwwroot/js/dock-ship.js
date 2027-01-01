@@ -262,17 +262,20 @@
       frame.applyTheme(data.theme.mode, data.theme.accent);
     }
 
+    // welcome.host.tab (Dock §9.1): passed on as it came, at most 256 characters, from surfaces too; the server checks it,
+    // takes it only for the host it checked and from an admin, and only ever joins it onto this host's origin.
+    const tab = data.host && typeof data.host.tab === 'string' && data.host.tab.length <= 256 ? data.host.tab : null;
     subject = subjectOf(data.subject);
     if (surface) {
       // A surface for someone else shows that account nothing either (A18).
       frame.setOtherPerson(otherPerson(frame.page()));
-      frame.setHost(origin, false);
+      frame.setHost(origin, false, tab);
       resize();
       sendChanged();
       return;
     }
 
-    frame.setHost(origin, granted.has(C.sections));
+    frame.setHost(origin, granted.has(C.sections), tab);
     publish(frame.page(), true);
     sendChanged();
   };

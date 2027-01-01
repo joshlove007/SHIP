@@ -152,6 +152,10 @@ internal sealed class AdminClient(
     public Task<BrokerResult<AdminUserDetails>> UnlockAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         Saved(broker.CallAsync<AdminUserDetails>(AdminOperations.Unlock, new AdminUserRequest(Session(user), Target(id)), cancellationToken), _ => changes.User(id));
 
+    /// <summary>"This is a person" (true), "Not a person" (false) or SHIP's own rules (null), for what the directory feed tells apps.</summary>
+    public Task<BrokerResult<AdminUserDetails>> SetPersonKindAsync(ClaimsPrincipal user, Guid id, bool? person, CancellationToken cancellationToken) =>
+        Saved(broker.CallAsync<AdminUserDetails>(AdminOperations.SetPersonKind, new AdminPersonKindRequest(Session(user), Target(id), person), cancellationToken), _ => changes.User(id));
+
     public Task<BrokerResult<AdminUserDetails>> SetEnabledAsync(ClaimsPrincipal user, Guid id, bool enabled, CancellationToken cancellationToken) =>
         Saved(broker.CallAsync<AdminUserDetails>(AdminOperations.SetEnabled, new AdminSetEnabledRequest(Session(user), Target(id), enabled), cancellationToken), _ => changes.User(id));
 
