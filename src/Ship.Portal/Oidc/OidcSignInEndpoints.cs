@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -41,7 +42,8 @@ internal static partial class OidcSignInEndpoints
 
     public static async Task<IResult> AuthorizeAsync(
         HttpContext context, OidcIssuer issuer, BrokerClient broker, OidcGrants grants, OidcReauthentication reauthentication,
-        OidcKeyCache cache, ILogger<OidcKeyCache> logger, RecoverySetupGate recoverySetup, OidcContinue proceed)
+        OidcKeyCache cache, ILogger<OidcKeyCache> logger, RecoverySetupGate recoverySetup, OidcContinue proceed, SessionActivity sessions,
+        OidcAccountApps accountApps)
     {
         NoStore(context);
         // The same gate as discovery, so the response's iss is never one the broker doesn't sign with.
@@ -170,8 +172,13 @@ internal static partial class OidcSignInEndpoints
                 : Results.Redirect(context.Request.PathBase + RecoverySetupGate.PageFor(ReturnUrl(parameters, demand: null)));
         }
 
+        // After a sign-out from this browser, an app never signs the person straight back in (OidcSignedOutMark): the Continue
+        // page asks first, and a silent request is told interaction_required, but only once the broker would sign it in (below),
+        // so a disabled account or an outage still gets its own answer first, as the suite's sign-in profile orders them.
+        var afterSignOut = OidcSignedOutMark.IsSet(context) && proof is null;
+
         // The app wants the person asked. Signing in again for this request already picked the account.
-        if ((prompts.Contains("consent") || (prompts.Contains("select_account") && proof is null)) &&
+        if ((prompts.Contains("consent") || ((prompts.Contains("select_account") || (afterSignOut && !promptNone)) && proof is null)) &&
             !proceed.Check(context.User, One(OidcContinue.Parameter), fingerprint))
         {
             var page = QueryHelpers.AddQueryString(OidcContinue.PagePath, "request", ReturnUrl(parameters, proof is null ? null : One(OidcReauthentication.Parameter)));
@@ -218,13 +225,49 @@ internal static partial class OidcSignInEndpoints
             return Back("login_required");
         }
 
-        var code = subject is null || tokenIssuer is null ? null
-            : grants.IssueCode(expires => new OidcCodeGrant(clientId, redirectUri, challenge, token.IdToken, subject, scopes, expires, token.UserInfoProof));
-        return code is null ? Back("temporarily_unavailable") : Redirect(redirectUri, iss, state, ("code", code));
+        if (subject is null || tokenIssuer is null)
+        {
+            return Back("temporarily_unavailable");
+        }
+
+        // Would be signed in now, but the person signed out in this browser: never silently (see afterSignOut above), no code.
+        if (afterSignOut && promptNone)
+        {
+            return Back("interaction_required");
+        }
+
+        // Recorded before the app gets anything, so it's told when this session ends (back-channel logout). A session that
+        // ended meanwhile (signed out in another tab, by an admin), or a list that couldn't be saved, gives the app nothing:
+        // nothing would tell it.
+        switch (sessions.AddOidcClient(context.User.FindFirstValue(ShipClaims.PortalSession), clientId))
+        {
+            case SessionActivity.OidcClientRecord.SessionEnded:
+                return Back("login_required");
+            case SessionActivity.OidcClientRecord.NotSaved:
+                return Back("temporarily_unavailable");
+        }
+
+        // Kept for an account-wide end too (reaching the app after the session went idle): saved before the app gets its code.
+        if (!accountApps.Remember(context.User.FindFirstValue(ClaimTypes.PrimarySid), context.User.Identity?.Name, subject, clientId))
+        {
+            return Back("temporarily_unavailable");
+        }
+        // Bound to this session: a code whose session ends before the app redeems it is refused (the app may already have
+        // been told the session ended).
+        var session = SessionActivity.IdOf(context.User.FindFirstValue(ShipClaims.PortalSession)!);
+        var code = grants.IssueCode(expires => new OidcCodeGrant(clientId, redirectUri, challenge, token.IdToken, subject, scopes, expires, token.UserInfoProof, session));
+        if (code is null)
+        {
+            return Back("temporarily_unavailable");
+        }
+
+        OidcSignedOutMark.Clear(context);
+        return Redirect(redirectUri, iss, state, ("code", code));
     }
 
     public static async Task<IResult> TokenAsync(
-        HttpContext context, OidcIssuer issuer, BrokerClient broker, OidcGrants grants, OidcKeyCache cache, OidcFeedTokenLimiter feedLimiter, ILogger<OidcKeyCache> logger)
+        HttpContext context, OidcIssuer issuer, BrokerClient broker, OidcGrants grants, OidcKeyCache cache, OidcFeedTokenLimiter feedLimiter, ILogger<OidcKeyCache> logger,
+        SessionActivity sessions)
     {
         NoStore(context);
         context.Response.Headers.Pragma = "no-cache";
@@ -288,7 +331,8 @@ internal static partial class OidcSignInEndpoints
         }
 
         if (grants.TakeCode(code) is not { } grant || grant.ClientId != client.ClientId || grant.RedirectUri != redirectUri || !Verifier().IsMatch(verifier) ||
-            !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)))), Encoding.ASCII.GetBytes(grant.CodeChallenge)))
+            !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)))), Encoding.ASCII.GetBytes(grant.CodeChallenge)) ||
+            grant.Session is not { } session || !sessions.IsActiveRecord(session))
         {
             return Error("invalid_grant");
         }

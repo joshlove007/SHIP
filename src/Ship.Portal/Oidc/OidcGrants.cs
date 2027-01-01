@@ -11,7 +11,7 @@ namespace Ship.Portal.Oidc;
 /// <param name="UserInfoProof">The broker's permission to read their userinfo, passed on to the access token.</param>
 internal sealed record OidcCodeGrant(
     string ClientId, string RedirectUri, string CodeChallenge, string IdToken, string Subject, IReadOnlyList<string> Scopes, DateTimeOffset ExpiresAt,
-    string? UserInfoProof = null)
+    string? UserInfoProof = null, string? Session = null)
 {
     public override string ToString() => $"{nameof(OidcCodeGrant)} {{ ClientId = {ClientId} }}";
 }

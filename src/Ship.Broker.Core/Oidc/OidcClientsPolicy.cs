@@ -53,8 +53,11 @@ public sealed class OidcClient : IValidatableObject
     [MaxLength(MaxUris)]
     public IReadOnlyList<string> PostLogoutRedirectUris { get; set; } = [];
 
-    /// <summary>Where SHIP tells the app that someone signed out (back-channel logout). https only. Used by a later release.</summary>
-    [Display(Name = "Back-channel logout URI", Description = "Optional. Where SHIP will tell the app that someone signed out. https only. Not used yet.", Order = 5)]
+    /// <summary>
+    /// Where SHIP tells the app that someone signed out (back-channel logout). https only. Optional for a HomePort ticked
+    /// <see cref="HomePortal"/>, whose address SHIP works out from its callback (<see cref="OidcHomePort"/>).
+    /// </summary>
+    [Display(Name = "Back-channel logout URI", Description = "Optional. Where SHIP tells the app that someone signed out of SHIP. https only. Leave it empty for HomePort: SHIP works it out.", Order = 5)]
     [StringLength(OidcUris.MaxLength)]
     public string? BackchannelLogoutUri { get; set; }
 

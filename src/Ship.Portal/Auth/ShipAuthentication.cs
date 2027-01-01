@@ -125,6 +125,8 @@ internal static class ShipAuthentication
             new SessionStore(Path.Combine(dataPath, SessionStore.FileName)),
             services.GetRequiredService<ILogger<SessionActivity>>()));
         builder.Services.AddSingleton<SessionRevocations>();
+        builder.Services.AddSingleton(services => new Oidc.OidcAccountApps(
+            Path.Combine(dataPath, Oidc.OidcAccountApps.FileName), services.GetRequiredService<TimeProvider>(), services.GetRequiredService<ILogger<Oidc.OidcAccountApps>>()));
         builder.Services.AddScoped<SignInRedirect>();
         builder.Services.AddScoped<AuthenticationStateProvider, ShipAuthenticationStateProvider>();
         builder.Services.AddScoped<CircuitHandler, SessionActivityCircuitHandler>();
@@ -210,7 +212,10 @@ internal static class ShipAuthentication
             // The page the button was on, so that page isn't sent to sign-in again (see SignInRedirect). The antiforgery
             // check has read the form already.
             var form = context.Request.HasFormContentType ? await context.Request.ReadFormAsync(context.RequestAborted) : null;
-            activity.End(context.User.FindFirstValue(ShipClaims.PortalSession), form?[SignInRedirect.FormField]);
+            // Ending the session tells each app it signed in to, with its sid only (never "all of the person's sessions",
+            // which is for ending a whole account): an app it never signed in to, the home portal framing it included, isn't told.
+            var portalSession = context.User.FindFirstValue(ShipClaims.PortalSession);
+            activity.End(portalSession, form?[SignInRedirect.FormField]);
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             // A Dock surface signs out back to itself, where it offers its own sign-in (in its frame or SHIP's window).
             return Results.LocalRedirect(Embedding.DockRoutes.SurfaceOf(form?[SurfaceReturnField].ToString()) is { } surface
@@ -264,9 +269,15 @@ internal static class ShipAuthentication
     /// For components that learn from the broker that the session is no longer valid (broker restarted, account
     /// disabled): ends it server-side, so the next request clears the cookie, and sends the user to sign in.
     /// </summary>
+    /// <remarks>
+    /// The apps the session signed in to aren't told: the broker's answer is the same for a ticket that simply ran out (a page
+    /// left open past 8 hours) or whose key was rotated twice as for a disabled account, and an ordinary expiry mustn't sign
+    /// people out of their apps. A disabled account is caught by the app's own next check with SHIP, and SHIP's own ways of
+    /// ending an account's sessions (an admin, a reset, "Wasn't me") tell them.
+    /// </remarks>
     public static void EndRejectedSession(ClaimsPrincipal user, SessionActivity activity, NavigationManager navigation)
     {
-        activity.End(user.FindFirstValue(ShipClaims.PortalSession));
+        activity.End(user.FindFirstValue(ShipClaims.PortalSession), tellApps: false);
         navigation.NavigateTo(SignInPage(BrokerErrorCodes.InvalidSession, "/"), forceLoad: true);
     }
 
@@ -381,6 +392,7 @@ internal static class ShipAuthentication
 
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
         SilentSignInMark.SignedIn(context);
+        Oidc.OidcSignedOutMark.Clear(context);
         // Kept at SHIP's own address after signing in here, unless this visit was on its way into an "Always open" portal.
         if (!context.Items.ContainsKey(SilentSignInMark.OnwardItem))
         {
