@@ -1,3 +1,4 @@
+using Ship.Channel;
 using Ship.Portal.Components.Settings;
 
 namespace Ship.Tests;
@@ -12,6 +13,25 @@ public class SettingsListEnterTests
     [InlineData("", 4, false)]
     public void Enter_adds_the_typed_name_only_when_no_suggestion_is_on_show(string typed, int shown, bool adds) =>
         Assert.Equal(adds, DirectoryPicker.EntersTyped(typed, shown));
+
+    [Fact]
+    public async Task A_search_that_fails_after_one_that_found_something_leaves_nothing_on_show()
+    {
+        var calls = 0;
+        Task<IReadOnlyList<SettingsDirectoryEntry>> Search(SettingsDirectoryKind kind, string? text, CancellationToken cancellationToken) =>
+            ++calls == 1
+                ? Task.FromResult<IReadOnlyList<SettingsDirectoryEntry>>([new SettingsDirectoryEntry("Staff", "CN=Staff")])
+                : throw new InvalidOperationException("The directory can't be searched.");
+
+        var first = await DirectoryPicker.SearchOnceAsync(Search, SettingsDirectoryKind.Group, "Staf", CancellationToken.None);
+        var second = await DirectoryPicker.SearchOnceAsync(Search, SettingsDirectoryKind.Group, "Staff X", CancellationToken.None);
+
+        Assert.Single(first.Found);
+        Assert.Empty(second.Found);
+        Assert.Equal("The directory can't be searched.", second.Failed);
+        // So Enter adds what was typed.
+        Assert.True(DirectoryPicker.EntersTyped("Staff X", second.Found.Count));
+    }
 
     [Fact]
     public void The_list_takes_the_typed_name_from_the_pickers_own_enter_with_no_timer()

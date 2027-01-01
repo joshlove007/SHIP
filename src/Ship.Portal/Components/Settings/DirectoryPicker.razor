@@ -81,26 +81,31 @@
 
     private async Task<IEnumerable<string>> SearchAsync(string? text, CancellationToken cancellationToken)
     {
-        IReadOnlyList<SettingsDirectoryEntry> found;
-        try
-        {
-            found = await State.SearchAsync(Kind, text, cancellationToken);
-            _failed = null;
-        }
-        catch (InvalidOperationException ex)
-        {
-            _failed = ex.Message;
-            return [];
-        }
-
+        var (found, failed) = await SearchOnceAsync(State.SearchAsync, Kind, text, cancellationToken);
+        _failed = failed;
         foreach (var entry in found)
         {
             _entries[entry.Value] = entry;
         }
 
+        // On every path, a failed search too: Enter then adds what was typed rather than waiting on a list that's gone.
         _shown = found.Count;
-
         return found.Select(entry => entry.Value);
+    }
+
+    /// <summary>One search: what it found, or nothing and why when the directory couldn't be searched.</summary>
+    internal static async Task<(IReadOnlyList<SettingsDirectoryEntry> Found, string? Failed)> SearchOnceAsync(
+        Func<SettingsDirectoryKind, string?, CancellationToken, Task<IReadOnlyList<SettingsDirectoryEntry>>> search,
+        SettingsDirectoryKind kind, string? text, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await search(kind, text, cancellationToken), null);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ([], ex.Message);
+        }
     }
 
     private Task OnValueChanged(string? value) => ValueChanged.InvokeAsync(value);
