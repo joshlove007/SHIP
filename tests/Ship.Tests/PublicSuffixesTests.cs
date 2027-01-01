@@ -109,7 +109,7 @@ public class PublicSuffixesTests
     [InlineData("https://ship.example.com", "https://ship.example.com@evil.example/", false)]
     [InlineData("https://xn--bcher-kva.example", "shop.bücher.example", true)]
     public void Names_under_one_registrable_domain_are_one_site(string host, string app, bool same) =>
-        Assert.Equal(same, DockOrigin.LooksSameSite(host, app));
+        Assert.Equal(same, DockOrigin.LooksSameSite(host, app, InsideTheList));
 
     [Fact]
     public void Without_a_list_nothing_is_one_site()
@@ -118,7 +118,10 @@ public class PublicSuffixesTests
         Assert.False(DockOrigin.LooksSameSiteBy("https://ship.example.com", "ship.example.com", null));
     }
 
-    private static Microsoft.Extensions.Time.Testing.FakeTimeProvider DaysAfterTheList(int days) =>
+    /// <summary>A clock 30 days after the list: expected-true rows don't start failing once the checked-in list ages.</summary>
+    internal static TimeProvider InsideTheList => DaysAfterTheList(30);
+
+    internal static Microsoft.Extensions.Time.Testing.FakeTimeProvider DaysAfterTheList(int days) =>
         new(new DateTimeOffset(PublicSuffixes.PinnedCommitDate.AddDays(days).ToDateTime(new TimeOnly(12, 0)), TimeSpan.Zero));
 
     [Theory]
