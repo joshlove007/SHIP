@@ -272,13 +272,18 @@ public sealed class PasskeyTests
         var elsewhere = TempFolder();
         try
         {
+            var (ann, bob) = (Guid.NewGuid(), Guid.NewGuid());
             var loads = 0;
             var store = PlainFiles(folder, path =>
             {
-                Interlocked.Increment(ref loads);
+                // Reads of other people's files only: a person's own save always reads their own file.
+                if (!path.Contains(ann.ToString("D"), StringComparison.Ordinal))
+                {
+                    Interlocked.Increment(ref loads);
+                }
+
                 return File.Exists(path) ? File.ReadAllBytes(path) : null;
             });
-            var (ann, bob) = (Guid.NewGuid(), Guid.NewGuid());
             var phone = Stored([1, 1]);
             await store.WriteAsync(ann, [phone], CancellationToken.None);
             await store.WriteAsync(bob, [Stored([2, 2])], CancellationToken.None);
@@ -303,6 +308,98 @@ public sealed class PasskeyTests
         {
             DeleteFolder(folder);
             DeleteFolder(elsewhere);
+        }
+    }
+
+    [Fact]
+    public async Task Removing_passkeys_and_a_sign_ins_count_need_nothing_from_other_peoples_files()
+    {
+        var folder = TempFolder();
+        try
+        {
+            var (ann, bob) = (Guid.NewGuid(), Guid.NewGuid());
+            var phone = Stored([5, 5]);
+            var writer = PlainFiles(folder);
+            await writer.WriteAsync(ann, [phone, Stored([5, 6])], CancellationToken.None);
+            await writer.WriteAsync(bob, [Stored([6, 6])], CancellationToken.None);
+            var otherReads = 0;
+            var reader = PlainFiles(folder, path =>
+            {
+                if (path.Contains(bob.ToString("D"), StringComparison.Ordinal))
+                {
+                    otherReads++;
+                    throw new IOException("The file is in use.");
+                }
+
+                return File.Exists(path) ? File.ReadAllBytes(path) : null;
+            });
+            File.SetLastWriteTimeUtc(Path.Combine(folder, bob.ToString("D") + ".bin"), DateTime.UtcNow.AddMinutes(1));
+
+            await reader.WriteAsync(ann, [phone with { SignCount = 3 }], CancellationToken.None);
+            await reader.WriteAsync(ann, [], CancellationToken.None);
+
+            Assert.Equal(0, otherReads);
+            Assert.Empty(await reader.ReadAsync(ann, CancellationToken.None));
+            // Adding one does need everyone's, and says so rather than guessing.
+            await Assert.ThrowsAsync<IOException>(() => reader.WriteAsync(ann, [Stored([7])], CancellationToken.None));
+        }
+        finally
+        {
+            DeleteFolder(folder);
+        }
+    }
+
+    [Fact]
+    public async Task An_id_two_people_already_had_stays_taken_until_the_last_of_them_removes_it()
+    {
+        var folder = TempFolder();
+        var (first, second) = (TempFolder(), TempFolder());
+        try
+        {
+            var (ann, bob, cy) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+            var shared = Stored([8, 8]);
+            // From before IDs were checked: each saved alone, then put in one folder.
+            await PlainFiles(first).WriteAsync(ann, [shared], CancellationToken.None);
+            await PlainFiles(second).WriteAsync(bob, [shared], CancellationToken.None);
+            Directory.CreateDirectory(folder);
+            File.Copy(Path.Combine(first, ann.ToString("D") + ".bin"), Path.Combine(folder, ann.ToString("D") + ".bin"));
+            File.Copy(Path.Combine(second, bob.ToString("D") + ".bin"), Path.Combine(folder, bob.ToString("D") + ".bin"));
+            var store = PlainFiles(folder);
+
+            Assert.True(await store.IsTakenAsync(shared.Id, CancellationToken.None));
+            await store.WriteAsync(ann, [], CancellationToken.None);
+            Assert.True(await store.IsTakenAsync(shared.Id, CancellationToken.None));
+            await Assert.ThrowsAsync<PasskeyIdTakenException>(() => store.WriteAsync(cy, [shared], CancellationToken.None));
+
+            await store.WriteAsync(bob, [], CancellationToken.None);
+
+            Assert.False(await store.IsTakenAsync(shared.Id, CancellationToken.None));
+            await store.WriteAsync(cy, [shared], CancellationToken.None);
+        }
+        finally
+        {
+            DeleteFolder(folder);
+            DeleteFolder(first);
+            DeleteFolder(second);
+        }
+    }
+
+    [Fact]
+    public async Task A_folder_that_cant_be_listed_fails_the_lookup_and_only_a_missing_one_is_empty()
+    {
+        var parent = TempFolder();
+        try
+        {
+            Directory.CreateDirectory(parent);
+            var notAFolder = Path.Combine(parent, "passkeys");
+            await File.WriteAllTextAsync(notAFolder, "a file where the folder should be", CancellationToken.None);
+
+            await Assert.ThrowsAnyAsync<IOException>(() => PlainFiles(notAFolder).IsTakenAsync(Stored([1]).Id, CancellationToken.None));
+            Assert.False(await PlainFiles(Path.Combine(parent, "missing")).IsTakenAsync(Stored([1]).Id, CancellationToken.None));
+        }
+        finally
+        {
+            DeleteFolder(parent);
         }
     }
 

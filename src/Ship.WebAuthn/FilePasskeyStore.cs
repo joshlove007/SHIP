@@ -10,14 +10,16 @@ namespace Ship.WebAuthn;
 /// private: whoever can write one can add their own passkey to that account.
 /// </summary>
 /// <remarks>
-/// A credential ID is a key across every file. The folder keeps an index of them (credential ID to person), built under the
-/// folder's lock the first time it's needed and updated by every save, and built again when the folder's files changed some
-/// other way (a restore). A save that brings in an ID another person has is refused, checked and saved under that lock, so two
-/// saves can't both bring it in. The lock and the index belong to the folder, not to one store, so a second store opened on the
-/// same folder (settings read again) shares them.
+/// A credential ID is a key across every file. The folder keeps an index of them (credential ID to the people who have it),
+/// built under the folder's lock the first time it's needed and built again when the folder's files changed some other way (a
+/// restore). Only a save that adds IDs the person didn't have looks at the index; it refuses one another person has, checked and
+/// saved under that lock, so two saves can't both add it. Other saves (a removal, a sign-in's counter) touch only the person's
+/// own file, and keep the index up to date when it's built. The lock and the index belong to the folder, not to one store, so a
+/// second store opened on the same folder (settings read again) shares them.
 /// <para>
 /// Building the index skips a file whose content is provably unusable (not valid, or can't be decrypted): none of its passkeys
-/// can be used either. Any other failure to read one (locked, access denied) fails the lookup, so nothing is taken for free.
+/// can be used either. Any other failure to read the folder or a file (locked, access denied) fails the lookup, so nothing is
+/// taken for free. An ID two people already had (from before it was checked) stays taken until the last of them removes it.
 /// </para>
 /// </remarks>
 /// <param name="load">The file's content in clear, or null when there's none.</param>
@@ -34,16 +36,19 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
 
     private sealed record Stored(int Version, Guid User, IReadOnlyList<Passkey> Passkeys);
 
+    // A file as the folder listing shows it, to notice it changed without reading it.
+    private readonly record struct Seen(long Length, long Written);
+
     // What one folder's stores share.
     private sealed class Folder
     {
         public Lock Gate { get; } = new();
 
-        /// <summary>Credential ID to person, or null until built.</summary>
-        public Dictionary<string, Guid>? Index { get; set; }
+        /// <summary>Credential ID to the people who have it, or null until built.</summary>
+        public Dictionary<string, HashSet<Guid>>? Index { get; set; }
 
-        /// <summary>What the folder's files looked like when the index was last right, to notice changes made some other way.</summary>
-        public string? Stamp { get; set; }
+        /// <summary>Each file as it was when the index was last right.</summary>
+        public Dictionary<string, Seen>? Files { get; set; }
     }
 
     public Task<IReadOnlyList<Passkey>> ReadAsync(Guid user, CancellationToken cancellationToken) =>
@@ -58,10 +63,15 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
             lock (_folder.Gate)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var index = IndexNow();
-                if (passkeys.Any(passkey => index.TryGetValue(passkey.Id, out var owner) && owner != user))
+                var had = Usable(user).Select(passkey => passkey.Id).ToHashSet(StringComparer.Ordinal);
+                var adds = passkeys.Select(passkey => passkey.Id).Where(id => !had.Contains(id)).ToList();
+                if (adds.Count > 0)
                 {
-                    throw new PasskeyIdTakenException();
+                    var index = IndexNow();
+                    if (adds.Any(id => index.TryGetValue(id, out var owners) && owners.Any(owner => owner != user)))
+                    {
+                        throw new PasskeyIdTakenException();
+                    }
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
@@ -74,17 +84,7 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
                     File.Delete(path);
                 }
 
-                foreach (var id in index.Where(entry => entry.Value == user).Select(entry => entry.Key).ToList())
-                {
-                    index.Remove(id);
-                }
-
-                foreach (var passkey in passkeys)
-                {
-                    index[passkey.Id] = user;
-                }
-
-                _folder.Stamp = StampNow();
+                Saved(user, path, passkeys);
             }
         }, cancellationToken);
     }
@@ -99,29 +99,98 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
             }
         }, cancellationToken);
 
-    // Under the lock. The index as the files are now: kept when nothing changed them since, built again otherwise. Throws,
-    // leaving no index, when a file can't be read for a reason other than its content.
-    private Dictionary<string, Guid> IndexNow()
+    // Under the lock, after a save: the index (when built) gets the person's IDs as they are now, and the file's new listing.
+    private void Saved(Guid user, string path, IReadOnlyList<Passkey> passkeys)
     {
-        var stamp = StampNow();
-        if (_folder.Index is { } kept && _folder.Stamp == stamp)
+        if (_folder.Index is not { } index || _folder.Files is not { } files)
+        {
+            return;
+        }
+
+        foreach (var (id, owners) in index.ToList())
+        {
+            if (owners.Remove(user) && owners.Count == 0)
+            {
+                index.Remove(id);
+            }
+        }
+
+        foreach (var passkey in passkeys)
+        {
+            Own(index, passkey.Id, user);
+        }
+
+        var name = Path.GetFileName(path);
+        var file = new FileInfo(path);
+        if (file.Exists)
+        {
+            files[name] = new Seen(file.Length, file.LastWriteTimeUtc.Ticks);
+        }
+        else
+        {
+            files.Remove(name);
+        }
+    }
+
+    private static void Own(Dictionary<string, HashSet<Guid>> index, string id, Guid user)
+    {
+        if (!index.TryGetValue(id, out var owners))
+        {
+            index[id] = owners = [];
+        }
+
+        owners.Add(user);
+    }
+
+    // Under the lock. The index as the files are now: kept when the listing shows nothing changed them since, built again
+    // otherwise. Throws, leaving no index, when the folder or a file can't be read for a reason other than its content.
+    private Dictionary<string, HashSet<Guid>> IndexNow()
+    {
+        var listed = Listing();
+        if (_folder.Index is { } kept && _folder.Files is { } known && known.Count == listed.Count &&
+            listed.All(file => known.TryGetValue(file.Key, out var seen) && seen == file.Value))
         {
             return kept;
         }
 
         _folder.Index = null;
-        var index = new Dictionary<string, Guid>(StringComparer.Ordinal);
-        foreach (var user in Users())
+        _folder.Files = null;
+        var index = new Dictionary<string, HashSet<Guid>>(StringComparer.Ordinal);
+        foreach (var name in listed.Keys)
         {
+            if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(name), "D", out var user))
+            {
+                continue;
+            }
+
             foreach (var passkey in Usable(user))
             {
-                index.TryAdd(passkey.Id, user);
+                Own(index, passkey.Id, user);
             }
         }
 
         _folder.Index = index;
-        _folder.Stamp = stamp;
+        _folder.Files = listed;
         return index;
+    }
+
+    // The folder's files from its listing (nothing is read or decrypted). Only a folder that isn't there counts as empty.
+    private Dictionary<string, Seen> Listing()
+    {
+        var files = new Dictionary<string, Seen>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        try
+        {
+            foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*" + Extension))
+            {
+                files[file.Name] = new Seen(file.Length, file.LastWriteTimeUtc.Ticks);
+            }
+        }
+        catch (DirectoryNotFoundException)
+        {
+            files.Clear();
+        }
+
+        return files;
     }
 
     // A person's passkeys, or none when the file's content is provably unusable. Anything else (I/O, access) is thrown.
@@ -159,26 +228,6 @@ public sealed class FilePasskeyStore(string folder, Func<string, byte[]?> load, 
                passkeys.All(passkey => passkey is { Id.Length: > 0, PublicKey.Length: > 0, Name: not null, SiteId: not null })
             ? passkeys
             : throw new InvalidDataException("The stored passkeys can't be read.");
-    }
-
-    private IEnumerable<Guid> Users() =>
-        Directory.Exists(folder)
-            ? Directory.EnumerateFiles(folder, "*" + Extension)
-                .Select(path => Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "D", out var user) ? user : Guid.Empty)
-                .Where(user => user != Guid.Empty)
-            : [];
-
-    // Each file's name, size and last write, from the folder listing only (nothing is read or decrypted).
-    private string StampNow()
-    {
-        if (!Directory.Exists(folder))
-        {
-            return string.Empty;
-        }
-
-        return string.Join('|', new DirectoryInfo(folder).EnumerateFiles("*" + Extension)
-            .OrderBy(file => file.Name, StringComparer.Ordinal)
-            .Select(file => string.Create(CultureInfo.InvariantCulture, $"{file.Name}:{file.Length}:{file.LastWriteTimeUtc.Ticks}")));
     }
 
     private string FileFor(Guid user) => Path.Combine(folder, user.ToString("D", CultureInfo.InvariantCulture) + Extension);
