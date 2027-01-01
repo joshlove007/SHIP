@@ -66,6 +66,7 @@ internal static class FramedOperations
         HelpdeskOperations.CheckAnswers, HelpdeskOperations.CheckAuthenticator, HelpdeskOperations.CheckCode, HelpdeskOperations.Questions,
         HelpdeskOperations.SendCode, NotificationOperations.NewSignIn, ObservabilityOperations.Counters, OidcOperations.CheckAuthorize,
         OidcOperations.AuthenticateClient, OidcOperations.SignLogoutToken, OidcOperations.AuthorizeFeed, OidcOperations.SignIdToken, OidcOperations.GetKeys,
+        OidcOperations.CheckSessionActivity,
         OidcUserInfoOperations.Logout, OidcUserInfoOperations.UserInfo, PasskeyOperations.Mine,
         PasskeyOperations.SignInBegin, PasskeyOperations.SignInVerify, BrokerUpdateOperations.Status,
         BrokerOperations.GetPasswordPolicy, PasswordPolicyOperations.Own, PeopleOperations.Get, PeopleOperations.Options, PeopleOperations.Photo,
