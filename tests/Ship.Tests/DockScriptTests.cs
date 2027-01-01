@@ -1067,7 +1067,7 @@ public class DockScriptTests
           const seen = (entry, only = null) => observers.forEach((o) => o.callback((only || o.targets).map((target) => Object.assign({ target }, entry))));
           const tab = (state) => { document.visibilityState = state; (listeners['doc:visibilitychange'] || []).forEach((handler) => handler()); };
           const mutate = () => mutations.forEach((callback) => callback([]));
-          return { click, seen, tab, button, other, proof, document, observers, listeners, appended, stepUps, clicked, passes, prepended, mutate,
+          return { click, seen, tab, button, other, proof, document, observers, listeners, appended, stepUps, clicked, passes, prepended, mutate, window,
             hover, leave, focus, Element, realPointer: () => { resting = false; },
             answer: (value) => { answer = value; }, note: () => appended[0] };
         };
@@ -1483,6 +1483,17 @@ public class DockScriptTests
             now = 5000;
             assert.strictEqual(tiny.click(crampedCard.button), false, 'held however long');
             assert.ok(tiny.note().textContent.includes('its own window'));
+
+            // The frame grows until the whole card fits: no longer held, but the card has its own half second from then.
+            tiny.window.innerHeight = 1200;
+            now = 6000;
+            assert.strictEqual(tiny.click(crampedCard.button), false, 'the card has only just become the region');
+            assert.ok(tiny.observers[0].targets.includes(crampedCard.card));
+            tiny.seen({ isVisible: true, isIntersecting: true, intersectionRatio: 1 }, [crampedCard.card]);
+            now = 6499;
+            assert.strictEqual(tiny.click(crampedCard.button), false, 'in view for less than half a second');
+            now = 6500;
+            assert.strictEqual(tiny.click(crampedCard.button), true, 'fits now, and seen long enough');
 
             // A row of only actions (buttons and a link, as MudButton with Href renders) explains nothing: the card around it.
             now = 0;

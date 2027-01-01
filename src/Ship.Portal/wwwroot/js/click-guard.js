@@ -176,6 +176,8 @@
     const marked = typeof button.closest === 'function' ? button.closest('[data-guard-region]') : null;
     if (marked && marked !== button) {
       if (fits(marked)) {
+        // Room for it now (the frame grew): no longer held. The card is a new target, so its half second starts now.
+        cramped.delete(button);
         return [marked];
       }
 
