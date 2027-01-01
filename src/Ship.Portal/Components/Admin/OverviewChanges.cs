@@ -28,9 +28,22 @@ internal static partial class OverviewChanges
             return null;
         }
 
+        // Passkey events are a person adding, using or removing their own passkey; only an admin's or the helpdesk's
+        // removal of someone else's passkeys is a change for the Overview.
+        if (entry.EventId is >= 7800 and <= 7811 and not (7804 or 7805))
+        {
+            return null;
+        }
+
         var plain = ActivityText.Plain(entry.Message).Trim();
         // Offboarding is logged at the end of every run, even one where no step was done: that one changed nothing.
         if (entry.EventId == 7020 && NothingOffboarded().IsMatch(plain))
+        {
+            return null;
+        }
+
+        // An import row that was already that way changed nothing.
+        if (entry.EventId == 7683 && ImportRowUnchanged().IsMatch(plain))
         {
             return null;
         }
@@ -198,6 +211,9 @@ internal static partial class OverviewChanges
 
     [GeneratedRegex(@": 0 of \d+ steps done\.?$", RegexOptions.CultureInvariant)]
     private static partial Regex NothingOffboarded();
+
+    [GeneratedRegex(@": already that way\.?$", RegexOptions.CultureInvariant)]
+    private static partial Regex ImportRowUnchanged();
 
     [GeneratedRegex(@"\s{2,}", RegexOptions.CultureInvariant)]
     private static partial Regex Spaces();
