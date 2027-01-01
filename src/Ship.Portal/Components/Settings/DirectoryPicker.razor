@@ -2,7 +2,7 @@
 
 <div @onkeydown="OnKeyDown">
     <MudAutocomplete T="string" Value="@Value" ValueChanged="OnValueChanged" Label="@Label" Variant="Variant.Outlined"
-                     SearchFunc="SearchAsync" CoerceValue="@(!ClearAfterPick)" TextChanged="TextChanged" CoerceText="false" DebounceInterval="300" MaxItems="null"
+                     SearchFunc="SearchAsync" CoerceValue="@(!ClearAfterPick)" TextChanged="OnTextChanged" CoerceText="false" DebounceInterval="300" MaxItems="null"
                      ShowProgressIndicator="true" Clearable="@(!ClearAfterPick)" MinCharacters="@(ClearAfterPick ? 1 : 0)" Disabled="State.Disabled" ResetValueOnEmptyText="true"
                      Error="Error is not null" ErrorText="@Error" Placeholder="@Placeholder" AdornmentIcon="@Icon" Adornment="Adornment.Start">
         <ItemTemplate Context="value">
@@ -51,6 +51,17 @@
     [Parameter]
     public bool ClearAfterPick { get; set; }
 
+    /// <summary>
+    /// With <see cref="ClearAfterPick"/>: Enter with no suggestion on show to pick, with what was typed then. Raised at once,
+    /// so a key pressed right after can't change what's added.
+    /// </summary>
+    [Parameter]
+    public EventCallback<string> EnterTyped { get; set; }
+
+    // What's typed now, and how many suggestions are on show for it (none until a search for typed text came back).
+    private string _typed = string.Empty;
+    private int _shown;
+
     private readonly Dictionary<string, SettingsDirectoryEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
     private string? _failed;
 
@@ -87,17 +98,40 @@
             _entries[entry.Value] = entry;
         }
 
+        _shown = found.Count;
+
         return found.Select(entry => entry.Value);
     }
 
     private Task OnValueChanged(string? value) => ValueChanged.InvokeAsync(value);
 
-    // Enter picks a suggestion here; it shouldn't also save the whole form.
-    private void OnKeyDown(KeyboardEventArgs e)
+    private Task OnTextChanged(string? text)
     {
-        if (e.Key == "Enter")
+        _typed = text?.Trim() ?? string.Empty;
+        if (_typed.Length == 0)
         {
-            State.SuppressSubmitBriefly();
+            _shown = 0;
+        }
+
+        return TextChanged.InvokeAsync(text);
+    }
+
+    // Enter picks a suggestion here; it shouldn't also save the whole form. In a list with nothing on show to pick, it adds
+    // what was typed instead.
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key is not ("Enter" or "NumpadEnter"))
+        {
+            return;
+        }
+
+        State.SuppressSubmitBriefly();
+        if (ClearAfterPick && EntersTyped(_typed, _shown))
+        {
+            await EnterTyped.InvokeAsync(_typed);
         }
     }
+
+    /// <summary>Whether Enter adds what was typed: something was typed and no suggestion is on show, which Enter would pick instead.</summary>
+    internal static bool EntersTyped(string typed, int shown) => typed.Length > 0 && shown == 0;
 }

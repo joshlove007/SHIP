@@ -1,0 +1,36 @@
+using Ship.Portal.Components.Settings;
+
+namespace Ship.Tests;
+
+/// <summary>Enter in a list of directory names (SH-12): it picks the suggestion on show, or adds what was typed at once.</summary>
+public class SettingsListEnterTests
+{
+    [Theory]
+    [InlineData("Made Up Group", 0, true)]
+    [InlineData("Staf", 3, false)]
+    [InlineData("", 0, false)]
+    [InlineData("", 4, false)]
+    public void Enter_adds_the_typed_name_only_when_no_suggestion_is_on_show(string typed, int shown, bool adds) =>
+        Assert.Equal(adds, DirectoryPicker.EntersTyped(typed, shown));
+
+    [Fact]
+    public void The_list_takes_the_typed_name_from_the_pickers_own_enter_with_no_timer()
+    {
+        var editor = File.ReadAllText(Path.Combine(RepoRoot(), "src", "Ship.Portal", "Components", "Settings", "TextListEditor.razor"));
+
+        // A timer would let a key pressed right after Enter change what's added ("Made Up Group", Enter, "B").
+        Assert.Contains("EnterTyped=\"Add\"", editor, StringComparison.Ordinal);
+        Assert.DoesNotContain("Task.Delay", editor, StringComparison.Ordinal);
+    }
+
+    private static string RepoRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Ship.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory?.FullName ?? throw new InvalidOperationException("Ship.slnx wasn't found above the test folder.");
+    }
+}
