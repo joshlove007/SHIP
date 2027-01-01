@@ -17,10 +17,11 @@ else
 {
     var summary = details.Summary;
     var readOnly = details.IsCritical || summary.IsProtected || group.MembersLocked;
-    <div class="ship-surface-user">
-        @* The host's card title already shows the name: kept for screen readers as the card's heading, not shown twice. *@
+    @* The click guard's region is the whole card (Dock 1.6 §12.2): a sensitive button is in view with the group's line,
+       so the person sees what it acts on. The host's card title shows the name, kept here for screen readers only. *@
+    <div class="ship-surface-user" data-guard-region>
         <MudText Typo="Typo.subtitle1" HtmlTag="h1" Class="ship-sr-only">@summary.Name</MudText>
-        <MudText Typo="Typo.body2" Class="mud-text-secondary">@(group.IsSecurity ? "Security" : "Distribution") group · @AdminObjectUi.Scope(group.Scope)</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary" data-guard-identity>@(group.IsSecurity ? "Security" : "Distribution") group · @AdminObjectUi.Scope(group.Scope)</MudText>
         <dl class="ship-details mt-2">
             <dt>Description</dt>
             <dd><DetailValue Value="@summary.Description" /></dd>

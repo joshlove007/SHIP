@@ -49,6 +49,7 @@ internal static class DockServices
         services.AddBrokerPolicy<DockPolicy>(policy, DockPolicy.SectionName);
         services.AddSingleton<IBrokerOperation, DockHostsOperation>();
         services.AddSingleton<IBrokerOperation, DockStatusOperation>();
+        services.AddSingleton<IBrokerOperation, DockAdoptTabOperation>();
         services.AddSingleton<Settings.ISettingsUpgrade, DockFullAppUpgrade>();
         services.AddSingleton<Settings.ISettingsUpgrade, DockSecurityPhraseUpgrade>();
         services.AddSingleton<Settings.ISettingsCheck, DockSecurityPhraseCheck>();

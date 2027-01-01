@@ -121,7 +121,7 @@
     private RenderFragment SelectionBar => __builder =>
     {
         <MudText Typo="Typo.body2" Class="mr-3" aria-live="polite">@_selection.Selected.Count selected</MudText>
-        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.DriveFileMove"
+        <MudButton data-guard="admin" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.DriveFileMove"
                    Disabled="_moving" OnClick="MoveSelectedAsync">@(_moving ? "Moving…" : "Move…")</MudButton>
         <MudButton Variant="Variant.Text" Size="Size.Small" Class="ml-1" Disabled="_moving" OnClick="() => _selection.Selected.Clear()">Clear selection</MudButton>
     };

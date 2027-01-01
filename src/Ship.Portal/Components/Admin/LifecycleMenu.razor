@@ -12,7 +12,7 @@
             <MudMenuItem Icon="@Icons.Material.Outlined.ContentCopy" Href="@($"/admin/users/{Target.Id:D}/copy")">Copy…</MudMenuItem>
         }
         <MudMenuItem Icon="@Icons.Material.Outlined.DriveFileRenameOutline" OnClick="RenameAsync">Rename…</MudMenuItem>
-        <MudMenuItem Icon="@Icons.Material.Outlined.DriveFileMove" OnClick="MoveAsync">Move…</MudMenuItem>
+        <MudMenuItem data-guard="admin" Icon="@Icons.Material.Outlined.DriveFileMove" OnClick="MoveAsync">Move…</MudMenuItem>
         <MudMenuItem Icon="@Icons.Material.Outlined.Delete" IconColor="Color.Error" OnClick="DeleteAsync">Delete…</MudMenuItem>
     </MudMenu>
 }

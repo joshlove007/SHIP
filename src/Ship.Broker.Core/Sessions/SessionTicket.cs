@@ -122,6 +122,44 @@ public sealed record SessionTicket(
     /// weaker, and for choosing the admin group.
     /// </summary>
     public bool ProvedWithin(TimeSpan maxAge, DateTimeOffset now) => ProvedAt + maxAge is { } until && now <= until;
+
+    /// <summary>
+    /// Until when this session has a new step-up, whatever the choices say: a proof from the last few minutes
+    /// (<see cref="JustSignedIn"/> at most) that no such change has used yet. For the changes Dock 1.6 §12.2 always asks for: which
+    /// portals may show SHIP, and what they may do there. Null when there's none.
+    /// </summary>
+    public DateTimeOffset? NewStepUpUntil(TimeSpan maxAge)
+    {
+        // Without a record of what the proof was used for, it can't be told new: none.
+        if (ProvedAt is not { } proof || Use is null || Use.SteppedUp(proof))
+        {
+            return null;
+        }
+
+        var until = proof + (maxAge < JustSignedIn ? maxAge : JustSignedIn);
+        return until > ExpiresAt ? ExpiresAt : until;
+    }
+
+    /// <summary>
+    /// Whether this request has a new step-up (<see cref="NewStepUpUntil"/>), to use when it makes the change that needs it
+    /// (<see cref="TakeStepUp"/>). Asked before anything else in the request uses the proof.
+    /// </summary>
+    public bool HasNewStepUp(TimeSpan maxAge, DateTimeOffset now) => NewStepUpUntil(maxAge) is { } until && now <= until;
+
+    /// <summary>
+    /// Uses the proof as one change's new step-up, once (<see cref="ProofUse.TakeStepUp"/>), if it's still recent enough. The
+    /// caller has checked <see cref="HasNewStepUp"/> first; this makes sure only one change has it.
+    /// </summary>
+    public bool TakeStepUp(TimeSpan maxAge, DateTimeOffset now)
+    {
+        if (ProvedAt is not { } proof || Use is null)
+        {
+            return false;
+        }
+
+        var until = proof + (maxAge < JustSignedIn ? maxAge : JustSignedIn);
+        return now <= until && now <= ExpiresAt && Use.TakeStepUp(proof);
+    }
 }
 
 /// <summary>A second factor a sign-in proved, for the ticket.</summary>

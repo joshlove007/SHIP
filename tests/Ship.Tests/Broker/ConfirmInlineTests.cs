@@ -196,4 +196,19 @@ public class ConfirmInlineTests
         };
         return (confirmations, ticket);
     }
+
+    [Fact]
+    public void A_step_up_is_used_once_and_an_older_proof_never_counts_as_new_again()
+    {
+        var use = new ConfirmationStore(_time).UseFor("S-1-5-21-7", "portal");
+        var a = _time.GetUtcNow();
+        var b = a + TimeSpan.FromMinutes(1);
+
+        Assert.True(use.TakeStepUp(a));
+        Assert.True(use.TakeStepUp(b));
+        // Ticket A again (an older cookie, say): not new, and not usable.
+        Assert.True(use.SteppedUp(a));
+        Assert.False(use.TakeStepUp(a));
+        Assert.False(use.TakeStepUp(b));
+    }
 }

@@ -629,6 +629,17 @@
     // For a guarded click in a browser that can't say whether the button was in sight (click-guard.js): the live page asks
     // the person to confirm (a code from their authenticator app, or their current password). Resolves true when they did,
     // false when not, and null when there's no live page to ask yet.
+    // The click guard let a click through (click-guard.js): tells the live page's server, which sends a framed sensitive change
+    // only with that pass (FrameGuard). Sent before Blazor sees the click, on the same connection. False with no live page yet.
+    guardPassed: (visible, spared) => {
+      if (!bridge) {
+        return false;
+      }
+
+      Promise.resolve(bridge.invokeMethodAsync('GuardPassed', visible === true, spared === true)).catch(() => {});
+      return true;
+    },
+
     stepUp: () => (bridge
       ? Promise.resolve(bridge.invokeMethodAsync('StepUpForGuard')).then((confirmed) => confirmed === true, () => false)
       : Promise.resolve(null)),

@@ -11,7 +11,17 @@ public static class DockOperations
     /// reads), read as the signed-in person. Accounts they may not see or manage are left out, never refused.
     /// </summary>
     public const string Status = "dock.status";
+
+    /// <summary>
+    /// <see cref="DockAdoptTabRequest"/> → <see cref="SettingsUpdateResult"/>: a paired host's tab follows the one its welcome
+    /// gave (Dock §9.1), only while the admin left it at the default. Changes nothing else, so it needs no click pass and no
+    /// new step-up (unlike a change to which portals may show SHIP).
+    /// </summary>
+    public const string AdoptTab = "dock.adoptTab";
 }
+
+/// <summary>Payload of <see cref="DockOperations.AdoptTab"/>: the paired host (as the portal checked it) and the tab.</summary>
+public sealed record DockAdoptTabRequest(SessionRequest Session, string Origin, string Tab);
 
 /// <summary>Payload of <see cref="DockOperations.Status"/>.</summary>
 /// <param name="Self">The signed-in person's own account; <paramref name="Ids"/> is then empty.</param>
