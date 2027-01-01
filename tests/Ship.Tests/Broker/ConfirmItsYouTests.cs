@@ -11,9 +11,10 @@ public class ConfirmItsYouTests
     private const string Plain = """{ "Admin": { "Group": "SHIP Admins" } }""";
     private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider _time = TestBroker.Clock();
     private readonly InMemoryPolicyFile _file = new(Plain);
+    private readonly Microsoft.Extensions.Logging.Testing.FakeLogCollector _logs = new();
     private IBrokerRequestHandler? _broker;
 
-    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(new FakeDirectory(), _time, policyFile: _file);
+    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(new FakeDirectory(), _time, policyFile: _file, logs: _logs);
 
     private void Admin(string settings) => _file.Write($$"""{ "Admin": { "Group": "SHIP Admins", {{settings}} } }""");
 
@@ -242,6 +243,23 @@ public class ConfirmItsYouTests
         var fresh = await Broker.SignInAsync(_time);
         var allowed = await Broker.SendAsync(_time, SettingsOperations.Update, new SettingsUpdateRequest(fresh, section, await VersionAsync(fresh), values));
         Assert.True(allowed.PayloadAs<SettingsUpdateResult>()!.Saved, allowed.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task An_import_that_is_refused_doesnt_log_that_it_kept_the_stronger_choices()
+    {
+        Admin("\"ConfirmEveryHours\": 2");
+        var session = await Broker.SignInAsync(_time);
+        var section = (await Broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, "Admin"))).PayloadAs<SettingsOverview>()!.Details.Single();
+        // It would ask less often (kept as it is), and names an admin group that isn't there, so it's refused.
+        var values = System.Text.Json.JsonSerializer.SerializeToElement(new Dictionary<string, object?> { ["Group"] = "No Such Group", ["ConfirmEveryHours"] = 24 });
+
+        var refused = await Broker.SendAsync(_time, SettingsOperations.Update, new SettingsUpdateRequest(session, "Admin", section.Version, values) { Imported = true });
+        var kept = await SaveAsync(session, new() { ["ConfirmEveryHours"] = 24 }, imported: true);
+
+        Assert.NotEmpty(refused.PayloadAs<SettingsUpdateResult>()!.Errors);
+        Assert.True(kept.PayloadAs<SettingsUpdateResult>()!.KeptStronger, kept.ErrorMessage);
+        Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 8013);
     }
 
     [Fact]

@@ -29,6 +29,7 @@ public class AdminOverviewTests
 
     [Theory]
     [InlineData(8420, "Signed an ID token for ann.example to the app homeport, with the key 3q2-7wEAAAAaEjRWeJq83vA0Nu8-3q2-7wEAAAAa.", null)]
+    [InlineData(8013, "An import by jordan.langley kept the stronger \"Confirm it's you\" choices that were already set.", null)]
     [InlineData(8455, "The app homeport read the directory feed (users): 12 items.", null)]
     [InlineData(8001, "Settings changed by jordan.langley in Dock: Hosts = [https://home.example.com].", "jordan.langley changed the Docking settings.")]
     [InlineData(8001, "Settings changed by jordan.langley in OidcClients: Clients = 1 item.", "jordan.langley changed the Apps (sign in with SHIP) settings.")]
@@ -105,6 +106,44 @@ public class AdminOverviewTests
             Assert.Empty(value.Lines!);
             Assert.Equal("No changes in the latest activity. Activity has everything.", value.Note);
         }
+    }
+
+    [Fact]
+    public async Task When_a_later_page_of_activity_fails_recent_changes_keep_what_the_first_found()
+    {
+        const string Session = "portal-session-overview-pages-01";
+        var log = new FakeAuditLog(TimeProvider.System);
+        var start = DateTimeOffset.UtcNow.AddMinutes(-30);
+        // More than a page of them, so there is a second page to read.
+        for (var i = 0; i < AdminActivityRequest.MaxPageSize + 10; i++)
+        {
+            log.Add(8420, AuditLogLevel.Information, "Category: Ship.Broker.Core.Oidc.OidcIdTokenOperation\nEventId: 8420\nActor: ann.example\n\n" +
+                "Signed an ID token for ann.example to the app homeport.", start.AddSeconds(i));
+        }
+
+        log.Add(8001, AuditLogLevel.Information, "Category: Ship.Broker.Core.Settings.SettingsService\nEventId: 8001\nActor: jordan.langley\n\n" +
+            "Settings changed by jordan.langley in Dock: Hosts = [https://home.example.com].", start.AddMinutes(5));
+        var activityReads = 0;
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy, brokerServices: log.Register, wrapBroker: inner => new Failing(inner, request =>
+            request.Operation == AdminHistoryOperations.Activity && Interlocked.Increment(ref activityReads) > 1));
+        var ct = TestContext.Current.CancellationToken;
+        var jordan = (await portal.Factory.Services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("jordan.langley", FakeDirectory.Password, Session, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ShipClaims.Ticket, jordan.Ticket), new Claim(ShipClaims.PortalSession, Session), new Claim(ClaimTypes.PrimarySid, FakeDirectory.Jordan.Sid)], "test"));
+        using var scope = portal.Factory.Services.CreateScope();
+
+        var value = await scope.ServiceProvider.GetRequiredService<OverviewReader>().RecentAsync(principal, false);
+
+        Assert.Null(value.Error);
+        Assert.Equal(2, activityReads);
+        Assert.Equal("The latest changes found. Activity has everything.", value.Note);
+        Assert.Contains(value.Lines!, line => line.Text.EndsWith("jordan.langley changed the Docking settings.", StringComparison.Ordinal));
+    }
+
+    private sealed class Failing(IBrokerRequestHandler inner, Func<BrokerRequest, bool> fails) : IBrokerRequestHandler
+    {
+        public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken) =>
+            fails(request) ? Task.FromResult(BrokerResponse.Fail(request.Id, "unavailable", "The log can't be read.")) : inner.HandleAsync(request, cancellationToken);
     }
 
     [Fact]

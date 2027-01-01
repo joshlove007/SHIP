@@ -131,7 +131,15 @@ internal sealed class OverviewReader(
                 var result = await history.SearchAsync(user, new ActivityFilter(), index, AdminActivityRequest.MaxPageSize, CancellationToken.None, first);
                 if (result.Value is not { } page)
                 {
-                    return Failed(result.ErrorCode, result.ErrorMessage);
+                    if (first is null)
+                    {
+                        return Failed(result.ErrorCode, result.ErrorMessage);
+                    }
+
+                    // A later page that can't be read: what the first ones found still stands.
+                    var partial = changes.Count > 0 ? "The latest changes found. Activity has everything."
+                        : "No changes in the latest activity, and SHIP couldn't read further back. Activity has everything.";
+                    return new OverviewValue(string.Empty, partial, changes);
                 }
 
                 first ??= page;
