@@ -58,6 +58,8 @@ internal static partial class OverviewChanges
                 $"{match.Groups["admin"].Value} turned the directory feed {match.Groups["state"].Value} for {Either(match.Groups["name"].Value, match.Groups["client"].Value)}.",
             7004 or 7204 or 7402 or 7453 or 7571 when PartlyApplied().Match(text) is { Success: true } match =>
                 $"{WithoutAsides(match.Groups["head"].Value)}, only partly done.",
+            7683 when ImportRow().Match(text) is { Success: true } match =>
+                $"{match.Groups["who"].Value}: import row {match.Groups["line"].Value}, {match.Groups["target"].Value.Trim()}: {match.Groups["state"].Value}.",
             8401 => $"{entry.Actor} announced the next signing key for apps.",
             8402 => $"{entry.Actor} switched to the next signing key for apps.",
             _ => FirstClause(text),
@@ -78,6 +80,19 @@ internal static partial class OverviewChanges
     private static string FirstClause(string text)
     {
         var colon = ColonOutsideBrackets(text);
+        // "Admin josh: reset password for ann (guid, DN) succeeded: details" names who first: the clause is what follows,
+        // up to the next ": " or "; ".
+        if (colon > 0 && WhoFirst().IsMatch(text[..colon]))
+        {
+            var rest = text[(colon + 2)..];
+            var end = BreakOutsideBrackets(rest);
+            var clause = WithoutAsides(end > 0 ? rest[..end] : rest).TrimEnd(' ', '.', ',', ';');
+            if (clause.Length > 0)
+            {
+                return $"{text[..colon]}: {clause}.";
+            }
+        }
+
         var head = WithoutAsides(colon > 0 ? text[..colon] : text);
         // A clause of a word or two ("Admin x: ...") says too little on its own.
         if (head.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length < 3)
@@ -90,7 +105,12 @@ internal static partial class OverviewChanges
     }
 
     // The first ": " that isn't inside brackets (a name such as "HomePort: family" keeps its colon), or -1.
-    private static int ColonOutsideBrackets(string text)
+    private static int ColonOutsideBrackets(string text) => OutsideBrackets(text, ":");
+
+    // The first ": " or "; " outside brackets, or -1.
+    private static int BreakOutsideBrackets(string text) => OutsideBrackets(text, ":;");
+
+    private static int OutsideBrackets(string text, string marks)
     {
         var depth = 0;
         for (var i = 0; i < text.Length - 1; i++)
@@ -103,7 +123,7 @@ internal static partial class OverviewChanges
                 case ')' when depth > 0:
                     depth--;
                     break;
-                case ':' when depth == 0 && text[i + 1] == ' ':
+                case var mark when depth == 0 && marks.Contains(mark, StringComparison.Ordinal) && text[i + 1] == ' ':
                     return i;
             }
         }
@@ -169,6 +189,12 @@ internal static partial class OverviewChanges
 
     [GeneratedRegex(@"^(?<head>(?:Admin|Helpdesk) \S+: .+?) only partly applied", RegexOptions.CultureInvariant)]
     private static partial Regex PartlyApplied();
+
+    [GeneratedRegex(@"^(?:Admin|Helpdesk) \S+$", RegexOptions.CultureInvariant)]
+    private static partial Regex WhoFirst();
+
+    [GeneratedRegex(@"^(?<who>Admin \S+): import row (?<line>\d+) \((?<target>[^,()]+?)[,)].*\): (?<state>[^.]+)\.?$", RegexOptions.CultureInvariant)]
+    private static partial Regex ImportRow();
 
     [GeneratedRegex(@": 0 of \d+ steps done\.?$", RegexOptions.CultureInvariant)]
     private static partial Regex NothingOffboarded();
