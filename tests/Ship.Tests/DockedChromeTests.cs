@@ -26,12 +26,17 @@ public class DockedChromeTests
         const string a = "https://a.example.com", b = "https://b.example.com";
 
         // Portal A is paired without the console and B with it: which one frames this Home isn't known yet, so it's no.
-        Assert.False(Home.ConsoleHere(new EmbedStart(true), [a, b], [b]));
-        Assert.Equal("/me", Home.FramedStart(new Home.HomeView("Ann", true, IsHelpdesk: true), Home.ConsoleHere(new EmbedStart(true), [a, b], [b])));
+        Assert.False(Home.ConsoleHere(new EmbedStart(true), null, [a, b], [b]));
+        Assert.Equal("/me", Home.FramedStart(new Home.HomeView("Ann", true, IsHelpdesk: true), Home.ConsoleHere(new EmbedStart(true), null, [a, b], [b])));
         // Known for this request (the frame said it's in B), or every framing origin allows it.
-        Assert.True(Home.ConsoleHere(new EmbedStart(true, ConsoleAllowed: true), [a, b], [b]));
-        Assert.True(Home.ConsoleHere(new EmbedStart(true), [a, b], [b, "HTTPS://A.EXAMPLE.COM"]));
-        Assert.False(Home.ConsoleHere(new EmbedStart(true), [], []));
+        Assert.True(Home.ConsoleHere(new EmbedStart(true, ConsoleAllowed: true), null, [a, b], [b]));
+        Assert.True(Home.ConsoleHere(new EmbedStart(true), null, [a, b], [b, "HTTPS://A.EXAMPLE.COM"]));
+        Assert.False(Home.ConsoleHere(new EmbedStart(true), null, [], []));
+
+        // Once this live page knows its host (B's welcome after a first load at /me), B's own grant decides, either way.
+        Assert.True(Home.ConsoleHere(new EmbedStart(true), b, [a, b], [b]));
+        Assert.False(Home.ConsoleHere(new EmbedStart(true, ConsoleAllowed: true), a, [a, b], [b]));
+        Assert.Equal("/admin", Home.FramedStart(new Home.HomeView("Ann", true), Home.ConsoleHere(new EmbedStart(true), b, [a, b], [b])));
     }
 
     [Fact]

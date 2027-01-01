@@ -13,6 +13,7 @@
 @inject Ship.Portal.Settings.ShipModeStore Modes
 @inject NavigationManager Navigation
 @inject FrameAncestors Ancestors
+@inject FrameHost FrameHost
 
 <ShipPageTitle />
 
@@ -206,7 +207,7 @@
         // launcher, so it opens straight on the page that's most use there.
         if (Embed?.Framed == true && View is { } view)
         {
-            Navigation.NavigateTo(FramedStart(view, ConsoleHere(Embed, Ancestors.Origins, Ancestors.ConsoleOrigins)), replace: true);
+            Navigation.NavigateTo(FramedStart(view, ConsoleHere(Embed, FrameHost.Origin, Ancestors.Origins, Ancestors.ConsoleOrigins)), replace: true);
         }
     }
 
@@ -224,13 +225,17 @@
     };
 
     /// <summary>
-    /// Whether the host showing this frame may show the console: known for this request, or true of every origin that may
-    /// frame SHIP. Which host it is may only be known after its welcome, so with one host allowed and another not, it's no:
+    /// Whether the host showing this frame may show the console. When the host is known (the CSP named it, or a paired host's
+    /// welcome on this live page, both checked on the server), whether it's allowed the console now. Otherwise: known for
+    /// this request, or true of every origin that may frame SHIP, so with one host allowed and another not, it's no, as
     /// sending someone to a page their portal can't show would only leave them "Open in SHIP's own window".
     /// </summary>
-    internal static bool ConsoleHere(EmbedStart? embed, IReadOnlyList<string> framingOrigins, IReadOnlyList<string> consoleOrigins) =>
-        embed?.ConsoleAllowed == true ||
-        (framingOrigins.Count > 0 && framingOrigins.All(origin => consoleOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase)));
+    /// <param name="knownHost"><see cref="FrameHost.Origin"/>.</param>
+    internal static bool ConsoleHere(EmbedStart? embed, string? knownHost, IReadOnlyList<string> framingOrigins, IReadOnlyList<string> consoleOrigins) =>
+        knownHost is not null
+            ? consoleOrigins.Contains(knownHost, StringComparer.Ordinal)
+            : embed?.ConsoleAllowed == true ||
+              (framingOrigins.Count > 0 && framingOrigins.All(origin => consoleOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase)));
 
     private async Task ReadViewAsync()
     {
