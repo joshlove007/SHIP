@@ -94,6 +94,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.TryAddSingleton<ITicketKey, EphemeralTicketKey>();
         services.TryAddSingleton(UsedTokenStorage.InMemory);
         services.AddSingleton<SessionTicketService>();
+        services.AddSingleton<ConfirmationStore>();
         services.AddSingleton<SessionResolver>();
         services.AddSingleton<OneTimeCodeService>();
 
@@ -109,6 +110,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddRegistration(policy);
         services.AddQuestions(policy);
         services.AddAuthenticator(policy);
+        Ship.Broker.Core.Passkeys.PasskeyServices.AddPasskeys(services, policy);
         services.AddRecovery(policy);
         services.AddProofOfWork(policy);
         services.AddDock(policy);

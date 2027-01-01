@@ -116,6 +116,7 @@ internal static class ShipAuthentication
     {
         builder.Services.AddSingleton<BrokerClient>();
         builder.Services.AddScoped<Profile.AuthenticatorClient>();
+        builder.Services.AddScoped<Profile.PasskeyClient>();
         builder.Services.AddSingleton<RecoveryCodeHandoff>();
         builder.Services.AddSingleton<RecoverySetupGate>();
         builder.Services.AddSingleton<PasswordAttemptLimiter>();

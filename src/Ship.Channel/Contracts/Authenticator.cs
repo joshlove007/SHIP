@@ -40,7 +40,10 @@ public static class AuthenticatorOperations
 }
 
 /// <summary>Payload of <see cref="AuthenticatorOperations.StepUp"/>: exactly one of a code or a password.</summary>
-public sealed record AuthenticatorStepUpRequest(SessionRequest Session, string? Code = null, string? Password = null)
+/// <param name="Record">
+/// Count it as the session's "Confirm it's you" confirm: SHIP's own dialog on its own pages. Never for a framed step-up.
+/// </param>
+public sealed record AuthenticatorStepUpRequest(SessionRequest Session, string? Code = null, string? Password = null, bool Record = false)
 {
     public override string ToString() => nameof(AuthenticatorStepUpRequest);
 }
@@ -93,7 +96,11 @@ public sealed record AuthenticatorStatus(
     DateTimeOffset? RequiredFrom,
     bool AskedAtSignIn,
     bool Unreadable,
-    DateTimeOffset? RecentSignInUntil);
+    DateTimeOffset? RecentSignInUntil)
+{
+    /// <summary>Whether this session may confirm it's them in SHIP's dialog (not a Microsoft sign-in, which confirms there).</summary>
+    public bool ConfirmHere { get; init; }
+}
 
 /// <summary>A new secret to add to an authenticator app, as a QR code (<see cref="OtpAuthUri"/>) or typed in (<see cref="Secret"/>).</summary>
 /// <param name="Secret">Base32, as authenticator apps expect it.</param>
@@ -119,9 +126,10 @@ public sealed record AuthenticatorSaved(AuthenticatorStatus Status, IReadOnlyLis
 /// A sign-in that proved the password (or Entra) but still needs a code from the account's authenticator app, or must set
 /// one up first (<see cref="SetupRequired"/>). The token works only for the portal session that signed in.
 /// </summary>
-public sealed record AuthenticatorChallenge(string Token, DateTimeOffset ExpiresAt, bool SetupRequired)
+/// <param name="PasskeyAllowed">The account has a passkey that may be used instead of the code (<see cref="PasskeyOperations.SignInBegin"/>).</param>
+public sealed record AuthenticatorChallenge(string Token, DateTimeOffset ExpiresAt, bool SetupRequired, bool PasskeyAllowed = false)
 {
-    public override string ToString() => $"{nameof(AuthenticatorChallenge)} {{ ExpiresAt = {ExpiresAt:O}, SetupRequired = {SetupRequired} }}";
+    public override string ToString() => $"{nameof(AuthenticatorChallenge)} {{ ExpiresAt = {ExpiresAt:O}, SetupRequired = {SetupRequired}, PasskeyAllowed = {PasskeyAllowed} }}";
 }
 
 /// <summary>Payload of <see cref="AuthenticatorOperations.SignInVerify"/>. <see cref="Code"/> may also be a recovery code.</summary>

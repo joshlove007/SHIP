@@ -75,13 +75,13 @@ public class ProfileTests
     [Fact]
     public async Task How_recent_the_sign_in_must_be_is_a_profile_setting()
     {
-        _policy["Profile:SaveMaxSignInAge"] = "01:00:00";
+        _policy["Profile:SaveMaxSignInAge"] = "00:01:00";
         var session = await SignInAsync();
-        _time.Advance(TimeSpan.FromMinutes(16));
+        _time.Advance(TimeSpan.FromMinutes(2));
 
         var response = await UpdateAsync(new() { ["mobile"] = "+1 555 010 0199" }, session);
 
-        Assert.True(response.Success, response.ErrorMessage);
+        Assert.Equal(ProfileErrorCodes.ReauthenticationRequired, response.ErrorCode);
     }
 
     [Fact]

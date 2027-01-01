@@ -78,6 +78,9 @@ public static class NotificationMail
             SecurityEvent.PasswordReset => ("Your password was reset", $"The password of your account {name} was reset on {when}{by}."),
             SecurityEvent.PasswordSetWithLink => ("Your password was set",
                 $"The password of your account {name} was set on {when}{(notice.ClientAddress is { } owner ? $" from {owner}" : string.Empty)} with a set-password link{(notice.Admin is { } sender ? $" the helpdesk ({sender}) sent" : string.Empty)}."),
+            SecurityEvent.PasskeyAdded => ("A passkey was added", $"A passkey was added to your account {name} on {when}{from}."),
+            SecurityEvent.PasskeyRemoved => ("A passkey was removed", $"A passkey was removed from your account {name} on {when}{from}."),
+            SecurityEvent.PasskeysReset => ("Your passkeys were removed", $"Every passkey of your account {name} was removed on {when}{by}. You can add new ones in My profile."),
             _ => throw new ArgumentOutOfRangeException(nameof(notice), notice.Kind, "Not a security notice."),
         };
     }

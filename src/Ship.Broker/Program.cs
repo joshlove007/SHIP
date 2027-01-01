@@ -4,6 +4,7 @@ using Ship.Broker.Core;
 using Ship.Broker.Core.Backup;
 using Ship.Broker.Core.Observability;
 using Ship.Broker.Core.Settings;
+using Ship.Broker.Core.Updates;
 using Ship.Channel;
 
 switch (args)
@@ -26,6 +27,8 @@ switch (args)
         return RestoreCommand.Run(backup, key, confirmed: false);
     case ["restore", var backup, var key, "--yes"]:
         return RestoreCommand.Run(backup, key, confirmed: true);
+    case ["apply-update"]:
+        return await ApplyUpdateCommand.RunAsync();
     case ["enroll" or "mail" or "import-pwm" or "sessions" or "restore", ..] or ["help" or "--help" or "-h" or "/?", ..]:
         Console.WriteLine("Usage:");
         Console.WriteLine("  ship-broker enroll <token>        Pair with a SHIP portal (copy the command from its setup page)");
@@ -76,6 +79,10 @@ builder.Services.AddSmtpMail();
 builder.Services.AddShipBrokerCore(policy);
 builder.Services.AddSingleton<IBackupSource, WindowsBackupFolder>();
 builder.Services.AddBackups(policy.Configuration);
+builder.Services.AddSingleton<IUpdateInstaller, WindowsUpdateInstaller>();
+builder.Services.AddSingleton<IUpdateStateStore>(new UpdateStateFile(WindowsUpdateFolders.StateFile));
+builder.Services.AddSingleton(new ConnectedFile(WindowsUpdateFolders.ConnectedFile));
+builder.Services.AddBrokerUpdates(policy.Configuration);
 builder.Services.AddSingleton<BrokerChannelClient>();
 builder.Services.AddHostedService<BrokerService>();
 builder.Services.AddHostedService<NotificationService>();
@@ -83,6 +90,7 @@ builder.Services.AddHostedService<CleanupService>();
 builder.Services.AddHostedService<FamilyService>();
 builder.Services.AddHostedService<AuditForwardingService>();
 builder.Services.AddHostedService<BackupService>();
+builder.Services.AddHostedService<UpdateCheckService>();
 
 await builder.Build().RunAsync();
 return 0;

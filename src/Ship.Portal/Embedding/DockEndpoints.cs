@@ -27,11 +27,15 @@ internal static partial class DockEndpoints
     public static void AddShipDock(this WebApplicationBuilder builder, PortalHostingOptions hosting)
     {
         builder.Services.AddSingleton<DockHosts>();
+        builder.Services.AddHostedService<DockHostsKeeper>();
         builder.Services.AddSingleton(services => new FrameAncestors(hosting, services.GetRequiredService<DockHosts>()));
         builder.Services.AddScoped<DockPairing>();
         builder.Services.AddSingleton<DockStatusLimiter>();
         builder.Services.AddScoped<FrameHost>();
         builder.Services.AddScoped<FramedStepUp>();
+        builder.Services.AddScoped<InlineConfirm>();
+        builder.Services.AddScoped<ConfirmOnRefusal>();
+        builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler>(services => services.GetRequiredService<ConfirmOnRefusal>());
         builder.Services.AddScoped<FramedAuditor>();
         builder.Services.AddScoped<DockSurfaceContext>();
         builder.Services.AddScoped<ISettingsPanel, DockSettingsPanel>();
@@ -107,8 +111,8 @@ internal static partial class DockEndpoints
         };
         manifest["capabilities"] = Strings(DockProtocol.Capabilities.All);
         manifest["sections"] = new JsonArray(
-            Section("home", "Home", "/", DockProtocol.Requires.SignedIn),
             Section("me", "My profile", "/me", DockProtocol.Requires.SignedIn),
+            Section("family", "My family", "/family", DockProtocol.Requires.SignedIn),
             Section("people", "People", "/people", DockProtocol.Requires.SignedIn),
             Section("helpdesk", "Helpdesk", "/helpdesk", DockProtocol.Requires.Helpdesk),
             Section("admin", "Admin", "/admin", DockProtocol.Requires.Admin),

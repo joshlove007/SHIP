@@ -9,6 +9,7 @@
 @inject ISnackbar Snackbar
 @inject TimeProvider Time
 @inject FramedStepUp StepUp
+@inject InlineConfirm Inline
 @inject FramedAuditor FramedAudit
 
 <MudPaper Class="pa-6 ship-card" Outlined="true" id="push">
@@ -17,7 +18,7 @@
         @if (_mode == Mode.View && !_busy)
         {
             <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.NotificationsActive"
-                       OnClick="StartAdding">@(Status.Current is null ? "Set up" : "Change")</MudButton>
+                       OnClick="@(() => StartAdding())">@(Status.Current is null ? "Set up" : "Change")</MudButton>
         }
     </div>
 
@@ -152,14 +153,31 @@
         _ => string.Join(", ", Status.Channels.SkipLast(1).Select(channel => channel.Name)) + " or " + Status.Channels[^1].Name,
     };
 
-    private bool NeedsSignIn => Status.RecentSignInUntil is not { } until || until <= Time.GetUtcNow();
-
-    private void StartAdding()
+    // On the page where it can be; otherwise the sign-in, which leaves it.
+    private async Task<bool> ConfirmHereAsync()
     {
-        // Changes need a recent sign-in; ask for it now rather than after a code went out.
-        if (NeedsSignIn)
+        var inline = await Inline.AskAsync(User, Dialogs, Embed);
+        if (inline == InlineConfirmResult.Unavailable)
         {
             Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+        }
+
+        return inline == InlineConfirmResult.Confirmed;
+    }
+
+    private Task SignInAgainAsync()
+    {
+        Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+        return Task.CompletedTask;
+    }
+
+    private bool NeedsSignIn => Status.RecentSignInUntil is not { } until || until <= Time.GetUtcNow();
+
+    private async Task StartAdding()
+    {
+        // Changes need a recent sign-in; ask for it now rather than after a code went out.
+        if (NeedsSignIn && !await ConfirmHereAsync())
+        {
             return;
         }
 
@@ -284,9 +302,8 @@
             return;
         }
 
-        if (NeedsSignIn)
+        if (NeedsSignIn && !await ConfirmHereAsync())
         {
-            Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
             return;
         }
 
@@ -320,7 +337,7 @@
                 ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
                 return;
             case PushChannelErrorCodes.ReauthenticationRequired:
-                Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                _ = SignInAgainAsync();
                 return;
             default:
                 if (!keepError)

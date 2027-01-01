@@ -16,6 +16,7 @@ public abstract class DpapiBackupFolder(string folder) : BackupFolder(folder)
     public const string AuthenticatorsEntropy = "SHIP Broker authenticators v1";
     public const string ResponsesEntropy = "SHIP Broker security answers v1";
     public const string PushDestinationsEntropy = "SHIP Broker push destinations v1";
+    public const string PasskeysEntropy = "SHIP Broker passkeys v1";
 
     public override string Platform => "windows";
 
@@ -33,6 +34,7 @@ public abstract class DpapiBackupFolder(string folder) : BackupFolder(folder)
             _ when name.StartsWith("authenticators/", StringComparison.Ordinal) => AuthenticatorsEntropy,
             _ when name.StartsWith("responses/", StringComparison.Ordinal) => ResponsesEntropy,
             _ when name.StartsWith("push/", StringComparison.Ordinal) => PushDestinationsEntropy,
+            _ when name.StartsWith("passkeys/", StringComparison.Ordinal) => PasskeysEntropy,
             _ when IsPushToken(name) => PushTokenEntropy + name,
             _ => null,
         };

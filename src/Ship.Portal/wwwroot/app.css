@@ -483,6 +483,13 @@ html .ship-tile-link:focus-visible {
   filter: var(--ship-action-hover);
 }
 
+/* The second way to finish a step, such as "Use a passkey" under the code form: outlined, so Continue stays the main one. */
+.ship-auth-form button.ship-auth-button-secondary {
+  color: var(--ship-action-start);
+  background: transparent;
+  border: 1px solid currentColor;
+}
+
 /* Inside a frame, a guarded button has to stay "visible" to IntersectionObserver v2 (click-guard.js), which counts a filter,
    opacity, a transform other than moving or a blend on it as hidden. So there, hovering, focusing or pressing one changes
    none of those, and a shade over its background marks the hover instead. */
@@ -5199,7 +5206,10 @@ html[data-ship-dock-pending] .ship-framed-bar {
   visibility: hidden;
   height: 0;
   min-height: 0;
-  padding: 0;
+  /* Only the height goes: the side padding stays, as the account button reaches into it (margin-right: -6px), and without
+     it that button would stick out of the page and give every docked page a sideways scroll bar. */
+  padding-top: 0;
+  padding-bottom: 0;
   border: 0;
   overflow: visible;
 }
@@ -5253,6 +5263,16 @@ html[data-ship-host] .ship-framed-foot {
 }
 
 html[data-ship-host-theme] .ship-framed-theme {
+  display: none;
+}
+
+/* The host's bar already says who's signed in when it named this same person, so the footer doesn't say it again. Docked
+   with the host's theme, nothing is left in it at all. */
+html[data-ship-same-person] .ship-framed-foot-name {
+  display: none;
+}
+
+html[data-ship-docked][data-ship-host-theme] .ship-framed-foot {
   display: none;
 }
 
@@ -5459,6 +5479,27 @@ html[data-ship-surface-signin] .ship-main-container {
 
 .ship-surface {
   padding: 2px;
+  box-sizing: border-box;
+  /* The card's height from the first paint (SH-16): the height it settled at last time in this browser (dock-hint.js), or
+     these first guesses. It never gets shorter than this while it's open, so nothing below it in the host's page moves up
+     under the pointer, and it only grows when the content is taller. */
+  min-height: var(--ship-surface-reserve, 0px);
+}
+
+html[data-ship-surface="admin.user"] {
+  --ship-surface-reserve: 260px;
+}
+
+html[data-ship-surface="admin.group"] {
+  --ship-surface-reserve: 220px;
+}
+
+html[data-ship-surface="account.profile"] {
+  --ship-surface-reserve: 560px;
+}
+
+html[data-ship-surface="account.security"] {
+  --ship-surface-reserve: 420px;
 }
 
 .ship-surface .ship-card,

@@ -64,7 +64,7 @@ public class QuestionsTests
         Assert.True(before is { Enabled: true, IsSet: false, PromptToSetUp: true });
         Assert.Equal(Pool, before.Rules!.Pool);
         Assert.Equal(3, before.Rules.QuestionsToSet);
-        Assert.Equal(_time.GetUtcNow() + TimeSpan.FromMinutes(15), before.RecentSignInUntil);
+        Assert.Equal(_time.GetUtcNow() + TimeSpan.FromMinutes(5), before.RecentSignInUntil);
 
         var saved = await SaveAsync(session, Good);
         Assert.True(saved.Success, saved.ErrorMessage);

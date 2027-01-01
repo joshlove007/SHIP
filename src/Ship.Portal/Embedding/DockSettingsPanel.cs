@@ -7,7 +7,7 @@ namespace Ship.Portal.Embedding;
 /// Under the Docking settings: the paired portals, each with Unpair, and the origins the container's settings allow
 /// (<c>Ship__Hosting__FrameAncestors</c>), which only change there.
 /// </summary>
-internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestors, DockPairing pairing, ILogger<DockPairing> logger) : ISettingsPanel
+internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestors, DockPairing pairing, ILogger<DockPairing> logger, TimeProvider time) : ISettingsPanel
 {
     public string Section => DockPairing.Section;
 
@@ -97,6 +97,7 @@ internal sealed class DockSettingsPanel(DockHosts hosts, FrameAncestors ancestor
             "A portal is paired when an admin approves its Connect request on SHIP's own pairing page. Inside a frame people can't see SHIP's address, so keep only portals you run. Change what each may show under Paired portals above (Allow the admin console, Account and password pages" +
             (offersFullApp ? ", Everything works inside the portal)." : ")."),
             items,
-            Actions: actions);
+            Actions: actions,
+            Warning: Ship.Core.Dock.PublicSuffixes.Age(time) == Ship.Core.Dock.ListAge.Current ? null : Ship.Core.Dock.PublicSuffixes.AgeWarning);
     }
 }
