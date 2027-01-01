@@ -290,16 +290,23 @@ internal sealed partial class SessionActivityLimiter(TimeProvider time)
         }
     }
 
-    private void Flush(ILogger logger)
+    // The timer's. It can come due just as a refusal logged at the minute's end (that one won the lock): then it waits out
+    // the rest of the new minute instead of logging again at once.
+    internal void Flush(ILogger logger)
     {
         string? summary = null;
         lock (_gate)
         {
+            var now = time.GetUtcNow();
             _flush?.Dispose();
             _flush = null;
-            if (_refused.Count > 0)
+            if (_refused.Count > 0 && now - _lastLogged < Window && now >= _lastLogged)
             {
-                summary = TakeSummary(time.GetUtcNow());
+                _flush = time.CreateTimer(_ => Flush(logger), null, _lastLogged + Window - now, Timeout.InfiniteTimeSpan);
+            }
+            else if (_refused.Count > 0)
+            {
+                summary = TakeSummary(now);
             }
         }
 

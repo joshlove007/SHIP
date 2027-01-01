@@ -880,4 +880,30 @@ public class SessionActivityCallTests
         _time.Advance(TimeSpan.FromMinutes(1));
         Assert.Equal("Session activity calls refused lately: 1 x 403.", logs.GetSnapshot()[^1].Message);
     }
+
+    [Fact]
+    public void A_flush_that_comes_due_just_after_a_refusal_logged_waits_out_the_new_minute()
+    {
+        var limiter = new SessionActivityLimiter(_time);
+        var logs = new Microsoft.Extensions.Logging.Testing.FakeLogCollector();
+        var logger = new Microsoft.Extensions.Logging.Testing.FakeLogger(logs);
+        limiter.Refused(Microsoft.AspNetCore.Http.StatusCodes.Status401Unauthorized, logger);
+        _time.Advance(TimeSpan.FromSeconds(60));
+
+        // At 60 s a refusal logs (it got the lock first), and another is left pending after it.
+        limiter.Refused(Microsoft.AspNetCore.Http.StatusCodes.Status401Unauthorized, logger);
+        limiter.Refused(Microsoft.AspNetCore.Http.StatusCodes.Status429TooManyRequests, logger);
+        Assert.Equal(2, logs.GetSnapshot().Count);
+
+        // The earlier minute's flush, coming due just after: it logs nothing now, and once at the end of the new minute.
+        _time.Advance(TimeSpan.FromMilliseconds(1));
+        limiter.Flush(logger);
+        Assert.Equal(2, logs.GetSnapshot().Count);
+        _time.Advance(TimeSpan.FromSeconds(59.998));
+        Assert.Equal(2, logs.GetSnapshot().Count);
+        _time.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal("Session activity calls refused lately: 1 x 429.", logs.GetSnapshot()[^1].Message);
+        _time.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(3, logs.GetSnapshot().Count);
+    }
 }
