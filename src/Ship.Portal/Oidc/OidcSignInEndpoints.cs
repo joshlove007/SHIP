@@ -172,15 +172,13 @@ internal static partial class OidcSignInEndpoints
                 : Results.Redirect(context.Request.PathBase + RecoverySetupGate.PageFor(ReturnUrl(parameters, demand: null)));
         }
 
-        // After a sign-out from this browser, an app never signs the person straight back in (OidcSignedOutMark).
+        // After a sign-out from this browser, an app never signs the person straight back in (OidcSignedOutMark): the Continue
+        // page asks first, and a silent request is told interaction_required, but only once the broker would sign it in (below),
+        // so a disabled account or an outage still gets its own answer first, as the suite's sign-in profile orders them.
         var afterSignOut = OidcSignedOutMark.IsSet(context) && proof is null;
-        if (afterSignOut && promptNone)
-        {
-            return Back("interaction_required");
-        }
 
         // The app wants the person asked. Signing in again for this request already picked the account.
-        if ((prompts.Contains("consent") || ((prompts.Contains("select_account") || afterSignOut) && proof is null)) &&
+        if ((prompts.Contains("consent") || ((prompts.Contains("select_account") || (afterSignOut && !promptNone)) && proof is null)) &&
             !proceed.Check(context.User, One(OidcContinue.Parameter), fingerprint))
         {
             var page = QueryHelpers.AddQueryString(OidcContinue.PagePath, "request", ReturnUrl(parameters, proof is null ? null : One(OidcReauthentication.Parameter)));
@@ -230,6 +228,12 @@ internal static partial class OidcSignInEndpoints
         if (subject is null || tokenIssuer is null)
         {
             return Back("temporarily_unavailable");
+        }
+
+        // Would be signed in now, but the person signed out in this browser: never silently (see afterSignOut above), no code.
+        if (afterSignOut && promptNone)
+        {
+            return Back("interaction_required");
         }
 
         // Recorded before the app gets anything, so it's told when this session ends (back-channel logout). A session that

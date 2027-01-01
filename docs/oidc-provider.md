@@ -191,7 +191,9 @@ is exactly one the app registered, before anything happens.
   without a hint never ends a session, so another site can't sign people out.
 - After any sign-out from a browser (of SHIP, or an app's sign-out through this page), the next sign-in to an app from
   that browser shows the **Continue** page first, as for `prompt=select_account`, and `prompt=none` gets
-  `interaction_required`. A cookie, `ship.oidc.out`, remembers it for 8 hours (as long as a SHIP session lasts); Continue
+  `interaction_required` (never a Continue page), but only where it would otherwise have got a code: an outage
+  (`temporarily_unavailable`) or a disabled account (`access_denied`) gets its own answer first, in the sign-in profile's
+  §2.7 order. A cookie, `ship.oidc.out`, remembers it for 8 hours (as long as a SHIP session lasts); Continue
   or a new sign-in to SHIP clears it. It grants nothing; it only adds a click.
 
 ### Back-channel logout
@@ -217,7 +219,9 @@ session of an account is ended at once (a password change or reset, an admin's *
 each app the account signed in to in the last 30 days also gets a token with only `sub`, which ends all of the person's
 sessions there, even where SHIP's own session has long gone idle. The portal keeps that list in `oidc-apps.json` in its
 data folder, and an app stays on it until it has answered, so one that couldn't be reached is tried again at the next
-account-wide end. A password change that keeps the session it was made from doesn't send these.
+account-wide end. A password change that keeps the session it was made from doesn't send these. A token with only `sub`
+that is tried again (up to about 42 seconds after the end) can also end a session the person signed in to the app again
+within that time; that errs on the safe side.
 
 **HomePort, with nothing to copy.** For the app ticked **Home portal** whose redirect URI is HomePort's SHIP callback
 (`https://home.example.com[/base]/api/v2/oidc/ship/callback`), SHIP works out HomePort's back-channel address

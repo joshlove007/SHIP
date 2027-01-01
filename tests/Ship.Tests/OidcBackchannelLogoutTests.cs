@@ -714,6 +714,59 @@ public class OidcBackchannelLogoutTests
         Assert.Equal(HttpStatusCode.Redirect, authorize.StatusCode);
         Assert.StartsWith(OidcContinue.PagePath, authorize.Headers.Location?.OriginalString, StringComparison.Ordinal);
     }
+
+    public enum AfterSignOut { SignedIn, Disabled, StatusUnreadable, BrokerDown }
+
+    // With the signed-out mark set, a silent sign-in gets the answer it would get without it first (the suite sign-in profile's
+    // §2.7 order: an outage, then a disabled account), and interaction_required only where it would have been signed in. Never
+    // a code, and never the Continue page.
+    [Theory]
+    [InlineData(AfterSignOut.SignedIn, "interaction_required")]
+    [InlineData(AfterSignOut.Disabled, "access_denied")]
+    [InlineData(AfterSignOut.StatusUnreadable, "temporarily_unavailable")]
+    // The broker can't even check the app and its address, so nothing goes back to it: SHIP's own "try again" page.
+    [InlineData(AfterSignOut.BrokerDown, null)]
+    public async Task After_a_sign_out_a_silent_sign_in_gets_the_brokers_answer_first(AfterSignOut state, string? expected)
+    {
+        var app = new FakeApp();
+        await using var portal = await PortalAsync(app);
+        using var browser = await SignedInAsync(portal);
+        var hint = await SignInToHomePortAsync(portal, browser);
+        var silent = new Uri(QueryHelpers.AddQueryString(AuthorizeRequest("a-verifier-that-is-long-enough-for-pkce-0123456789"),
+            new Dictionary<string, string?> { ["prompt"] = "none", ["id_token_hint"] = hint }), UriKind.Relative);
+        // A renewal before the sign-out goes through (and the portal has the keys that check the hint, so the broker being
+        // down later is seen at the sign-in itself).
+        Assert.Contains("code=", await browser.GetStringAsync(silent, Ct), StringComparison.Ordinal);
+        (await browser.GetAsync(new Uri(OidcEndpoints.EndSessionPath + "?client_id=homeport", UriKind.Relative), Ct)).Dispose();
+        switch (state)
+        {
+            case AfterSignOut.Disabled:
+                portal.Directory.Replace(FakeDirectory.Jordan with { ObjectGuid = JordanGuid, IsEnabled = false });
+                break;
+            case AfterSignOut.StatusUnreadable:
+                portal.Directory.Replace(FakeDirectory.Jordan with { ObjectGuid = JordanGuid, IsEnabled = false, StatusUnreadable = true });
+                break;
+            case AfterSignOut.BrokerDown:
+                portal.DisconnectBroker();
+                break;
+        }
+
+        using var authorize = await browser.GetAsync(silent, Ct);
+        if (expected is null)
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, authorize.StatusCode);
+            Assert.DoesNotContain("http-equiv=\"refresh\"", await authorize.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+            return;
+        }
+
+        var back = authorize.StatusCode == HttpStatusCode.Redirect
+            ? authorize.Headers.Location!.OriginalString
+            : Refresh(await authorize.Content.ReadAsStringAsync(Ct));
+        Assert.StartsWith(Callback, back, StringComparison.Ordinal);
+        var query = QueryHelpers.ParseQuery(new Uri(back).Query);
+        Assert.Equal(expected, query["error"].ToString());
+        Assert.False(query.ContainsKey("code"));
+    }
 }
 
 /// <summary>The pieces of back-channel sign-out that need no portal.</summary>
