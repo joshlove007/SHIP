@@ -45,9 +45,12 @@ internal sealed class AdminClient(
     /// <summary>
     /// Asks the broker now, bypassing the cache, for decisions the portal makes itself (portal settings, unpairing): only a
     /// current admin who signed in recently passes. With <paramref name="alwaysAsks"/>, for changes to who SHIP trusts (the
-    /// directory connection, the paired broker, portals), the "who SHIP trusts" group of "Confirm it's you" decides.
+    /// directory connection, the paired broker, portals), the "who SHIP trusts" group of "Confirm it's you" decides. With
+    /// <paramref name="fresh"/> (approving a portal), the sign-in must also be fresh whatever "Confirm it's you" says: the
+    /// broker's strict window, never looser than the other.
     /// </summary>
-    public async Task<(bool Allowed, string? ErrorCode)> AuthorizeChangeAsync(ClaimsPrincipal user, CancellationToken cancellationToken, bool alwaysAsks = false)
+    public async Task<(bool Allowed, string? ErrorCode)> AuthorizeChangeAsync(ClaimsPrincipal user, CancellationToken cancellationToken, bool alwaysAsks = false,
+        bool fresh = false)
     {
         var key = user.FindFirstValue(ShipClaims.PortalSession);
         if (user.Identity?.IsAuthenticated != true || string.IsNullOrEmpty(key))
@@ -63,12 +66,25 @@ internal sealed class AdminClient(
             null => (false, result.ErrorCode),
             { OutsideAllowedNetworks: true } => (false, AdminErrorCodes.OutsideAllowedNetworks),
             { IsAdmin: false } => (false, AdminErrorCodes.NotAdmin),
-            { } value when (!alwaysAsks ? value.RecentSignInUntil
-                           : value.ByGroup ? value.TrustRecentSignInUntil
-                           : value.FreshSignInNotAsked ? value.StrictRecentSignInUntil : value.RecentSignInUntil) is { } until &&
-                           until > timeProvider.GetUtcNow() => (true, null),
+            { } value when RecentUntil(value, alwaysAsks, fresh) is { } until && until > timeProvider.GetUtcNow() => (true, null),
             _ => (false, AdminErrorCodes.ReauthenticationRequired),
         };
+    }
+
+    // Until when the session counts as recently signed in for this change (null: not at all).
+    internal static DateTimeOffset? RecentUntil(AdminCapabilities value, bool alwaysAsks, bool fresh)
+    {
+        var asked = !alwaysAsks ? value.RecentSignInUntil
+            : value.ByGroup ? value.TrustRecentSignInUntil
+            : value.FreshSignInNotAsked ? value.StrictRecentSignInUntil : value.RecentSignInUntil;
+        if (!fresh)
+        {
+            return asked;
+        }
+
+        // A broker from before the strict window gives none; its recent sign-in is then the freshest it knows.
+        var strict = value.StrictRecentSignInUntil ?? value.RecentSignInUntil;
+        return asked is { } a && strict is { } b ? (a < b ? a : b) : null;
     }
 
     /// <summary>Drops the cached capabilities, for example after the broker said the user is no longer an admin.</summary>

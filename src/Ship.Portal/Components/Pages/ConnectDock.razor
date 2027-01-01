@@ -5,6 +5,7 @@
 @inject FrameAncestors Ancestors
 @inject NavigationManager Navigation
 @inject DockPairing Pairing
+@inject BrokerHub Hub
 @inject TimeProvider Time
 
 @* A home portal (a Dock host) asks to show SHIP inside it (Dock protocol §10). It opens this page top-level: it's never
@@ -32,13 +33,16 @@
         }
         else
         {
-            <p class="ship-connect-ask">
-                Allow <strong class="ship-connect-origin">@request.Origin</strong>@(request.Name.Length > 0 ? $" ({request.Name})" : null)
-                to show SHIP inside it?
-            </p>
+            @* The address is the biggest thing here: a crafted link could name someone else's portal, and the name is the portal's own word. *@
+            <p class="ship-connect-ask">Show SHIP inside this portal?</p>
+            <p class="ship-connect-address"><strong class="ship-connect-origin">@request.Origin</strong></p>
             <p class="ship-auth-muted">
-                People will use SHIP inside that page, where they can't see SHIP's address. Only allow a portal you run yourself.
-                You can unpair it any time in Settings, Docking.
+                @if (request.Name.Length > 0)
+                {
+                    <span>It calls itself "@request.Name". </span>
+                }
+                Check the address above. Only allow a portal you run yourself: people will use SHIP inside it, where they can't
+                see SHIP's address. You can unpair it any time in Settings, Docking.
             </p>
             @if (_current is not null)
             {
@@ -101,6 +105,42 @@
                     <input type="hidden" name="@DockProtocol.Pairing.Surfaces" value="@string.Join(' ', request.Surfaces)" />
                 }
 
+                <div class="ship-connect-summary">
+                    <p class="ship-connect-cap-label">SHIP will let it:</p>
+                    <ul>
+                        <li>Show SHIP inside @request.DisplayName, following its look and keeping its address in step</li>
+                        <li class="ship-connect-if-console">Show the admin console and the helpdesk there, for people who may use them</li>
+                        <li class="ship-connect-if-account">Show sign-in and password pages there</li>
+                    </ul>
+                    @if (DockingOnlyReason is { } reason)
+                    {
+                        <div class="ship-auth-alert ship-auth-alert-info" role="status">
+                            <b>Docking only.</b> @reason
+                        </div>
+                    }
+                </div>
+
+                @* Its own line before Allow, never hidden in the list: offered only when the broker knows it, shown only with the
+                   console and account pages ticked. A portal already paired keeps what it had; a new one on SHIP's own site over
+                   https starts with it ticked, like the account pages. *@
+                @if (_offersFullApp)
+                {
+                    <input type="hidden" name="@DockRoutes.FullAppOfferedField" value="on" />
+                    <label class="ship-connect-cap ship-connect-full" for="ship-full">
+                        <input type="checkbox" id="ship-full" name="@DockRoutes.FullAppField" checked="@(_current is { } paired ? paired.FullApp : AccountPagesStartTicked)" />
+                        <span>
+                            <span class="ship-connect-cap-label">Everything works inside @request.DisplayName</span>
+                            <span class="ship-auth-muted">
+                                SHIP never sends people to its own window: the Settings that decide who may do what, delegation, LAPS
+                                and BitLocker keys, deleting, bulk changes, imports and setup work inside the portal too. SHIP asks for
+                                an authenticator code, or the password, before each of those dangerous changes. Pairing and Microsoft
+                                sign-in still open on their own. Only for a portal you run yourself and trust as much as SHIP.
+                            </span>
+                        </span>
+                    </label>
+                }
+                <details class="ship-connect-more">
+                    <summary>Change what it may do</summary>
                 @if (request.Capabilities.Count > 0)
                 {
                     <fieldset class="ship-connect-caps">
@@ -155,7 +195,7 @@
                 }
 
                 <label class="ship-connect-cap" for="ship-console">
-                    <input type="checkbox" id="ship-console" name="@DockRoutes.ConsoleField" checked="@(_current?.AllowConsole ?? true)" />
+                    <input type="checkbox" id="ship-console" name="@DockRoutes.ConsoleField" checked="@(_current?.AllowConsole ?? DockingOnlyReason is null)" />
                     <span>
                         <span class="ship-connect-cap-label">Also allow the admin console in @request.DisplayName</span>
                         <span class="ship-auth-muted">
@@ -170,7 +210,7 @@
                 </label>
 
                 <label class="ship-connect-cap" for="ship-account">
-                    <input type="checkbox" id="ship-account" name="@DockRoutes.AccountField" checked="@(_current is { } now ? now.AccountPages : _accountPagesByDefault)" />
+                    <input type="checkbox" id="ship-account" name="@DockRoutes.AccountField" checked="@(_current is { } now ? now.AccountPages : AccountPagesStartTicked)" />
                     <span>
                         <span class="ship-connect-cap-label">Also allow account and password pages in @request.DisplayName</span>
                         <span class="ship-auth-muted">
@@ -178,32 +218,16 @@
                             admin console too: password resets for others, new and copied users, family accounts and most Settings.
                             SHIP guards their buttons against hidden clicks and asks for an authenticator code before the most
                             sensitive changes there. Pairing, first-run setup and "Wasn't me" links never show inside a portal@(_offersFullApp ? ", though the last two do where everything works inside it (below)." : ".")
-                            @if (_current is null && !_accountPagesByDefault)
+                            @if (_current is null && !AccountPagesStartTicked)
                             {
-                                <span> It starts off because this portal isn't using https or SHIP can't confirm it's on its own site.</span>
+                                <span>@(_noBroker
+                                    ? " It starts off because SHIP runs without its broker here."
+                                    : " It starts off because this portal isn't using https or isn't on SHIP's own site.")</span>
                             }
                         </span>
                     </span>
                 </label>
 
-                @* Offered only when the broker knows it, and shown only with both of the above ticked. A portal already paired keeps
-                   what it had; a new one on SHIP's own site over https starts with it ticked, like the account pages. *@
-                @if (_offersFullApp)
-                {
-                    <input type="hidden" name="@DockRoutes.FullAppOfferedField" value="on" />
-                    <label class="ship-connect-cap ship-connect-sub ship-connect-full" for="ship-full">
-                        <input type="checkbox" id="ship-full" name="@DockRoutes.FullAppField" checked="@(_current is { } paired ? paired.FullApp : _accountPagesByDefault)" />
-                        <span>
-                            <span class="ship-connect-cap-label">Everything works inside @request.DisplayName</span>
-                            <span class="ship-auth-muted">
-                                SHIP never sends people to its own window: the Settings that decide who may do what, delegation, LAPS
-                                and BitLocker keys, deleting, bulk changes, imports and setup work inside the portal too. SHIP asks for
-                                an authenticator code, or the password, before each of those dangerous changes. Pairing and Microsoft
-                                sign-in still open on their own. Only for a portal you run yourself and trust as much as SHIP.
-                            </span>
-                        </span>
-                    </label>
-                }
                 <label class="ship-connect-cap" for="ship-open-inside">
                     <input type="checkbox" id="ship-open-inside" name="@DockRoutes.OpenInsideField" checked="@(_current?.OpenInside == true)" />
                     <span>
@@ -233,6 +257,8 @@
                            maxlength="@DockTab.MaxLength" pattern="@DockTab.HtmlPattern" spellcheck="false" autocomplete="off" />
                     <p class="ship-connect-tab-error" id="ship-tab-error" role="alert" hidden>@DockTab.Problem</p>
                 </div>
+
+                </details>
 
                 <div class="ship-connect-buttons">
                     <button type="submit" name="@DockRoutes.DecisionField" value="@DockRoutes.Allow">Allow</button>
@@ -283,6 +309,18 @@
     private ListAge _listAge;
     private string? _sharedParent;
     private bool _accountPagesByDefault;
+    private bool _noBroker;
+
+    // A new pairing starts with the account pages (and "Everything works inside") ticked only on SHIP's own site over https,
+    // and with a broker.
+    private bool AccountPagesStartTicked => _accountPagesByDefault && !_noBroker;
+
+    // Why a new pairing starts with docking only (console and account pages unticked), or null when it doesn't.
+    private string? DockingOnlyReason => _noBroker
+        ? "SHIP runs without its broker here (direct LDAP mode). Signing people in to the portal with SHIP and letting it read SHIP's people need the broker, so the admin console and the sign-in and password pages start unticked. You can still choose them under \"Change what it may do\"."
+        : !_sameSite
+            ? "The admin console and the sign-in and password pages start unticked, because they can't work in a portal on another site (see above)."
+            : null;
 
     // A host already paired: what it may do now, which the form starts from (Dock §10.9). Null for a first pairing.
     private DockPairing.Approval? _current;
@@ -304,6 +342,7 @@
         _sharedParent = SharedParent(request.Origin, Navigation.BaseUri);
         _accountPagesByDefault = AccountPagesByDefault(request.Origin, Navigation.BaseUri, Time);
         _listAge = PublicSuffixes.Age(Time);
+        _noBroker = Hub.Status.IsDirectLdap;
         // A gated request is answered at once, before signing in: nothing is shown or saved, and the pairing stays as it was.
         if (Gated is not null)
         {
@@ -318,8 +357,9 @@
             return;
         }
 
-        // The broker answers now (never a cached answer): an admin, signed in recently, from a network allowed for admin work.
-        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(user, CancellationToken.None, alwaysAsks: true);
+        // The broker answers now (never a cached answer): an admin, signed in freshly whatever "Confirm it's you" says, from a
+        // network allowed for admin work.
+        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(user, CancellationToken.None, alwaysAsks: true, fresh: true);
         if (!allowed)
         {
             _signInAgain = errorCode is AdminErrorCodes.ReauthenticationRequired or BrokerErrorCodes.InvalidSession;

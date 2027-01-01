@@ -486,7 +486,12 @@ public class FramedAccountTests
             var query = DockPortalTests.PairingQuery(origin: origin, returnUri: origin + "/admin/tabs/dock-return");
             var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri(query, UriKind.Relative), Ct));
             Assert.Contains("SHIP can't confirm this portal is on the same site", page, StringComparison.Ordinal);
-            Assert.Contains("It starts off because this portal isn't using https or SHIP can't confirm it's on its own site.", page, StringComparison.Ordinal);
+            Assert.Contains("It starts off because this portal isn't using https or isn't on SHIP's own site.", page, StringComparison.Ordinal);
+            // One approval page: the address first and largest, docking only for another site, the full list under Change.
+            Assert.Matches("class=\"ship-connect-address\"><strong class=\"ship-connect-origin\">" + System.Text.RegularExpressions.Regex.Escape(origin), page);
+            Assert.Contains("Docking only.", page, StringComparison.Ordinal);
+            Assert.Contains("<summary>Change what it may do</summary>", page, StringComparison.Ordinal);
+            Assert.DoesNotMatch("id=\"ship-console\" name=\"console\" checked", page);
             Assert.DoesNotMatch("id=\"ship-account\" name=\"account\" checked", page);
         }
     }

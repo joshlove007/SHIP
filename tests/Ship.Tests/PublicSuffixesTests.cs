@@ -179,3 +179,37 @@ public class PublicSuffixesTests
     public void Dock_13_1_table(string host, string app, bool same) =>
         Assert.Equal(same, DockOrigin.LooksSameSite(host, app, DaysAfterTheList(1)));
 }
+
+/// <summary>Approving a portal needs a fresh sign-in whatever "Confirm it's you" says (design D1).</summary>
+public class PairingConfirmTests
+{
+    private static readonly DateTimeOffset Soon = new(2027, 1, 1, 12, 5, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Later = new(2027, 1, 1, 20, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void Approving_a_portal_uses_the_strict_window_even_when_the_trust_group_does_not_ask()
+    {
+        var capabilities = new Ship.Channel.AdminCapabilities(true, true, Later, false, StrictRecentSignInUntil: Soon)
+        {
+            ByGroup = true,
+            TrustRecentSignInUntil = Later,
+        };
+
+        Assert.Equal(Later, Ship.Portal.Broker.AdminClient.RecentUntil(capabilities, alwaysAsks: true, fresh: false));
+        Assert.Equal(Soon, Ship.Portal.Broker.AdminClient.RecentUntil(capabilities, alwaysAsks: true, fresh: true));
+    }
+
+    [Fact]
+    public void Approving_a_portal_is_never_looser_than_the_trust_group_and_an_old_broker_falls_back_to_its_recent_sign_in()
+    {
+        var strictLater = new Ship.Channel.AdminCapabilities(true, true, Later, false, StrictRecentSignInUntil: Later)
+        {
+            ByGroup = true,
+            TrustRecentSignInUntil = Soon,
+        };
+        var oldBroker = new Ship.Channel.AdminCapabilities(true, true, Soon, false);
+
+        Assert.Equal(Soon, Ship.Portal.Broker.AdminClient.RecentUntil(strictLater, alwaysAsks: true, fresh: true));
+        Assert.Equal(Soon, Ship.Portal.Broker.AdminClient.RecentUntil(oldBroker, alwaysAsks: true, fresh: true));
+    }
+}

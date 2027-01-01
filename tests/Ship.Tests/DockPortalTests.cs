@@ -444,7 +444,8 @@ public class DockPortalTests
         Assert.StartsWith("/signin?returnUrl=%2Fconnect%2Fdock%3Fdock%3D1", signedOut.Headers.Location?.PathAndQuery, StringComparison.Ordinal);
         Assert.Contains(Host, page, StringComparison.Ordinal);
         Assert.Contains("Include SHIP in its search", page, StringComparison.Ordinal);
-        Assert.Matches("id=\"ship-console\" name=\"console\" checked", page);
+        // The test portal isn't on the host's site, so a new pairing starts with docking only; the admin ticked the console.
+        Assert.DoesNotMatch("id=\"ship-console\" name=\"console\" checked", page);
         Assert.Equal(HttpStatusCode.SeeOther, answer.StatusCode);
         Assert.Equal($"{Host}/admin/tabs/dock-return?state=s7ate_value-123&result=allowed&capabilities=theme%20badge%20search&fullApp=0",
             answer.Headers.Location?.OriginalString);
