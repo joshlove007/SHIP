@@ -15,23 +15,73 @@ public interface IPasskeyStore
     /// <summary>
     /// Adds one passkey to the person's list as it is at that moment, in one step with the check: refused with
     /// <see cref="PasskeyIdTakenException"/> when anyone (this person included) has its credential ID, or the person already has
-    /// <paramref name="maxPerAccount"/>. The person's list afterwards.
+    /// <paramref name="maxPerAccount"/>. The person already having this very one is checked first, so it's always that refusal.
+    /// The person's list afterwards.
     /// </summary>
     /// <param name="requireEmpty">Only if the person has none yet (a first passkey from a password-only sign-in): otherwise
     /// <see cref="PasskeyListNotEmptyException"/>.</param>
     Task<IReadOnlyList<Passkey>> AddAsync(Guid user, Passkey passkey, int maxPerAccount, bool requireEmpty, CancellationToken cancellationToken);
 
-    /// <summary>Removes one passkey from the person's list as it is now, in one step. The list afterwards.</summary>
-    Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, string credentialId, CancellationToken cancellationToken);
+    /// <summary>
+    /// Removes one passkey from the person's list as it is now, in one step, but only the one that was checked: the one with
+    /// this <paramref name="publicKey"/>. The list afterwards (already gone is fine). When that ID now has another key (removed
+    /// and added again meanwhile), nothing changes and <see cref="PasskeyChangedException"/> is thrown.
+    /// </summary>
+    Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, string credentialId, byte[] publicKey, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Replaces one passkey with what a sign-in learned about it (counter, backup state, last use), in the list as it is now.
-    /// False, changing nothing, when it's gone: it's never brought back.
+    /// Records what a sign-in learned about one passkey, in the list as it is now: only for the same one (same ID and public
+    /// key), and only its use (the counter and last use never go back; the backup state from the latest use). False, changing
+    /// nothing, when it's gone or was added again meanwhile: it's never brought back.
     /// </summary>
     Task<bool> RecordUseAsync(Guid user, Passkey used, CancellationToken cancellationToken);
 
     /// <summary>Whether anyone, this person included, already has a passkey with this credential ID.</summary>
     Task<bool> IsTakenAsync(string credentialId, CancellationToken cancellationToken);
+}
+
+/// <summary>How a sign-in's use is merged into the passkey as stored.</summary>
+internal static class PasskeyUse
+{
+    /// <summary>The stored passkey with the use added, or null when <paramref name="used"/> isn't that passkey.</summary>
+    public static Passkey? Merge(Passkey stored, Passkey used)
+    {
+        if (stored.Id != used.Id || !stored.PublicKey.AsSpan().SequenceEqual(used.PublicKey))
+        {
+            return null;
+        }
+
+        // Two sign-ins can finish in either order: the later one's backup state, and never a lower counter or older time.
+        var later = (used.LastUsedAt ?? DateTimeOffset.MinValue) >= (stored.LastUsedAt ?? DateTimeOffset.MinValue);
+        return stored with
+        {
+            SignCount = Math.Max(stored.SignCount, used.SignCount),
+            LastUsedAt = later ? used.LastUsedAt : stored.LastUsedAt,
+            BackedUp = later ? used.BackedUp : stored.BackedUp,
+        };
+    }
+
+    public static bool SameKey(Passkey passkey, string id, byte[] publicKey) =>
+        passkey.Id == id && passkey.PublicKey.AsSpan().SequenceEqual(publicKey);
+}
+
+/// <summary>The passkey was removed and added again since it was checked. Nothing was changed; read the list again.</summary>
+public sealed class PasskeyChangedException : Exception
+{
+    public PasskeyChangedException()
+        : base("That passkey changed meanwhile.")
+    {
+    }
+
+    public PasskeyChangedException(string message)
+        : base(message)
+    {
+    }
+
+    public PasskeyChangedException(string message, Exception inner)
+        : base(message, inner)
+    {
+    }
 }
 
 /// <summary>One person's stored passkeys can't be read or decrypted, so no one's new passkey can be checked against them.</summary>
@@ -52,11 +102,15 @@ public sealed class PasskeyFileUnreadableException : IOException
     {
     }
 
-    public PasskeyFileUnreadableException(Guid owner, Exception inner)
-        : base("The stored passkeys of another account can't be read, so it isn't known which IDs they hold.", inner) => Owner = owner;
+    public PasskeyFileUnreadableException(Guid owner, string file, Exception inner)
+        : base($"The stored passkeys in {file} (another account's) can't be read, so it isn't known which IDs they hold.", inner) =>
+        (Owner, File) = (owner, file);
 
     /// <summary>The objectGUID of the account whose file it is: resetting its passkeys puts it right.</summary>
     public Guid Owner { get; }
+
+    /// <summary>The file's path, for the log only.</summary>
+    public string? File { get; }
 }
 
 /// <summary>The person already has a passkey, and this one was only to be their first.</summary>
@@ -134,11 +188,17 @@ public sealed class InMemoryPasskeyStore : IPasskeyStore
         return Task.CompletedTask;
     }
 
-    public Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, string credentialId, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<Passkey>> RemoveAsync(Guid user, string credentialId, byte[] publicKey, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(publicKey);
         lock (_gate)
         {
             var own = _users.TryGetValue(user, out var passkeys) ? passkeys : [];
+            if (own.Any(passkey => passkey.Id == credentialId && !PasskeyUse.SameKey(passkey, credentialId, publicKey)))
+            {
+                throw new PasskeyChangedException();
+            }
+
             IReadOnlyList<Passkey> rest = [.. own.Where(passkey => passkey.Id != credentialId)];
             if (rest.Count == 0)
             {
@@ -158,12 +218,12 @@ public sealed class InMemoryPasskeyStore : IPasskeyStore
         ArgumentNullException.ThrowIfNull(used);
         lock (_gate)
         {
-            if (!_users.TryGetValue(user, out var own) || !own.Any(passkey => passkey.Id == used.Id))
+            if (!_users.TryGetValue(user, out var own) || !own.Any(passkey => PasskeyUse.Merge(passkey, used) is not null))
             {
                 return Task.FromResult(false);
             }
 
-            _users[user] = [.. own.Select(passkey => passkey.Id == used.Id ? used : passkey)];
+            _users[user] = [.. own.Select(passkey => PasskeyUse.Merge(passkey, used) ?? passkey)];
             return Task.FromResult(true);
         }
     }
@@ -174,6 +234,12 @@ public sealed class InMemoryPasskeyStore : IPasskeyStore
         lock (_gate)
         {
             var own = _users.TryGetValue(user, out var passkeys) ? passkeys : [];
+            // The same one again is a duplicate whatever else is true, so it gets that answer.
+            if (own.Any(existing => existing.Id == passkey.Id))
+            {
+                throw new PasskeyIdTakenException();
+            }
+
             if (requireEmpty && own.Count > 0)
             {
                 throw new PasskeyListNotEmptyException();

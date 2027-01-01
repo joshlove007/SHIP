@@ -125,7 +125,7 @@ public sealed partial class Passkeys(
         catch (PasskeyFileUnreadableException ex)
         {
             // Not this person's: name the account whose file it is, so that's the one an admin resets.
-            LogOtherUnreadable(logger, ex, ex.Owner);
+            LogOtherUnreadable(logger, ex, ex.Owner, ex.File ?? "(unknown)");
             LogStoreFailed(logger, ex, caller.Session.Account.SamAccountName,
                 $"another account's passkeys (objectGUID {ex.Owner:D}, event 7811) couldn't be read; reset that account's passkeys");
             return null;
@@ -139,13 +139,22 @@ public sealed partial class Passkeys(
         }
     }
 
-    /// <summary>Removes one of the caller's passkeys from their list as it is now: the list afterwards, or null (logged) when it couldn't be.</summary>
-    public async Task<IReadOnlyList<Passkey>?> RemoveAsync(PasskeyCaller caller, string credentialId, CancellationToken cancellationToken)
+    /// <summary>
+    /// Removes one of the caller's passkeys, the one that was checked (<paramref name="checkedOne"/>), from their list as it is
+    /// now: the list afterwards, or null (logged) when it couldn't be. <see cref="PasskeyChangedException"/> when it was added
+    /// again meanwhile, so what was checked isn't what's there.
+    /// </summary>
+    public async Task<IReadOnlyList<Passkey>?> RemoveAsync(PasskeyCaller caller, Passkey checkedOne, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(caller);
+        ArgumentNullException.ThrowIfNull(checkedOne);
         try
         {
-            return await store.RemoveAsync(caller.User, credentialId, cancellationToken);
+            return await store.RemoveAsync(caller.User, checkedOne.Id, checkedOne.PublicKey, cancellationToken);
+        }
+        catch (PasskeyChangedException)
+        {
+            throw;
         }
 #pragma warning disable CA1031 // Any failure to save is reported to the person and logged.
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -342,8 +351,8 @@ public sealed partial class Passkeys(
     private static partial void LogStoreFailed(ILogger logger, Exception exception, string account, string problem);
 
     [LoggerMessage(EventId = 7811, Level = LogLevel.Error,
-        Message = "The stored passkeys of the account with objectGUID {Owner} can't be read or decrypted, so no one can add a passkey until they're readable again. Reset that account's passkeys (Admin console or helpdesk) to put it right.")]
-    private static partial void LogOtherUnreadable(ILogger logger, Exception exception, Guid owner);
+        Message = "The stored passkeys of the account with objectGUID {Owner} ({File}) can't be read or decrypted, so no one can add a passkey until they're readable again. Reset that account's passkeys (Admin console or helpdesk) to put it right.")]
+    private static partial void LogOtherUnreadable(ILogger logger, Exception exception, Guid owner, string file);
 }
 
 /// <summary>The signed-in person asking about their passkeys.</summary>

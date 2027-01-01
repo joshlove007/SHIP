@@ -149,13 +149,19 @@ public sealed partial class PasskeyCompleteAddOperation(
                 return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, Passkeys.UnavailableMessage);
             }
 
+            // This very one already there (the same answer sent twice) is a duplicate, whatever else holds.
+            if (stored.Any(passkey => passkey.Id == added.Id))
+            {
+                return passkeys.Refuse(request, Change, account.SamAccountName, "it's already there", PasskeyErrorCodes.NotAccepted, StartAgain);
+            }
+
             // Again, against what's there now: another window may have added the first one meanwhile.
             if (await passkeys.RequireSecondFactorAsync(request, caller, stored, cancellationToken) is { } unproven)
             {
                 return unproven;
             }
 
-            if (stored.Count >= Passkeys.MaxPerAccount || stored.Any(passkey => passkey.Id == added.Id))
+            if (stored.Count >= Passkeys.MaxPerAccount)
             {
                 return passkeys.Refuse(request, Change, account.SamAccountName, "it's already there, or the account has the most it may",
                     PasskeyErrorCodes.NotAccepted, StartAgain);
@@ -250,10 +256,22 @@ public sealed partial class PasskeyRemoveOperation(Passkeys passkeys, SecurityNo
                     "Removing this passkey needs a sign-in with a second step: a code from your authenticator app, a recovery code or a passkey. Sign out, then sign in again with one.");
             }
 
-            // Taken out of the list as it is now, so a passkey added meanwhile (another window or broker) stays.
-            if (await passkeys.RemoveAsync(caller, input.Id, cancellationToken) is not { } rest)
+            // Taken out of the list as it is now, so a passkey added meanwhile (another window or broker) stays; and only the
+            // one checked above, not one added again under the same ID since.
+            IReadOnlyList<Passkey> rest;
+            try
             {
-                return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, Passkeys.UnavailableMessage);
+                if (await passkeys.RemoveAsync(caller, removed, cancellationToken) is not { } left)
+                {
+                    return BrokerResponse.Fail(request.Id, PasskeyErrorCodes.Unavailable, Passkeys.UnavailableMessage);
+                }
+
+                rest = left;
+            }
+            catch (PasskeyChangedException)
+            {
+                return passkeys.Refuse(request, "remove", caller.Session.Account.SamAccountName, "the passkey changed since it was checked",
+                    PasskeyErrorCodes.NotAccepted, "That passkey changed meanwhile. Refresh the page and try again.");
             }
 
             var account = caller.Session.Account;

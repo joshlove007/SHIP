@@ -3944,7 +3944,7 @@ an object's history or activity doesn't name it as a target.
 | 7808 | Warning | A passkey was asked for at sign-in, but the account has none that may be used now |
 | 7809 | Warning | Second steps (codes and passkeys) for an account are paused after too many wrong ones, from a wrong passkey |
 | 7810 | Warning | A sign-in with a passkey worked, but its counter and last use couldn't be saved |
-| 7811 | Error | An account's stored passkeys can't be read or decrypted, so no one can add a passkey until they are: names that account's objectGUID. Resetting its passkeys (Admin console or helpdesk) puts it right |
+| 7811 | Error | An account's stored passkeys can't be read or decrypted, so no one can add a passkey until they are: names that account's objectGUID and its file. Resetting its passkeys (Admin console or helpdesk) puts it right |
 | 7900 | Information | A backup was written, with the file, its size, the public key's fingerprint and whether it was scheduled |
 | 7901 | Error | A backup failed, including the exception |
 | 7902 | Warning | An old backup couldn't be deleted |
